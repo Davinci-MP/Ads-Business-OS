@@ -49,7 +49,9 @@ def _guard_local(request: Request) -> None:
         return
     client = request.client
     host = client.host if client else None
-    if host not in _LOCAL_HOSTS:
+    # Mặc định chỉ loopback; ADSOS_EXCHANGE_ALLOW_REMOTE=true mở cho server công khai.
+    # Dù mở, vẫn bắt buộc origin hợp lệ + mã quản trị ≥32 ký tự, và khóa luôn bị ép chỉ-đọc khi lưu.
+    if host not in _LOCAL_HOSTS and not settings.exchange_allow_remote:
         raise HTTPException(status_code=404, detail="Không tìm thấy tài nguyên")
     origin = request.headers.get("origin")
     if origin:
