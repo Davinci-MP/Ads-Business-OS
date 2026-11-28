@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from app.api.v1.reviews import router as reviews_router
 from app.api.v1.reports import router as reports_router
 from app.api.v1.usdt import router as usdt_router
 from app.api.v1.wallets import router as wallets_router
+from app.api.v1.integration_settings import router as integration_settings_router
 from app.api.v1.meta_mgmt import router as meta_mgmt_router
 from app.api.v1.telegram_bot import router as telegram_bot_router
 from app.api.v1.meta_risk import router as meta_risk_router
@@ -48,6 +50,15 @@ async def lifespan(_: FastAPI):
     from app.core.security import seed_default_owner
 
     seed_default_owner()
+    try:
+        # Nạp cấu hình tích hợp OWNER đã nhập trên web (ưu tiên hơn biến môi trường).
+        from app.db import SessionLocal
+        from app.services.app_settings import load_overrides
+
+        with SessionLocal() as _db:
+            load_overrides(_db)
+    except Exception:  # noqa: BLE001 - bảng chưa migrate / khóa mã hóa sai không được làm sập máy chủ
+        logging.getLogger(__name__).warning("Không nạp được cấu hình tích hợp từ DB", exc_info=True)
     start_scheduler()
     start_sheet_scheduler()
     start_usdt_scheduler()
@@ -116,6 +127,7 @@ app.include_router(reviews_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
 app.include_router(usdt_router, prefix="/api/v1")
 app.include_router(wallets_router, prefix="/api/v1")
+app.include_router(integration_settings_router, prefix="/api/v1")
 app.include_router(meta_mgmt_router, prefix="/api/v1")
 app.include_router(telegram_bot_router, prefix="/api/v1")
 app.include_router(meta_risk_router, prefix="/api/v1")

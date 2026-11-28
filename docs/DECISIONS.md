@@ -221,3 +221,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | # | Quyết định |
 |---|---|
 | D-067 | Chủ dự án chuyển DB production từ **Turso/libSQL (D-066)** sang **PostgreSQL trên Railway** (plugin Postgres cùng project). Lý do: driver `sqlalchemy-libsql` thiếu ổn định và khó vận hành trên Railway (token không tới driver, builder Railpack vs Dockerfile); `psycopg` + Postgres là đường chuẩn, ổn định. D-066 (Turso) bị thay thế cho production; code vẫn giữ nhánh libsql dự phòng. `db.py` tự chuẩn hóa `postgres://`/`postgresql://` → `postgresql+psycopg://`. Dockerfile cài `requirements-postgres.txt`. Giữ nguyên các ràng buộc tài chính và `APP_ENV=staging` + chưa ghi tiền thật tới khi chốt nghiệp vụ. |
+
+## Đã duyệt — 2026-11-29: cấu hình tích hợp nhập trên web (ngoại lệ secrets qua env)
+
+| # | Quyết định |
+|---|---|
+| D-068 | Chủ dự án yêu cầu cấu hình tích hợp **ngay trên web** thay vì đặt từng biến môi trường. OWNER đăng nhập nhập Facebook App (ID/Secret/Redirect URI), Google Sheets (Service Account JSON + Spreadsheet), ví TRON, Gemini API Key, chế độ chạy server của ví/sàn tại Cài đặt → Tích hợp. Giá trị lưu bảng `app_settings`, **mã hóa Fernet** bằng `ADSOS_EXCHANGE_MASTER_KEY`; API không bao giờ trả lại bí mật (chỉ trạng thái, 4 ký tự cuối, email service account); mỗi lần đổi ghi `staff_audit_logs` (chỉ tên khóa). Giá trị trong DB ưu tiên hơn biến môi trường; xóa → quay về env. Ngoại lệ của quy tắc "secrets chỉ qua env" giống ngoại lệ khóa sàn (BINANCE_CONNECTION). **Vẫn bắt buộc env:** `ADSOS_DATABASE_URL`, `ADSOS_EXCHANGE_MASTER_KEY`, `ADSOS_STAFF_AUTH_SECRET`, `APP_ENV`, `ADSOS_DEFAULT_OWNER_PASSWORD` (cần có trước khi hệ thống chạy). **Không đưa vào form:** `ADSOS_META_WRITES_ENABLED` và `ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED` — bật ghi thật lên Meta/Google Sheets phải là quyết định riêng qua approval flow, không qua form. Telegram giữ form riêng (đã mã hóa trong DB từ trước). |

@@ -34,6 +34,7 @@ from app.models.sheet_reports import (
     SheetReportSyncAttempt, SheetReportClosure, SheetReportCustomerLink, SheetReportTabDismissal,
 )
 from app.models.manual_review import ManualReview, ManualReviewObservation
+from app.models.app_setting import AppSetting
 from app.models.staff import StaffUser, StaffAuditLog
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
 from app.models.extension_remote import (
@@ -103,4 +104,5 @@ __all__ = [
     "TelegramActivityLog",
     "StaffUser",
     "StaffAuditLog",
+    "AppSetting",
 ]

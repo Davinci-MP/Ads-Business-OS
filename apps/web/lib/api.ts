@@ -13,9 +13,26 @@ async function apiFetch(url: string, options: RequestInit): Promise<Response> {
     throw new Error("Không thể kết nối máy chủ AdsOS. Kiểm tra backend và đường truyền.");
   }
 }
+/** Lỗi 422 có thông báo riêng cho từng ô nhập (máy chủ chỉ trả thông báo, không trả lại giá trị đã nhập). */
+export class FieldErrors extends Error {
+  errors: Record<string, string>;
+  constructor(message: string, errors: Record<string, string>) {
+    super(message);
+    this.name = "FieldErrors";
+    this.errors = errors;
+  }
+}
+
 async function apiFailure(response: Response): Promise<Error> {
   let detail: unknown;
   try { const body: unknown = await response.json(); detail = body && typeof body === "object" && "detail" in body ? body.detail : null; } catch { detail = null; }
+  if (response.status === 422 && detail && typeof detail === "object" && !Array.isArray(detail) && "errors" in detail) {
+    const raw = (detail as { errors: unknown }).errors;
+    if (raw && typeof raw === "object") {
+      const errors = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+      if (Object.keys(errors).length) return new FieldErrors("Có ô nhập chưa hợp lệ. Xem thông báo dưới từng ô.", errors);
+    }
+  }
   // Validation responses can contain the submitted input; never echo them into a toast.
   if (Array.isArray(detail)) return new Error("Thông tin nhập chưa hợp lệ. Kiểm tra các trường bắt buộc và định dạng.");
   if (typeof detail === "string" && /[à-ỹđĐ]/u.test(detail)) return new Error(detail);
@@ -1397,6 +1414,42 @@ export type ScanResult = {
 };
 
 /** Quét kiểu ToolFB qua Graph API chính thức: TKQC (cá nhân + BM), BM, Page, Pixel. */
+// ---- Cấu hình tích hợp nhập trên web (chỉ OWNER) ----
+export type IntegrationItem = {
+  key: string;
+  label: string;
+  help: string;
+  kind: "text" | "secret" | "secret_text" | "bool";
+  placeholder: string;
+  configured: boolean;
+  source: "db" | "env" | "none" | "db_error";
+  updated_by: string | null;
+  updated_at: string | null;
+  value?: string | boolean;
+  hint?: string | null;
+};
+export type IntegrationGroup = {
+  id: string;
+  label: string;
+  description: string;
+  testable: boolean;
+  link: string | null;
+  items: IntegrationItem[];
+};
+export type BootstrapItem = { id: string; label: string; ok: boolean | null; detail: string; readonly?: boolean };
+export type IntegrationsSnapshot = { bootstrap: BootstrapItem[]; groups: IntegrationGroup[] };
+export type IntegrationCheck = { ok: boolean; message: string; details: Record<string, unknown> };
+
+export const changePassword = (oldPassword: string, newPassword: string) =>
+  postJson<{ message: string }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword });
+export const getIntegrations = () => fetchJson<IntegrationsSnapshot>("/settings/integrations");
+export const saveIntegrations = (values: Record<string, string | boolean>) =>
+  putJson<IntegrationsSnapshot & { saved: string[] }>("/settings/integrations", { values });
+export const clearIntegration = (key: string) =>
+  deleteJson<IntegrationsSnapshot & { removed: boolean }>(`/settings/integrations/${encodeURIComponent(key)}`);
+export const testIntegration = (group: string) =>
+  postJson<IntegrationCheck>(`/settings/integrations/test/${encodeURIComponent(group)}`, {});
+
 /** Môi trường backend (local/staging/production) từ /health — dùng để ẩn tính năng chỉ chạy local. */
 export async function getServerEnv(): Promise<string> {
   try {

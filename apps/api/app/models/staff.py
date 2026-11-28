@@ -18,6 +18,10 @@ from sqlalchemy.orm import relationship
 from .base import Base
 
 
+# Mật khẩu mặc định từng được seed cho tài khoản admin: dùng để cảnh báo và để CHẶN đặt lại đúng giá trị này.
+KNOWN_DEFAULT_ADMIN_PASSWORD = "Admin@123"
+
+
 def hash_password(password: str) -> str:
     """Hash password using PBKDF2-SHA256 with 256k iterations + salt."""
     salt = secrets.token_hex(16)
