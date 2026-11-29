@@ -22,6 +22,7 @@ from app.models.client_task import ClientTask, TASK_STATUS_PENDING
 from app.models.customer import Customer
 from app.models.prepaid import ClientBalance
 from app.models.spend import DriftRecord, SpendSnapshot
+from app.models.via import SyncedAdAccount
 from app.services.ai.tools.base import ToolContext, ToolDefinition
 
 
@@ -142,15 +143,35 @@ def customer_get_my_ad_accounts(db: Session, context: ToolContext, **kwargs: Any
     ).all()
 
     acc_list = []
+    seen: set[str] = set()
     for asgn in assignments:
         acc = db.get(AdAccount, asgn.ad_account_id)
         if acc:
+            seen.add(str(acc.meta_ad_account_id).replace("act_", ""))
             acc_list.append({
                 "account_id": acc.id,
                 "meta_ad_account_id": acc.meta_ad_account_id,
                 "name": acc.name,
                 "status": acc.status,
             })
+
+    # Tài khoản gán qua ADS CHECK (quét bằng Graph API) nằm ở synced_ad_accounts, không có ở bảng gán cũ.
+    status_names = {1: "ACTIVE", 2: "DISABLED", 3: "UNSETTLED", 7: "PENDING_RISK_REVIEW",
+                    8: "PENDING_SETTLEMENT", 9: "IN_GRACE_PERIOD", 100: "PENDING_CLOSURE", 101: "CLOSED"}
+    for synced in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == cust_id)).all():
+        act = str(synced.act_id).replace("act_", "")
+        if act in seen:
+            continue
+        seen.add(act)
+        acc_list.append({
+            "meta_ad_account_id": f"act_{act}",
+            "name": synced.name,
+            "status": status_names.get(synced.account_status, "UNKNOWN"),
+            "currency": synced.currency,
+            "amount_spent": synced.amount_spent or synced.total_spend,
+            "outstanding_balance": synced.balance,  # dư nợ cước, đơn vị theo currency; không cộng chéo tiền tệ
+            "data_as_of": (synced.last_scanned_at or synced.updated_at).isoformat() if (synced.last_scanned_at or synced.updated_at) else None,
+        })
 
     return {
         "status": "success",

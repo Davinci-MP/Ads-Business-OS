@@ -9,6 +9,7 @@ Tuân thủ nghiêm ngặt:
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 import shlex
@@ -21,10 +22,25 @@ from app.connectors.meta import MetaAdsConnector, decrypt_token_if_encrypted
 from app.connectors.telegram import TelegramBotConnector
 from app.core.config import settings
 from app.models.customer import Customer, utcnow
+from app.models.via import SyncedAdAccount
 from app.models.telegram import TelegramActivityLog, TelegramBotConfig
 from app.services.remote_commands import enqueue_set_camp
 
 logger = logging.getLogger(__name__)
+
+# Khách hàng (đã liên kết, KHÔNG nằm trong whitelist nhân viên) chỉ được dùng các lệnh này.
+# Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
+CUSTOMER_COMMANDS = {
+    "/start", "/help", "/ai", "/copilot", "/hoi",
+    "/setcamp", "/set_camp", "/autocamp",
+    "/tk", "/accounts", "/taikhoan", "/baocao", "/report",
+}
+
+_ACCOUNT_STATUS_VI = {
+    1: ("🟢", "Hoạt động"), 2: ("🔴", "Bị vô hiệu hóa"), 3: ("🟡", "Chưa thanh toán (nợ)"),
+    7: ("🟡", "Đang xét duyệt"), 8: ("🟡", "Chờ thanh toán"), 9: ("🟡", "Đang gia hạn nợ"),
+    100: ("🔴", "Chờ đóng"), 101: ("🔴", "Đã đóng"),
+}
 
 
 def get_configured_telegram_connector(db: Optional[Session] = None) -> TelegramBotConnector:
@@ -60,8 +76,28 @@ class TelegramBotAgent:
         meta_connector: Optional[MetaAdsConnector] = None,
         telegram_connector: Optional[TelegramBotConnector] = None,
     ) -> None:
+        self._meta_injected = meta_connector is not None
         self.meta = meta_connector or MetaAdsConnector()
         self.telegram = telegram_connector or TelegramBotConnector()
+
+    def _bind_meta(self, session: Session) -> None:
+        """Trên server token Meta nằm trong VIA đã cấp quyền (không có trong env): dùng nguồn đó thay vì
+        MetaAdsConnector() chỉ đọc env — cái sẽ rơi vào dữ liệu giả lập. Connector được truyền vào giữ nguyên."""
+        if self._meta_injected:
+            return
+        from app.services.meta_tokens import build_job_connector
+
+        self.meta = build_job_connector(session)
+
+    def _meta_unavailable(self, customer: Optional[Customer] = None) -> Optional[str]:
+        """Thông báo khi chỉ có dữ liệu giả lập (ngoài local) — không bao giờ trả dữ liệu giả cho người dùng."""
+        from app.services.meta_tokens import mock_blocked
+
+        if not mock_blocked(self.meta):
+            return None
+        if customer is not None:
+            return "ℹ️ Hệ thống chưa lấy được dữ liệu báo cáo lúc này. Vui lòng thử lại sau hoặc liên hệ nhân viên."
+        return "ℹ️ Máy chủ chưa có token Meta thật. Hãy vào Dàn VIA → Cấp quyền Facebook cho ít nhất một VIA."
 
     def process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Tiếp nhận Telegram Update object từ webhook hoặc polling."""
@@ -95,9 +131,11 @@ class TelegramBotAgent:
             flags=re.IGNORECASE,
         )
         is_setcamp = cmd_first in {"/setcamp", "/set_camp", "/autocamp"} or natural_setcamp is not None
-        linked_customer = session.scalar(
-            select(Customer).where(Customer.telegram_chat_id == str(chat_id))
-        )
+        from app.services.task_dispatcher import get_verified_customer
+
+        # Khách được nhận diện bằng Chat ID đã liên kết, hoặc username Telegram đã đăng ký (tự gắn Chat ID).
+        linked_customer = get_verified_customer(session, str(chat_id), from_user.get("username"))
+        is_staff = self.telegram.is_chat_allowed(chat_id)
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."
@@ -115,11 +153,11 @@ class TelegramBotAgent:
             session.commit()
             return {"status": "rejected", "chat_id": chat_id, "reason": "customer_not_linked", "text": reject_msg}
 
-        if not is_setcamp and not self.telegram.is_chat_allowed(chat_id):
+        if not is_setcamp and not is_staff and linked_customer is None:
             reject_msg = (
                 f"⛔ <b>Từ chối truy cập</b>\n\n"
-                f"Chat ID <code>{chat_id}</code> chưa được phân quyền tương tác với Ads Business OS.\n"
-                f"Vui lòng cấu hình <code>ADSOS_TELEGRAM_ALLOWED_CHAT_IDS</code>."
+                f"Telegram này (Chat ID <code>{chat_id}</code>) chưa được liên kết với khách hàng nào.\n"
+                f"Vui lòng gửi Chat ID trên cho nhân viên để được liên kết."
             )
             self.telegram.send_message(chat_id, reject_msg)
             try:
@@ -159,6 +197,27 @@ class TelegramBotAgent:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "admin_only"}
 
+        # Khách hàng (không thuộc whitelist nhân viên) bị giới hạn bộ lệnh và chỉ thấy dữ liệu của mình.
+        customer_scope = linked_customer if not is_staff else None
+        if customer_scope is not None and text.startswith("/") and cmd_first not in CUSTOMER_COMMANDS:
+            reject_msg = "⛔ Lệnh này chỉ dành cho nhân viên. Gõ /help để xem các lệnh bạn dùng được."
+            self.telegram.send_message(chat_id, reject_msg)
+            try:
+                session.add(
+                    TelegramActivityLog(
+                        update_id=update_id,
+                        chat_id=str(chat_id),
+                        username=username,
+                        command=text[:255],
+                        response_summary=reject_msg,
+                        status="REJECTED",
+                    )
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+            return {"status": "rejected", "chat_id": chat_id, "reason": "staff_only"}
+
         # 2. Điều phối lệnh Bot hoặc Tự động phân loại tác vụ khách hàng
         sender_name = from_user.get("first_name") or username
         raw_tg_username = from_user.get("username")
@@ -182,6 +241,7 @@ class TelegramBotAgent:
                 actor=f"tg_{username}",
                 chat_id=str(chat_id),
                 username=raw_tg_username,
+                customer=customer_scope,
             )
         else:
             from app.services.task_dispatcher import classify_client_message, dispatch_client_message
@@ -248,11 +308,16 @@ class TelegramBotAgent:
         actor: str = "telegram_bot",
         chat_id: Optional[str] = None,
         username: Optional[str] = None,
+        customer: Optional[Customer] = None,
     ) -> str:
-        """Phân tích cú pháp và thực thi lệnh bằng Tiếng Việt."""
+        """Phân tích cú pháp và thực thi lệnh bằng Tiếng Việt.
+
+        ``customer`` khác None = người gửi là khách hàng: chỉ thấy dữ liệu của chính họ và nhận lỗi chung chung.
+        """
         cmd_line = command_line.strip()
         if not cmd_line:
             return ""
+        self._bind_meta(session)
 
         parts = cmd_line.split()
         cmd = parts[0].lower()
@@ -260,7 +325,7 @@ class TelegramBotAgent:
 
         try:
             if cmd in ("/start", "/help", "tro-giup", "help"):
-                return self._cmd_help()
+                return self._cmd_help_customer(customer) if customer is not None else self._cmd_help()
             elif cmd in ("/setcamp", "/set_camp", "/autocamp"):
                 if len(args) >= 2:
                     return self._handle_remote_setcamp(
@@ -272,9 +337,9 @@ class TelegramBotAgent:
                     )
                 return "⚠️ Cú pháp: <code>/setcamp &lt;act_id&gt; &lt;tên_chiến_dịch&gt;</code>"
             elif cmd in ("/tk", "/accounts", "/taikhoan"):
-                return self._cmd_accounts()
+                return self._cmd_accounts(session, customer)
             elif cmd in ("/baocao", "/report"):
-                return self._cmd_report(args, session)
+                return self._cmd_report(args, session, customer)
             elif cmd in ("/lencamp", "/createcamp"):
                 return "⚠️ Backend không tạo chiến dịch trực tiếp. Hãy dùng <code>/setcamp &lt;act_id&gt; &lt;tên_chiến_dịch&gt;</code>."
             elif cmd in ("/batcamp", "/startcamp", "/activate"):
@@ -310,7 +375,9 @@ class TelegramBotAgent:
                 )
         except Exception as exc:
             logger.error("Lỗi thực thi lệnh Telegram [%s]: %s", cmd_line, exc, exc_info=True)
-            return f"❌ <b>Thực thi thất bại:</b>\n<i>{str(exc)}</i>"
+            if customer is not None:  # không để lộ chi tiết lỗi nội bộ cho khách
+                return "❌ Hệ thống đang bận, vui lòng thử lại sau ít phút hoặc liên hệ nhân viên."
+            return f"❌ <b>Thực thi thất bại:</b>\n<i>{html.escape(str(exc))}</i>"
 
     def _cmd_help(self) -> str:
         max_budget = settings.meta_max_daily_budget
@@ -328,6 +395,17 @@ class TelegramBotAgent:
             f"🛡️ <i>Rào chắn an toàn: Backend không ghi Meta; hạn mức tối đa {max_budget:,.0f} đ/ngày; trạng thái khởi tạo luôn là PAUSED.</i>"
         )
 
+    def _cmd_help_customer(self, customer: Customer) -> str:
+        return (
+            f"🤖 <b>Xin chào {html.escape(customer.name or 'quý khách')}!</b>\n\n"
+            "Bạn có thể dùng:\n"
+            "• <code>/tk</code>: Xem các tài khoản quảng cáo của bạn và tình trạng cước.\n"
+            "• <code>/baocao [account_id] [today|yesterday|last_7d|this_month]</code>: Báo cáo hiệu suất.\n"
+            "• <code>/ai &lt;câu hỏi&gt;</code>: Hỏi trợ lý (số dư, chiến dịch, hướng dẫn nạp tiền).\n"
+            "• <code>/setcamp &lt;act_id&gt; &lt;tên_chiến_dịch&gt;</code>: Yêu cầu tạo chiến dịch (luôn ở trạng thái tạm dừng).\n\n"
+            "Hoặc nhắn trực tiếp yêu cầu của bạn (nạp tiền, thêm mail vào BM, xử lý nợ...) — nhân viên sẽ hỗ trợ."
+        )
+
     def _cmd_status(self) -> str:
         mode_meta = self.meta.mode
         mode_tg = self.telegram.mode
@@ -342,7 +420,72 @@ class TelegramBotAgent:
             f"• Hạn mức ngân sách ngày tối đa: <b>{settings.meta_max_daily_budget:,.0f} đ</b>"
         )
 
-    def _cmd_accounts(self) -> str:
+    @staticmethod
+    def _fmt_money(value: Optional[float], currency: Optional[str]) -> str:
+        """Tiền theo đúng đơn vị của từng tài khoản (VND/JPY... không lẻ; còn lại 2 số lẻ). Không cộng chéo tiền tệ."""
+        from app.services.via_manager import META_OFFSET_ONE_CURRENCIES
+
+        cur = (currency or "").upper()
+        if value is None:
+            return "—"
+        digits = 0 if cur in META_OFFSET_ONE_CURRENCIES else 2
+        return f"{value:,.{digits}f} {cur}".strip()
+
+    def _customer_account_rows(self, session: Session, customer: Customer) -> list[dict[str, Any]]:
+        """Chỉ các tài khoản ĐÃ GÁN cho khách này (ADS CHECK gán qua SyncedAdAccount; hệ cũ qua AdAccountAssignment)."""
+        from app.models.ad_account import AdAccount, AdAccountAssignment
+
+        rows: dict[str, dict[str, Any]] = {}
+        for acc in session.scalars(
+            select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer.id).order_by(SyncedAdAccount.name)
+        ).all():
+            act = str(acc.act_id).replace("act_", "")
+            rows[act] = {
+                "act_id": act, "name": acc.name, "currency": acc.currency, "status": acc.account_status,
+                "spent": acc.amount_spent or acc.total_spend, "debt": acc.balance,
+                "as_of": acc.last_scanned_at or acc.updated_at,
+            }
+        for asg in session.scalars(
+            select(AdAccountAssignment).where(
+                AdAccountAssignment.customer_id == customer.id, AdAccountAssignment.valid_to.is_(None)
+            )
+        ).all():
+            legacy = session.get(AdAccount, asg.ad_account_id)
+            act = str(getattr(legacy, "meta_ad_account_id", "") or "").replace("act_", "")
+            if legacy is not None and act and act not in rows:
+                rows[act] = {"act_id": act, "name": legacy.name, "currency": None, "status": None,
+                             "spent": None, "debt": None, "as_of": None}
+        return list(rows.values())
+
+    def _customer_accounts_text(self, session: Session, customer: Customer) -> str:
+        rows = self._customer_account_rows(session, customer)
+        if not rows:
+            return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn. Vui lòng liên hệ nhân viên."
+        lines = ["📊 <b>TÀI KHOẢN QUẢNG CÁO CỦA BẠN</b>\n"]
+        newest = None
+        for row in rows:
+            emoji, label = _ACCOUNT_STATUS_VI.get(row["status"], ("⚪", "Chưa rõ"))
+            lines.append(
+                f"{emoji} <b>{html.escape(str(row['name']))}</b> (<code>act_{html.escape(row['act_id'])}</code>)\n"
+                f"   • Trạng thái: {label}\n"
+                f"   • Đã chi tiêu: {self._fmt_money(row['spent'], row['currency'])} | "
+                f"Dư nợ cước: {self._fmt_money(row['debt'], row['currency'])}\n"
+            )
+            if row["as_of"] is not None and (newest is None or row["as_of"] > newest):
+                newest = row["as_of"]
+        if newest is not None:
+            from zoneinfo import ZoneInfo
+
+            stamp = newest.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
+            lines.append(f"🕒 <i>Số liệu cập nhật lúc {stamp}</i>")
+        return "\n".join(lines)
+
+    def _cmd_accounts(self, session: Session | None = None, customer: Customer | None = None) -> str:
+        if customer is not None and session is not None:
+            return self._customer_accounts_text(session, customer)
+        unavailable = self._meta_unavailable()
+        if unavailable:
+            return unavailable
         accounts = self.meta.get_ad_accounts()
         if not accounts:
             return "ℹ️ Không tìm thấy tài khoản quảng cáo nào được liên kết."
@@ -367,7 +510,15 @@ class TelegramBotAgent:
 
         return "\n".join(lines)
 
-    def _cmd_report(self, args: list[str], session: Session | None = None) -> str:
+    def _cmd_report(self, args: list[str], session: Session | None = None, customer: Customer | None = None) -> str:
+        unavailable = self._meta_unavailable(customer)
+        if unavailable:
+            return unavailable
+        allowed: Optional[set[str]] = None
+        if customer is not None:
+            allowed = {f"act_{r['act_id']}" for r in self._customer_account_rows(session, customer)} if session else set()
+            if not allowed:
+                return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn để lập báo cáo."
         preset = "today"
         account_id: Optional[str] = None
 
@@ -383,7 +534,11 @@ class TelegramBotAgent:
         target_accounts = []
         if account_id:
             act_fmt = account_id if account_id.startswith("act_") else f"act_{account_id}"
+            if allowed is not None and act_fmt not in allowed:
+                return "⛔ Tài khoản này không thuộc quyền của bạn."  # không xác nhận tài khoản có tồn tại hay không
             target_accounts = [act_fmt]
+        elif allowed is not None:
+            target_accounts = sorted(allowed)
         else:
             acc_list = self.meta.get_ad_accounts()
             target_accounts = [a["meta_ad_account_id"] for a in acc_list]

@@ -563,9 +563,12 @@ export type TelegramActivityLog = {
 
 export type TelegramConfigInfo = {
   has_token: boolean;
+  has_webhook_secret?: boolean;
   admin_chat_id: string;
   allowed_chat_ids: string;
   webhook_url: string;
+  /** URL webhook đúng cho máy chủ đang phục vụ (rỗng khi chạy local). */
+  suggested_webhook_url?: string;
 };
 
 export type TelegramFullStatus = {

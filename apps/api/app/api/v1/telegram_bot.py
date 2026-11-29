@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from urllib.parse import urlsplit
 import hmac
+import re
 import secrets
 from typing import Any, Optional
 
@@ -27,6 +29,33 @@ from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
 
 ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref"}
+
+WEBHOOK_PATH = "/api/v1/telegram/webhook"
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:\d{1,5})?$")
+
+
+def _suggested_webhook_url(request: Request) -> str:
+    """URL webhook đúng cho máy chủ đang phục vụ (Telegram chỉ nhận HTTPS). Rỗng nếu đang chạy local."""
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not _HOST_RE.match(host) or host.split(":")[0].lower() in _LOCAL_HOSTS:
+        return ""
+    return f"https://{host}{WEBHOOK_PATH}"
+
+
+def _validate_webhook_url(raw: str) -> str:
+    """Telegram chỉ gọi được HTTPS công khai và route /telegram/webhook; sai là bot im lặng mãi mãi."""
+    url = raw.strip()
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise HTTPException(status_code=422, detail="Webhook URL phải dùng HTTPS và là địa chỉ công khai (Telegram không gọi được localhost).")
+    if parts.hostname in _LOCAL_HOSTS:
+        raise HTTPException(status_code=422, detail="Webhook URL không được trỏ về localhost; hãy dùng tên miền của máy chủ.")
+    if parts.path.rstrip("/") != WEBHOOK_PATH or parts.query or parts.fragment:
+        raise HTTPException(status_code=422, detail=f"Webhook URL phải kết thúc bằng {WEBHOOK_PATH}")
+    return url
 
 
 def require_telegram_admin(
@@ -84,7 +113,7 @@ class UpdateAutomationRuleRequest(BaseModel):
 
 # --- Endpoints: Trạng thái & Kết nối Bot ---
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_telegram_admin)])
 def get_telegram_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Kiểm tra cấu hình, trạng thái kết nối bot và thông tin Webhook."""
     connector = get_configured_telegram_connector(db)
@@ -135,7 +164,7 @@ def test_bot_connection(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.get("/config", dependencies=[Depends(require_telegram_admin)])
-def get_bot_config(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_bot_config(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Lấy thông tin cấu hình Telegram Bot hiện hành (Token được che giấu an toàn)."""
     cfg = db.execute(select(TelegramBotConfig).order_by(desc(TelegramBotConfig.id)).limit(1)).scalar_one_or_none()
     admin_id = cfg.admin_chat_id if cfg else settings.telegram_admin_chat_id
@@ -150,6 +179,7 @@ def get_bot_config(db: Session = Depends(get_db)) -> dict[str, Any]:
         "admin_chat_id": admin_id or "",
         "allowed_chat_ids": allowed or "",
         "webhook_url": webhook_url or "",
+        "suggested_webhook_url": _suggested_webhook_url(request),
     }
 
 
@@ -160,6 +190,8 @@ def update_bot_config(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Cập nhật cấu hình bot (bắt buộc mã hóa Fernet cho Token & Webhook Secret) và thiết lập Webhook."""
+    new_webhook_url = _validate_webhook_url(req.webhook_url) if req.webhook_url is not None else None
+
     cfg = db.execute(select(TelegramBotConfig).order_by(desc(TelegramBotConfig.id)).limit(1)).scalar_one_or_none()
     if not cfg:
         cfg = TelegramBotConfig()
@@ -191,8 +223,20 @@ def update_bot_config(
     if req.allowed_chat_ids is not None:
         cfg.allowed_chat_ids = req.allowed_chat_ids.strip()
 
-    if req.webhook_url is not None:
-        cfg.webhook_url = req.webhook_url.strip()
+    if new_webhook_url is not None:
+        cfg.webhook_url = new_webhook_url
+
+    # Webhook cần secret (endpoint trả 403 nếu thiếu). Người dùng không phải tự nghĩ ra: tự sinh và lưu mã hóa.
+    secret_generated = False
+    if cfg.webhook_url and not (cfg.encrypted_webhook_secret or settings.telegram_webhook_secret):
+        try:
+            cfg.encrypted_webhook_secret = encrypt_meta_token(secrets.token_urlsafe(32))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Không lưu được Webhook Secret vì lỗi mã hóa Fernet ({str(exc)}). Kiểm tra ADSOS_EXCHANGE_MASTER_KEY.",
+            )
+        secret_generated = True
 
     db.commit()
     db.refresh(cfg)
@@ -200,6 +244,7 @@ def update_bot_config(
     # Nếu cấu hình webhook URL, tự động gọi API Telegram kèm secret token
     connector = get_configured_telegram_connector(db)
     webhook_msg = ""
+    webhook_set = False
     if cfg.webhook_url:
         secret_raw = None
         if cfg.encrypted_webhook_secret:
@@ -208,19 +253,24 @@ def update_bot_config(
             secret_raw = settings.telegram_webhook_secret
         try:
             connector.set_webhook(cfg.webhook_url, secret_token=secret_raw)
-            webhook_msg = f" Đã thiết lập Webhook tới {cfg.webhook_url}."
+            webhook_set = True
+            webhook_msg = f" Đã thiết lập Webhook tới {cfg.webhook_url}." + (
+                " Đã tự tạo Webhook Secret an toàn." if secret_generated else ""
+            )
         except Exception as exc:
             webhook_msg = f" (Cảnh báo: Không thể set webhook trên Telegram: {str(exc)})"
 
     return {
         "success": True,
         "message": f"Cập nhật cấu hình Telegram Bot thành công!{webhook_msg}",
+        "webhook_set": webhook_set,
+        "webhook_secret_generated": secret_generated,
     }
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---
 
-@router.get("/activity-logs")
+@router.get("/activity-logs", dependencies=[Depends(require_telegram_admin)])
 def get_activity_logs(
     limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -243,7 +293,7 @@ def get_activity_logs(
 
 # --- Endpoints: Quy tắc Tự động hóa (Automation Rules) ---
 
-@router.get("/rules")
+@router.get("/rules", dependencies=[Depends(require_telegram_admin)])
 def list_automation_rules(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     """Lấy danh sách các quy tắc tự động hóa."""
     rules = ensure_default_rules(db)
@@ -393,49 +443,29 @@ async def telegram_webhook_endpoint(
     return {"status": "ok", "result": result}
 
 
-@router.post("/dispatch")
+@router.post("/dispatch", dependencies=[Depends(require_telegram_admin)])
 def dispatch_command_endpoint(
     req: DispatchCommandRequest,
-    request: Request,
     db: Session = Depends(get_db),
-    credentials: HTTPAuthorizationCredentials | None = Depends(_tg_optional_bearer),
 ) -> dict[str, Any]:
-    """Kích hoạt và điều phối lệnh bot qua API (bắt buộc Chat ID thuộc Whitelist hoặc phiên Admin)."""
+    """Chạy lệnh bot từ giao diện quản trị.
+
+    BẮT BUỘC đăng nhập quản trị (dependency require_telegram_admin). Trước đây quyền dựa vào chat_id do
+    người gọi tự khai trong body — mà chat_id lại lộ qua /status — nên ai cũng chạy được /khoatk, /set_bm.
+    """
     connector = get_configured_telegram_connector(db)
     agent = TelegramBotAgent(telegram_connector=connector)
 
-    is_admin_session = False
-    try:
-        require_telegram_admin(request, credentials, db)
-        is_admin_session = True
-    except HTTPException:
-        is_admin_session = False
-
     raw_chat_id = str(req.chat_id).strip() if req.chat_id is not None else ""
     if not raw_chat_id:
-        if not is_admin_session:
-            raise HTTPException(
-                status_code=403,
-                detail="Từ chối điều phối: Yêu cầu cung cấp chat_id hợp lệ hoặc phiên quản trị được xác thực.",
-            )
         chat_id_to_use = str(agent.telegram.admin_chat_id or "console")
     else:
         if not agent.telegram.is_chat_allowed(raw_chat_id):
             raise HTTPException(
                 status_code=403,
-                detail=f"Chat ID {raw_chat_id} không có trong danh sách phân quyền (ADSOS_TELEGRAM_ALLOWED_CHAT_IDS)",
+                detail=f"Chat ID {raw_chat_id} không có trong danh sách phân quyền của nhân viên.",
             )
         chat_id_to_use = raw_chat_id
-
-    # Kiểm tra quyền Admin cho các lệnh nhạy cảm / BM routing / khóa tài khoản
-    cmd_first = req.command.strip().split()[0].lower().split("@")[0]
-    if cmd_first in ADMIN_COMMANDS:
-        is_chat_admin = bool(agent.telegram.admin_chat_id and str(chat_id_to_use) == str(agent.telegram.admin_chat_id))
-        if not is_admin_session and not is_chat_admin:
-            raise HTTPException(
-                status_code=403,
-                detail=f"⛔ Lệnh {cmd_first} chỉ dành riêng cho Quản trị viên (Admin).",
-            )
 
     response_text = agent.dispatch_command(db, req.command, actor=req.actor)
     # Ghi nhật ký
