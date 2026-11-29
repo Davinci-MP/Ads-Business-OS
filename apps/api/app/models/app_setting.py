@@ -14,7 +14,7 @@ from app.models.types import UTCDateTime
 
 
 class AppSetting(Base):
-    """Một giá trị cấu hình (key nằm trong whitelist của services/app_settings.py)."""
+    """Một cấu hình tích hợp hoặc điều khiển tích hợp đã định danh trong app_settings."""
 
     __tablename__ = "app_settings"
 

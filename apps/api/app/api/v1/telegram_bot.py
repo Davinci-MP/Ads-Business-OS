@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from asyncio import Lock
 from decimal import Decimal
 from urllib.parse import urlsplit
 import hmac
@@ -14,19 +15,22 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.connectors.meta import decrypt_token_if_encrypted, encrypt_meta_token
-from app.connectors.telegram import TelegramAPIError, TelegramBotConnector
+from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
+from app.services.app_settings import AppSettingsError, save_telegram_delivery_pause, telegram_delivery_paused
 from app.services.automation_rules import ensure_default_rules, evaluate_automation_rules
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
+_webhook_update_lock = Lock()
 
 ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref"}
 
@@ -78,6 +82,10 @@ class TestSendMessageRequest(BaseModel):
     chat_id: str | None = Field(None, description="Chat ID đích (mặc định gửi cho admin)")
 
 
+class UpdateTelegramDeliveryRequest(BaseModel):
+    paused: bool = Field(strict=True)
+
+
 class DispatchCommandRequest(BaseModel):
     command: str = Field(..., description="Lệnh cần điều phối (vd: /tk, /baocao, /lencamp...)")
     chat_id: str | int | None = Field(None, description="Chat ID người gửi (phải qua kiểm tra whitelist)")
@@ -112,6 +120,22 @@ class UpdateAutomationRuleRequest(BaseModel):
 
 
 # --- Endpoints: Trạng thái & Kết nối Bot ---
+
+@router.get("/delivery", dependencies=[Depends(require_telegram_admin)])
+def get_telegram_delivery(db: Session = Depends(get_db)) -> dict[str, bool]:
+    return {"paused": telegram_delivery_paused(db)}
+
+
+@router.put("/delivery", dependencies=[Depends(require_telegram_admin)])
+def update_telegram_delivery(req: UpdateTelegramDeliveryRequest, db: Session = Depends(get_db)) -> dict[str, bool]:
+    try:
+        save_telegram_delivery_pause(db, req.paused)
+        db.commit()
+    except AppSettingsError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return {"paused": req.paused}
+
 
 @router.get("/status", dependencies=[Depends(require_telegram_admin)])
 def get_telegram_status(db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -439,6 +463,7 @@ async def telegram_webhook_endpoint(
         expected_secret = decrypt_token_if_encrypted(cfg.encrypted_webhook_secret) or cfg.encrypted_webhook_secret
     if not expected_secret and settings.telegram_webhook_secret:
         expected_secret = settings.telegram_webhook_secret
+    db.rollback()  # Nhả kết nối chỉ đọc trước khi webhook xếp hàng chờ xử lý.
 
     if not expected_secret or not header_secret or not hmac.compare_digest(header_secret, expected_secret):
         raise HTTPException(
@@ -451,9 +476,11 @@ async def telegram_webhook_endpoint(
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ")
 
-    connector = get_configured_telegram_connector(db)
-    agent = TelegramBotAgent(telegram_connector=connector)
-    result = agent.process_update(db, body)
+    # Giữ thứ tự xử lý update và vẫn nhận được lệnh tạm ngưng trong lúc gửi qua mạng.
+    async with _webhook_update_lock:
+        connector = get_configured_telegram_connector(db)
+        agent = TelegramBotAgent(telegram_connector=connector)
+        result = await run_in_threadpool(agent.process_update, db, body)
     return {"status": "ok", "result": result}
 
 
@@ -509,6 +536,8 @@ def send_test_message_endpoint(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Gửi tin nhắn thử nghiệm tới admin hoặc chat ID chỉ định."""
+    if telegram_delivery_paused(db):
+        raise HTTPException(status_code=409, detail="Bot đang tạm ngưng gửi tin nhắn Telegram.")
     connector = get_configured_telegram_connector(db)
     try:
         if req.chat_id:
@@ -516,5 +545,7 @@ def send_test_message_endpoint(
         else:
             res = connector.send_admin_message(req.message)
         return {"status": "ok", "detail": res}
+    except TelegramDeliveryPaused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except TelegramAPIError as exc:
         raise HTTPException(status_code=502, detail=f"Lỗi gửi tin nhắn Telegram: {str(exc)}")

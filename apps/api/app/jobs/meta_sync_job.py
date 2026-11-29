@@ -23,12 +23,13 @@ from sqlalchemy import select
 
 from app.connectors.meta import MetaAPIError, MetaAuthError, build_connector  # noqa: F401 (tests patch)
 from app.services.meta_tokens import NO_META_TOKEN_STATUS, build_job_connector, mock_blocked
-from app.connectors.telegram import TelegramAPIError, TelegramBotConnector
+from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.db import SessionLocal
 from app.models import AuditLog, TelegramOutbox
 from app.models.finance import OUTBOX_PENDING, OUTBOX_SENT
 from app.services import notify
+from app.services.app_settings import telegram_delivery_paused
 from app.services.meta_sync import (
     checkpoint_exists_for,
     is_checkpoint_time,
@@ -46,9 +47,12 @@ def _default_now() -> datetime:
 
 def flush_outbox(session: Any, notifier: TelegramBotConnector) -> int:
     """Gửi lại các thông báo PENDING trong outbox (D-031). Lỗi lần này giữ PENDING."""
+    if telegram_delivery_paused(session):
+        return 0
     sent = 0
     pending = session.execute(
         select(TelegramOutbox).where(TelegramOutbox.status == OUTBOX_PENDING)
+        .order_by(TelegramOutbox.attempts, TelegramOutbox.id).limit(5)
     ).scalars().all()
     for row in pending:
         try:
@@ -60,6 +64,8 @@ def flush_outbox(session: Any, notifier: TelegramBotConnector) -> int:
             row.sent_at = datetime.now(timezone.utc)
             row.last_error = None
             sent += 1
+        except TelegramDeliveryPaused:
+            break
         except TelegramAPIError as exc:
             row.attempts += 1
             row.last_error = f"{type(exc).__name__}: {exc}"

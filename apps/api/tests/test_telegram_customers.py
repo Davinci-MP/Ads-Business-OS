@@ -1,26 +1,33 @@
 """Telegram cho khách hàng: cách ly dữ liệu, cổng xác thực endpoint, webhook tự tạo secret, polling không cướp bot."""
 
+import asyncio
 import itertools
+from threading import Event
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.connectors.meta import MetaAPIError, MetaAdsConnector
-from app.connectors.telegram import TelegramBotConnector
+from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.core.security import create_access_token, hash_password
 from app.db import get_db
+from app.jobs.meta_sync_job import flush_outbox
 from app.jobs.telegram_polling import remote_webhook_blocks_polling
 from app.main import app
+from app.models.app_setting import AppSetting
 from app.models.customer import Customer
+from app.models.finance import OUTBOX_PENDING, TelegramOutbox
 from app.models.staff import StaffUser
-from app.models.telegram import TelegramBotConfig
+from app.models.telegram import TelegramActivityLog, TelegramBotConfig
 from app.models.via import SyncedAdAccount, ViaProfile
 from app.services.ai.tools.base import ToolContext
 from app.services.ai.tools.customer_tools import customer_get_my_ad_accounts
+from app.services.app_settings import TELEGRAM_DELIVERY_PAUSE_KEY, save_telegram_delivery_pause
 from app.services.telegram_bot import TelegramBotAgent
 from app.services.via_manager import encrypt_via_credentials
 
@@ -38,6 +45,17 @@ def _env(monkeypatch, engine):
         for row in cleanup.scalars(select(TelegramBotConfig)).all():
             cleanup.delete(row)
         cleanup.commit()
+
+
+@pytest.fixture()
+def clear_delivery_setting(db):
+    yield
+    db.rollback()
+    with Session(db.get_bind()) as cleanup:
+        row = cleanup.get(AppSetting, TELEGRAM_DELIVERY_PAUSE_KEY)
+        if row is not None:
+            cleanup.delete(row)
+            cleanup.commit()
 
 
 class SpyMeta(MetaAdsConnector):
@@ -148,7 +166,7 @@ def test_staff_tk_reads_saved_accounts_without_live_meta_calls(db, monkeypatch):
     meta = MetaAdsConnector(use_mock=False)
     agent = TelegramBotAgent(meta_connector=meta, telegram_connector=tg)
     customer = _customer(db, "Khach da dong bo", _chat_id())
-    saved = _account(db, _via(db), customer, "TK da dong bo USD", amount_spent=123.45)
+    saved = _account(db, _via(db), customer, "!000 TK da dong bo USD", amount_spent=123.45)
 
     def unexpected_call(*args):
         pytest.fail("/tk phải ưu tiên dữ liệu TKQC đã đồng bộ")
@@ -158,6 +176,55 @@ def test_staff_tk_reads_saved_accounts_without_live_meta_calls(db, monkeypatch):
     assert agent.process_update(db, _update(STAFF_CHAT, "/tk"))["status"] == "processed"
     assert saved.act_id in _last_text(tg) and "123.45 USD" in _last_text(tg)
     assert "dữ liệu đồng bộ đã lưu" in _last_text(tg)
+
+
+def test_tk_long_list_sends_only_requested_page_and_deduplicates_in_flight(db, monkeypatch):
+    agent, tg, _ = _agent()
+    via = _via(db)
+    chat = _chat_id()
+    customer = _customer(db, "Khach phan trang", chat)
+    other = _customer(db, "Khach ngoai phan trang", _chat_id())
+    accounts = [_account(db, via, customer, f"TK {i:02d} " + "&" * 200) for i in range(25)]
+    hidden = _account(db, via, other, "TK ngoai phan trang")
+    update = _update(chat, "/tk")
+    original_send = tg.send_message
+
+    def send_with_retry(chat_id, text):
+        with Session(db.get_bind()) as retry_db:
+            assert agent.process_update(retry_db, update)["status"] == "duplicate"
+        return original_send(chat_id, text)
+
+    monkeypatch.setattr(tg, "send_message", send_with_retry)
+    assert agent.process_update(db, update)["status"] == "processed"
+    assert len(tg.sent_messages) == 1
+    assert len(_last_text(tg)) <= 3800
+    assert "Trang 1/5" in _last_text(tg) and "/tk 2" in _last_text(tg)
+    assert f"act_{accounts[0].act_id}" in _last_text(tg)
+    assert f"act_{accounts[6].act_id}" not in _last_text(tg)
+
+    assert agent.process_update(db, _update(chat, "/tk 2"))["status"] == "processed"
+    assert len(tg.sent_messages) == 2 and "Trang 2/5" in _last_text(tg)
+    assert f"act_{accounts[6].act_id}" in _last_text(tg)
+    assert f"act_{accounts[0].act_id}" not in _last_text(tg)
+    assert f"act_{hidden.act_id}" not in _last_text(tg)
+
+
+def test_tk_send_failure_does_not_resend_same_update(db, monkeypatch):
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    _customer(db, "Khach loi mang Telegram", chat)
+    update = _update(chat, "/tk")
+    original_send = tg.send_message
+
+    def send_then_lose_response(chat_id, text):
+        original_send(chat_id, text)
+        raise TelegramAPIError("Mất phản hồi mô phỏng")
+
+    monkeypatch.setattr(tg, "send_message", send_then_lose_response)
+    assert agent.process_update(db, update)["status"] == "delivery_failed"
+    assert agent.process_update(db, update)["status"] == "duplicate"
+    log = db.scalar(select(TelegramActivityLog).where(TelegramActivityLog.update_id == str(update["update_id"])))
+    assert len(tg.sent_messages) == 1 and log.status == "ERROR"
 
 
 def test_today_report_returns_partial_results_and_keeps_currencies_separate(db, monkeypatch):
@@ -294,7 +361,7 @@ def test_loi_noi_bo_khong_ro_ri_cho_khach(db, monkeypatch):
     chat = _chat_id()
     _customer(db, "Khach F", chat)
     monkeypatch.setattr(TelegramBotAgent, "_customer_accounts_text",
-                        lambda self, session, customer: (_ for _ in ()).throw(RuntimeError("duong-dan-noi-bo C:/secret")))
+                        lambda self, session, customer, page: (_ for _ in ()).throw(RuntimeError("duong-dan-noi-bo C:/secret")))
     agent.process_update(db, _update(chat, "/tk"))
     reply = _last_text(tg)
     assert "duong-dan-noi-bo" not in reply and "secret" not in reply
@@ -356,6 +423,118 @@ def test_dispatch_khong_con_tin_chat_id_tu_khai(remote, db):
 
 def test_webhook_van_chi_nhan_khi_dung_secret(remote):
     assert remote.post("/api/v1/telegram/webhook", json={}).status_code == 403
+
+
+def test_delivery_pause_requires_admin_and_webhook_does_not_replay(remote, db, monkeypatch, clear_delivery_setting):
+    _, tg, _ = _agent()
+    monkeypatch.setattr(settings, "telegram_webhook_secret", "webhook-thu-nghiem")
+    monkeypatch.setattr("app.api.v1.telegram_bot.get_configured_telegram_connector", lambda _: tg)
+    headers = _owner_headers(db)
+    delivery = "/api/v1/telegram/delivery"
+    webhook = "/api/v1/telegram/webhook"
+    hook_headers = {"X-Telegram-Bot-Api-Secret-Token": settings.telegram_webhook_secret}
+    chat = _chat_id()
+    _customer(db, "Khach tam ngung", chat)
+    update = _update(chat, "/tk")
+
+    assert remote.get(delivery).status_code == 403
+    assert remote.put(delivery, json={"paused": True}).status_code == 403
+    assert remote.get(delivery, headers=headers).json() == {"paused": False}
+    assert remote.put(delivery, headers=headers, json={"paused": True}).json() == {"paused": True}
+    assert remote.get(delivery, headers=headers).json() == {"paused": True}
+    assert remote.post(webhook, json=update).status_code == 403
+    paused_update = remote.post(webhook, headers=hook_headers, json=update)
+    assert paused_update.status_code == 200 and paused_update.json()["result"]["status"] == "paused"
+    assert remote.post("/api/v1/telegram/test-send", headers=headers, json={"message": "Tin thử"}).status_code == 409
+    assert tg.sent_messages == []
+
+    assert remote.put(delivery, headers=headers, json={"paused": False}).json() == {"paused": False}
+    assert remote.post(webhook, headers=hook_headers, json=update).json()["result"]["status"] == "duplicate"
+    assert remote.post(webhook, headers=hook_headers, json=_update(chat, "/tk")).json()["result"]["status"] == "processed"
+    assert len(tg.sent_messages) == 1
+
+
+def test_delivery_pause_blocks_live_sender_and_preserves_outbox(monkeypatch):
+    engine = create_engine("sqlite://")
+    AppSetting.__table__.create(engine)
+    TelegramOutbox.__table__.create(engine)
+    monkeypatch.setattr("app.db.SessionLocal", lambda: Session(engine))
+    sent = []
+
+    def mocked_send(url, *, json, timeout):
+        sent.append(json["text"])
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("app.connectors.telegram.httpx.post", mocked_send)
+    connector = TelegramBotConnector(bot_token="fixture", admin_chat_id=STAFF_CHAT)
+    with Session(engine) as db:
+        db.add_all(TelegramOutbox(message=f"Thông báo {i}") for i in range(7))
+        save_telegram_delivery_pause(db, True)
+        db.commit()
+
+        with pytest.raises(TelegramDeliveryPaused):
+            connector.send_message(STAFF_CHAT, "Phản hồi")
+        with pytest.raises(TelegramDeliveryPaused):
+            connector.send_admin_message("Cảnh báo")
+        assert flush_outbox(db, connector) == 0 and sent == []
+        assert all(row.status == OUTBOX_PENDING and row.attempts == 0 for row in db.scalars(select(TelegramOutbox)))
+
+        save_telegram_delivery_pause(db, False)
+        db.commit()
+        assert flush_outbox(db, connector) == 5 and len(sent) == 5
+        db.commit()
+        assert flush_outbox(db, connector) == 2 and len(sent) == 7
+    engine.dispose()
+
+
+def test_delivery_pause_interrupts_report_between_messages(db, monkeypatch, clear_delivery_setting):
+    headers = _owner_headers(db)
+    chat = _chat_id()
+    _customer(db, "Khach bao cao dang gui", chat)
+    update = _update(chat, "/baocao today")
+    engine = db.get_bind()
+    entered_send, release_send = Event(), Event()
+    sent = []
+    telegram = TelegramBotConnector(bot_token="fixture", admin_chat_id=STAFF_CHAT)
+    monkeypatch.setattr(settings, "telegram_webhook_secret", "webhook-thu-nghiem")
+    monkeypatch.setattr("app.db.SessionLocal", lambda: Session(engine))
+    monkeypatch.setattr("app.api.v1.telegram_bot.get_configured_telegram_connector", lambda _: telegram)
+    monkeypatch.setattr(TelegramBotAgent, "dispatch_command", lambda *args, **kwargs: "\n".join(["x" * 150] * 60))
+
+    def blocked_send(url, *, json, timeout):
+        sent.append(json["text"])
+        entered_send.set()
+        assert release_send.wait(5)
+        return httpx.Response(200, json={"ok": True})
+
+    def request_db():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setattr("app.connectors.telegram.httpx.post", blocked_send)
+    app.dependency_overrides[get_db] = request_db
+
+    async def simulate():
+        transport = httpx.ASGITransport(app=app, client=("203.0.113.9", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url="https://api.vextech.vn") as client:
+            hook_headers = {"X-Telegram-Bot-Api-Secret-Token": settings.telegram_webhook_secret}
+            sending = asyncio.create_task(client.post("/api/v1/telegram/webhook", headers=hook_headers, json=update))
+            try:
+                assert await asyncio.to_thread(entered_send.wait, 3)
+                stop = await client.put("/api/v1/telegram/delivery", headers=headers, json={"paused": True})
+                assert stop.status_code == 200 and stop.json()["paused"] is True
+            finally:
+                release_send.set()
+                result = await sending
+            assert result.json()["result"]["status"] == "paused" and len(sent) == 1
+            assert (await client.put("/api/v1/telegram/delivery", headers=headers, json={"paused": False})).status_code == 200
+            retry = await client.post("/api/v1/telegram/webhook", headers=hook_headers, json=update)
+            assert retry.json()["result"]["status"] == "duplicate" and len(sent) == 1
+
+    try:
+        asyncio.run(simulate())
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 # --------------------------------------------------------------------- webhook tự tạo secret
