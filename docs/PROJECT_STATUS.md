@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-29 — Cấu hình tích hợp nhập trên web (D-068)
+
+- **Cài đặt → Tích hợp** (chỉ OWNER): nhập Facebook App, Google Sheets, ví TRON, Gemini, chế độ ví/sàn trên server; mỗi nhóm có nút **Kiểm tra kết nối** (Facebook kiểm tra cặp App ID/Secret thật với Meta; Sheets đọc bảng và báo email service account cần chia sẻ; TRON đọc số dư; Gemini kiểm tra khóa). Bảng `app_settings` (migration `a0b1c2d3e4f5`, reversible) lưu giá trị mã hóa Fernet; whitelist khóa; kiểm tra định dạng từng ô; lưu nguyên tử; API không trả lại bí mật; ghi audit log (chỉ tên khóa). Giá trị DB ưu tiên hơn env, xóa thì về env; nạp lại khi khởi động.
+- **Khối "Biến nền":** trạng thái `ADSOS_DATABASE_URL` (cảnh báo nếu SQLite), khóa mã hóa, khóa ký đăng nhập, `APP_ENV`, và **cảnh báo nếu admin vẫn dùng mật khẩu mặc định**; hiển thị chỉ-xem trạng thái hai cờ ghi thật (không có trong form).
+- **Đổi mật khẩu trên web:** trước đây chỉ có API. Máy chủ chặn mật khẩu mới trùng mật khẩu cũ hoặc trùng mật khẩu mặc định.
+- **Kiểm thử:** 49 test mới (`test_app_settings.py`): kiểm tra giá trị, mã hóa, áp dụng/khôi phục, nạp lại khi khởi động, đổi master key, không lộ bí mật, phân quyền OWNER, kiểm tra kết nối, cảnh báo mật khẩu mặc định.
+- **Lưu ý vận hành:** hệ thống chạy một tiến trình (Railway `numReplicas=1`); nhiều worker cần khởi động lại để đồng bộ giá trị đã lưu.
+
 ## Cập nhật 2026-11-28 (tối) — Kết nối Meta chạy end-to-end trên server (Railway + Postgres)
 
 Đã nghiệm thu trên server thật: đăng nhập → tạo VIA → **Cấp quyền Facebook (OAuth)** → token ACTIVE → **Đồng bộ** tài sản thành công. PR #12–#17.

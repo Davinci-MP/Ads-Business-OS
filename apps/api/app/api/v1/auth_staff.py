@@ -17,7 +17,7 @@ from app.core.security import (
 )
 from app.db import get_db
 from app.models.customer import Customer
-from app.models.staff import StaffAuditLog, StaffUser, hash_password, verify_password
+from app.models.staff import KNOWN_DEFAULT_ADMIN_PASSWORD, StaffAuditLog, StaffUser, hash_password, verify_password
 
 StaffRole = Literal["OWNER", "STAFF_OPS", "STAFF_SUPPORT", "ACCOUNTANT"]
 
@@ -94,6 +94,10 @@ def change_password(
 ) -> dict[str, str]:
     if not verify_password(current_staff.password_hash, payload.old_password):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng.")
+    if payload.new_password == payload.old_password:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
+    if payload.new_password == KNOWN_DEFAULT_ADMIN_PASSWORD:
+        raise HTTPException(status_code=400, detail="Không được dùng lại mật khẩu mặc định của hệ thống.")
     current_staff.password_hash = hash_password(payload.new_password)
     log_staff_action(db, current_staff, "UPDATE_ACCOUNT", detail="Đã đổi mật khẩu cá nhân.")
     db.commit()

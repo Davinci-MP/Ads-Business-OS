@@ -19,6 +19,7 @@ Không có lệnh lint/typecheck riêng cho backend; `npm.cmd run build` là bư
 - SQLite chỉ local/test. Production dùng **Turso/libSQL** (`sqlite+libsql://...`, driver `sqlalchemy-libsql`) theo **D-066**; Postgres vẫn hỗ trợ. Đều qua `ADSOS_DATABASE_URL`. Migration reversible phải chạy thử trên DB production riêng trước khi áp.
 - Windows + Python 3.14 cần `tzdata` (có trong `requirements.txt`) cho múi giờ `Asia/Ho_Chi_Minh`
 - Secrets chỉ qua env; `.env` trong `.gitignore`; khóa JSON service account Google đặt **ngoài repo**, trỏ qua `ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE`
+- Ngoại lệ **D-068**: OWNER nhập credentials tích hợp (Facebook App, Google Sheets, TRON, Gemini) tại Cài đặt → Tích hợp; lưu `app_settings` mã hóa Fernet, ưu tiên hơn env, không bao giờ trả lại bí mật qua API. Cờ ghi thật (`ADSOS_META_WRITES_ENABLED`, `ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED`) **chỉ đổi bằng env**, không có trong form.
 - Meta API mặc định **v26.0** (env `ADSOS_META_API_VERSION`), hỗ trợ đọc và ghi (mutations) qua Session Cloud Hub & Extension per D-065, mock mode khi chưa có token, **không fallback live→mock khi lỗi**
 - Session Cloud Hub (D-065): Trích xuất và đồng bộ session cookie (`c_user`, `xs`, `datr`), token EAAG, EAAB, fb_dtsg từ browser profiles VIA; mã hóa ở trạng thái nghỉ bằng Fernet; cho phép trạng thái campaign ACTIVE hoặc PAUSED.
 

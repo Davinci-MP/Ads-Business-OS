@@ -1,0 +1,431 @@
+"""Kho cấu hình tích hợp nhập trên web (thay cho việc đặt từng biến môi trường).
+
+Thiết kế:
+- Chỉ các khóa trong REGISTRY (whitelist) mới được lưu; mọi giá trị mã hóa Fernet bằng
+  ADSOS_EXCHANGE_MASTER_KEY — biến nền duy nhất bắt buộc còn lại ở env (không thể tự lưu
+  chính khóa mã hóa trong DB).
+- Giá trị trong DB ưu tiên hơn biến môi trường; xóa khỏi DB → quay về giá trị env ban đầu.
+- Áp dụng bằng cách ghi vào ``settings`` (pydantic) hoặc ``os.environ`` của tiến trình —
+  các connector đọc từ hai nơi này lúc gọi nên không cần sửa từng connector. Hệ thống chạy
+  một tiến trình (Railway numReplicas=1); nhiều worker thì cần khởi động lại để đồng bộ.
+- Không bao giờ trả lại giá trị bí mật qua API; không log giá trị.
+- Cờ ghi thật (META_WRITES_ENABLED, CUSTOMER_SHEETS_WRITES_ENABLED) CỐ Ý không nằm trong
+  whitelist: bật ghi tiền/Sheets thật phải qua quyết định riêng (AGENTS.md), không qua form.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.app_setting import AppSetting
+
+logger = logging.getLogger(__name__)
+
+FACEBOOK_CALLBACK_PATH = "/api/v1/oauth/facebook/callback"
+
+
+class AppSettingsError(Exception):
+    """Lỗi cấu hình có thông báo tiếng Việt và mã HTTP gợi ý."""
+
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class AppSettingsValidationError(AppSettingsError):
+    def __init__(self, errors: dict[str, str]) -> None:
+        super().__init__("Giá trị cấu hình không hợp lệ", 422)
+        self.errors = errors
+
+
+# --------------------------------------------------------------------- chuẩn hóa
+def _clean(raw: Any) -> str:
+    """Bỏ BOM, khoảng trắng đầu/cuối và cặp nháy bao quanh (lỗi hay gặp khi dán vào ô nhập)."""
+    text = str(raw if raw is not None else "").replace("﻿", "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return text
+
+
+def _single_line(raw: Any, label: str) -> str:
+    text = _clean(raw)
+    if not text:
+        raise ValueError(f"{label} không được để trống")
+    if re.search(r"\s", text):
+        raise ValueError(f"{label} không được chứa khoảng trắng hoặc xuống dòng")
+    return text
+
+
+def _pattern(label: str, regex: str, hint: str) -> Callable[[Any], str]:
+    compiled = re.compile(regex)
+
+    def check(raw: Any) -> str:
+        text = _single_line(raw, label)
+        if not compiled.fullmatch(text):
+            raise ValueError(f"{label} không đúng định dạng: {hint}")
+        return text
+
+    return check
+
+
+def _facebook_redirect(raw: Any) -> str:
+    text = _single_line(raw, "Redirect URI")
+    parts = urlsplit(text)
+    local = parts.hostname in {"localhost", "127.0.0.1", "::1"}
+    if parts.scheme != "https" and not (parts.scheme == "http" and local):
+        raise ValueError("Redirect URI phải dùng HTTPS (chỉ localhost được dùng HTTP)")
+    if not parts.hostname:
+        raise ValueError("Redirect URI thiếu tên miền")
+    if parts.query or parts.fragment:
+        raise ValueError("Redirect URI không được có query hoặc fragment")
+    if parts.path != FACEBOOK_CALLBACK_PATH:
+        raise ValueError(f"Redirect URI phải kết thúc bằng {FACEBOOK_CALLBACK_PATH}")
+    return text
+
+
+def _service_account_json(raw: Any) -> str:
+    text = _clean(raw)
+    if not text:
+        raise ValueError("Service Account JSON không được để trống")
+    try:
+        data = json.loads(text, strict=False)  # strict=False: chấp nhận xuống dòng thật trong private_key
+    except ValueError as exc:
+        raise ValueError("Không đọc được JSON — hãy dán nguyên nội dung file khóa .json từ Google Cloud") from exc
+    if not isinstance(data, dict) or data.get("type") != "service_account":
+        raise ValueError('Đây không phải khóa Service Account (thiếu "type": "service_account")')
+    email = str(data.get("client_email") or "")
+    key = str(data.get("private_key") or "")
+    if "@" not in email:
+        raise ValueError("Khóa thiếu client_email")
+    if "PRIVATE KEY" not in key:
+        raise ValueError("Khóa thiếu private_key hợp lệ")
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+
+
+def _spreadsheet_id(raw: Any) -> str:
+    from app.connectors.sheets import parse_spreadsheet_url
+
+    text = _single_line(raw, "Spreadsheet")
+    try:
+        return parse_spreadsheet_url(text)
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _bool(raw: Any) -> str:
+    text = str(raw).strip().lower()
+    if text in {"true", "1", "yes", "on"}:
+        return "true"
+    if text in {"false", "0", "no", "off"}:
+        return "false"
+    raise ValueError("Giá trị phải là bật hoặc tắt")
+
+
+def _origins(raw: Any) -> str:
+    text = _clean(raw)
+    items = [item.strip().rstrip("/") for item in text.split(",") if item.strip()]
+    if not items:
+        raise ValueError("Cần ít nhất một origin, ví dụ https://ads.vextech.vn")
+    for item in items:
+        parts = urlsplit(item)
+        if parts.scheme not in {"http", "https"} or not parts.hostname or parts.path not in {"", "/"} or parts.query:
+            raise ValueError(f"Origin không hợp lệ: {item}")
+    return ",".join(items)
+
+
+# --------------------------------------------------------------------- whitelist
+@dataclass(frozen=True)
+class SettingSpec:
+    key: str
+    group: str
+    label: str
+    help: str
+    kind: str  # text | secret | secret_text (nhiều dòng) | bool
+    target: tuple[str, str]  # ("settings", thuộc_tính) | ("env", TÊN_BIẾN)
+    normalize: Callable[[Any], str]
+    placeholder: str = ""
+
+
+REGISTRY: tuple[SettingSpec, ...] = (
+    SettingSpec(
+        "FACEBOOK_APP_ID", "facebook", "App ID",
+        "Meta for Developers → App → Settings → Basic → App ID.",
+        "text", ("settings", "facebook_app_id"),
+        _pattern("App ID", r"\d{8,20}", "chỉ gồm 8–20 chữ số"), "1129040860035919",
+    ),
+    SettingSpec(
+        "FACEBOOK_APP_SECRET", "facebook", "App Secret",
+        "Settings → Basic → App Secret (bấm Hiện). Nếu từng lộ, hãy Reset trên Meta rồi nhập lại tại đây.",
+        "secret", ("settings", "facebook_app_secret"),
+        _pattern("App Secret", r"[A-Za-z0-9]{20,64}", "20–64 ký tự chữ và số"), "",
+    ),
+    SettingSpec(
+        "FACEBOOK_REDIRECT_URI", "facebook", "Redirect URI",
+        "Phải khớp từng ký tự với Valid OAuth Redirect URIs trong Meta App (Facebook Login → Settings).",
+        "text", ("settings", "facebook_redirect_uri"),
+        _facebook_redirect, f"https://api.vextech.vn{FACEBOOK_CALLBACK_PATH}",
+    ),
+    SettingSpec(
+        "GOOGLE_SERVICE_ACCOUNT_JSON", "google_sheets", "Service Account JSON",
+        "Dán nguyên nội dung file khóa .json (Google Cloud → IAM → Service Accounts → Keys). "
+        "Chỉ cần quyền xem; hãy chia sẻ bảng tính cho email của service account.",
+        "secret_text", ("env", "ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON"), _service_account_json, "",
+    ),
+    SettingSpec(
+        "GOOGLE_SHEETS_SPREADSHEET_ID", "google_sheets", "Bảng tính (ID hoặc link)",
+        "Dán link Google Sheets hoặc ID — hệ thống tự lấy ID.",
+        "text", ("env", "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID"), _spreadsheet_id,
+        "https://docs.google.com/spreadsheets/d/…",
+    ),
+    SettingSpec(
+        "TRON_WALLET_ADDRESS", "tron", "Địa chỉ ví USDT (TRC20)",
+        "Địa chỉ ví chung để đọc số dư on-chain (chỉ đọc).",
+        "text", ("settings", "tron_wallet_address"),
+        _pattern("Địa chỉ ví", r"T[1-9A-HJ-NP-Za-km-z]{33}", "bắt đầu bằng T, dài 34 ký tự"), "T…",
+    ),
+    SettingSpec(
+        "TRON_API_KEY", "tron", "TronGrid API Key (tùy chọn)",
+        "Có khóa thì ít bị giới hạn tốc độ. Lấy tại trongrid.io.",
+        "secret", ("settings", "tron_api_key"),
+        _pattern("TronGrid API Key", r"[A-Za-z0-9-]{16,64}", "16–64 ký tự chữ, số, gạch ngang"), "",
+    ),
+    SettingSpec(
+        "GEMINI_API_KEY", "ai", "Gemini API Key",
+        "Google AI Studio → Get API key. Dùng cho AI Copilot.",
+        "secret", ("settings", "gemini_api_key"),
+        _pattern("Gemini API Key", r"[A-Za-z0-9_-]{20,128}", "20–128 ký tự chữ, số, gạch"), "",
+    ),
+    SettingSpec(
+        "GEMINI_MODEL", "ai", "Tên model Gemini",
+        "Để trống/không đổi nếu không chắc.",
+        "text", ("settings", "gemini_model"),
+        _pattern("Tên model", r"[A-Za-z0-9._-]{3,64}", "chữ, số, chấm, gạch"), "gemini-3-flash-preview",
+    ),
+    SettingSpec(
+        "EXCHANGE_ALLOW_REMOTE", "exchange", "Cho phép Binance/PingPong chạy trên server",
+        "Bật khi dùng khóa CHỈ ĐỌC. Vẫn bắt buộc mã quản trị, origin hợp lệ và ép khóa chỉ-đọc.",
+        "bool", ("settings", "exchange_allow_remote"), _bool, "",
+    ),
+    SettingSpec(
+        "EXCHANGE_UI_ORIGINS", "exchange", "Origin giao diện được phép",
+        "Các tên miền giao diện được gọi API ví/sàn, cách nhau bằng dấu phẩy.",
+        "text", ("settings", "exchange_ui_origins"), _origins, "https://ads.vextech.vn",
+    ),
+)
+
+SPEC_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in REGISTRY}
+
+GROUPS: tuple[dict[str, Any], ...] = (
+    {"id": "facebook", "label": "Facebook / Meta App",
+     "description": "Đăng nhập OAuth và đồng bộ tài sản quảng cáo.", "testable": True, "link": None},
+    {"id": "telegram", "label": "Telegram Bot",
+     "description": "Bot token, webhook và cảnh báo đã có form riêng, lưu mã hóa trong DB.",
+     "testable": False, "link": "/telegram"},
+    {"id": "google_sheets", "label": "Google Sheets",
+     "description": "Đọc bảng tính đối soát (chỉ đọc).", "testable": True, "link": None},
+    {"id": "tron", "label": "Ví USDT (TRON)",
+     "description": "Đọc số dư USDT TRC20 on-chain (chỉ đọc).", "testable": True, "link": None},
+    {"id": "ai", "label": "AI Copilot",
+     "description": "Trợ lý AI dùng Gemini.", "testable": True, "link": None},
+    {"id": "exchange", "label": "Binance & PingPong",
+     "description": "Khóa API chỉ-đọc nhập tại trang Ví & sàn; tại đây chỉ bật/tắt chế độ chạy trên server.",
+     "testable": False, "link": "/config/wallets"},
+)
+
+
+# --------------------------------------------------------------------- mã hóa
+def _fernet() -> Fernet:
+    key = (settings.exchange_master_key or "").strip()
+    if not key:
+        raise AppSettingsError(
+            "Chưa đặt biến môi trường ADSOS_EXCHANGE_MASTER_KEY (khóa mã hóa Fernet) trên máy chủ nên "
+            "chưa thể lưu cấu hình. Đây là biến duy nhất phải đặt bằng env.", 503)
+    try:
+        return Fernet(key.encode("utf-8"))
+    except Exception as exc:
+        raise AppSettingsError("ADSOS_EXCHANGE_MASTER_KEY không phải Fernet key hợp lệ.", 503) from exc
+
+
+def _encrypt(value: str) -> str:
+    return _fernet().encrypt(value.encode("utf-8")).decode("ascii")
+
+
+def _decrypt(token: str) -> str:
+    return _fernet().decrypt(token.encode("ascii")).decode("utf-8")
+
+
+# --------------------------------------------------------------------- áp dụng vào tiến trình
+_ORIGINAL: dict[str, Any] = {}
+
+
+def _read_target(spec: SettingSpec) -> Any:
+    kind, name = spec.target
+    return getattr(settings, name) if kind == "settings" else os.environ.get(name)
+
+
+def _remember(spec: SettingSpec) -> None:
+    _ORIGINAL.setdefault(spec.key, _read_target(spec))
+
+
+def _apply(spec: SettingSpec, value: Optional[str]) -> None:
+    """value=None → khôi phục giá trị gốc (env/mặc định) từ trước khi có override."""
+    _remember(spec)
+    kind, name = spec.target
+    if kind == "settings":
+        if value is None:
+            setattr(settings, name, _ORIGINAL[spec.key])
+        else:
+            setattr(settings, name, (value == "true") if spec.kind == "bool" else value)
+        return
+    if value is None:
+        original = _ORIGINAL[spec.key]
+        if original is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = original
+    else:
+        os.environ[name] = value
+
+
+def reset_overrides() -> None:
+    """Khôi phục toàn bộ giá trị gốc (dùng cho test)."""
+    for key in list(_ORIGINAL):
+        spec = SPEC_BY_KEY.get(key)
+        if spec is not None:
+            _apply(spec, None)
+    _ORIGINAL.clear()
+
+
+def load_overrides(session: Session) -> dict[str, list[str]]:
+    """Đọc DB, giải mã và áp vào tiến trình. Gọi khi khởi động và sau mỗi lần lưu."""
+    applied: list[str] = []
+    failed: list[str] = []
+    rows = session.scalars(select(AppSetting)).all()
+    for row in rows:
+        spec = SPEC_BY_KEY.get(row.key)
+        if spec is None:
+            continue  # khóa đã bị gỡ khỏi whitelist: bỏ qua
+        try:
+            _apply(spec, _decrypt(row.encrypted_value))
+            applied.append(row.key)
+        except (AppSettingsError, InvalidToken):
+            failed.append(row.key)
+            logger.warning("Không giải mã được cấu hình %s (khóa mã hóa đã đổi?)", row.key)
+    return {"applied": applied, "failed": failed}
+
+
+# --------------------------------------------------------------------- ghi / xóa
+def validate_values(values: dict[str, Any]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    cleaned: dict[str, str] = {}
+    for key, raw in values.items():
+        spec = SPEC_BY_KEY.get(key)
+        if spec is None:
+            errors[key] = "Khóa cấu hình không được hỗ trợ"
+            continue
+        try:
+            cleaned[key] = spec.normalize(raw)
+        except ValueError as exc:
+            errors[key] = str(exc)
+    if errors:
+        raise AppSettingsValidationError(errors)
+    return cleaned
+
+
+def save_values(session: Session, values: dict[str, Any], actor: str) -> list[str]:
+    """Kiểm tra toàn bộ rồi mới ghi (hoặc không ghi gì). Trả về danh sách khóa đã lưu."""
+    cleaned = validate_values(values)
+    encrypted = {key: _encrypt(value) for key, value in cleaned.items()}  # lỗi khóa mã hóa → trước khi ghi
+    for key, token in encrypted.items():
+        row = session.get(AppSetting, key)
+        if row is None:
+            session.add(AppSetting(key=key, encrypted_value=token, updated_by=actor))
+        else:
+            row.encrypted_value = token
+            row.updated_by = actor
+    session.flush()
+    for key, value in cleaned.items():
+        _apply(SPEC_BY_KEY[key], value)
+    return sorted(cleaned)
+
+
+def clear_value(session: Session, key: str) -> bool:
+    spec = SPEC_BY_KEY.get(key)
+    if spec is None:
+        raise AppSettingsError("Khóa cấu hình không được hỗ trợ", 404)
+    row = session.get(AppSetting, key)
+    if row is None:
+        return False
+    session.delete(row)
+    session.flush()
+    _apply(spec, None)
+    return True
+
+
+# --------------------------------------------------------------------- mô tả trạng thái
+def _current_text(spec: SettingSpec) -> str:
+    value = _read_target(spec)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value or "")
+
+
+def _secret_hint(spec: SettingSpec, value: str) -> Optional[str]:
+    if spec.kind == "secret_text":
+        try:
+            return str(json.loads(value, strict=False).get("client_email") or "") or None
+        except ValueError:
+            return None
+    if spec.kind == "secret" and len(value) >= 12:
+        return "••••" + value[-4:]
+    return None
+
+
+def describe_item(spec: SettingSpec, row: Optional[AppSetting]) -> dict[str, Any]:
+    original = _ORIGINAL[spec.key] if spec.key in _ORIGINAL else _read_target(spec)
+    source = "none"
+    current = _current_text(spec)
+    if row is not None:
+        try:
+            _decrypt(row.encrypted_value)
+            source = "db"
+        except (AppSettingsError, InvalidToken):
+            source = "db_error"
+    elif spec.kind == "bool" or str(original or "").strip():
+        source = "env"
+    if spec.kind == "bool":
+        source = source if source != "none" else "env"
+    configured = source in {"db", "env"} and (spec.kind == "bool" or bool(current.strip()))
+    item: dict[str, Any] = {
+        "key": spec.key, "label": spec.label, "help": spec.help, "kind": spec.kind,
+        "placeholder": spec.placeholder, "configured": configured, "source": source,
+        "updated_by": row.updated_by if row is not None else None,
+        "updated_at": row.updated_at.isoformat() if row is not None and row.updated_at else None,
+    }
+    if spec.kind == "text":
+        item["value"] = current
+    elif spec.kind == "bool":
+        item["value"] = current == "true"
+    elif configured:
+        item["hint"] = _secret_hint(spec, current)
+    return item
+
+
+def describe_groups(session: Session) -> list[dict[str, Any]]:
+    rows = {row.key: row for row in session.scalars(select(AppSetting)).all()}
+    groups: list[dict[str, Any]] = []
+    for group in GROUPS:
+        items = [describe_item(spec, rows.get(spec.key)) for spec in REGISTRY if spec.group == group["id"]]
+        groups.append({**group, "items": items})
+    return groups
