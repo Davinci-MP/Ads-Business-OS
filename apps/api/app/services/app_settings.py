@@ -33,6 +33,7 @@ from app.models.app_setting import AppSetting
 logger = logging.getLogger(__name__)
 
 FACEBOOK_CALLBACK_PATH = "/api/v1/oauth/facebook/callback"
+TELEGRAM_DELIVERY_PAUSE_KEY = "TELEGRAM_DELIVERY_PAUSED"
 
 
 class AppSettingsError(Exception):
@@ -263,6 +264,27 @@ def _encrypt(value: str) -> str:
 
 def _decrypt(token: str) -> str:
     return _fernet().decrypt(token.encode("ascii")).decode("utf-8")
+
+
+def telegram_delivery_paused(session: Session) -> bool:
+    # Đọc từ DB mỗi lượt gửi để cả webhook, polling và scheduler thấy cùng trạng thái.
+    token = session.scalar(select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DELIVERY_PAUSE_KEY))
+    if token is None:
+        return False
+    try:
+        return _decrypt(token) != "false"
+    except (AppSettingsError, InvalidToken, UnicodeError):
+        return True
+
+
+def save_telegram_delivery_pause(session: Session, paused: bool) -> None:
+    token = _encrypt("true" if paused else "false")
+    row = session.get(AppSetting, TELEGRAM_DELIVERY_PAUSE_KEY)
+    if row is None:
+        session.add(AppSetting(key=TELEGRAM_DELIVERY_PAUSE_KEY, encrypted_value=token, updated_by="telegram_admin"))
+    else:
+        row.encrypted_value = token
+        row.updated_by = "telegram_admin"
 
 
 # --------------------------------------------------------------------- áp dụng vào tiến trình

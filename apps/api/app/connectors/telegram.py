@@ -14,6 +14,7 @@ import os
 from typing import Any, Optional
 
 import httpx
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 
@@ -25,6 +26,10 @@ ALLOWED_CHATS_ENV = "ADSOS_TELEGRAM_ALLOWED_CHAT_IDS"
 
 
 class TelegramAPIError(Exception):
+    pass
+
+
+class TelegramDeliveryPaused(TelegramAPIError):
     pass
 
 
@@ -81,6 +86,16 @@ class TelegramBotConnector:
 
         if not cid_str:
             raise TelegramAPIError("Thiếu chat_id để gửi tin nhắn Telegram")
+
+        from app.db import SessionLocal
+        from app.services.app_settings import telegram_delivery_paused
+
+        try:
+            with SessionLocal() as session:
+                if telegram_delivery_paused(session):
+                    raise TelegramDeliveryPaused("Đang tạm ngưng gửi tin nhắn Telegram.")
+        except SQLAlchemyError:
+            raise TelegramDeliveryPaused("Chưa xác minh được trạng thái gửi Telegram.") from None
 
         response = httpx.post(
             f"https://api.telegram.org/bot{self._token}/sendMessage",

@@ -11,7 +11,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.connectors.meta import MetaAdsConnector
-from app.connectors.telegram import TelegramBotConnector
+from app.connectors.telegram import TelegramBotConnector, TelegramDeliveryPaused
 from app.models.campaign import Campaign
 from app.models.ad_account import AdAccount
 from app.models.customer import utcnow
@@ -128,7 +128,10 @@ def evaluate_automation_rules(
                             f"• Ngưỡng quy tắc: <b>{float(rule.threshold):,.0f} {rule.currency}</b>\n"
                             f"• Thao tác: Đã xếp lệnh Extension chuyển sang ⏸ <b>PAUSED (Tạm dừng)</b>."
                         )
-                        telegram.send_admin_message(msg)
+                        try:
+                            telegram.send_admin_message(msg)
+                        except TelegramDeliveryPaused:
+                            pass  # Tạm ngưng thông báo không làm dừng quy tắc vận hành.
                         rule.last_triggered_at = utcnow()
                         rule.trigger_count += 1
                         triggered_actions.append({
@@ -208,6 +211,8 @@ def evaluate_automation_rules(
                     "entity": "daily_summary",
                 })
 
+        except TelegramDeliveryPaused:
+            continue
         except Exception as exc:
             logger.error("Lỗi khi đánh giá quy tắc %s (id=%s): %s", rule.name, rule.id, exc, exc_info=True)
 

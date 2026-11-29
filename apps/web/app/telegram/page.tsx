@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteJson,
   fetchJson,
@@ -8,6 +8,7 @@ import {
   fmtVnd,
   patchJson,
   postJson,
+  putJson,
   type AutomationRule,
   type TelegramActivityLog,
   type TelegramConfigInfo,
@@ -21,6 +22,8 @@ export default function TelegramManagementPage() {
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [logs, setLogs] = useState<TelegramActivityLog[]>([]);
   const [logsError, setLogsError] = useState(false);
+  const [deliveryPaused, setDeliveryPaused] = useState<boolean | null>(null);
+  const deliveryRead = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
 
   // --- States: Forms & Actions ---
@@ -28,6 +31,7 @@ export default function TelegramManagementPage() {
   const [evaluatingRules, setEvaluatingRules] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [updatingCommands, setUpdatingCommands] = useState(false);
+  const [updatingDelivery, setUpdatingDelivery] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Form Config
@@ -80,6 +84,15 @@ export default function TelegramManagementPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    deliveryRead.current = controller;
+    void fetchJson<{ paused: boolean }>("/telegram/delivery", { signal: controller.signal })
+      .then((res) => { if (!controller.signal.aborted) setDeliveryPaused(res.paused); })
+      .catch(() => { if (!controller.signal.aborted) setDeliveryPaused(null); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
     let timer: number;
     async function refreshLogs() {
       try {
@@ -112,6 +125,20 @@ export default function TelegramManagementPage() {
   }, [toast]);
 
   // --- Handlers ---
+  const handleToggleDelivery = async () => {
+    deliveryRead.current?.abort();
+    setUpdatingDelivery(true);
+    try {
+      const result = await putJson<{ paused: boolean }>("/telegram/delivery", { paused: deliveryPaused !== true });
+      setDeliveryPaused(result.paused);
+      setToast({ ok: true, text: result.paused ? "Đã tạm ngưng gửi Telegram." : "Đã bật lại gửi Telegram." });
+    } catch (err) {
+      setToast({ ok: false, text: err instanceof Error ? err.message : "Không đổi được trạng thái gửi Telegram." });
+    } finally {
+      setUpdatingDelivery(false);
+    }
+  };
+
   const handleTestConnection = async () => {
     setTestingConnection(true);
     try {
@@ -300,6 +327,13 @@ export default function TelegramManagementPage() {
           <p style={{ margin: "6px 0 0", color: "#666666", fontSize: 13 }}>
             Cấu hình Bot Telegram, bảo mật phân quyền Chat Whitelist và thiết lập các quy tắc cảnh báo, tự động tạm dừng campaign.
           </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+            <button type="button" className={deliveryPaused ? "btn" : "btn danger"} disabled={updatingDelivery} onClick={() => void handleToggleDelivery()}>
+              {updatingDelivery ? "Đang cập nhật…" : deliveryPaused ? "Bật lại gửi Telegram" : "Tạm ngưng gửi Telegram"}
+            </button>
+            <span role="status">{deliveryPaused === null ? "Chưa đọc được trạng thái gửi" : deliveryPaused ? "Đang tạm ngưng" : "Đang cho phép gửi"}</span>
+            {deliveryPaused && <small>Lệnh nhắn trong lúc tạm ngưng sẽ được bỏ qua. Tin trong hàng đợi được giữ và gửi theo từng đợt khi bật lại.</small>}
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 10 }}>
@@ -811,6 +845,8 @@ export default function TelegramManagementPage() {
                 {logs.map((log) => {
                   const isOk = log.status === "SUCCESS";
                   const isReject = log.status === "REJECTED";
+                  const isProcessing = log.status === "PROCESSING";
+                  const isPaused = log.status === "PAUSED";
 
                   return (
                     <tr key={log.id} style={{ borderBottom: "1px solid rgba(0,0,0,0.04)" }}>
@@ -831,11 +867,11 @@ export default function TelegramManagementPage() {
                             borderRadius: 4,
                             fontSize: 10,
                             fontWeight: 700,
-                            background: isOk ? "rgba(126,232,192,0.15)" : isReject ? "rgba(255,178,107,0.15)" : "rgba(255,125,140,0.15)",
-                            color: isOk ? "#0070f3" : isReject ? "#f5a623" : "#e5484d",
+                            background: isOk ? "rgba(126,232,192,0.15)" : isReject || isProcessing || isPaused ? "rgba(255,178,107,0.15)" : "rgba(255,125,140,0.15)",
+                            color: isOk ? "#0070f3" : isReject || isProcessing || isPaused ? "#f5a623" : "#e5484d",
                           }}
                         >
-                          {isOk ? "Thành công" : isReject ? "Từ chối" : "Lỗi"}
+                          {isOk ? "Thành công" : isReject ? "Từ chối" : isProcessing ? "Đang gửi" : isPaused ? "Tạm ngưng" : "Lỗi"}
                         </span>
                       </td>
                     </tr>
