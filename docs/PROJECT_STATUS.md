@@ -1,5 +1,19 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-29 (chiều) — Telegram dùng được với khách hàng: cách ly dữ liệu, siết cổng, webhook tự cấu hình
+
+Rà soát phát hiện bot được thiết kế cho admin; đưa khách vào whitelist để chat sẽ mở cho họ mọi lệnh. Đã sửa:
+
+- **Cách ly khách / nhân viên** (`services/telegram_bot.py`): khách = chat/username đã liên kết ở trang Khách hàng (không cần whitelist). Khách chỉ dùng `/start /help /ai /setcamp /tk /baocao` và chat tự do (AI khóa theo `telegram_chat_id`); lệnh khác (`/status /khoatk /set_bm /lencamp`...) báo "chỉ dành cho nhân viên". `/tk` và `/baocao` của khách **chỉ thấy tài khoản đã gán cho họ**, tài khoản của người khác bị từ chối mà không xác nhận có tồn tại. Trước đây `/tk` liệt kê toàn bộ tài khoản (tên, ID, chi tiêu, nợ) cho bất kỳ ai qua cổng. Lỗi nội bộ không còn lộ cho khách; tên tài khoản/khách được escape HTML. Thông báo từ chối không còn lộ tên biến môi trường.
+- **Siết cổng** (`api/v1/telegram_bot.py`): `/status` (lộ danh sách chat ID), `/activity-logs` (lộ nội dung tin nhắn khách), `GET /rules` và `/dispatch` trước đây **không cần đăng nhập**; `/dispatch` còn tin `chat_id` do người gọi tự khai nên ai biết một chat ID là chạy được `/khoatk`, `/set_bm`. Nay bắt buộc admin/OWNER.
+- **Webhook chạy được chỉ bằng web:** trang không có ô Webhook Secret nên endpoint luôn 403 — nay lưu Webhook URL thì **tự sinh secret** (lưu mã hóa, không xoay lại khi lưu lần sau), kiểm tra URL (HTTPS, không localhost, đúng `/api/v1/telegram/webhook`), gợi ý URL theo tên miền máy chủ và điền sẵn.
+- **Bot trên server dùng token VIA** (không còn rơi vào dữ liệu giả `act_mock_*` khi không có token env); ngoài local không có token thật thì báo rõ, không trả số liệu giả. Công cụ AI của khách thấy cả tài khoản gán qua ADS CHECK.
+- **Polling không cướp bot của server:** worker polling (`APP_ENV=local`) gọi `deleteWebhook`; nếu máy dev dùng chung token với server sẽ gỡ webhook và nuốt tin khách. Nay nếu Telegram đang có webhook trỏ máy khác thì bỏ qua polling (chỉ ép được bằng `ADSOS_TELEGRAM_POLLING_ENABLED=true`).
+- **Kiểm thử:** 27 test mới (`test_telegram_customers.py`). Lỗi `test_auto_fulfillment_and_bm_preferences::test_clients_bm_preferences_api` phụ thuộc thứ tự test và **đã có sẵn trên main** (không do thay đổi này).
+- **Hiện trạng đo được:** bot `@adsos_manager_bot` hợp lệ nhưng Telegram **chưa có webhook** (0 tin chờ); DB dev có 33 khách, 0 người liên kết chat ID.
+
+**Việc chủ dự án cần làm để khách nhắn được:** (1) trên server mở Telegram → nhập token + Chat ID nhân viên → Lưu (webhook tự thiết lập); (2) Khách hàng → gắn Telegram username hoặc Chat ID; (3) **dừng backend local** hoặc dùng bot khác cho máy dev.
+
 ## Cập nhật 2026-11-29 — Cấu hình tích hợp nhập trên web (D-068)
 
 - **Cài đặt → Tích hợp** (chỉ OWNER): nhập Facebook App, Google Sheets, ví TRON, Gemini, chế độ ví/sàn trên server; mỗi nhóm có nút **Kiểm tra kết nối** (Facebook kiểm tra cặp App ID/Secret thật với Meta; Sheets đọc bảng và báo email service account cần chia sẻ; TRON đọc số dư; Gemini kiểm tra khóa). Bảng `app_settings` (migration `a0b1c2d3e4f5`, reversible) lưu giá trị mã hóa Fernet; whitelist khóa; kiểm tra định dạng từng ô; lưu nguyên tử; API không trả lại bí mật; ghi audit log (chỉ tên khóa). Giá trị DB ưu tiên hơn env, xóa thì về env; nạp lại khi khởi động.

@@ -65,7 +65,8 @@ export default function TelegramManagementPage() {
 
       setAdminChatIdInput(cfg.admin_chat_id || "");
       setAllowedChatsInput(cfg.allowed_chat_ids || "");
-      setWebhookUrlInput(cfg.webhook_url || "");
+      // Chưa cấu hình webhook thì điền sẵn URL đúng của máy chủ (Telegram chỉ gọi được HTTPS công khai).
+      setWebhookUrlInput(cfg.webhook_url || cfg.suggested_webhook_url || "");
     } catch (err) {
       setToast({ ok: false, text: `Lỗi tải dữ liệu: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
@@ -515,7 +516,8 @@ export default function TelegramManagementPage() {
         <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Cấu hình &amp; Phân quyền Telegram Bot</h2>
           <p style={{ margin: "0 0 16px", color: "#666666", fontSize: 12 }}>
-            Token được mã hóa Fernet server-side an toàn. Chỉ Chat ID có trong Whitelist mới được tương tác.
+            Token được mã hóa Fernet server-side an toàn. Danh sách Chat ID bên dưới là của <b>nhân viên</b> (toàn quyền). 
+            <b>Khách hàng không cần nằm trong danh sách này</b>: gắn Telegram username hoặc Chat ID ở trang Khách hàng — khách chỉ thấy dữ liệu của mình.
           </p>
 
           <form onSubmit={handleSaveConfig} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -566,7 +568,7 @@ export default function TelegramManagementPage() {
 
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                  Chat ID Whitelist (Cách nhau dấu phẩy)
+                  Chat ID nhân viên — toàn quyền (cách nhau dấu phẩy)
                 </label>
                 <input
                   type="text"
@@ -591,6 +593,15 @@ export default function TelegramManagementPage() {
               <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
                 Webhook URL (Tùy chọn)
               </label>
+              {config?.suggested_webhook_url && webhookUrlInput !== config.suggested_webhook_url && (
+                <button
+                  type="button"
+                  onClick={() => setWebhookUrlInput(config.suggested_webhook_url || "")}
+                  style={{ background: "none", border: 0, padding: 0, marginBottom: 6, color: "#0070f3", fontSize: 11, cursor: "pointer", textAlign: "left" }}
+                >
+                  Dùng URL của máy chủ này: {config.suggested_webhook_url}
+                </button>
+              )}
               <input
                 type="text"
                 placeholder="https://your-domain.com/api/v1/telegram/webhook"
@@ -635,7 +646,9 @@ export default function TelegramManagementPage() {
             <ol style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: "#666666", lineHeight: 1.6 }}>
               <li>Chat với bot <code>@userinfobot</code> hoặc <code>@getidsbot</code> trên Telegram để xem ID cá nhân.</li>
               <li>Nếu muốn bot gửi vào nhóm, thêm bot vào nhóm và lấy Chat ID dạng âm (ví dụ: <code>-100...</code>).</li>
-              <li>Nhập các Chat ID vào ô Whitelist phía trên để cấp quyền điều khiển cho thành viên tin cậy.</li>
+              <li>Nhập Chat ID của <b>nhân viên</b> vào ô phía trên để cấp toàn quyền điều khiển.</li>
+              <li><b>Khách hàng:</b> vào Khách hàng → Chỉnh sửa → nhập Telegram username (không có @) hoặc Chat ID. Khách nhắn bot là dùng được; người lạ nhắn bot sẽ nhận Chat ID của mình để gửi cho bạn liên kết.</li>
+              <li>Webhook Secret được hệ thống tự tạo và lưu mã hóa khi bạn lưu Webhook URL — không cần tự nghĩ ra.</li>
             </ol>
           </div>
         </div>

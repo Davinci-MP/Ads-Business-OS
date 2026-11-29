@@ -9,6 +9,7 @@ TUÂN THỦ THEO REQ-2:
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlsplit
 import socket
 import threading
 import time
@@ -49,9 +50,36 @@ def acquire_polling_port_lock(port: int) -> Optional[socket.socket]:
         return None
 
 
+_LOCAL_WEBHOOK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def remote_webhook_blocks_polling(connector: TelegramBotConnector) -> bool:
+    """True khi Telegram đang đẩy tin tới một webhook ở máy khác (vd. server Railway).
+
+    Một bot chỉ nhận tin bằng MỘT cách: webhook hoặc polling. Polling gọi deleteWebhook nên nếu máy
+    dev (APP_ENV=local) dùng chung token với server thì sẽ gỡ webhook của server và cướp tin nhắn
+    khách. Chỉ khi chủ động đặt ADSOS_TELEGRAM_POLLING_ENABLED=true mới được phép làm vậy.
+    """
+    if settings.telegram_polling_enabled is True:
+        return False
+    try:
+        url = str(connector.get_webhook_info().get("result", {}).get("url") or "")
+    except Exception:  # noqa: BLE001 - không hỏi được Telegram thì hành xử như trước
+        return False
+    host = urlsplit(url).hostname if url else None
+    return bool(host) and host not in _LOCAL_WEBHOOK_HOSTS
+
+
 def _polling_worker(connector: TelegramBotConnector) -> None:
     """Worker chạy vòng lặp long polling getUpdates."""
     logger.info("Bắt đầu tiến trình Telegram Polling Worker (mode=%s)...", connector.mode)
+
+    if connector.mode == "live" and remote_webhook_blocks_polling(connector):
+        logger.warning(
+            "Telegram đang có webhook trỏ tới máy chủ khác: KHÔNG xoá webhook và KHÔNG polling để tránh "
+            "cướp tin nhắn của máy chủ. Muốn dùng polling ở máy này, đặt ADSOS_TELEGRAM_POLLING_ENABLED=true."
+        )
+        return
 
     # Nếu đang có live token, xoá webhook cũ trên Telegram để chuyển sang nhận polling mượt mà
     if connector.mode == "live":
