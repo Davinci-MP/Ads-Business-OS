@@ -16,7 +16,8 @@ from app.services.via_manager import encrypt_via_credentials
 
 
 def _seed_owner(db, *, chat_id: str, act_id: str, uid: str):
-    customer = Customer(name=f"Khách Telegram {chat_id}", telegram_chat_id=chat_id)
+    customer = Customer(name=f"Khách Telegram {chat_id}", telegram_chat_id=chat_id,
+                        telegram_username=f"khach_{chat_id}")
     via = ViaProfile(
         uid=uid,
         profile_name=f"VIA {uid}",
@@ -57,19 +58,37 @@ def _webhook_client(db, monkeypatch):
     return TestClient(app), connector
 
 
-def _post_update(client: TestClient, update_id: int, chat_id: str, text: str):
+def _post_update(client: TestClient, update_id: int, chat_id: str, text: str, username: str | None = None):
     return client.post(
         "/api/v1/telegram/webhook",
         headers={"X-Telegram-Bot-Api-Secret-Token": "secret-kiem-thu"},
         json={
             "update_id": update_id,
             "message": {
-                "chat": {"id": int(chat_id)},
-                "from": {"username": f"khach_{chat_id}"},
+                "chat": {"id": int(chat_id), "type": "private"},
+                "from": {"id": int(chat_id), "username": username or f"khach_{chat_id}"},
                 "text": text,
             },
         },
     )
+
+
+def test_webhook_tk_returns_only_assigned_accounts_after_identity_check(db, monkeypatch):
+    _seed_owner(db, chat_id="840001", act_id="840000001", uid="1840000001")
+    _seed_owner(db, chat_id="840002", act_id="840000002", uid="1840000002")
+    client, connector = _webhook_client(db, monkeypatch)
+    try:
+        wrong = _post_update(client, 840001, "840001", "/tk", username="khach_840002")
+        assert wrong.json()["result"]["status"] == "rejected"
+        assert "840000001" not in connector.sent_messages[-1]["text"]
+        assert "840000002" not in connector.sent_messages[-1]["text"]
+
+        right = _post_update(client, 840002, "840001", "/tk", username="Khach_840001")
+        assert right.json()["result"]["status"] == "processed"
+        assert "act_840000001" in connector.sent_messages[-1]["text"]
+        assert "840000002" not in connector.sent_messages[-1]["text"]
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_webhook_rejects_unlinked_and_wrong_owner(db, monkeypatch):

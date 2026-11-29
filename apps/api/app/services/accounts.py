@@ -271,6 +271,18 @@ def restrict_account(
     return account
 
 
+def _available_telegram_chat_id(session: Session, chat_id: str | None, customer_id: int | None = None) -> str | None:
+    chat_id = (chat_id or "").strip()
+    if not chat_id:
+        return None
+    query = select(Customer.id).where(Customer.telegram_chat_id == chat_id, Customer.is_active.is_(True))
+    if customer_id is not None:
+        query = query.where(Customer.id != customer_id)
+    if session.scalar(query.limit(1)) is not None:
+        raise AccountError("Telegram Chat ID đã được gắn cho khách hàng khác.")
+    return chat_id
+
+
 def create_customer(
     session: Session,
     name: str,
@@ -293,6 +305,7 @@ def create_customer(
         raise AccountError(f"Khách '{name}' đã tồn tại")
     if not fee_rate.is_finite() or fee_rate < 0 or fee_rate > 1:
         raise AccountError("Tỷ lệ phí phải nằm trong khoảng 0 đến 1")
+    telegram_chat_id = _available_telegram_chat_id(session, telegram_chat_id)
     customer = Customer(
         name=name,
         telegram_chat_id=telegram_chat_id,
@@ -326,6 +339,7 @@ def update_customer_profile(session: Session, customer_id: int, name: str, teleg
     duplicate = session.scalar(select(Customer).where(Customer.name == clean_name, Customer.id != customer_id))
     if duplicate:
         raise AccountError("Tên khách hàng đã tồn tại")
+    telegram_chat_id = _available_telegram_chat_id(session, telegram_chat_id, customer_id)
     old = {"name": customer.name, "fee_rate": str(customer.fee_rate), "telegram_chat_id": customer.telegram_chat_id,
            "telegram_username": customer.telegram_username, "sheet_url": customer.sheet_url,
            "sheet_tab_name": customer.sheet_tab_name, "sync_time": customer.sync_time}

@@ -73,25 +73,23 @@ def test_classify_client_messages():
 def test_match_customer_and_dispatch(db):
     # Tạo customer mẫu
     c = Customer(
-        name="Công Ty TNHH Alpha Tech",
+        name="Công Ty TNHH Thuỷ Mộc Dispatcher",
         telegram_chat_id="99887766",
         telegram_username="alphatech_ceo",
     )
     db.add(c)
     db.commit()
 
-    # 1. Match by chat_id
-    matched1 = match_or_create_customer(db, chat_id="99887766")
+    # Xác thực khi cả hai trường khớp, kể cả username khác kiểu chữ.
+    matched1 = match_or_create_customer(db, chat_id="99887766", username="@AlphaTech_CEO")
     assert matched1 is not None
     assert matched1.id == c.id
 
-    # 2. Match by username
-    matched2 = match_or_create_customer(db, chat_id="11112222", username="@alphatech_ceo")
-    assert matched2 is not None
-    assert matched2.id == c.id
+    assert match_or_create_customer(db, chat_id="99887766") is None
+    assert match_or_create_customer(db, chat_id="11112222", username="@alphatech_ceo") is None
 
     # 3. Match by name in text
-    matched3 = match_or_create_customer(db, chat_id="33334444", text="Cho khách hàng Alpha Tech thêm tài khoản nhé")
+    matched3 = match_or_create_customer(db, chat_id="33334444", text="Cho khách hàng Thuỷ Mộc Dispatcher thêm tài khoản nhé")
     assert matched3 is not None
     assert matched3.id == c.id
 

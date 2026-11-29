@@ -186,6 +186,25 @@ class TelegramBotConnector:
             raise TelegramAPIError(f"Không thể lấy thông tin Webhook (HTTP {response.status_code})")
         return response.json()
 
+    def set_private_commands(self, commands: list[dict[str, str]]) -> None:
+        """Cập nhật menu chat riêng, gồm các cấu hình tiếng Việt và tiếng Anh thường dùng."""
+        if self._use_mock:
+            raise TelegramAPIError("Cần cấu hình Bot Token thật trước khi cập nhật menu lệnh.")
+        for language_code in ("", "vi", "en"):
+            payload: dict[str, Any] = {"commands": commands, "scope": {"type": "all_private_chats"}}
+            if language_code:
+                payload["language_code"] = language_code
+            try:
+                response = httpx.post(
+                    f"https://api.telegram.org/bot{self._token}/setMyCommands", json=payload, timeout=self._timeout,
+                )
+                response.raise_for_status()
+                result = response.json()
+            except (httpx.HTTPError, ValueError):
+                raise TelegramAPIError("Telegram chưa xác nhận cập nhật menu lệnh. Vui lòng thử lại.") from None
+            if not isinstance(result, dict) or result.get("ok") is not True or result.get("result") is not True:
+                raise TelegramAPIError("Telegram chưa xác nhận cập nhật menu lệnh. Vui lòng thử lại.")
+
     def delete_webhook(self) -> dict[str, Any]:
         """Xoá cấu hình Webhook (để chuyển sang chế độ Polling)."""
         if self._use_mock:

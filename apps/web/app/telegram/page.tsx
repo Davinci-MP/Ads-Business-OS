@@ -20,12 +20,14 @@ export default function TelegramManagementPage() {
   const [config, setConfig] = useState<TelegramConfigInfo | null>(null);
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [logs, setLogs] = useState<TelegramActivityLog[]>([]);
+  const [logsError, setLogsError] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // --- States: Forms & Actions ---
   const [testingConnection, setTestingConnection] = useState(false);
   const [evaluatingRules, setEvaluatingRules] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [updatingCommands, setUpdatingCommands] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Form Config
@@ -52,16 +54,14 @@ export default function TelegramManagementPage() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [st, cfg, rls, lg] = await Promise.all([
+      const [st, cfg, rls] = await Promise.all([
         fetchJson<TelegramFullStatus>("/telegram/status"),
         fetchJson<TelegramConfigInfo>("/telegram/config"),
         fetchJson<AutomationRule[]>("/telegram/rules"),
-        fetchJson<TelegramActivityLog[]>("/telegram/activity-logs?limit=30"),
       ]);
       setStatus(st);
       setConfig(cfg);
       setRules(rls);
-      setLogs(lg);
 
       setAdminChatIdInput(cfg.admin_chat_id || "");
       setAllowedChatsInput(cfg.allowed_chat_ids || "");
@@ -77,6 +77,31 @@ export default function TelegramManagementPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number;
+    async function refreshLogs() {
+      try {
+        if (!document.hidden) {
+          const entries = await fetchJson<TelegramActivityLog[]>("/telegram/activity-logs?limit=30", { signal: controller.signal });
+          if (!controller.signal.aborted) {
+            setLogs(entries);
+            setLogsError(false);
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) setLogsError(true);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refreshLogs, 3000);
+      }
+    }
+    void refreshLogs();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // Toast auto-dismiss
   useEffect(() => {
@@ -119,6 +144,18 @@ export default function TelegramManagementPage() {
       setToast({ ok: false, text: `Lỗi lưu cấu hình: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleUpdateCommands = async () => {
+    setUpdatingCommands(true);
+    try {
+      const result = await postJson<{ message: string }>("/telegram/commands/sync");
+      setToast({ ok: true, text: result.message });
+    } catch (err) {
+      setToast({ ok: false, text: err instanceof Error ? err.message : "Không cập nhật được menu Telegram." });
+    } finally {
+      setUpdatingCommands(false);
     }
   };
 
@@ -517,7 +554,7 @@ export default function TelegramManagementPage() {
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Cấu hình &amp; Phân quyền Telegram Bot</h2>
           <p style={{ margin: "0 0 16px", color: "#666666", fontSize: 12 }}>
             Token được mã hóa Fernet server-side an toàn. Danh sách Chat ID bên dưới là của <b>nhân viên</b> (toàn quyền). 
-            <b>Khách hàng không cần nằm trong danh sách này</b>: gắn Telegram username hoặc Chat ID ở trang Khách hàng — khách chỉ thấy dữ liệu của mình.
+            Với khách hàng, hãy lưu cả <b>Telegram Chat ID</b> và <b>username</b> trong hồ sơ ở trang Khách hàng.
           </p>
 
           <form onSubmit={handleSaveConfig} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -640,6 +677,13 @@ export default function TelegramManagementPage() {
             </div>
           </form>
 
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+            <button type="button" className="btn" onClick={() => void handleUpdateCommands()} disabled={updatingCommands || !config?.has_token}>
+              {updatingCommands ? "Đang cập nhật…" : "Cập nhật menu lệnh Telegram"}
+            </button>
+            <small>Menu chat riêng gồm /tk, /baocao và /help.</small>
+          </div>
+
           {/* Quick Guide */}
           <div style={{ marginTop: 18, background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: "#f5a623", marginBottom: 6 }}> Hướng dẫn lấy Chat ID Telegram:</div>
@@ -647,7 +691,7 @@ export default function TelegramManagementPage() {
               <li>Chat với bot <code>@userinfobot</code> hoặc <code>@getidsbot</code> trên Telegram để xem ID cá nhân.</li>
               <li>Nếu muốn bot gửi vào nhóm, thêm bot vào nhóm và lấy Chat ID dạng âm (ví dụ: <code>-100...</code>).</li>
               <li>Nhập Chat ID của <b>nhân viên</b> vào ô phía trên để cấp toàn quyền điều khiển.</li>
-              <li><b>Khách hàng:</b> vào Khách hàng → Chỉnh sửa → nhập Telegram username (không có @) hoặc Chat ID. Khách nhắn bot là dùng được; người lạ nhắn bot sẽ nhận Chat ID của mình để gửi cho bạn liên kết.</li>
+              <li><b>Khách hàng</b> nhắn riêng <code>/start</code> để lấy Chat ID nếu chưa liên kết. Vào Khách hàng → Chỉnh sửa, lưu Chat ID và @username hiện tại, rồi gán TKQC. Khách nhắn riêng <code>/tk</code> để xem các tài khoản được gán.</li>
               <li>Webhook Secret được hệ thống tự tạo và lưu mã hóa khi bạn lưu Webhook URL — không cần tự nghĩ ra.</li>
             </ol>
           </div>
@@ -749,8 +793,9 @@ export default function TelegramManagementPage() {
         <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
             <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Nhật ký hoạt động Bot gần đây</h2>
-            <span style={{ fontSize: 12, color: "#666666", fontFamily: "monospace" }}>{logs.length} sự kiện</span>
+            <span style={{ fontSize: 12, color: "#666666" }}>{logs.length} sự kiện · Tự cập nhật mỗi 3 giây</span>
           </div>
+          {logsError && <p role="status" style={{ fontSize: 12 }}>Chưa tải được nhật ký mới. Hệ thống sẽ tự thử lại.</p>}
 
           <div style={{ maxHeight: 310, overflowY: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, background: "transparent" }}>

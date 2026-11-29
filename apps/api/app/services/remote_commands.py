@@ -8,9 +8,10 @@ from typing import Any
 from sqlalchemy import case, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models.customer import Customer, utcnow
+from app.models.customer import utcnow
 from app.models.extension_remote import CampaignDraft, CampaignTemplate, RemoteViaCommand
 from app.models.via import SyncedAdAccount, ViaProfile
+from app.services.task_dispatcher import get_verified_customer
 
 
 TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
@@ -29,10 +30,11 @@ def enqueue_set_camp(
     db: Session,
     *,
     chat_id: str,
+    username: str | None,
     act_id: str,
     campaign_name: str,
 ) -> RemoteViaCommand:
-    customer = db.scalar(select(Customer).where(Customer.telegram_chat_id == str(chat_id)))
+    customer = get_verified_customer(db, chat_id, username)
     if customer is None:
         raise PermissionError("TELEGRAM_NOT_LINKED")
 

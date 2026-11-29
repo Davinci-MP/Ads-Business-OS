@@ -15,6 +15,7 @@ Nguyên tắc bất biến:
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 import os
@@ -625,9 +626,23 @@ class MetaAdsConnector:
         if not token:
             raise MetaAPIError(f"Không tìm thấy token cho nguồn {meta_ad_account_id}")
 
-        fields = "id,account_id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,adspaymentcycle"
+        fields = "id,account_id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap"
         path = meta_ad_account_id.lstrip("/")
-        payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
+        try:
+            payload = self._graph_get_object(path, {"fields": f"{fields},adspaymentcycle", "access_token": token})
+        except MetaAPIError as exc:
+            if exc.status_code != 400:
+                raise
+            payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
+            # Chỉ dùng phản hồi thiếu ngưỡng khi số dư đọc được không có dư nợ dương.
+            if payload.get("account_status") is None or payload.get("balance") is None:
+                raise
+            try:
+                balance = Decimal(str(payload["balance"]))
+            except InvalidOperation:
+                raise exc from None
+            if not balance.is_finite() or balance > 0:
+                raise
 
         status_code = int(payload.get("account_status", 1))
         disable_reason_code = int(payload.get("disable_reason", 0))
@@ -674,7 +689,7 @@ class MetaAdsConnector:
         if not token:
             raise MetaAPIError(f"Không tìm thấy token cho nguồn {meta_ad_account_id}")
 
-        fields = "campaign_id,campaign_name,spend,impressions,reach,clicks,cpc,cpm,ctr,actions"
+        fields = "campaign_id,campaign_name,account_currency,spend,impressions,reach,clicks,cpc,cpm,ctr,actions"
         params: dict[str, Any] = {
             "fields": fields,
             "level": "campaign",
@@ -702,7 +717,8 @@ class MetaAdsConnector:
                 {
                     "campaign_id": row.get("campaign_id"),
                     "campaign_name": row.get("campaign_name", ""),
-                    "spend": float(row.get("spend", 0.0)),
+                    "account_currency": row.get("account_currency"),
+                    "spend": float(row["spend"]) if row.get("spend") is not None else None,
                     "impressions": int(row.get("impressions", 0)),
                     "reach": int(row.get("reach", 0)),
                     "clicks": int(row.get("clicks", 0)),

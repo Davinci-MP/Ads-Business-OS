@@ -66,7 +66,7 @@ def test_staff_orchestrator_overview(db):
 def test_customer_orchestrator_locked_by_chat_id(db):
     """Khách hàng tra cứu số dư trên Telegram -> Chỉ xem được số dư của CHÍNH MÌNH."""
     # Tạo 2 khách hàng riêng biệt
-    cust_a = Customer(name="Khách Hàng A", telegram_chat_id="tg_chat_aaa")
+    cust_a = Customer(name="Khách Hàng A", telegram_chat_id="tg_chat_aaa", telegram_username="khach_ai_a")
     cust_b = Customer(name="Khách Hàng B", telegram_chat_id="tg_chat_bbb")
     db.add_all([cust_a, cust_b])
     db.commit()
@@ -84,6 +84,7 @@ def test_customer_orchestrator_locked_by_chat_id(db):
         message="Cho tôi kiểm tra số dư ví hiện tại",
         role="customer",
         telegram_chat_id="tg_chat_aaa",
+        telegram_username="khach_ai_a",
     )
 
     assert res_a["status"] == "success"

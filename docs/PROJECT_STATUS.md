@@ -1,5 +1,17 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-29 — Nhật ký, menu và báo cáo bot Telegram
+
+- Trang Telegram tải lại 30 nhật ký gần nhất mỗi 3 giây khi tab đang hiển thị và giữ kết quả trước nếu tải lỗi. Admin có nút cập nhật menu chat riêng trên Telegram với `/tk`, `/baocao` và `/help`.
+- `/tk` dùng dữ liệu TKQC đã đồng bộ nếu có. `/baocao` nhận `today` và `to day`, tiếp tục khi một TKQC lỗi, báo rõ phần chưa đọc được và tách chi tiêu theo tiền tệ. Giữ xác thực khách theo D-069 và kiểm tra trạng thái TKQC khi đọc báo cáo. Khi truy vấn trường thanh toán bổ sung trả HTTP 400, connector chỉ dùng phản hồi cơ bản nếu xác minh không có dư nợ dương.
+- Xác minh local: 62 test tập trung và build frontend đạt. Toàn bộ backend có 792 test đạt, còn lỗi đã ghi nhận ở `test_prepaid.py::test_low_balance_outbox_once_then_rearms`. Kiểm thử dùng Meta và Telegram mô phỏng. Bản sửa chưa triển khai lên máy chủ.
+
+## Cập nhật 2026-11-29 — Xác thực cả Chat ID và username Telegram (D-069)
+
+- Bot kiểm tra Chat ID cá nhân và username từ tin nhắn riêng. Thiếu hoặc sai một trường, ID bị trùng hoặc khách đã vô hiệu hóa sẽ không xem được dữ liệu khách. Hồ sơ thiếu một trường cần admin xác minh và bổ sung, kể cả hồ sơ trước đây từng dùng được nhờ một trường.
+- `/tk` dùng phân công TKQC hiện hành. AI, báo cáo và yêu cầu chiến dịch cũng áp dụng xác thực mới. Form khách hàng từ chối gán cùng Chat ID cho hai hồ sơ đang hoạt động. Chat ID đã liên kết với khách đang hoạt động dùng quyền khách, kể cả khi có tên trong danh sách nhân viên. Hướng dẫn mới có trên trang Telegram.
+- Xác minh local: 99 test tập trung đạt, gồm `/tk` qua webhook mô phỏng. Build frontend đạt. Toàn bộ backend có 786 test đạt và lỗi đã ghi nhận trước đó ở `test_prepaid.py::test_low_balance_outbox_once_then_rearms`. Bản sửa chưa triển khai lên máy chủ.
+
 ## Cập nhật 2026-11-29 (chiều) — Telegram dùng được với khách hàng: cách ly dữ liệu, siết cổng, webhook tự cấu hình
 
 Rà soát phát hiện bot được thiết kế cho admin; đưa khách vào whitelist để chat sẽ mở cho họ mọi lệnh. Đã sửa:
@@ -12,7 +24,7 @@ Rà soát phát hiện bot được thiết kế cho admin; đưa khách vào wh
 - **Kiểm thử:** 27 test mới (`test_telegram_customers.py`). Lỗi `test_auto_fulfillment_and_bm_preferences::test_clients_bm_preferences_api` phụ thuộc thứ tự test và **đã có sẵn trên main** (không do thay đổi này).
 - **Hiện trạng đo được:** bot `@adsos_manager_bot` hợp lệ nhưng Telegram **chưa có webhook** (0 tin chờ); DB dev có 33 khách, 0 người liên kết chat ID.
 
-**Việc chủ dự án cần làm để khách nhắn được:** (1) trên server mở Telegram → nhập token + Chat ID nhân viên → Lưu (webhook tự thiết lập); (2) Khách hàng → gắn Telegram username hoặc Chat ID; (3) **dừng backend local** hoặc dùng bot khác cho máy dev.
+**Việc chủ dự án cần làm để khách nhắn được:** (1) trên server mở Telegram → nhập token + Chat ID nhân viên → Lưu (webhook tự thiết lập); (2) Khách hàng → lưu cả Telegram username và Chat ID theo D-069; (3) **dừng backend local** hoặc dùng bot khác cho máy dev.
 
 ## Cập nhật 2026-11-29 — Cấu hình tích hợp nhập trên web (D-068)
 

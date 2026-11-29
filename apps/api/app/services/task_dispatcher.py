@@ -53,32 +53,19 @@ def get_verified_customer(
     chat_id: str,
     username: Optional[str] = None,
 ) -> Optional[Customer]:
-    """Chỉ xác thực danh tính khách hàng dựa trên binding telegram_chat_id hoặc telegram_username đã kiểm chứng."""
+    """Xác thực cả hai trường trên một hồ sơ hoạt động có Chat ID duy nhất."""
     clean_chat_id = str(chat_id).strip()
-    clean_user = username.strip().lower().lstrip("@") if username else None
-
-    # 1. Tìm theo telegram_chat_id
-    cust = session.scalar(
-        select(Customer).where(Customer.telegram_chat_id == clean_chat_id, Customer.is_active.is_(True))
-    )
-    if cust:
-        if clean_user and not cust.telegram_username:
-            cust.telegram_username = clean_user
-            session.flush()
-        return cust
-
-    # 2. Tìm theo telegram_username
-    if clean_user:
-        cust = session.scalar(
-            select(Customer).where(Customer.telegram_username == clean_user, Customer.is_active.is_(True))
-        )
-        if cust:
-            if not cust.telegram_chat_id:
-                cust.telegram_chat_id = clean_chat_id
-                session.flush()
-            return cust
-
-    return None
+    clean_user = (username or "").strip().lstrip("@").lower()
+    if not clean_chat_id or not clean_user:
+        return None
+    matches = session.scalars(
+        select(Customer).where(Customer.telegram_chat_id == clean_chat_id, Customer.is_active.is_(True)).limit(2)
+    ).all()
+    if len(matches) != 1:
+        return None
+    customer = matches[0]
+    stored_user = (customer.telegram_username or "").strip().lstrip("@").lower()
+    return customer if stored_user == clean_user else None
 
 
 def scan_mentioned_customer(session: Session, text: str) -> Optional[Customer]:
@@ -201,7 +188,7 @@ def dispatch_client_message(
 ) -> dict[str, Any]:
     """Xử lý tin nhắn khách hàng gửi tới Telegram, phân loại và lưu thành tác vụ có cấu trúc.
     
-    Bảo mật: Chỉ xác thực danh tính dựa trên liên kết telegram_chat_id hoặc telegram_username.
+    Bảo mật: Xác thực danh tính bằng cả telegram_chat_id và telegram_username.
     Không bao giờ tiết lộ số dư hoặc tài sản riêng tư cho các chat chưa được xác thực.
     """
     task_type, extracted, priority = classify_client_message(message_text)

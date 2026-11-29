@@ -13,11 +13,9 @@ import json
 import logging
 from typing import Any, Optional
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.customer import Customer
 from app.services.ai.providers.base import BaseLLMProvider, LLMMessage
 from app.services.ai.providers.gemini import GeminiProvider
 from app.services.ai.providers.mock import MockLLMProvider
@@ -26,6 +24,7 @@ from app.services.ai.sanitizer import sanitize_data_for_ai
 from app.services.ai.tools.base import ToolContext, ToolDefinition
 from app.services.ai.tools.customer_tools import CUSTOMER_TOOLS
 from app.services.ai.tools.staff_tools import STAFF_TOOLS
+from app.services.task_dispatcher import get_verified_customer
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +82,7 @@ class AIOrchestrator:
         staff_username: Optional[str] = None,
         telegram_chat_id: Optional[str] = None,
         max_turns: int = 5,
+        telegram_username: Optional[str] = None,
     ) -> dict[str, Any]:
         """Thực thi luồng trò chuyện có Tool Calling an toàn."""
         clean_chat_id = str(telegram_chat_id).strip() if telegram_chat_id else None
@@ -98,15 +98,12 @@ class AIOrchestrator:
                     "tools_used": [],
                     "status": "unauthorized",
                 }
-            cust = db.scalar(
-                select(Customer).where(Customer.telegram_chat_id == clean_chat_id, Customer.is_active == True)
-            )
+            cust = get_verified_customer(db, clean_chat_id, telegram_username)
             if not cust:
                 return {
                     "reply": (
-                        f"⛔ <b>Chưa liên kết tài khoản</b>\n\n"
-                        f"Telegram Chat ID <code>{clean_chat_id}</code> của bạn chưa được liên kết với bất kỳ khách hàng nào trên hệ thống Ads Business OS.\n"
-                        "Vui lòng liên hệ Quản trị viên để được cấp quyền sử dụng."
+                        "⛔ <b>Chưa liên kết tài khoản</b>\n\n"
+                        "Vui lòng liên hệ Quản trị viên để kiểm tra Chat ID và username trong hồ sơ khách hàng."
                     ),
                     "tools_used": [],
                     "status": "unauthorized",
