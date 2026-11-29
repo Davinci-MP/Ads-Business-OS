@@ -2,6 +2,11 @@
 
 Trang: `/config/wallets`, truy cập từ Cấu hình. Binance Spot/Funding USDT và connector đọc PingPong Issuing 2.7.1 đã được triển khai; OKX/MEXC chưa hỗ trợ. PingPong xem [PINGPONG_CONNECTION.md](PINGPONG_CONNECTION.md), chưa nghiệm thu live bằng khóa thật.
 
+## Chạy trên server công khai (tùy chọn)
+- Mặc định endpoint ví/sàn chỉ loopback (`127.0.0.1`). Đặt `ADSOS_EXCHANGE_ALLOW_REMOTE=true` để mở cho server công khai (ví dụ Railway) vì khóa chỉ có quyền **đọc**.
+- Khi mở vẫn bắt buộc đủ ba lớp: `X-Adsos-Wallet-Token` khớp `ADSOS_EXCHANGE_ADMIN_TOKEN` (≥32 ký tự), `origin` nằm trong `ADSOS_EXCHANGE_UI_ORIGINS`, và app ép khóa **chỉ đọc** (`validate_read_permissions` từ chối mọi khóa có quyền giao dịch/rút/chuyển). Credentials đi qua HTTPS, mã hóa Fernet khi lưu.
+- Để nguyên (mặc định tắt) nếu chỉ chạy máy local.
+
 ## Bảo mật local
 
 - Backend bind `127.0.0.1`, không chạy qua proxy công khai. Mỗi request quản trị cần `X-Adsos-Wallet-Token`, so sánh với `ADSOS_EXCHANGE_ADMIN_TOKEN` (ít nhất 32 ký tự). Token chỉ ở bộ nhớ trang, reload phải mở lại.

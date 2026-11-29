@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     exchange_master_key: str = ""
     exchange_admin_token: str = ""
     exchange_ui_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Mặc định ví/sàn chỉ loopback (BINANCE_CONNECTION). Đặt true để cho phép truy cập từ
+    # server công khai: vẫn bắt buộc exchange_admin_token + origin + ép khóa chỉ-đọc.
+    exchange_allow_remote: bool = False
     exchange_scheduler_enabled: bool = False
     exchange_scheduler_lock_port: int = 8912
     exchange_sync_interval_minutes: int = 30
