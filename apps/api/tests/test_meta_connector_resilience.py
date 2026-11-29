@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app.connectors.meta import (
+    MetaAPIError,
     MetaAdsConnector,
     RateLimitTelemetry,
     decrypt_token_if_encrypted,
@@ -89,6 +90,25 @@ def test_meta_connector_batch_and_billing_mock():
     batch_res = connector.batch_request([{"method": "GET", "relative_url": "act_mock_1"}])
     assert len(batch_res) == 1
     assert batch_res[0]["code"] == 200
+
+
+@pytest.mark.parametrize("balance", ["0", "500", None])
+def test_billing_read_retries_without_optional_field_only_if_no_debt(balance):
+    fields = []
+
+    def handler(request):
+        fields.append(request.url.params["fields"])
+        if "adspaymentcycle" in fields[-1]:
+            return httpx.Response(400, json={"error": {"code": 100}})
+        return httpx.Response(200, json={"account_status": 1, "balance": balance, "currency": "USD"})
+
+    with MetaAdsConnector(access_token="fixture", transport=httpx.MockTransport(handler)) as connector:
+        if balance == "0":
+            assert connector.get_ad_account_billing_health("act_123")["balance"] == 0
+        else:
+            with pytest.raises(MetaAPIError):
+                connector.get_ad_account_billing_health("act_123")
+    assert len(fields) == 2 and "adspaymentcycle" not in fields[1]
 
 
 def test_graph_get_paginated_cursor():

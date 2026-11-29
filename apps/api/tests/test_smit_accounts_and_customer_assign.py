@@ -1124,8 +1124,8 @@ def test_telegram_setcamp_customer_ownership_verification(db: Session):
     # TH1: Người dùng lạ gõ lệnh tự nhiên Pattern 1 -> BỊ TỪ CHỐI
     update_stranger = {
         "message": {
-            "chat": {"id": 123456},
-            "from": {"username": "ke_la_mat", "first_name": "Kẻ Lạ"},
+            "chat": {"id": 123456, "type": "private"},
+            "from": {"id": 123456, "username": "ke_la_mat", "first_name": "Kẻ Lạ"},
             "text": "set ads tài khoản ID: 777888999 theo Camp Chuyển Đổi VIP",
         }
     }
@@ -1136,8 +1136,8 @@ def test_telegram_setcamp_customer_ownership_verification(db: Session):
     # TH2: Chính chủ gửi lệnh tự nhiên Pattern 1 -> THÀNH CÔNG và tạo RemoteViaCommand
     update_owner_nat = {
         "message": {
-            "chat": {"id": 778899},
-            "from": {"username": "chinh_chu_ads", "first_name": "Chính Chủ"},
+            "chat": {"id": 778899, "type": "private"},
+            "from": {"id": 778899, "username": "chinh_chu_ads", "first_name": "Chính Chủ"},
             "text": "set ads tài khoản ID: 777888999 theo Camp Chuyển Đổi VIP",
         }
     }
@@ -1149,8 +1149,8 @@ def test_telegram_setcamp_customer_ownership_verification(db: Session):
     # TH3: Chính chủ gửi lệnh rút gọn Pattern 2: /setcamp <act_id> <draft> -> THÀNH CÔNG
     update_owner_slash = {
         "message": {
-            "chat": {"id": 778899},
-            "from": {"username": "chinh_chu_ads", "first_name": "Chính Chủ"},
+            "chat": {"id": 778899, "type": "private"},
+            "from": {"id": 778899, "username": "chinh_chu_ads", "first_name": "Chính Chủ"},
             "text": "/setcamp 777888999 DRAFT-VIP-01",
         }
     }

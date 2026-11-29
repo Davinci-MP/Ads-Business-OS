@@ -1,6 +1,7 @@
 """Kiểm thử Telegram Bot Agent (Whitelist, Command Dispatching, Webhook, REST APIs)."""
 
 from decimal import Decimal
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -22,6 +23,32 @@ def test_telegram_connector_whitelist():
     assert connector.is_chat_allowed("789012") is True  # Whitelisted
     assert connector.is_chat_allowed(345678) is True    # Whitelisted as int
     assert connector.is_chat_allowed("999999") is False # Stranger
+
+
+def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monkeypatch):
+    from app.db import get_db
+
+    live = TelegramBotConnector(bot_token="fixture")
+    monkeypatch.setattr("app.api.v1.telegram_bot.get_configured_telegram_connector", lambda _: live)
+    requests = []
+
+    def accept_commands(url, *, json, timeout):
+        requests.append(json)
+        return httpx.Response(200, json={"ok": True, "result": True}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("app.connectors.telegram.httpx.post", accept_commands)
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        remote = TestClient(app, base_url="https://api.example.com", client=("203.0.113.9", 50000))
+        assert remote.post("/api/v1/telegram/commands/sync").status_code == 403
+        assert requests == []
+        assert TestClient(app).post("/api/v1/telegram/commands/sync").status_code == 200
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert [data.get("language_code") for data in requests] == [None, "vi", "en"]
+    assert all(data["scope"] == {"type": "all_private_chats"} for data in requests)
+    assert all([item["command"] for item in data["commands"]] == ["tk", "baocao", "help"] for data in requests)
 
 
 def test_telegram_agent_unauthorized_rejection(db):

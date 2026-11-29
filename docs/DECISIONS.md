@@ -227,3 +227,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | # | Quyết định |
 |---|---|
 | D-068 | Chủ dự án yêu cầu cấu hình tích hợp **ngay trên web** thay vì đặt từng biến môi trường. OWNER đăng nhập nhập Facebook App (ID/Secret/Redirect URI), Google Sheets (Service Account JSON + Spreadsheet), ví TRON, Gemini API Key, chế độ chạy server của ví/sàn tại Cài đặt → Tích hợp. Giá trị lưu bảng `app_settings`, **mã hóa Fernet** bằng `ADSOS_EXCHANGE_MASTER_KEY`; API không bao giờ trả lại bí mật (chỉ trạng thái, 4 ký tự cuối, email service account); mỗi lần đổi ghi `staff_audit_logs` (chỉ tên khóa). Giá trị trong DB ưu tiên hơn biến môi trường; xóa → quay về env. Ngoại lệ của quy tắc "secrets chỉ qua env" giống ngoại lệ khóa sàn (BINANCE_CONNECTION). **Vẫn bắt buộc env:** `ADSOS_DATABASE_URL`, `ADSOS_EXCHANGE_MASTER_KEY`, `ADSOS_STAFF_AUTH_SECRET`, `APP_ENV`, `ADSOS_DEFAULT_OWNER_PASSWORD` (cần có trước khi hệ thống chạy). **Không đưa vào form:** `ADSOS_META_WRITES_ENABLED` và `ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED` — bật ghi thật lên Meta/Google Sheets phải là quyết định riêng qua approval flow, không qua form. Telegram giữ form riêng (đã mã hóa trong DB từ trước). |
+
+## Đã duyệt — 2026-11-29: xác thực khách hàng qua Telegram
+
+| # | Quyết định |
+|---|---|
+| D-069 | Admin lưu Chat ID cá nhân và username Telegram hiện tại trong hồ sơ khách hàng. Bot chỉ xác thực khách qua tin nhắn riêng khi ID người gửi và username cùng khớp một hồ sơ đang hoạt động. So khớp username không phân biệt hoa thường và chấp nhận hồ sơ có tiền tố `@`. Mỗi Chat ID liên kết tối đa một khách đang hoạt động. Bot không tự điền các trường liên kết từ tin nhắn. `/tk` chỉ trả TKQC đang gán cho khách đã xác thực. |

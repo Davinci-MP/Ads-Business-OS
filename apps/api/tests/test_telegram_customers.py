@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.meta import MetaAdsConnector
+from app.connectors.meta import MetaAPIError, MetaAdsConnector
 from app.connectors.telegram import TelegramBotConnector
 from app.core.config import settings
 from app.core.security import create_access_token, hash_password
@@ -66,6 +66,8 @@ def _via(db) -> ViaProfile:
 
 
 def _customer(db, name, chat_id=None, username=None) -> Customer:
+    if chat_id and username is None:
+        username = f"khach_{chat_id}"
     customer = Customer(name=name, telegram_chat_id=chat_id, telegram_username=username, is_active=True)
     db.add(customer)
     db.commit()
@@ -82,9 +84,10 @@ def _account(db, via, customer, name, **kw) -> SyncedAdAccount:
     return acc
 
 
-def _update(chat_id, text, username=None):
+def _update(chat_id, text, username=None, *, chat_type="private", sender_id=None):
     return {"update_id": next(_seq) + 5_000_000,
-            "message": {"chat": {"id": int(chat_id)}, "text": text, "from": {"username": username, "first_name": "Khach"}}}
+            "message": {"chat": {"id": int(chat_id), "type": chat_type}, "text": text,
+                        "from": {"id": int(sender_id or chat_id), "username": username or f"khach_{chat_id}", "first_name": "Khach"}}}
 
 
 def _chat_id() -> str:
@@ -110,12 +113,13 @@ def test_khach_chi_thay_tai_khoan_cua_minh(db):
     agent, tg, _ = _agent()
     via = _via(db)
     chat_a, chat_b = _chat_id(), _chat_id()
-    cust_a = _customer(db, "Khach A", chat_a)
+    cust_a = _customer(db, "Khach A", chat_a, "Khach_Dung_Chu")
     cust_b = _customer(db, "Khach B", chat_b)
+    tg.allowed_chat_ids.add(chat_a)
     acc_a = _account(db, via, cust_a, "Tai khoan cua A")
     acc_b = _account(db, via, cust_b, "Tai khoan bi mat cua B", amount_spent=999.0)
 
-    res = agent.process_update(db, _update(chat_a, "/tk"))
+    res = agent.process_update(db, _update(chat_a, "/tk", username="khach_dung_chu"))
     assert res["status"] == "processed"
     reply = _last_text(tg)
     assert "Tai khoan cua A" in reply and acc_a.act_id in reply
@@ -139,6 +143,58 @@ def test_khach_khong_xem_duoc_bao_cao_tai_khoan_khac(db):
     assert meta.insight_calls == []  # không gọi Meta cho tài khoản của người khác
 
 
+def test_staff_tk_reads_saved_accounts_without_live_meta_calls(db, monkeypatch):
+    _, tg, _ = _agent()
+    meta = MetaAdsConnector(use_mock=False)
+    agent = TelegramBotAgent(meta_connector=meta, telegram_connector=tg)
+    customer = _customer(db, "Khach da dong bo", _chat_id())
+    saved = _account(db, _via(db), customer, "TK da dong bo USD", amount_spent=123.45)
+
+    def unexpected_call(*args):
+        pytest.fail("/tk phải ưu tiên dữ liệu TKQC đã đồng bộ")
+
+    monkeypatch.setattr(meta, "get_ad_accounts", unexpected_call)
+    monkeypatch.setattr(meta, "get_ad_account_billing_health", unexpected_call)
+    assert agent.process_update(db, _update(STAFF_CHAT, "/tk"))["status"] == "processed"
+    assert saved.act_id in _last_text(tg) and "123.45 USD" in _last_text(tg)
+    assert "dữ liệu đồng bộ đã lưu" in _last_text(tg)
+
+
+def test_today_report_returns_partial_results_and_keeps_currencies_separate(db, monkeypatch):
+    agent, tg, meta = _agent()
+    via = _via(db)
+    chat = _chat_id()
+    customer = _customer(db, "Khach bao cao theo ky", chat)
+    other = _customer(db, "Khach bao cao khac", _chat_id())
+    failed = _account(db, via, customer, "TK API loi")
+    usd = _account(db, via, customer, "TK USD")
+    vnd = _account(db, via, customer, "TK VND", currency="VND")
+    blocked = _account(db, via, customer, "TK bi han che")
+    hidden = _account(db, via, other, "TK khach khac")
+
+    def billing(act_id):
+        return {"account_status": 2 if act_id == f"act_{blocked.act_id}" else 1, "balance": "0"}
+
+    def insights(act_id, date_preset):
+        assert date_preset == "today"
+        meta.insight_calls.append(act_id)
+        if act_id == f"act_{failed.act_id}":
+            raise MetaAPIError("Lỗi Meta mô phỏng", status_code=400)
+        if act_id == f"act_{usd.act_id}":
+            return [{"campaign_name": "Camp <USD>", "account_currency": "USD", "spend": "12.50"}]
+        return [{"campaign_name": "Camp VND", "account_currency": "VND", "spend": "1000"}]
+
+    monkeypatch.setattr(meta, "get_ad_account_billing_health", billing)
+    monkeypatch.setattr(meta, "get_performance_insights", insights)
+    assert agent.process_update(db, _update(chat, "/baocao@bot to day"))["status"] == "processed"
+    reply = _last_text(tg)
+    assert "HÔM NAY" in reply and "Camp &lt;USD&gt;" in reply
+    assert "12.50 USD · 1,000 VND" in reply
+    assert "2/4 TKQC chưa đọc được báo cáo" in reply
+    assert f"act_{hidden.act_id}" not in reply
+    assert set(meta.insight_calls) == {f"act_{row.act_id}" for row in (failed, usd, vnd)}
+
+
 def test_khach_bi_chan_cac_lenh_chi_danh_cho_nhan_vien(db):
     agent, tg, _ = _agent()
     chat = _chat_id()
@@ -160,14 +216,50 @@ def test_khach_gap_tro_giup_rieng_khong_lo_lenh_noi_bo(db):
     assert "&lt;D&gt;" in reply  # tên khách được escape HTML, không làm hỏng định dạng tin nhắn
 
 
-def test_nhan_dien_khach_bang_username_va_tu_gan_chat_id(db):
+def test_username_dung_khong_tu_gan_chat_id(db):
     agent, tg, _ = _agent()
     chat = _chat_id()
     customer = _customer(db, "Khach U", username="khach_username_u")
     res = agent.process_update(db, _update(chat, "/tk", username="Khach_Username_U"))
-    assert res["status"] == "processed"
+    assert res["status"] == "rejected"
     db.refresh(customer)
-    assert customer.telegram_chat_id == chat
+    assert customer.telegram_chat_id is None
+
+
+def test_tk_tu_choi_danh_tinh_thieu_sai_hoac_chat_nhom(db):
+    agent, tg, _ = _agent()
+    chat_a, chat_b = _chat_id(), _chat_id()
+    customer = _customer(db, "Khach Xac Minh", chat_a, "khach_xac_minh")
+    _customer(db, "Khach Khac", chat_b, "khach_khac")
+    tg.allowed_chat_ids.add(chat_a)
+    account = _account(db, _via(db), customer, "TK da gan")
+    missing_username = _update(chat_a, "/tk", username="khach_xac_minh")
+    del missing_username["message"]["from"]["username"]
+
+    for update in (
+        _update(chat_a, "/tk", username="khach_khac"),
+        _update(chat_b, "/tk", username="khach_xac_minh"),
+        _update(chat_a, "/tk", username="khach_xac_minh", chat_type="supergroup"),
+        _update(chat_a, "/tk", username="khach_xac_minh", sender_id=chat_b),
+        missing_username,
+    ):
+        assert agent.process_update(db, update)["status"] == "rejected"
+        assert account.act_id not in _last_text(tg)
+    db.refresh(customer)
+    assert (customer.telegram_chat_id, customer.telegram_username) == (chat_a, "khach_xac_minh")
+
+
+def test_tk_tu_choi_chat_id_trung_va_ho_so_vo_hieu_hoa(db):
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    customer = _customer(db, "Khach Trung ID", chat, "khach_trung_id")
+    other = _customer(db, "Khach Trung ID Khac", chat, "khach_trung_id_khac")
+    account = _account(db, _via(db), customer, "TK can bao ve")
+    assert agent.process_update(db, _update(chat, "/tk", username="khach_trung_id"))["status"] == "rejected"
+    customer.is_active = other.is_active = False
+    db.commit()
+    assert agent.process_update(db, _update(chat, "/tk", username="khach_trung_id"))["status"] == "rejected"
+    assert account.act_id not in _last_text(tg)
 
 
 def test_nhan_vien_trong_whitelist_van_dung_day_du_lenh(db):
@@ -194,6 +286,7 @@ def test_khach_chat_tu_do_di_qua_ai_voi_quyen_khach(db, monkeypatch):
     res = agent.process_update(db, _update(chat, "xin chao ban"))
     assert res["status"] == "processed" and _last_text(tg) == "Xin chào từ trợ lý"
     assert captured["role"] == "customer" and captured["telegram_chat_id"] == chat
+    assert captured["telegram_username"] == f"khach_{chat}"
 
 
 def test_loi_noi_bo_khong_ro_ri_cho_khach(db, monkeypatch):

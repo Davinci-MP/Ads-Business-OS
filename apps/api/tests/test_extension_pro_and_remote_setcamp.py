@@ -266,7 +266,7 @@ def test_telegram_bot_setcamp_command(db):
         token_status="ACTIVE",
         uid_live_status="LIVE",
     )
-    customer = Customer(name="Khách Set Camp 998877", telegram_chat_id="998877")
+    customer = Customer(name="Khách Set Camp 998877", telegram_chat_id="998877", telegram_username="fast_food_ads")
     db.add_all([via, customer])
     db.flush()
     db.add(
@@ -285,6 +285,7 @@ def test_telegram_bot_setcamp_command(db):
         "/setcamp 123987 MauFastFood",
         actor="test_user",
         chat_id="998877",
+        username="fast_food_ads",
     )
 
     assert "Đã tiếp nhận lệnh Set Camp" in reply

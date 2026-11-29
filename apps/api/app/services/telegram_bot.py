@@ -9,6 +9,7 @@ Tuân thủ nghiêm ngặt:
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import html
 import logging
 import re
@@ -18,7 +19,7 @@ from typing import Any, Optional
 from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session
 
-from app.connectors.meta import MetaAdsConnector, decrypt_token_if_encrypted
+from app.connectors.meta import MetaAPIError, MetaAdsConnector, decrypt_token_if_encrypted
 from app.connectors.telegram import TelegramBotConnector
 from app.core.config import settings
 from app.models.customer import Customer, utcnow
@@ -28,13 +29,14 @@ from app.services.remote_commands import enqueue_set_camp
 
 logger = logging.getLogger(__name__)
 
-# Khách hàng (đã liên kết, KHÔNG nằm trong whitelist nhân viên) chỉ được dùng các lệnh này.
+# Khách hàng đã liên kết chỉ được dùng các lệnh này.
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
     "/start", "/help", "/ai", "/copilot", "/hoi",
     "/setcamp", "/set_camp", "/autocamp",
     "/tk", "/accounts", "/taikhoan", "/baocao", "/report",
 }
+ACCOUNT_REPORT_COMMANDS = {"/tk", "/accounts", "/taikhoan", "/baocao", "/report"}
 
 _ACCOUNT_STATUS_VI = {
     1: ("🟢", "Hoạt động"), 2: ("🔴", "Bị vô hiệu hóa"), 3: ("🟡", "Chưa thanh toán (nợ)"),
@@ -93,7 +95,7 @@ class TelegramBotAgent:
         """Thông báo khi chỉ có dữ liệu giả lập (ngoài local) — không bao giờ trả dữ liệu giả cho người dùng."""
         from app.services.meta_tokens import mock_blocked
 
-        if not mock_blocked(self.meta):
+        if not (mock_blocked(self.meta) or (self.telegram.mode == "live" and self.meta.mode == "mock")):
             return None
         if customer is not None:
             return "ℹ️ Hệ thống chưa lấy được dữ liệu báo cáo lúc này. Vui lòng thử lại sau hoặc liên hệ nhân viên."
@@ -124,7 +126,6 @@ class TelegramBotAgent:
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref"}
         cmd_first = text.split()[0].lower().split("@")[0]
         admin_command = cmd_first in ADMIN_COMMANDS
-        is_admin = bool(self.telegram.admin_chat_id and str(chat_id) == str(self.telegram.admin_chat_id))
         natural_setcamp = re.match(
             r"^\s*set\s+ads\s+tài\s+khoản\s+(?:id\s*:?\s*)?([0-9a-zA-Z_]+)\s+theo\s+(.+)$",
             text,
@@ -133,9 +134,18 @@ class TelegramBotAgent:
         is_setcamp = cmd_first in {"/setcamp", "/set_camp", "/autocamp"} or natural_setcamp is not None
         from app.services.task_dispatcher import get_verified_customer
 
-        # Khách được nhận diện bằng Chat ID đã liên kết, hoặc username Telegram đã đăng ký (tự gắn Chat ID).
-        linked_customer = get_verified_customer(session, str(chat_id), from_user.get("username"))
+        private_sender = chat.get("type") == "private" and from_user.get("id") == chat_id
+        linked_customer = (
+            get_verified_customer(session, str(chat_id), from_user.get("username")) if private_sender else None
+        )
         is_staff = self.telegram.is_chat_allowed(chat_id)
+        if is_staff:
+            # Hồ sơ khách vẫn phải qua xác thực khách nếu ID bị đưa nhầm vào danh sách nhân viên.
+            customer_id = session.scalar(select(Customer.id).where(
+                Customer.telegram_chat_id == str(chat_id), Customer.is_active.is_(True),
+            ).limit(1))
+            is_staff = customer_id is None
+        is_admin = is_staff and str(chat_id) == str(self.telegram.admin_chat_id)
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."
@@ -154,11 +164,13 @@ class TelegramBotAgent:
             return {"status": "rejected", "chat_id": chat_id, "reason": "customer_not_linked", "text": reject_msg}
 
         if not is_setcamp and not is_staff and linked_customer is None:
-            reject_msg = (
-                f"⛔ <b>Từ chối truy cập</b>\n\n"
-                f"Telegram này (Chat ID <code>{chat_id}</code>) chưa được liên kết với khách hàng nào.\n"
-                f"Vui lòng gửi Chat ID trên cho nhân viên để được liên kết."
-            )
+            reject_msg = "⛔ <b>Từ chối truy cập</b>\n\nVui lòng nhắn riêng cho bot để tra cứu thông tin khách hàng."
+            if private_sender:
+                reject_msg = (
+                    f"⛔ <b>Từ chối truy cập</b>\n\n"
+                    f"Chưa xác minh được hồ sơ khách hàng cho Chat ID <code>{chat_id}</code>.\n"
+                    "Vui lòng gửi Chat ID và @username hiện tại cho nhân viên để kiểm tra liên kết."
+                )
             self.telegram.send_message(chat_id, reject_msg)
             try:
                 log = TelegramActivityLog(
@@ -197,8 +209,8 @@ class TelegramBotAgent:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "admin_only"}
 
-        # Khách hàng (không thuộc whitelist nhân viên) bị giới hạn bộ lệnh và chỉ thấy dữ liệu của mình.
-        customer_scope = linked_customer if not is_staff else None
+        # Khách hàng bị giới hạn bộ lệnh và chỉ thấy dữ liệu của mình.
+        customer_scope = linked_customer
         if customer_scope is not None and text.startswith("/") and cmd_first not in CUSTOMER_COMMANDS:
             reject_msg = "⛔ Lệnh này chỉ dành cho nhân viên. Gõ /help để xem các lệnh bạn dùng được."
             self.telegram.send_message(chat_id, reject_msg)
@@ -220,7 +232,7 @@ class TelegramBotAgent:
 
         # 2. Điều phối lệnh Bot hoặc Tự động phân loại tác vụ khách hàng
         sender_name = from_user.get("first_name") or username
-        raw_tg_username = from_user.get("username")
+        verified_username = from_user.get("username") if linked_customer is not None else None
 
         # Kiểm tra mẫu lệnh tự nhiên: "set ads tài khoản ID: <act_id> theo <draft>"
         nat_match = natural_setcamp
@@ -232,7 +244,7 @@ class TelegramBotAgent:
                 act_id_input=act_arg,
                 draft_input=draft_arg,
                 chat_id=str(chat_id),
-                username=raw_tg_username,
+                username=verified_username,
             )
         elif text.startswith("/"):
             reply_text = self.dispatch_command(
@@ -240,7 +252,7 @@ class TelegramBotAgent:
                 text,
                 actor=f"tg_{username}",
                 chat_id=str(chat_id),
-                username=raw_tg_username,
+                username=verified_username,
                 customer=customer_scope,
             )
         else:
@@ -255,34 +267,46 @@ class TelegramBotAgent:
                 res = dispatch_client_message(
                     session=session,
                     chat_id=str(chat_id),
-                    username=from_user.get("username"),
+                    username=verified_username,
                     sender_name=sender_name,
                     message_text=text,
                     telegram_connector=self.telegram,
                 )
                 reply_text = res["reply_text"]
             else:
-                # Gửi tới AI Orchestrator với CUSTOMER_TOOLS (khóa cứng theo telegram_chat_id)
+                # AI dùng cùng định danh Telegram đã xác thực như các lệnh của khách.
                 from app.services.ai.orchestrator import AIOrchestrator
                 ai_res = AIOrchestrator().process_chat(
                     db=session,
                     message=text,
                     role="customer",
                     telegram_chat_id=str(chat_id),
+                    telegram_username=verified_username,
                 )
                 reply_text = ai_res.get("reply") or ""
                 if not reply_text:
                     res = dispatch_client_message(
                         session=session,
                         chat_id=str(chat_id),
-                        username=from_user.get("username"),
+                        username=verified_username,
                         sender_name=sender_name,
                         message_text=text,
                         telegram_connector=self.telegram,
                     )
                     reply_text = res["reply_text"]
         if reply_text:
-            self.telegram.send_message(chat_id, reply_text)
+            if cmd_first in ACCOUNT_REPORT_COMMANDS:
+                # Các dòng do formatter sinh đều cân bằng thẻ HTML.
+                chunk = ""
+                for line in reply_text.splitlines(keepends=True):
+                    if chunk and len(chunk) + len(line) > 3800:
+                        self.telegram.send_message(chat_id, chunk.rstrip())
+                        chunk = ""
+                    chunk += line
+                if chunk.strip():
+                    self.telegram.send_message(chat_id, chunk.rstrip())
+            else:
+                self.telegram.send_message(chat_id, reply_text)
             # Ghi Activity Log
             try:
                 log = TelegramActivityLog(
@@ -317,10 +341,8 @@ class TelegramBotAgent:
         cmd_line = command_line.strip()
         if not cmd_line:
             return ""
-        self._bind_meta(session)
-
         parts = cmd_line.split()
-        cmd = parts[0].lower()
+        cmd = parts[0].lower().split("@", 1)[0]
         args = parts[1:]
 
         try:
@@ -350,6 +372,7 @@ class TelegramBotAgent:
                 if len(args) != 1:
                     return "Cú pháp: /khoatk &lt;mã_tài_khoản&gt; (hoặc /khoatkn &lt;mã_tài_khoản&gt;)"
                 from app.services.meta_risk import lock_account
+                self._bind_meta(session)
                 result = lock_account(session, self.meta, args[0], actor)
                 return result["message"]
             elif cmd in ("/set_bm", "/setbm", "/bm_pref"):
@@ -364,9 +387,11 @@ class TelegramBotAgent:
                     message=prompt,
                     role="customer",
                     telegram_chat_id=chat_id,
+                    telegram_username=username,
                 )
                 return res.get("reply") or "Không có phản hồi từ AI."
             elif cmd in ("/status", "/trangthai"):
+                self._bind_meta(session)
                 return self._cmd_status()
             else:
                 return (
@@ -421,30 +446,47 @@ class TelegramBotAgent:
         )
 
     @staticmethod
-    def _fmt_money(value: Optional[float], currency: Optional[str]) -> str:
+    def _decimal_money(value: Decimal | float | str | None) -> Decimal | None:
+        if value is None:
+            return None
+        try:
+            amount = Decimal(str(value))
+        except InvalidOperation:
+            return None
+        return amount if amount.is_finite() else None
+
+    @staticmethod
+    def _fmt_money(value: Decimal | float | str | None, currency: str | None) -> str:
         """Tiền theo đúng đơn vị của từng tài khoản (VND/JPY... không lẻ; còn lại 2 số lẻ). Không cộng chéo tiền tệ."""
         from app.services.via_manager import META_OFFSET_ONE_CURRENCIES
 
         cur = (currency or "").upper()
-        if value is None:
+        amount = TelegramBotAgent._decimal_money(value)
+        if amount is None or not cur:
             return "—"
         digits = 0 if cur in META_OFFSET_ONE_CURRENCIES else 2
-        return f"{value:,.{digits}f} {cur}".strip()
+        rounded = amount.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+        return f"{rounded:,.{digits}f} {html.escape(cur)}"
 
-    def _customer_account_rows(self, session: Session, customer: Customer) -> list[dict[str, Any]]:
-        """Chỉ các tài khoản ĐÃ GÁN cho khách này (ADS CHECK gán qua SyncedAdAccount; hệ cũ qua AdAccountAssignment)."""
+    def _account_rows(self, session: Session, customer: Customer | None) -> list[dict[str, Any]]:
+        """Đọc ảnh đồng bộ, thêm phân công từ hệ cũ khi trả lời khách hàng."""
         from app.models.ad_account import AdAccount, AdAccountAssignment
 
         rows: dict[str, dict[str, Any]] = {}
-        for acc in session.scalars(
-            select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer.id).order_by(SyncedAdAccount.name)
-        ).all():
-            act = str(acc.act_id).replace("act_", "")
+        query = select(SyncedAdAccount).order_by(SyncedAdAccount.name)
+        if customer is not None:
+            query = query.where(SyncedAdAccount.customer_id == customer.id)
+        for acc in session.scalars(query):
+            act = str(acc.act_id).removeprefix("act_")
+            if not act.isdecimal():
+                continue
             rows[act] = {
                 "act_id": act, "name": acc.name, "currency": acc.currency, "status": acc.account_status,
                 "spent": acc.amount_spent or acc.total_spend, "debt": acc.balance,
                 "as_of": acc.last_scanned_at or acc.updated_at,
             }
+        if customer is None:
+            return list(rows.values())
         for asg in session.scalars(
             select(AdAccountAssignment).where(
                 AdAccountAssignment.customer_id == customer.id, AdAccountAssignment.valid_to.is_(None)
@@ -452,21 +494,24 @@ class TelegramBotAgent:
         ).all():
             legacy = session.get(AdAccount, asg.ad_account_id)
             act = str(getattr(legacy, "meta_ad_account_id", "") or "").replace("act_", "")
-            if legacy is not None and act and act not in rows:
+            if legacy is not None and act.isdecimal() and act not in rows:
                 rows[act] = {"act_id": act, "name": legacy.name, "currency": None, "status": None,
                              "spent": None, "debt": None, "as_of": None}
         return list(rows.values())
 
     def _customer_accounts_text(self, session: Session, customer: Customer) -> str:
-        rows = self._customer_account_rows(session, customer)
+        rows = self._account_rows(session, customer)
         if not rows:
             return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn. Vui lòng liên hệ nhân viên."
-        lines = ["📊 <b>TÀI KHOẢN QUẢNG CÁO CỦA BẠN</b>\n"]
+        return self._format_saved_accounts(rows, "TÀI KHOẢN QUẢNG CÁO CỦA BẠN")
+
+    def _format_saved_accounts(self, rows: list[dict[str, Any]], title: str) -> str:
+        lines = [f"📊 <b>{title}</b>\n", "Nguồn: dữ liệu đồng bộ đã lưu.\n"]
         newest = None
         for row in rows:
             emoji, label = _ACCOUNT_STATUS_VI.get(row["status"], ("⚪", "Chưa rõ"))
             lines.append(
-                f"{emoji} <b>{html.escape(str(row['name']))}</b> (<code>act_{html.escape(row['act_id'])}</code>)\n"
+                f"{emoji} <b>{html.escape(' '.join(str(row['name']).split()))}</b> (<code>act_{html.escape(row['act_id'])}</code>)\n"
                 f"   • Trạng thái: {label}\n"
                 f"   • Đã chi tiêu: {self._fmt_money(row['spent'], row['currency'])} | "
                 f"Dư nợ cước: {self._fmt_money(row['debt'], row['currency'])}\n"
@@ -477,16 +522,26 @@ class TelegramBotAgent:
             from zoneinfo import ZoneInfo
 
             stamp = newest.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
-            lines.append(f"🕒 <i>Số liệu cập nhật lúc {stamp}</i>")
+            lines.append(f"🕒 <i>Lần cập nhật mới nhất: {stamp}</i>")
         return "\n".join(lines)
 
     def _cmd_accounts(self, session: Session | None = None, customer: Customer | None = None) -> str:
         if customer is not None and session is not None:
             return self._customer_accounts_text(session, customer)
+        if session is not None:
+            self._bind_meta(session)
+            if self.meta.mode != "mock" or settings.app_env != "local" or self.telegram.mode == "live":
+                saved = self._account_rows(session, None)
+                if saved:
+                    return self._format_saved_accounts(saved, "DANH SÁCH TÀI KHOẢN QUẢNG CÁO")
         unavailable = self._meta_unavailable()
         if unavailable:
             return unavailable
-        accounts = self.meta.get_ad_accounts()
+        try:
+            accounts = self.meta.get_ad_accounts()
+        except MetaAPIError as exc:
+            self._log_meta_read_error("danh sách TKQC", None, exc)
+            return "⚠️ Chưa đọc được danh sách TKQC từ Meta. Kiểm tra VIA và quyền đọc trong AdsOS."
         if not accounts:
             return "ℹ️ Không tìm thấy tài khoản quảng cáo nào được liên kết."
 
@@ -496,114 +551,130 @@ class TelegramBotAgent:
             name = acc.get("name") or act_id
             curr = acc.get("currency", "USD")
 
-            health = self.meta.get_ad_account_billing_health(act_id)
+            try:
+                health = self.meta.get_ad_account_billing_health(act_id)
+            except MetaAPIError as exc:
+                self._log_meta_read_error("thông tin TKQC", act_id, exc)
+                lines.append(f"• <b>{html.escape(str(name))}</b> (<code>{html.escape(act_id)}</code>): Chưa đọc được trạng thái và số liệu.")
+                continue
             status_label = health.get("account_status_label", "Hoạt động")
             status_emoji = "🟢" if health.get("account_status") == 1 else "🔴"
-            spent = health.get("amount_spent", 0.0)
-            balance = health.get("balance", 0.0)
+            spent = self._fmt_money(health.get("amount_spent"), curr)
+            balance = self._fmt_money(health.get("balance"), curr)
 
             lines.append(
-                f"{status_emoji} <b>{name}</b> (<code>{act_id}</code>)\n"
+                f"{status_emoji} <b>{html.escape(str(name))}</b> (<code>{html.escape(act_id)}</code>)\n"
                 f"   • Trạng thái: {status_label}\n"
-                f"   • Đã chi tiêu: {spent:,.0f} {curr} | Nợ cước: {balance:,.0f} {curr}\n"
+                f"   • Đã chi tiêu: {spent} | Nợ cước: {balance}\n"
             )
 
         return "\n".join(lines)
 
+    @staticmethod
+    def _log_meta_read_error(action: str, act_id: str | None, exc: MetaAPIError) -> None:
+        logger.warning("Telegram không đọc được %s từ Meta: account=%s HTTP=%s code=%s",
+                       action, act_id, exc.status_code, exc.error_code)
+
     def _cmd_report(self, args: list[str], session: Session | None = None, customer: Customer | None = None) -> str:
+        preset_names = {"today": "Hôm nay", "yesterday": "Hôm qua", "last_7d": "7 ngày qua", "this_month": "Tháng này"}
+        account_id = None
+        preset = " ".join(args).lower() or "today"
+        if preset == "to day":
+            preset = "today"
+        if preset not in preset_names:
+            account_id = "act_" + args[0].lower().removeprefix("act_")
+            preset = " ".join(args[1:]).lower() or "today"
+            if preset == "to day":
+                preset = "today"
+            if preset not in preset_names or not re.fullmatch(r"act_(?:[0-9]+|mock_[0-9]+)", account_id):
+                return "⚠️ Cú pháp: <code>/baocao [mã TKQC] [today|yesterday|last_7d|this_month]</code>."
+
+        allowed: set[str] = set()
+        if customer is not None:
+            if session is not None:
+                allowed = {f"act_{row['act_id']}" for row in self._account_rows(session, customer)}
+            if account_id and account_id not in allowed:
+                return "⛔ Tài khoản này không thuộc quyền của bạn."
+            if not allowed:
+                return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn để lập báo cáo."
+        if session is not None:
+            self._bind_meta(session)
         unavailable = self._meta_unavailable(customer)
         if unavailable:
             return unavailable
-        allowed: Optional[set[str]] = None
-        if customer is not None:
-            allowed = {f"act_{r['act_id']}" for r in self._customer_account_rows(session, customer)} if session else set()
-            if not allowed:
-                return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn để lập báo cáo."
-        preset = "today"
-        account_id: Optional[str] = None
-
-        if len(args) == 1:
-            if args[0] in ("today", "yesterday", "last_7d", "this_month"):
-                preset = args[0]
-            else:
-                account_id = args[0]
-        elif len(args) >= 2:
-            account_id = args[0]
-            preset = args[1]
-
-        target_accounts = []
-        if account_id:
-            act_fmt = account_id if account_id.startswith("act_") else f"act_{account_id}"
-            if allowed is not None and act_fmt not in allowed:
-                return "⛔ Tài khoản này không thuộc quyền của bạn."  # không xác nhận tài khoản có tồn tại hay không
-            target_accounts = [act_fmt]
-        elif allowed is not None:
-            target_accounts = sorted(allowed)
-        else:
-            acc_list = self.meta.get_ad_accounts()
-            target_accounts = [a["meta_ad_account_id"] for a in acc_list]
-
+        if not allowed and not account_id and session is not None and self.meta.mode != "mock":
+            allowed = {f"act_{row['act_id']}" for row in self._account_rows(session, None)}
+        if not allowed and not account_id:
+            try:
+                allowed = {row["meta_ad_account_id"] for row in self.meta.get_ad_accounts()}
+            except MetaAPIError as exc:
+                self._log_meta_read_error("danh sách TKQC báo cáo", None, exc)
+                return "⚠️ Chưa đọc được danh sách TKQC từ Meta. Bạn có thể thử báo cáo theo mã TKQC."
+        target_accounts = [account_id] if account_id else sorted(allowed)
         if not target_accounts:
             return "ℹ️ Không có tài khoản nào để lập báo cáo."
 
-        preset_names = {
-            "today": "Hôm nay",
-            "yesterday": "Hôm qua",
-            "last_7d": "7 ngày qua",
-            "this_month": "Tháng này",
-        }
-        period_title = preset_names.get(preset, preset)
+        blocks = [f"📈 <b>BÁO CÁO HIỆU SUẤT ({preset_names[preset].upper()})</b>\n"]
+        spend_by_currency: dict[str, Decimal] = {}
+        total_clicks = total_impressions = total_conv = total_msgs = 0
+        accounts_with_rows = unavailable_accounts = 0
 
-        blocks = [f"📈 <b>BÁO CÁO HIỆU SUẤT ({period_title.upper()})</b>\n"]
-
-        total_spend = 0.0
-        total_clicks = 0
-        total_impressions = 0
-        total_conv = 0
-        total_msgs = 0
+        from app.services.meta_account_policy import validate_account_policy
 
         for act_id in target_accounts:
-            if session is not None:
-                from app.services.meta_account_policy import validate_account_policy
-                validate_account_policy(session, self.meta, act_id)
-            insights = self.meta.get_performance_insights(act_id, date_preset=preset)
+            safe_id = html.escape(act_id)
+            try:
+                health = validate_account_policy(session, self.meta, act_id) if session is not None else {}
+                insights = self.meta.get_performance_insights(act_id, date_preset=preset)
+            except MetaAPIError as exc:
+                self._log_meta_read_error("báo cáo TKQC", act_id, exc)
+                blocks.append(f"• <code>{safe_id}</code>: Chưa đọc được dữ liệu Meta. Kiểm tra VIA và quyền đọc.")
+                unavailable_accounts += 1
+                continue
+            except ValueError:
+                blocks.append(f"• <code>{safe_id}</code>: Chưa đủ điều kiện lấy báo cáo. Kiểm tra trạng thái TKQC trong AdsOS.")
+                unavailable_accounts += 1
+                continue
             if not insights:
-                blocks.append(f"• <code>{act_id}</code>: Chưa có dữ liệu phát sinh trong kỳ.")
+                blocks.append(f"• <code>{safe_id}</code>: Chưa có dữ liệu phát sinh trong kỳ.")
                 continue
 
+            accounts_with_rows += 1
             for row in insights:
-                spend = row.get("spend", 0.0)
+                currency = str(row.get("account_currency") or health.get("currency") or "").strip().upper()
+                spend = self._decimal_money(row.get("spend"))
                 imp = row.get("impressions", 0)
                 clicks = row.get("clicks", 0)
                 ctr = row.get("ctr", 0.0)
-                cpc = row.get("cpc", 0.0)
-                cpm = row.get("cpm", 0.0)
                 conv = row.get("conversions", 0)
                 msg = row.get("messages", 0)
-
-                total_spend += spend
+                if currency and spend is not None:
+                    spend_by_currency[currency] = spend_by_currency.get(currency, Decimal(0)) + spend
                 total_clicks += clicks
                 total_impressions += imp
                 total_conv += conv
                 total_msgs += msg
 
-                cname = row.get("campaign_name") or row.get("campaign_id")
+                cname = html.escape(" ".join(str(row.get("campaign_name") or row.get("campaign_id") or "Chiến dịch").split()))
                 blocks.append(
-                    f"🎯 <b>{cname}</b> (<code>{act_id}</code>)\n"
-                    f"   • Chi phí: <b>{spend:,.0f} đ</b>\n"
+                    f"🎯 <b>{cname}</b> (<code>{safe_id}</code>)\n"
+                    f"   • Chi phí: <b>{self._fmt_money(spend, currency)}</b>\n"
                     f"   • Lượt hiển thị: {imp:,} | Click: {clicks:,} (CTR: {ctr:.2f}%)\n"
-                    f"   • CPC: {cpc:,.0f} đ | CPM: {cpm:,.0f} đ\n"
+                    f"   • CPC: {self._fmt_money(row.get('cpc'), currency)} | CPM: {self._fmt_money(row.get('cpm'), currency)}\n"
                     f"   • Chuyển đổi / Tin nhắn: <b>{conv}</b> / <b>{msg}</b>\n"
                 )
 
-        blocks.append(
-            f"━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 <b>TỔNG CỘNG:</b>\n"
-            f"• Chi tiêu: <b>{total_spend:,.0f} đ</b>\n"
-            f"• Lượt click: <b>{total_clicks:,}</b> (Hiển thị: {total_impressions:,})\n"
-            f"• Chuyển đổi: <b>{total_conv}</b> | Tin nhắn: <b>{total_msgs}</b>"
-        )
-
+        if accounts_with_rows:
+            totals = " · ".join(self._fmt_money(value, cur) for cur, value in sorted(spend_by_currency.items()))
+            blocks.append(
+                "━━━━━━━━━━━━━━━━━━━\n"
+                "💰 <b>TỔNG PHẦN DỮ LIỆU ĐÃ ĐỌC</b>\n"
+                f"• Chi tiêu: <b>{totals or '—'}</b>\n"
+                f"• Lượt click: <b>{total_clicks:,}</b> | Hiển thị: <b>{total_impressions:,}</b>\n"
+                f"• Chuyển đổi: <b>{total_conv:,}</b> | Tin nhắn: <b>{total_msgs:,}</b>"
+            )
+        if unavailable_accounts:
+            blocks.append(f"⚠️ {unavailable_accounts}/{len(target_accounts)} TKQC chưa đọc được báo cáo.")
         return "\n".join(blocks)
 
     def _handle_remote_setcamp(
@@ -614,11 +685,12 @@ class TelegramBotAgent:
         chat_id: str,
         username: Optional[str] = None,
     ) -> str:
-        """Xác thực bằng chat_id rồi chỉ xếp lệnh; backend không gọi Meta write API."""
+        """Xác thực danh tính Telegram rồi xếp lệnh vào hàng đợi."""
         try:
             command = enqueue_set_camp(
                 session,
                 chat_id=str(chat_id),
+                username=username,
                 act_id=act_id_input,
                 campaign_name=draft_input,
             )

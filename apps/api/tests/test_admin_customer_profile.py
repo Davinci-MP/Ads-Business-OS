@@ -39,6 +39,16 @@ def test_duplicate_customer_name_keeps_existing_profile(db):
     assert customer.name == "Tên giữ lại"
 
 
+def test_telegram_chat_id_cannot_be_shared_by_active_customers(db):
+    create_customer(db, "Khách đã liên kết", telegram_chat_id="70003501", telegram_username="khach_lien_ket")
+    other = create_customer(db, "Khách chưa liên kết")
+    with pytest.raises(AccountError, match="Telegram Chat ID đã được gắn"):
+        create_customer(db, "Khách trùng liên kết", telegram_chat_id=" 70003501 ")
+    with pytest.raises(AccountError, match="Telegram Chat ID đã được gắn"):
+        update_customer_profile(db, other.id, other.name, "70003501", "khach_khac", other.fee_rate)
+    assert other.telegram_chat_id is None
+
+
 def test_customer_profile_api_validates_and_serializes_decimal(db):
     app.dependency_overrides[get_db] = lambda: db
     try:
