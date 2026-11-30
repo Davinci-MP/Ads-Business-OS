@@ -1,14 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchJson, postJson } from "../../lib/api";
+import { fetchJson, postJson, putJson } from "../../lib/api";
+
+type MetaAccountItem = string | {
+  meta_ad_account_id: string;
+  name?: string | null;
+  timezone_name?: string | null;
+  currency?: string | null;
+};
+
+function formatMetaAccount(account: MetaAccountItem): string {
+  if (typeof account === "string") return account;
+  return [account.name, account.meta_ad_account_id, account.timezone_name, account.currency]
+    .filter(Boolean).join(" · ");
+}
+
+function getMetaAccountKey(account: MetaAccountItem, index: number): string {
+  const id = typeof account === "string" ? account : account.meta_ad_account_id;
+  return id || `meta-account-${index}`;
+}
 
 type MetaCheck = {
   mode: string;
   api_version: string;
-  accounts_accessible: number;
-  ok: boolean;
-  error: string | null;
+  accounts_accessible: MetaAccountItem[];
+  ok?: boolean;
+  error?: string | null;
 };
 
 type LatestBalance = {
@@ -140,7 +158,7 @@ export default function ConfigPage() {
   const toggleSync = useCallback(async (next: boolean) => {
     setWalletMsg(null); setWalletError(null);
     try {
-      await fetch("/api/v1/usdt/wallet", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto_sync: next }) });
+      await putJson("/usdt/wallet", { auto_sync: next });
       setWalletMsg(next ? "Đã BẬT tự đồng bộ." : "Đã TẮT tự đồng bộ.");
       await loadWallet();
     } catch (e) { setWalletError((e as Error).message); }
@@ -299,9 +317,18 @@ export default function ConfigPage() {
           </li>
           <li>api_version: {check.api_version}</li>
           <li>
-            token + <code>ads_read</code>: <b>{check.ok ? "OK" : "LỖI"}</b>
+            token + <code>ads_read</code>: <b>{check.ok === false || check.error ? "LỖI" : "OK"}</b>
           </li>
-          <li>Số ad account truy cập được: {check.accounts_accessible}</li>
+          <li>
+            Số ad account truy cập được: {check.accounts_accessible.length}
+            {check.accounts_accessible.length > 0 && (
+              <ul>
+                {check.accounts_accessible.map((acc, idx) => (
+                  <li key={getMetaAccountKey(acc, idx)}>{formatMetaAccount(acc)}</li>
+                ))}
+              </ul>
+            )}
+          </li>
         </ul>
       )}
 
