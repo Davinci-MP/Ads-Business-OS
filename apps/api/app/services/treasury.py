@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Any
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.exchange import (
@@ -41,21 +41,29 @@ def _to_dec(val: Any) -> Decimal:
 
 
 def get_treasury_summary(session: Session) -> dict[str, Any]:
-    """Tổng hợp nguồn vốn toàn diện: TRON + Binance + PingPong."""
+    """Tổng hợp nguồn vốn toàn diện: TRON + Binance + PingPong (batch query, không N+1)."""
 
     # 1. TRON WALLETS
     tron_wallets = session.scalars(select(UsdtWallet)).all()
+    latest_tron_by_wallet: dict[int, UsdtWalletBalance] = {}
+    if tron_wallets:
+        wallet_ids = [w.id for w in tron_wallets]
+        tron_rn = func.row_number().over(
+            partition_by=UsdtWalletBalance.wallet_id,
+            order_by=(UsdtWalletBalance.read_at.desc(), UsdtWalletBalance.id.desc()),
+        ).label("rn")
+        tron_sub = select(UsdtWalletBalance.id.label("bid"), tron_rn).where(
+            UsdtWalletBalance.wallet_id.in_(wallet_ids)
+        ).subquery()
+        for bal in session.scalars(
+            select(UsdtWalletBalance).join(tron_sub, UsdtWalletBalance.id == tron_sub.c.bid).where(tron_sub.c.rn == 1)
+        ).all():
+            latest_tron_by_wallet[bal.wallet_id] = bal
+
     tron_items = []
     total_tron_usdt = Decimal("0")
-
     for w in tron_wallets:
-        latest_bal = session.scalars(
-            select(UsdtWalletBalance)
-            .where(UsdtWalletBalance.wallet_id == w.id)
-            .order_by(UsdtWalletBalance.read_at.desc(), UsdtWalletBalance.id.desc())
-            .limit(1)
-        ).first()
-
+        latest_bal = latest_tron_by_wallet.get(w.id)
         bal_dec = _to_dec(latest_bal.balance) if latest_bal else Decimal("0")
         total_tron_usdt += bal_dec
         tron_items.append({
@@ -67,42 +75,39 @@ def get_treasury_summary(session: Session) -> dict[str, Any]:
             "last_error": w.last_error,
         })
 
-    # 2. BINANCE CONNECTIONS
-    binance_conns = session.scalars(
+    # 2. EXCHANGE CONNECTIONS (Binance & PingPong trong 1 query)
+    active_conns = session.scalars(
         select(ExchangeConnection).where(
-            ExchangeConnection.provider == EXCH_PROVIDER_BINANCE,
             ExchangeConnection.status == EXCH_STATUS_ACTIVE,
+            ExchangeConnection.provider.in_((EXCH_PROVIDER_BINANCE, EXCH_PROVIDER_PINGPONG)),
         )
     ).all()
+    binance_conns = [c for c in active_conns if c.provider == EXCH_PROVIDER_BINANCE]
+    pingpong_conns = [c for c in active_conns if c.provider == EXCH_PROVIDER_PINGPONG]
+
+    binance_snaps_by_key: dict[tuple[int, str], ExchangeBalanceSnapshot] = {}
+    if binance_conns:
+        b_ids = [c.id for c in binance_conns]
+        b_rn = func.row_number().over(
+            partition_by=(ExchangeBalanceSnapshot.connection_id, ExchangeBalanceSnapshot.wallet_type),
+            order_by=(ExchangeBalanceSnapshot.read_at.desc(), ExchangeBalanceSnapshot.id.desc()),
+        ).label("rn")
+        b_sub = select(ExchangeBalanceSnapshot.id.label("sid"), b_rn).where(
+            ExchangeBalanceSnapshot.connection_id.in_(b_ids),
+            ExchangeBalanceSnapshot.wallet_type.in_((EXCH_WALLET_SPOT, EXCH_WALLET_FUNDING)),
+            ExchangeBalanceSnapshot.asset == "USDT",
+        ).subquery()
+        for snap in session.scalars(
+            select(ExchangeBalanceSnapshot).join(b_sub, ExchangeBalanceSnapshot.id == b_sub.c.sid).where(b_sub.c.rn == 1)
+        ).all():
+            binance_snaps_by_key[(snap.connection_id, snap.wallet_type)] = snap
 
     binance_items = []
     total_binance_spot_usdt = Decimal("0")
     total_binance_funding_usdt = Decimal("0")
-
     for c in binance_conns:
-        # Lấy snapshot mới nhất của Spot USDT
-        spot_snap = session.scalars(
-            select(ExchangeBalanceSnapshot)
-            .where(
-                ExchangeBalanceSnapshot.connection_id == c.id,
-                ExchangeBalanceSnapshot.wallet_type == EXCH_WALLET_SPOT,
-                ExchangeBalanceSnapshot.asset == "USDT",
-            )
-            .order_by(ExchangeBalanceSnapshot.read_at.desc(), ExchangeBalanceSnapshot.id.desc())
-            .limit(1)
-        ).first()
-
-        # Lấy snapshot mới nhất của Funding USDT
-        funding_snap = session.scalars(
-            select(ExchangeBalanceSnapshot)
-            .where(
-                ExchangeBalanceSnapshot.connection_id == c.id,
-                ExchangeBalanceSnapshot.wallet_type == EXCH_WALLET_FUNDING,
-                ExchangeBalanceSnapshot.asset == "USDT",
-            )
-            .order_by(ExchangeBalanceSnapshot.read_at.desc(), ExchangeBalanceSnapshot.id.desc())
-            .limit(1)
-        ).first()
+        spot_snap = binance_snaps_by_key.get((c.id, EXCH_WALLET_SPOT))
+        funding_snap = binance_snaps_by_key.get((c.id, EXCH_WALLET_FUNDING))
 
         spot_free = _to_dec(spot_snap.free) if spot_snap else Decimal("0")
         funding_free = _to_dec(funding_snap.free) if funding_snap else Decimal("0")
@@ -132,12 +137,33 @@ def get_treasury_summary(session: Session) -> dict[str, Any]:
     total_binance_usdt = total_binance_spot_usdt + total_binance_funding_usdt
 
     # 3. PINGPONG CONNECTIONS (Balances & VCC)
-    pingpong_conns = session.scalars(
-        select(ExchangeConnection).where(
-            ExchangeConnection.provider == EXCH_PROVIDER_PINGPONG,
-            ExchangeConnection.status == EXCH_STATUS_ACTIVE,
-        )
-    ).all()
+    pingpong_balances_by_conn: dict[int, dict[str, ExchangeBalanceSnapshot]] = {}
+    pingpong_cards_by_conn: dict[int, list[ExchangeCardSnapshot]] = {}
+    if pingpong_conns:
+        p_ids = [c.id for c in pingpong_conns]
+        p_bal_rn = func.row_number().over(
+            partition_by=(ExchangeBalanceSnapshot.connection_id, ExchangeBalanceSnapshot.asset),
+            order_by=(ExchangeBalanceSnapshot.read_at.desc(), ExchangeBalanceSnapshot.id.desc()),
+        ).label("rn")
+        p_bal_sub = select(ExchangeBalanceSnapshot.id.label("sid"), p_bal_rn).where(
+            ExchangeBalanceSnapshot.connection_id.in_(p_ids)
+        ).subquery()
+        for snap in session.scalars(
+            select(ExchangeBalanceSnapshot).join(p_bal_sub, ExchangeBalanceSnapshot.id == p_bal_sub.c.sid).where(p_bal_sub.c.rn == 1)
+        ).all():
+            pingpong_balances_by_conn.setdefault(snap.connection_id, {})[snap.asset] = snap
+
+        p_card_rn = func.row_number().over(
+            partition_by=(ExchangeCardSnapshot.connection_id, ExchangeCardSnapshot.card_id),
+            order_by=(ExchangeCardSnapshot.read_at.desc(), ExchangeCardSnapshot.id.desc()),
+        ).label("rn")
+        p_card_sub = select(ExchangeCardSnapshot.id.label("cid"), p_card_rn).where(
+            ExchangeCardSnapshot.connection_id.in_(p_ids)
+        ).subquery()
+        for card in session.scalars(
+            select(ExchangeCardSnapshot).join(p_card_sub, ExchangeCardSnapshot.id == p_card_sub.c.cid).where(p_card_sub.c.rn == 1)
+        ).all():
+            pingpong_cards_by_conn.setdefault(card.connection_id, []).append(card)
 
     pingpong_items = []
     pingpong_currencies_agg: dict[str, dict[str, Decimal]] = {}
@@ -146,19 +172,7 @@ def get_treasury_summary(session: Session) -> dict[str, Any]:
     total_cards_spending_limit = Decimal("0")
 
     for c in pingpong_conns:
-        # Lấy tất cả snapshots gần nhất của connection này
-        raw_snaps = session.scalars(
-            select(ExchangeBalanceSnapshot)
-            .where(ExchangeBalanceSnapshot.connection_id == c.id)
-            .order_by(ExchangeBalanceSnapshot.read_at.desc(), ExchangeBalanceSnapshot.id.desc())
-            .limit(100)
-        ).all()
-
-        latest_by_curr: dict[str, ExchangeBalanceSnapshot] = {}
-        for s in raw_snaps:
-            if s.asset not in latest_by_curr:
-                latest_by_curr[s.asset] = s
-
+        latest_by_curr = pingpong_balances_by_conn.get(c.id, {})
         balances_summary = {}
         for curr, s in latest_by_curr.items():
             avail = _to_dec(s.free)
@@ -176,24 +190,11 @@ def get_treasury_summary(session: Session) -> dict[str, Any]:
             pingpong_currencies_agg[curr]["pending"] += pending
             pingpong_currencies_agg[curr]["total"] += total
 
-        # Thẻ ảo VCC
-        card_snaps = session.scalars(
-            select(ExchangeCardSnapshot)
-            .where(ExchangeCardSnapshot.connection_id == c.id)
-            .order_by(ExchangeCardSnapshot.read_at.desc(), ExchangeCardSnapshot.id.desc())
-            .limit(200)
-        ).all()
-
-        latest_cards: dict[str, ExchangeCardSnapshot] = {}
-        for card in card_snaps:
-            if card.card_id not in latest_cards:
-                latest_cards[card.card_id] = card
-
         conn_active_cards = 0
         conn_cards_balance = Decimal("0")
         conn_cards_limit = Decimal("0")
 
-        for card in latest_cards.values():
+        for card in pingpong_cards_by_conn.get(c.id, []):
             if card.status == "ACTIVE":
                 conn_active_cards += 1
                 c_bal = _to_dec(card.available_balance)

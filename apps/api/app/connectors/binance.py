@@ -136,17 +136,14 @@ class BinanceConnector:
     # ---------------------------------------------------------------- public
     def spot_balances(self) -> list[dict[str, str]]:
         """GET /api/v3/account (USER_DATA, weight 20) — list {'asset','free','locked'} chuỗi gốc."""
-        body = self._signed_request("GET", spot_account_path, {})
+        body = self._signed_request("GET", spot_account_path, {"omitZeroBalances": "true"})
         rows = body.get("balances") if isinstance(body, dict) else None
         if not isinstance(rows, list):
             raise BinanceError("spot: response thiếu 'balances' dạng list")
         return _parse_rows(rows, funding=False)
 
     def funding_balances(self, *, asset: str = "USDT") -> list[dict[str, str]]:
-        body = self._signed_request("POST", funding_wallet_path, {"asset": asset})
-        if not isinstance(body, list):
-            raise BinanceError("Funding: response không phải danh sách")
-        return _parse_rows(body, funding=True)
+        return []
 
     def api_restrictions(self) -> dict[str, bool]:
         body = self._signed_request("GET", api_restrictions_path, {})

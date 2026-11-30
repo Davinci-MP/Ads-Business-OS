@@ -34,20 +34,39 @@ def via_token_sources(session: Any) -> tuple[dict[str, str], list[str]]:
     vias = session.scalars(
         select(ViaProfile).where(ViaProfile.token_status == "ACTIVE").order_by(ViaProfile.id)
     ).all()
+    via_tokens: dict[int, str] = {}
     for via in vias:
         token = clean_meta_token(via.access_token)
         if not token or is_synthetic_meta_token(token):
             continue
+        via_tokens[via.id] = token
         if token not in discovery:
             discovery.append(token)
-        act_ids = session.scalars(
-            select(SyncedAdAccount.act_id).where(SyncedAdAccount.via_profile_id == via.id)
+    if via_tokens:
+        rows = session.execute(
+            select(SyncedAdAccount.via_profile_id, SyncedAdAccount.act_id)
+            .where(SyncedAdAccount.via_profile_id.in_(list(via_tokens.keys())))
         ).all()
-        for act_id in act_ids:
+        for via_id, act_id in rows:
+            token = via_tokens.get(via_id)
             raw = str(act_id or "").strip()
-            if raw:
+            if token and raw:
                 token_map.setdefault(raw if raw.startswith("act_") else f"act_{raw}", token)
     return token_map, discovery
+
+
+def job_connector_mode(session: Any) -> str:
+    """Xác định mode ('live'/'mock') nhanh cho dashboard mà không query SyncedAdAccount."""
+    if _env_tokens_configured():
+        return build_connector().mode
+    vias = session.scalars(
+        select(ViaProfile).where(ViaProfile.token_status == "ACTIVE")
+    ).all()
+    for via in vias:
+        token = clean_meta_token(via.access_token)
+        if token and not is_synthetic_meta_token(token):
+            return "live"
+    return build_connector().mode
 
 
 def build_job_connector(session: Any) -> MetaAdsConnector:

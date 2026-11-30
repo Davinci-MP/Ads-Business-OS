@@ -134,10 +134,11 @@ export default function TreasurySummary() {
         <div className="flex items-center gap-3">
           <button
             type="button"
+            disabled={loading}
             onClick={load}
-            className="px-4 py-2 rounded-full bg-[#1f1f1f] hover:bg-[#282828] text-[#b3b3b3] hover:text-white border border-[#333333] text-xs font-bold uppercase tracking-[1.4px] transition"
+            className="px-4 py-2 rounded-full bg-[#1f1f1f] hover:bg-[#282828] text-[#b3b3b3] hover:text-white border border-[#333333] text-xs font-bold uppercase tracking-[1.4px] transition disabled:opacity-60"
           >
-            Làm mới
+            {loading ? "Đang cập nhật…" : "Làm mới"}
           </button>
           <Link
             href="/config/wallets"

@@ -11,10 +11,10 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.services.meta_tokens import build_job_connector
+from app.services.meta_tokens import job_connector_mode
 from app.models import (
     AuditLog, AdAccount, AdAccountAssignment, AdAccountSnapshot, Campaign, Customer,
     DriftRecord, RemoteViaCommand, SpendSnapshot, SyncedAdAccount,
@@ -92,7 +92,7 @@ def overview(session: Session) -> dict[str, Any]:
     )
 
     return {
-        "mode": build_job_connector(session).mode,
+        "mode": job_connector_mode(session),
         "totals": {
             "customers": len(customers),
             "accounts_total": len(accounts),
@@ -116,14 +116,62 @@ def overview(session: Session) -> dict[str, Any]:
 
 
 def campaign_rows(session: Session) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
     campaigns = session.execute(select(Campaign).order_by(Campaign.id)).scalars().all()
+    if not campaigns:
+        return []
+    campaign_ids = [c.id for c in campaigns]
     account_map = {a.id: a for a in session.execute(select(AdAccount)).scalars().all()}
     customer_map = {c.id: c.name for c in session.execute(select(Customer)).scalars().all()}
+
+    latest_rn = func.row_number().over(
+        partition_by=SpendSnapshot.campaign_id,
+        order_by=(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()),
+    ).label("rn")
+    latest_sub = select(SpendSnapshot.id.label("sid"), latest_rn).where(
+        SpendSnapshot.campaign_id.in_(campaign_ids),
+        SpendSnapshot.data_status == DATA_VERIFIED,
+    ).subquery()
+    latest_map = {
+        s.campaign_id: s
+        for s in session.scalars(select(SpendSnapshot).join(latest_sub, SpendSnapshot.id == latest_sub.c.sid).where(latest_sub.c.rn == 1)).all()
+    }
+
+    ckpt_rn = func.row_number().over(
+        partition_by=SpendSnapshot.campaign_id,
+        order_by=(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()),
+    ).label("rn")
+    ckpt_sub = select(SpendSnapshot.id.label("sid"), ckpt_rn).where(
+        SpendSnapshot.campaign_id.in_(campaign_ids),
+        SpendSnapshot.is_checkpoint_9h.is_(True),
+    ).subquery()
+    ckpt_map = {
+        s.campaign_id: s
+        for s in session.scalars(select(SpendSnapshot).join(ckpt_sub, SpendSnapshot.id == ckpt_sub.c.sid).where(ckpt_sub.c.rn == 1)).all()
+    }
+
+    drift_rn = func.row_number().over(
+        partition_by=DriftRecord.campaign_id,
+        order_by=(DriftRecord.computed_at.desc(), DriftRecord.id.desc()),
+    ).label("rn")
+    drift_sub = select(DriftRecord.id.label("did"), drift_rn).where(
+        DriftRecord.campaign_id.in_(campaign_ids)
+    ).subquery()
+    drift_map = {
+        d.campaign_id: d
+        for d in session.scalars(select(DriftRecord).join(drift_sub, DriftRecord.id == drift_sub.c.did).where(drift_sub.c.rn == 1)).all()
+    }
+
+    unverified_ids = set(session.scalars(
+        select(SpendSnapshot.campaign_id)
+        .where(SpendSnapshot.campaign_id.in_(campaign_ids), SpendSnapshot.data_status == DATA_UNVERIFIED)
+        .distinct()
+    ).all())
+
+    rows: list[dict[str, Any]] = []
     for campaign in campaigns:
-        latest = _latest_snapshot(session, campaign.id)
-        checkpoint = _latest_checkpoint(session, campaign.id)
-        drift = _latest_drift(session, campaign.id)
+        latest = latest_map.get(campaign.id)
+        checkpoint = ckpt_map.get(campaign.id)
+        drift = drift_map.get(campaign.id)
         account = account_map.get(campaign.ad_account_id)
         rows.append(
             {
@@ -147,11 +195,7 @@ def campaign_rows(session: Session) -> list[dict[str, Any]]:
                 "latest_spend_at": _iso(latest.snapshot_at) if latest else None,
                 "drift_amount": str(drift.drift_amount) if drift else None,
                 "recognition_status": campaign.recognition_status,
-                "unverified": session.execute(
-                    select(SpendSnapshot.id)
-                    .where(SpendSnapshot.campaign_id == campaign.id, SpendSnapshot.data_status == DATA_UNVERIFIED)
-                    .limit(1)
-                ).scalar_one_or_none() is not None,
+                "unverified": campaign.id in unverified_ids,
                 "updated_at": _iso(latest.snapshot_at) if latest else None,
             }
         )
@@ -159,15 +203,37 @@ def campaign_rows(session: Session) -> list[dict[str, Any]]:
 
 
 def account_rows(session: Session) -> list[dict[str, Any]]:
+    accounts = session.execute(select(AdAccount).order_by(AdAccount.id)).scalars().all()
+    if not accounts:
+        return []
+    account_by_id = {a.id: a for a in accounts}
+    customer_map = {c.id: c.name for c in session.execute(select(Customer)).scalars().all()}
+    now = datetime.now(timezone.utc)
+    all_assignments = session.execute(
+        select(AdAccountAssignment).order_by(AdAccountAssignment.valid_from.desc())
+    ).scalars().all()
+    history_by_account: dict[int, list[AdAccountAssignment]] = {}
+    for h in all_assignments:
+        history_by_account.setdefault(h.ad_account_id, []).append(h)
+
     rows: list[dict[str, Any]] = []
-    for account in session.execute(select(AdAccount).order_by(AdAccount.id)).scalars().all():
-        customer_id, customer_name, assignment_status, current_assignment_id = _current_customer(session, account.id)
-        history = session.execute(
-            select(AdAccountAssignment)
-            .where(AdAccountAssignment.ad_account_id == account.id)
-            .order_by(AdAccountAssignment.valid_from.desc())
-        ).scalars().all()
-        replaced_by = session.get(AdAccount, account.replaced_by_id) if account.replaced_by_id else None
+    for account in accounts:
+        history = history_by_account.get(account.id, [])
+        active = [
+            h for h in history
+            if h.valid_from <= now and (h.valid_to is None or h.valid_to > now)
+        ]
+        if not active:
+            customer_id, customer_name, assignment_status, current_assignment_id = None, None, "UNASSIGNED", None
+        elif len(active) != 1:
+            customer_id, customer_name, assignment_status, current_assignment_id = None, None, "CONFLICT", None
+        else:
+            row = active[0]
+            customer_id = row.customer_id
+            customer_name = customer_map.get(row.customer_id)
+            assignment_status = "ASSIGNED"
+            current_assignment_id = row.id
+        replaced_by = account_by_id.get(account.replaced_by_id) if account.replaced_by_id else None
         rows.append(
             {
                 "account_id": account.id,
@@ -187,7 +253,7 @@ def account_rows(session: Session) -> list[dict[str, Any]]:
                 "assignment_history": [
                     {
                         "customer_id": h.customer_id,
-                        "customer_name": customer_map_name(session, h.customer_id),
+                        "customer_name": customer_map.get(h.customer_id),
                         "valid_from": _iso(h.valid_from),
                         "valid_to": _iso(h.valid_to),
                     }
@@ -227,7 +293,7 @@ def system_rows(session: Session) -> dict[str, Any]:
     ).scalars().all()
     campaign_names = {c.id: c.meta_campaign_id for c in campaigns}
     return {
-        "mode": build_job_connector(session).mode,
+        "mode": job_connector_mode(session),
         "last_sync_at": _iso(last_sync),
         "api_errors": [
             {
@@ -307,10 +373,7 @@ def operational_dashboard(
     if end is not None:
         campaigns_query = campaigns_query.where(Campaign.report_period_end <= end)
 
-    chart: dict[str, dict[str, dict[str, Decimal]]] = {}
-    today_spend: dict[str, Decimal] = {}
-    today_fee: dict[str, Decimal] = {}
-    top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
+    matched_campaigns: list[tuple[Campaign, SyncedAdAccount, Customer, str]] = []
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
         ad_account = account_map.get(campaign.ad_account_id)
         if ad_account is None:
@@ -322,11 +385,31 @@ def operational_dashboard(
         synced, customer = assigned
         if campaign.customer_id != customer.id:
             continue
-        snapshot = session.scalar(select(SpendSnapshot).where(
-            SpendSnapshot.campaign_id == campaign.id,
+        matched_campaigns.append((campaign, synced, customer, clean_act))
+
+    latest_snapshots: dict[int, SpendSnapshot] = {}
+    if matched_campaigns:
+        c_ids = [c.id for c, _, _, _ in matched_campaigns]
+        snap_rn = func.row_number().over(
+            partition_by=SpendSnapshot.campaign_id,
+            order_by=(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()),
+        ).label("rn")
+        snap_sub = select(SpendSnapshot.id.label("sid"), snap_rn).where(
+            SpendSnapshot.campaign_id.in_(c_ids),
             SpendSnapshot.data_status == DATA_VERIFIED,
             SpendSnapshot.source == SOURCE_META_API,
-        ).order_by(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()).limit(1))
+        ).subquery()
+        for snap in session.scalars(
+            select(SpendSnapshot).join(snap_sub, SpendSnapshot.id == snap_sub.c.sid).where(snap_sub.c.rn == 1)
+        ).all():
+            latest_snapshots[snap.campaign_id] = snap
+
+    chart: dict[str, dict[str, dict[str, Decimal]]] = {}
+    today_spend: dict[str, Decimal] = {}
+    today_fee: dict[str, Decimal] = {}
+    top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
+    for campaign, synced, customer, clean_act in matched_campaigns:
+        snapshot = latest_snapshots.get(campaign.id)
         if snapshot is None:
             continue
         currency = (snapshot.currency or synced.currency or "").upper()
@@ -354,27 +437,46 @@ def operational_dashboard(
     day_start_utc = day_start_vn.astimezone(timezone.utc)
     day_end_utc = day_end_vn.astimezone(timezone.utc)
     disabled_today = 0
-    for account, _customer in assigned_pairs:
-        snapshots = session.scalars(select(AdAccountSnapshot).where(
-            AdAccountSnapshot.act_id == account.act_id,
-            AdAccountSnapshot.snapshot_at <= day_end_utc,
-        ).order_by(AdAccountSnapshot.snapshot_at, AdAccountSnapshot.id)).all()
-        previous_status: str | None = None
-        transitioned = False
-        for snapshot in snapshots:
-            status = (snapshot.status_dot or "").upper()
-            if snapshot.snapshot_at >= day_start_utc and status == "DIE" and previous_status not in (None, "DIE"):
-                transitioned = True
-                break
-            previous_status = status
-        if transitioned:
-            disabled_today += 1
+    if assigned_pairs:
+        assigned_act_ids = list({account.act_id for account, _ in assigned_pairs})
+        prev_rn = func.row_number().over(
+            partition_by=AdAccountSnapshot.act_id,
+            order_by=(AdAccountSnapshot.snapshot_at.desc(), AdAccountSnapshot.id.desc()),
+        ).label("rn")
+        prev_sub = select(AdAccountSnapshot.id.label("sid"), prev_rn).where(
+            AdAccountSnapshot.act_id.in_(assigned_act_ids),
+            AdAccountSnapshot.snapshot_at < day_start_utc,
+        ).subquery()
+        prev_status_by_act = {
+            s.act_id: (s.status_dot or "").upper()
+            for s in session.scalars(
+                select(AdAccountSnapshot).join(prev_sub, AdAccountSnapshot.id == prev_sub.c.sid).where(prev_sub.c.rn == 1)
+            ).all()
+        }
+        today_snaps_by_act: dict[str, list[AdAccountSnapshot]] = {}
+        for snap in session.scalars(
+            select(AdAccountSnapshot).where(
+                AdAccountSnapshot.act_id.in_(assigned_act_ids),
+                AdAccountSnapshot.snapshot_at >= day_start_utc,
+                AdAccountSnapshot.snapshot_at <= day_end_utc,
+            ).order_by(AdAccountSnapshot.snapshot_at, AdAccountSnapshot.id)
+        ).all():
+            today_snaps_by_act.setdefault(snap.act_id, []).append(snap)
+
+        for account, _customer in assigned_pairs:
+            previous_status = prev_status_by_act.get(account.act_id)
+            for snapshot in today_snaps_by_act.get(account.act_id, ()):
+                status = (snapshot.status_dot or "").upper()
+                if status == "DIE" and previous_status not in (None, "DIE"):
+                    disabled_today += 1
+                    break
+                previous_status = status
 
     treasury = treasury_service.get_treasury_summary(session)
     commands = session.scalars(select(RemoteViaCommand).where(
         RemoteViaCommand.status.in_(("PENDING", "RUNNING", "PROCESSING", "COMPLETED")),
     ).order_by(RemoteViaCommand.created_at.desc(), RemoteViaCommand.id.desc()).limit(10)).all()
-    meta_mode = build_job_connector(session).mode
+    meta_mode = job_connector_mode(session)
 
     return {
         "business_date": today.isoformat(),
