@@ -28,12 +28,13 @@ def test_telegram_connector_whitelist():
 def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monkeypatch):
     from app.db import get_db
 
-    live = TelegramBotConnector(bot_token="fixture")
+    live = TelegramBotConnector(bot_token="fixture", admin_chat_id="100", allowed_chat_ids=["100", "200"])
     monkeypatch.setattr("app.api.v1.telegram_bot.get_configured_telegram_connector", lambda _: live)
-    requests = []
+    calls: list[tuple[str, dict]] = []
 
     def accept_commands(url, *, json, timeout):
-        requests.append(json)
+        endpoint = url.rsplit("/", 1)[-1]
+        calls.append((endpoint, json))
         return httpx.Response(200, json={"ok": True, "result": True}, request=httpx.Request("POST", url))
 
     monkeypatch.setattr("app.connectors.telegram.httpx.post", accept_commands)
@@ -41,14 +42,22 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
     try:
         remote = TestClient(app, base_url="https://api.example.com", client=("203.0.113.9", 50000))
         assert remote.post("/api/v1/telegram/commands/sync").status_code == 403
-        assert requests == []
+        assert calls == []
         assert TestClient(app).post("/api/v1/telegram/commands/sync").status_code == 200
     finally:
         app.dependency_overrides.pop(get_db, None)
 
-    private_reqs = [data for data in requests if data.get("scope") == {"type": "all_private_chats"}]
-    assert [data.get("language_code") for data in private_reqs] == [None, "vi", "en"]
-    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts"] for data in private_reqs)
+    deleted = [payload for ep, payload in calls if ep == "deleteMyCommands"]
+    assert len(deleted) == 3
+    assert all(p.get("scope") == {"type": "all_private_chats"} for p in deleted)
+
+    default_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope") == {"type": "default"}]
+    assert [data.get("language_code") for data in default_reqs] == [None, "vi", "en"]
+    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts"] for data in default_reqs)
+
+    staff_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope", {}).get("type") == "chat"]
+    assert len(staff_reqs) == 2
+    assert all([item["command"] for item in data["commands"]] == ["menu", "myid"] for data in staff_reqs)
 
 
 def test_telegram_agent_unauthorized_rejection(db):
