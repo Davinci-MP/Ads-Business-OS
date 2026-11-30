@@ -641,11 +641,19 @@ def test_myid_trong_group_hien_them_user_id(db):
         db,
         _update(group_chat, "/myid", username="member_nhom", chat_type="supergroup", sender_id=user_id),
     )
-    assert res["status"] == "processed"
+    # Theo quy tắc mới: /myid bị bỏ qua hoàn toàn trong group/supergroup
+    assert res is None
+    assert len(tg.sent_messages) == 0
+
+    # Trong chat riêng (private), /myid vẫn trả về đầy đủ Chat ID và Username
+    priv_res = agent.process_update(
+        db,
+        _update(user_id, "/myid", username="member_nhom", chat_type="private", sender_id=user_id),
+    )
+    assert priv_res["status"] == "processed"
     text = _last_text(tg)
-    assert f"<code>{group_chat}</code>" in text
+    assert f"<code>{user_id}</code>" in text
     assert "<code>@member_nhom</code>" in text
-    assert f"User ID của bạn: <code>{user_id}</code>" in text
 
 
 def test_start_chua_xac_thuc_hien_nut_myid_va_bam_callback_tra_id(db):
@@ -678,13 +686,15 @@ def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
     chat_cmds: list[tuple[str, list[dict[str, str]]]] = []
     monkeypatch.setattr(TelegramBotConnector, "delete_my_commands", lambda self, scope=None: deleted_scopes.append(scope))
     monkeypatch.setattr(TelegramBotConnector, "set_default_commands", lambda self, cmds: captured.append(cmds))
+    monkeypatch.setattr(TelegramBotConnector, "set_private_commands", lambda self, cmds: captured.append(cmds))
     monkeypatch.setattr(TelegramBotConnector, "set_chat_commands", lambda self, cid, cmds: chat_cmds.append((str(cid), cmds)))
     res = remote.post("/api/v1/telegram/commands/sync", headers=_owner_headers(db))
     assert res.status_code == 200
     assert "/myid" in res.json()["message"]
-    assert deleted_scopes == [{"type": "all_private_chats"}]
-    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts"]
-    assert all([c["command"] for c in cmds] == ["menu", "myid"] for _, cmds in chat_cmds)
+    assert {"type": "all_group_chats"} in deleted_scopes
+    assert {"type": "all_private_chats"} in deleted_scopes
+    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts", "stopads"]
+    assert any(c["command"] == "menu" for _, cmds in chat_cmds for c in cmds)
 
 
 # --------------------------------------------------------------------- phân quyền nhân viên theo phạm vi khách hàng

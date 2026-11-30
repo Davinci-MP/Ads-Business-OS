@@ -512,7 +512,7 @@ export default function DashboardPage() {
                     <input
                       type="text"
                       placeholder="Nhập nội dung trả lời nhanh…"
-                      className="min-w-[220px] flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:w-auto dark:border-slate-700 dark:bg-slate-800"
                       value={replyDrafts[draftKey] || ""}
                       onChange={(e) =>
                         setReplyDrafts((prev) => ({ ...prev, [draftKey]: e.target.value }))

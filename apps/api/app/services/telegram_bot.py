@@ -143,7 +143,7 @@ def get_configured_telegram_connector(db: Optional[Session] = None) -> TelegramB
                 allowed = [c.strip() for c in (cfg.allowed_chat_ids or "").split(",") if c.strip()]
                 return TelegramBotConnector(
                     bot_token=tok or None,
-                    admin_chat_id=cfg.admin_chat_id or None,
+                    admin_chat_id=(cfg.admin_chat_id or "").strip() or None,
                     allowed_chat_ids=allowed,
                 )
         except Exception as exc:
