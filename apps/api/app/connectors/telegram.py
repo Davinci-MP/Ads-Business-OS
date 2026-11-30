@@ -77,11 +77,20 @@ class TelegramBotConnector:
             return cid_str == str(self.admin_chat_id).strip() if self.admin_chat_id else False
         return cid_str in self.allowed_chat_ids
 
-    def send_message(self, chat_id: Any, text: str, parse_mode: str = "HTML") -> dict[str, Any]:
+    def send_message(
+        self,
+        chat_id: Any,
+        text: str,
+        parse_mode: str = "HTML",
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         """Gửi tin nhắn Telegram tới chat_id cụ thể."""
         cid_str = str(chat_id).strip()
         if self._use_mock:
-            self.sent_messages.append({"chat_id": cid_str, "text": text, "parse_mode": parse_mode})
+            entry: dict[str, Any] = {"chat_id": cid_str, "text": text, "parse_mode": parse_mode}
+            if reply_markup is not None:
+                entry["reply_markup"] = reply_markup
+            self.sent_messages.append(entry)
             return {"mode": "mock", "queued": True, "chat_id": cid_str}
 
         if not cid_str:
@@ -97,9 +106,13 @@ class TelegramBotConnector:
         except SQLAlchemyError:
             raise TelegramDeliveryPaused("Chưa xác minh được trạng thái gửi Telegram.") from None
 
+        payload: dict[str, Any] = {"chat_id": cid_str, "text": text, "parse_mode": parse_mode}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+
         response = httpx.post(
             f"https://api.telegram.org/bot{self._token}/sendMessage",
-            json={"chat_id": cid_str, "text": text, "parse_mode": parse_mode},
+            json=payload,
             timeout=self._timeout,
         )
         if response.status_code != 200:
@@ -107,6 +120,24 @@ class TelegramBotConnector:
                 f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi tới chat {cid_str}"
             )
         return {"mode": "live", "queued": False, "chat_id": cid_str}
+
+    def answer_callback_query(self, callback_query_id: Any, text: Optional[str] = None) -> dict[str, Any]:
+        """Xác nhận callback_query để tắt trạng thái loading trên nút bấm Telegram."""
+        qid = str(callback_query_id or "").strip()
+        if not qid or self._use_mock:
+            return {"mode": "mock" if self._use_mock else "skip", "ok": True}
+        payload: dict[str, Any] = {"callback_query_id": qid}
+        if text:
+            payload["text"] = text
+        try:
+            httpx.post(
+                f"https://api.telegram.org/bot{self._token}/answerCallbackQuery",
+                json=payload,
+                timeout=self._timeout,
+            )
+        except Exception:
+            pass
+        return {"mode": "live", "ok": True}
 
     def send_admin_message(self, text: str) -> dict[str, Any]:
         """Gửi thông báo cho admin. Mock → buffer; không raise khi chưa cấu hình chat."""

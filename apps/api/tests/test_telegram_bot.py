@@ -48,7 +48,7 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
 
     assert [data.get("language_code") for data in requests] == [None, "vi", "en"]
     assert all(data["scope"] == {"type": "all_private_chats"} for data in requests)
-    assert all([item["command"] for item in data["commands"]] == ["tk", "baocao", "help"] for data in requests)
+    assert all([item["command"] for item in data["commands"]] == ["myid", "tk", "baocao", "help"] for data in requests)
 
 
 def test_telegram_agent_unauthorized_rejection(db):
