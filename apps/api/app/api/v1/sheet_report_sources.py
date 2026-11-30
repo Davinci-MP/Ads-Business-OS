@@ -22,7 +22,7 @@ from app.models.sheet_reports import (
 from app.services.sheet_report_store import MAPPING_CONFIG, MAPPING_VERSION, SyncBusy, compare_rollover, latest_snapshot, read_source_report, sync_source
 from app.services.sheets_report import enrich_sheets_report
 from app.services.sheet_year_summary import build_customer_year_summary, build_year_summary
-from app.services.customer_sheets import customer_sheets_overview
+from app.services.customer_sheets import auto_link_customer_tabs, customer_sheets_overview
 from app.services.customer_setup import SetupError, apply_setup, setup_proposals
 from app.services.link_review import build_link_review
 
@@ -233,6 +233,7 @@ def create_source(body: SourceCreate, db: Session = Depends(get_db)) -> dict:
                 source_id=source.id, started_at=snapshot.read_at, finished_at=datetime.now().astimezone(),
                 status=report["status"], snapshot_id=snapshot.id, trigger="INITIAL",
             ))
+            auto_link_stats = auto_link_customer_tabs(db, source)
         if body.set_default and report is not None:
             settings = db.get(SheetReportSettings, 1)
             if settings is None:
@@ -243,7 +244,10 @@ def create_source(body: SourceCreate, db: Session = Depends(get_db)) -> dict:
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "Nguồn hoặc kỳ đang được tạo/thay thế; tải lại trước khi thử.") from exc
-    return _serialize(db, source)
+    payload = _serialize(db, source)
+    if report is not None:
+        payload["auto_link"] = auto_link_stats
+    return payload
 
 
 @router.patch("/{source_id}")
@@ -273,6 +277,15 @@ def sync(source_id: int, db: Session = Depends(get_db)) -> dict:
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return _attempt(item)
+
+
+@router.post("/{source_id}/auto-link")
+def auto_link(source_id: int, db: Session = Depends(get_db)) -> dict:
+    """Chạy lại nhận diện & gán tự động tab Google Sheet vào customer_id cho nguồn đã lưu."""
+    source = _source(db, source_id)
+    stats = auto_link_customer_tabs(db, source)
+    db.commit()
+    return stats
 
 
 @router.get("/{source_id}/snapshots")
