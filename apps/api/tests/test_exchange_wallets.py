@@ -546,6 +546,8 @@ def test_pingpong_save_connection_and_encryption(db, master_key_env):
 
 
 def test_pingpong_base_url_only_edit_rechecks_using_encrypted_credentials(db, master_key_env):
+    from app.services.risk_engine import get_pingpong_connector_from_db
+
     transport = MockPingPongTransport()
     conn = svc.save_connection(db, "Issuing fixture", "123456", "fixture-app-secret",
         provider="pingpong", transport=transport)
@@ -554,6 +556,10 @@ def test_pingpong_base_url_only_edit_rechecks_using_encrypted_credentials(db, ma
     transport.history.clear()
     svc.update_credentials(db, conn.id, base_url="https://sandbox-gateway.pingpongx.com", transport=transport)
     assert svc.get_connection_view(db, conn.id)["base_url"] == "https://sandbox-gateway.pingpongx.com"
+    risk_connector = get_pingpong_connector_from_db(db, conn.id)
+    assert risk_connector is not None
+    with risk_connector:
+        assert risk_connector._base_url == "https://sandbox-gateway.pingpongx.com"
     assert svc._fernet().decrypt(original.encrypted_api_secret.encode()) == before_secret
     assert transport.history[0][2]["app_id"] == "123456"
     transport.history.clear()
@@ -561,6 +567,23 @@ def test_pingpong_base_url_only_edit_rechecks_using_encrypted_credentials(db, ma
         svc.update_credentials(db, conn.id, base_url="https://pingpongx.com", transport=transport)
     assert not transport.history
     assert svc.get_connection_view(db, conn.id)["base_url"] == "https://sandbox-gateway.pingpongx.com"
+
+
+def test_pingpong_unreadable_gateway_config_stops_before_request(db, master_key_env):
+    from app.services.risk_engine import get_pingpong_connector_from_db
+
+    transport = MockPingPongTransport()
+    conn = svc.save_connection(db, "Unreadable gateway fixture", "fixture-app-id", "fixture-app-secret",
+                               provider="pingpong", transport=transport)
+    credentials = db.scalar(select(ExchangeCredentials).where(ExchangeCredentials.connection_id == conn.id))
+    credentials.encrypted_extra = "unreadable-fixture-ciphertext"
+    db.commit()
+    transport.history.clear()
+
+    with pytest.raises(svc.ExchangeCredentialsError, match="gateway PingPong"):
+        svc.read_balances(db, conn.id, transport=transport)
+    assert not transport.history
+    assert get_pingpong_connector_from_db(db, conn.id) is None
 
 
 def test_pingpong_read_balances_and_cards(db, master_key_env):

@@ -559,8 +559,8 @@ def _read_balances_unlocked(
                 extra_data = json.loads(raw_extra)
                 account_id = extra_data.get("account_id") or None
                 base_url = extra_data.get("base_url") or DEFAULT_PINGPONG_BASE_URL
-            except Exception:
-                pass
+            except (InvalidToken, ValueError, AttributeError):
+                raise ExchangeCredentialsError("Không đọc được cấu hình gateway PingPong đã lưu.") from None
 
         try:
             pp_connector = PingPongConnector(
