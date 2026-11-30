@@ -13,17 +13,26 @@ async function apiFetch(url: string, options: RequestInit): Promise<Response> {
     throw new Error("Không thể kết nối máy chủ AdsOS. Kiểm tra backend và đường truyền.");
   }
 }
-/** Lỗi 422 có thông báo riêng cho từng ô nhập (máy chủ chỉ trả thông báo, không trả lại giá trị đã nhập). */
-export class FieldErrors extends Error {
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/** Lỗi 422 có thông báo riêng cho từng ô nhập. */
+export class FieldErrors extends ApiError {
   errors: Record<string, string>;
   constructor(message: string, errors: Record<string, string>) {
-    super(message);
+    super(message, 422);
     this.name = "FieldErrors";
     this.errors = errors;
   }
 }
 
-async function apiFailure(response: Response): Promise<Error> {
+async function apiFailure(response: Response, detailedErrors = false): Promise<ApiError> {
   let detail: unknown;
   try { const body: unknown = await response.json(); detail = body && typeof body === "object" && "detail" in body ? body.detail : null; } catch { detail = null; }
   if (response.status === 422 && detail && typeof detail === "object" && !Array.isArray(detail) && "errors" in detail) {
@@ -33,11 +42,20 @@ async function apiFailure(response: Response): Promise<Error> {
       if (Object.keys(errors).length) return new FieldErrors("Có ô nhập chưa hợp lệ. Xem thông báo dưới từng ô.", errors);
     }
   }
-  // Validation responses can contain the submitted input; never echo them into a toast.
-  if (Array.isArray(detail)) return new Error("Thông tin nhập chưa hợp lệ. Kiểm tra các trường bắt buộc và định dạng.");
-  if (typeof detail === "string" && /[à-ỹđĐ]/u.test(detail)) return new Error(detail);
-  return new Error(({401:"Bạn chưa xác thực với máy chủ.",403:"Bạn không có quyền thực hiện thao tác này.",404:"Không tìm thấy dữ liệu hoặc chức năng yêu cầu.",409:"Dữ liệu bị trùng hoặc đã thay đổi. Hãy tải lại.",422:"Thông tin nhập chưa hợp lệ.",429:"Đã vượt tần suất yêu cầu. Vui lòng thử lại sau.",500:"Máy chủ gặp lỗi xử lý. Dữ liệu cũ được giữ nguyên."} as Record<number,string>)[response.status] || `Không thể xử lý yêu cầu (HTTP ${response.status}).`);
+  if (Array.isArray(detail)) {
+    // FastAPI validation errors include the original input. Show only the field and message.
+    const messages = detailedErrors ? detail.slice(0, 5).flatMap((item: unknown) => {
+      if (item === null || typeof item !== "object" || !("msg" in item) || typeof item.msg !== "string" || !item.msg.trim()) return [];
+      const fields = "loc" in item && Array.isArray(item.loc) ? item.loc.slice(1).filter(part => typeof part === "string" || typeof part === "number") : [];
+      return [fields.length ? `${fields.join(".")}: ${item.msg}` : item.msg];
+    }) : [];
+    return new ApiError(messages.join(" · ") || "Thông tin nhập chưa hợp lệ. Kiểm tra các trường bắt buộc và định dạng.", response.status);
+  }
+  if (typeof detail === "string" && detail.trim() && (detailedErrors || /[à-ỹđĐ]/u.test(detail))) return new ApiError(detail, response.status);
+  return new ApiError(({401:"Bạn chưa xác thực với máy chủ.",403:"Bạn không có quyền thực hiện thao tác này.",404:"Không tìm thấy dữ liệu hoặc chức năng yêu cầu.",409:"Dữ liệu bị trùng hoặc đã thay đổi. Hãy tải lại.",422:"Thông tin nhập chưa hợp lệ.",429:"Đã vượt tần suất yêu cầu. Vui lòng thử lại sau.",500:"Máy chủ gặp lỗi xử lý. Dữ liệu cũ được giữ nguyên."} as Record<number,string>)[response.status] || `Không thể xử lý yêu cầu (HTTP ${response.status}).`, response.status);
 }
+
+type MutationOptions = { signal?: AbortSignal; detailedErrors?: boolean };
 
 export async function fetchJson<T>(
   path: string,
@@ -56,7 +74,7 @@ export async function fetchJson<T>(
 export async function postJson<T>(
   path: string,
   body: unknown = {},
-  opts?: { signal?: AbortSignal },
+  opts?: MutationOptions,
 ): Promise<T> {
   const res = await apiFetch(`${API_URL}/api/v1${path}`, {
     method: "POST",
@@ -66,7 +84,7 @@ export async function postJson<T>(
     signal: opts?.signal,
   });
   if (!res.ok) {
-    throw await apiFailure(res);
+    throw await apiFailure(res, opts?.detailedErrors);
   }
   return res.json() as Promise<T>;
 }
@@ -81,25 +99,27 @@ export async function deleteJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function patchJson<T>(path: string, body: unknown): Promise<T> {
+export async function patchJson<T>(path: string, body: unknown, opts?: MutationOptions): Promise<T> {
   const res = await apiFetch(`${API_URL}/api/v1${path}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
+    signal: opts?.signal,
   });
-  if (!res.ok) throw await apiFailure(res);
+  if (!res.ok) throw await apiFailure(res, opts?.detailedErrors);
   return res.json() as Promise<T>;
 }
 
-export async function putJson<T>(path: string, body: unknown): Promise<T> {
+export async function putJson<T>(path: string, body: unknown, opts?: MutationOptions): Promise<T> {
   const res = await apiFetch(`${API_URL}/api/v1${path}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
+    signal: opts?.signal,
   });
-  if (!res.ok) throw await apiFailure(res);
+  if (!res.ok) throw await apiFailure(res, opts?.detailedErrors);
   return res.json() as Promise<T>;
 }
 
