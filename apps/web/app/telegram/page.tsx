@@ -892,7 +892,7 @@ export default function TelegramManagementPage() {
             <button type="button" className="btn" onClick={() => void handleUpdateCommands()} disabled={updatingCommands || !config?.has_token}>
               {updatingCommands ? "Đang cập nhật…" : "Cập nhật menu lệnh Telegram"}
             </button>
-            <small>Menu chat riêng gồm /tk, /baocao và /help.</small>
+            <small>Khách hàng: /start, /myid, /balance, /accounts · Nhân viên/Admin: /menu, /myid (dùng bảng nút bấm).</small>
           </div>
 
           {/* Quick Guide */}

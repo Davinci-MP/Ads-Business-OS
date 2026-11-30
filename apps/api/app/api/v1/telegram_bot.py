@@ -344,35 +344,42 @@ def update_bot_config(
 def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
     connector = get_configured_telegram_connector(db)
     try:
-        connector.set_private_commands([
-            {"command": "start", "description": "Bắt đầu / Xem menu"},
+        # Xóa sạch cache menu cũ ở all_private_chats để không còn lệnh CLI cũ đè lên.
+        connector.delete_my_commands(scope={"type": "all_private_chats"})
+        # Menu mặc định cho khách hàng (4 lệnh gọn nhẹ)
+        connector.set_default_commands([
+            {"command": "start", "description": "Bắt đầu & hướng dẫn kết nối"},
             {"command": "myid", "description": "Lấy Chat ID và Username Telegram"},
-            {"command": "balance", "description": "Xem số dư và chi tiêu"},
-            {"command": "accounts", "description": "Xem tài khoản quảng cáo"},
+            {"command": "balance", "description": "Kiểm tra ngân sách & ngày cập nhật Sheet"},
+            {"command": "accounts", "description": "Số tài khoản quảng cáo còn live"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
     staff_commands = [
-        {"command": "start", "description": "Mở Menu nhân viên"},
-        {"command": "menu", "description": "Mở Menu nhân viên"},
-        {"command": "khach", "description": "Tra cứu khách hàng được giao"},
-        {"command": "tk", "description": "Xem TKQC trong phạm vi"},
-        {"command": "baocao", "description": "Xem báo cáo chi tiêu"},
-        {"command": "myid", "description": "Lấy Chat ID và Username"},
-        {"command": "help", "description": "Hướng dẫn sử dụng"},
+        {"command": "menu", "description": "Mở bảng nút chức năng nhân viên"},
+        {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
     ]
+    admin_commands = [
+        {"command": "menu", "description": "Mở bảng nút chức năng"},
+        {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
+    ]
+    admin_cid = str(connector.admin_chat_id or "").strip()
+    target_cids = set(connector.allowed_chat_ids)
+    if admin_cid:
+        target_cids.add(admin_cid)
+
     staff_synced = 0
-    for staff_cid in sorted(connector.allowed_chat_ids):
+    for cid in sorted(target_cids):
         try:
-            connector.set_chat_commands(staff_cid, staff_commands)
+            connector.set_chat_commands(cid, admin_commands if cid == admin_cid else staff_commands)
             staff_synced += 1
         except TelegramAPIError:
             continue
     return {
         "message": (
-            f"Đã cập nhật menu khách hàng (/start, /myid, /balance, /accounts)"
-            f" và menu riêng cho {staff_synced} chat nhân viên/admin."
+            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (/start, /myid, /balance, /accounts)"
+            f" và menu nút bấm (/menu, /myid) cho {staff_synced} nhân viên/admin."
         )
     }
 
