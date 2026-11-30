@@ -26,6 +26,8 @@ def webhook_client(signing_key, monkeypatch):
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )
     monkeypatch.setattr(settings, "pingpong_webhook_public_key", base64.b64encode(key).decode())
+    # Alembic configures logging in-process during tests, unlike the deployed server.
+    monkeypatch.setattr(logging.getLogger("uvicorn.error"), "disabled", False)
     return TestClient(app)
 
 
