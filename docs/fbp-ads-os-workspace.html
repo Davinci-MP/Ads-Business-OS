@@ -1,0 +1,1548 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FBP ADS Tool — Phiên bản Khách hàng</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['"Be Vietnam Pro"', 'system-ui', '-apple-system', 'sans-serif'] },
+          colors: {
+            vex: {
+              50: '#EAF7FF',
+              100: '#D4EEFF',
+              500: '#1597EF',
+              600: '#0E7AD1',
+              700: '#0754C3',
+              800: '#053E94'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      letter-spacing: -0.01em;
+    }
+    .font-mono {
+      font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+    }
+    .thin-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    .dark .thin-scroll::-webkit-scrollbar-thumb { background: #475569; }
+    .toggle-track { transition: background-color 0.16s ease; }
+    .toggle-thumb { transition: transform 0.16s ease; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 h-screen flex flex-col overflow-hidden select-none">
+
+  <!-- TOP GLOBAL BAR -->
+  <header class="h-12 shrink-0 bg-gradient-to-r from-[#0754C3] via-[#0E7AD1] to-[#1597EF] text-white flex items-center justify-between px-3 shadow-sm z-30">
+    <div class="flex items-center gap-1 overflow-x-auto thin-scroll">
+      <button type="button" data-top-tab="HOME" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">HOME</button>
+      <button type="button" data-top-tab="CLONE" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">CLONE</button>
+      <button type="button" data-top-tab="ADS" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">ADS</button>
+      <button type="button" data-top-tab="BM" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">BM</button>
+      <button type="button" data-top-tab="PAGE" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">PAGE</button>
+      <button type="button" data-top-tab="GROUP" class="top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition">GROUP</button>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <button type="button" id="btnProfilePill" class="flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 transition" title="Phiên Facebook đang kết nối">
+        <span class="w-6 h-6 rounded-full bg-white text-[#0754C3] font-bold text-[11px] flex items-center justify-center">MA</span>
+        <div class="hidden md:flex flex-col text-left leading-tight">
+          <span class="text-[11px] font-semibold">Minh Anh</span>
+          <span class="text-[10px] text-sky-100 font-mono">61594426076661</span>
+        </div>
+        <span class="w-2 h-2 rounded-full bg-emerald-300"></span>
+      </button>
+
+      <button type="button" id="btnNotif" class="relative p-1.5 rounded-full hover:bg-white/20 transition" title="Thông báo">
+        <i data-lucide="bell" class="w-4 h-4"></i>
+        <span class="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-400"></span>
+      </button>
+      <button type="button" id="btnDarkToggle" class="p-1.5 rounded-full hover:bg-white/20 transition" title="Đổi giao diện Sáng / Tối">
+        <i data-lucide="moon" class="w-4 h-4"></i>
+      </button>
+      <button type="button" id="btnSettingsTop" class="p-1.5 rounded-full hover:bg-white/20 transition" title="Cài đặt">
+        <i data-lucide="settings" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN BODY -->
+  <div class="flex-1 flex min-h-0 overflow-hidden relative">
+
+    <!-- LEFT SIDEBAR -->
+    <aside id="leftSidebar" class="w-52 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col transition-all duration-200 z-20">
+      <div class="p-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-[#1597EF] to-[#0754C3] flex items-center justify-center text-white shrink-0 shadow-sm">
+            <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+          </div>
+          <div class="sidebar-label min-w-0">
+            <div class="text-xs font-bold tracking-tight text-slate-900 dark:text-white truncate">FBP ADS</div>
+            <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate">Phiên bản 2.5 · Miễn phí</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-2">
+        <button type="button" id="btnMegaMenu" class="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-vex-50 dark:bg-slate-800 text-vex-700 dark:text-sky-300 font-semibold text-xs hover:bg-vex-100 dark:hover:bg-slate-700 transition">
+          <i data-lucide="layout-grid" class="w-4 h-4 shrink-0"></i>
+          <span class="sidebar-label truncate">Tất cả ứng dụng</span>
+        </button>
+      </div>
+
+      <nav id="sidebarNav" class="flex-1 overflow-y-auto thin-scroll px-2 pb-2 space-y-3.5 text-[13px]"></nav>
+
+      <div class="border-t border-slate-100 dark:border-slate-800 p-2 space-y-1.5">
+        <button type="button" id="btnCollapseSidebar" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition">
+          <i id="collapseIcon" data-lucide="panel-left-close" class="w-4 h-4 shrink-0"></i>
+          <span class="sidebar-label">Thu gọn menu</span>
+        </button>
+        <div class="flex items-center gap-2 px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70">
+          <span class="w-7 h-7 rounded-full bg-emerald-500 text-white font-bold text-[11px] flex items-center justify-center shrink-0">MA</span>
+          <div class="sidebar-label min-w-0">
+            <div class="text-xs font-semibold truncate">Minh Anh</div>
+            <div class="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold truncate">Đặc quyền Miễn phí</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MEGA MENU POPOVER -->
+    <div id="megaMenuPopover" class="hidden absolute top-2 left-52 ml-2 w-[360px] max-w-[90vw] max-h-[85vh] overflow-y-auto thin-scroll bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3.5 z-40">
+      <div class="flex items-center justify-between mb-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+        <span class="text-xs font-bold text-slate-800 dark:text-white">Tất cả ứng dụng FBP ADS</span>
+        <button type="button" id="btnCloseMegaMenu" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="megaMenuContent" class="space-y-4"></div>
+    </div>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <main id="mainContent" class="flex-1 flex min-w-0 min-h-0 overflow-hidden bg-slate-50 dark:bg-slate-950"></main>
+  </div>
+
+  <!-- MODAL BACKDROP -->
+  <div id="modalOverlay" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-3xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
+        <h3 id="modalTitle" class="text-sm font-bold text-slate-900 dark:text-white"></h3>
+        <button type="button" id="btnCloseModal" class="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="modalBody" class="p-5 text-sm text-slate-600 dark:text-slate-300 max-h-[72vh] overflow-y-auto thin-scroll"></div>
+      <div id="modalFooter" class="px-5 py-3 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2"></div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // ==================== STATE & DATA (CUSTOMER-FACING EDITION) ====================
+    const state = {
+      activeTab: 'ADS',
+      sidebarCollapsed: false,
+      drawerCollapsed: false,
+      hideCurrency: false,
+      currencyFilter: 'Mix',
+      searchQuery: '',
+      statusFilter: 'ALL',
+      actionSearch: '',
+      threads: 3,
+      delaySec: 0,
+      isRunning: false,
+      homeSearch: '',
+      settingsTab: 'general',
+      themeMode: 'light',
+      lang: 'vi',
+      autoLoad: false,
+      compactRows: false,
+      verticalBorders: false,
+      paginateMode: false,
+      numFormat: '1.234,5',
+      showPopupInfo: true,
+      showQuickBar: true,
+      syncPersonalSheet: false,
+      personalSheetUrl: '',
+      notifEmail: true,
+      notifTelegram: true,
+      notifZalo: false,
+      allowLicenseLogin: true,
+      licenseKey: 'fbp-free-8a2c-4f91-9e12-7c04d3ab',
+      secReveal: {},
+      lastUpdated: '16:33:47 29/11/2026',
+      selectedIds: { CLONE: new Set(), ADS: new Set(), BM: new Set(), PAGE: new Set(), GROUP: new Set() },
+      enabledOrder: { CLONE: [], ADS: [], BM: [], PAGE: [], GROUP: [] },
+      actionConfigs: {},
+      runTimer: null
+    };
+
+    const TAB_DATA = {
+      CLONE: [
+        { id: 'c1', status: 'LIVE', name: 'Minh Anh Profile 01', uid: '61594426076661', loginState: 'Đang hoạt động', note: 'Tài khoản cầm BM chính', progress: 'READY', logs: ['Phiên đăng nhập hợp lệ.'] },
+        { id: 'c2', status: 'LIVE', name: 'Minh Anh Backup 02', uid: '61594429104822', loginState: 'Đăng nhập', note: 'Tài khoản dự phòng', progress: 'READY', logs: ['Sẵn sàng.'] },
+        { id: 'c3', status: 'DIE', name: 'Profile Cũ 03', uid: '61596574192487', loginState: 'Đăng nhập', note: 'Chờ xác minh', progress: 'READY', logs: ['Trạng thái DIE.'] }
+      ],
+      ADS: [
+        { id: 'a1', status: 'Hoạt động', name: 'HT38(+7) Brand_Main_01', actId: '1154885933762660', note: 'Camp chuyển đổi tháng 11', balance: 61848, threshold: 137263, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a2', status: 'Hoạt động', name: 'HT38(+7) Brand_Scale_02', actId: '4233394073462876', note: 'Chạy tin nhắn mùa sale', balance: 30183, threshold: 51917, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a3', status: 'Hoạt động', name: 'Kaori Ogino', actId: '1555781579644491', note: '', balance: 0, threshold: 51847, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a4', status: 'Hoạt động', name: 'HT38(+7) Retarget_04', actId: '1474652070953062', note: 'Tệp khách cũ', balance: 30623, threshold: 270529, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a5', status: 'Hoạt động', name: 'HT38(+7) Global_USD_05', actId: '1165854778707594', note: 'Thị trường US/UK', balance: 5.22, threshold: 7, currency: 'USD', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a6', status: 'Hoạt động', name: 'HT38(+7) Video_View_06', actId: '1649386410247633', note: '', balance: 111800, threshold: 202597, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a7', status: 'Hoạt động', name: 'HT38(+7) Test_Creative_07', actId: '2756825728062547', note: 'Test 3 mẫu video mới', balance: 38644, threshold: 98160, currency: 'VND', progress: 'READY', logs: ['Cập nhật thành công.'] },
+        { id: 'a8', status: 'Die', name: 'HT38(+7) Backup_08', actId: '2349495402484875', note: 'Chờ kiểm tra kháng nghị', balance: 79402, threshold: 315294, currency: 'VND', progress: 'READY', logs: ['Tài khoản đang hạn chế.'] }
+      ],
+      BM: [
+        { id: 'b1', status: 'Live', name: 'WING Agency 2500', bmId: '2693746480921544', note: 'BM chính đang chạy', progress: 'READY', logs: ['BM hoạt động ổn định.'] },
+        { id: 'b2', status: 'Live', name: 'SouthStar_AgroFarms', bmId: '2401278223269371', note: '', progress: 'READY', logs: ['BM hoạt động ổn định.'] },
+        { id: 'b3', status: 'Live', name: 'Bm52 250 XMDN 2', bmId: '1149714852833683', note: 'Đã xác minh doanh nghiệp', progress: 'READY', logs: ['XMDN hợp lệ.'] },
+        { id: 'b4', status: 'Live', name: 'Skycrest Aviation', bmId: '604582385410569', note: '', progress: 'READY', logs: ['Sẵn sàng.'] },
+        { id: 'b5', status: 'Die 3 Dòng', name: 'Công Ty TNHH Thương Mại Mavidone', bmId: '2284866395607266', note: '', progress: 'READY', logs: ['Hạn chế quảng cáo.'] },
+        { id: 'b6', status: 'Die 3 Dòng', name: 'Công Ty TNHH Thương Mại Mevetan', bmId: '961763696370967', note: '', progress: 'READY', logs: ['Hạn chế quảng cáo.'] }
+      ],
+      PAGE: [
+        { id: 'p1', status: 'Hoạt động', name: 'Shop Thời Trang Minh Anh', pageId: '104928172635411', uid: '61594426076661', privacy: 'Công khai', note: 'Page bán hàng chính', progress: 'READY', logs: ['Chất lượng Page: Tốt.'] },
+        { id: 'p2', status: 'Hoạt động', name: 'Minh Anh Beauty Official', pageId: '109283746512890', uid: '61594426076661', privacy: 'Công khai', note: '', progress: 'READY', logs: ['Đang hoạt động.'] }
+      ],
+      GROUP: [
+        { id: 'g1', status: 'Hoạt động', name: 'Hội Review Sản Phẩm Chính Hãng', groupId: '882716253419022', members: '4.280', note: '', progress: 'READY', logs: ['Đã tải thông tin nhóm.'] }
+      ]
+    };
+
+    // 100% Customer-facing tools only (no internal agency/Sheets/PingPong/CRM admin tools)
+    const RIGHT_ACTIONS = {
+      CLONE: [
+        { id: 'cl_bm_link', label: 'Nhận link BM', icon: 'link', color: 'bg-purple-100 text-purple-600' },
+        { id: 'cl_backup_bm', label: 'Backup BM', icon: 'shield-check', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'cl_create_bm', label: 'Tạo BM', icon: 'briefcase', color: 'bg-blue-100 text-blue-600' },
+        { id: 'cl_create_page', label: 'Tạo Page', icon: 'flag', color: 'bg-teal-100 text-teal-600' },
+        { id: 'cl_unlim_act', label: 'Tạo vô hạn tài khoản', icon: 'user-plus', color: 'bg-sky-100 text-sky-600' },
+        { id: 'cl_leave_bm', label: 'Thoát BM', icon: 'log-out', color: 'bg-amber-100 text-amber-600' },
+        { id: 'cl_ig', label: 'Xử lý Instagram', icon: 'instagram', color: 'bg-pink-100 text-pink-600' }
+      ],
+      ADS: [
+        { id: 'ad_prepaid', label: 'Kích hoạt trả trước', icon: 'wallet', color: 'bg-amber-100 text-amber-600' },
+        { id: 'ad_add_card', label: 'Add thẻ', icon: 'credit-card', color: 'bg-blue-100 text-blue-600' },
+        { id: 'ad_add_user', label: 'Thêm người', icon: 'user-plus', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'ad_check_die', label: 'Check die tự động hoá', icon: 'activity', color: 'bg-amber-100 text-amber-600' },
+        { id: 'ad_check_selfie', label: 'Check TK Die Selfie', icon: 'scan-face', color: 'bg-orange-100 text-orange-600' },
+        { id: 'ad_del_camp', label: 'Xóa Camp, Nháp', icon: 'trash-2', color: 'bg-rose-100 text-rose-600' },
+        { id: 'ad_invoice', label: 'Tải hóa đơn', icon: 'receipt', color: 'bg-purple-100 text-purple-600' },
+        { id: 'ad_leave', label: 'Thoát tài khoản', icon: 'log-out', color: 'bg-red-100 text-red-600' },
+        { id: 'ad_grant', label: 'Cấp quyền vào TKQC', icon: 'shield', color: 'bg-indigo-100 text-indigo-600' },
+        { id: 'ad_set_camp', label: 'Lên Camp', icon: 'megaphone', color: 'bg-violet-100 text-violet-600' },
+        { id: 'ad_verify_loc', label: 'Check xác minh vị trí', icon: 'map-pin', color: 'bg-yellow-100 text-yellow-700' },
+        { id: 'ad_bm_line2', label: 'Nhét vào dòng 2 BM', icon: 'layers', color: 'bg-blue-100 text-blue-700' },
+        { id: 'ad_toggle_act', label: 'Đóng mở tài khoản', icon: 'lock', color: 'bg-emerald-100 text-emerald-700' },
+        { id: 'ad_del_admin', label: 'Xóa admin', icon: 'user-minus', color: 'bg-rose-100 text-rose-600' },
+        { id: 'ad_del_partner', label: 'Xóa đối tác', icon: 'users', color: 'bg-red-100 text-red-600' },
+        { id: 'ad_del_card', label: 'Xóa thẻ', icon: 'credit-card', color: 'bg-rose-100 text-rose-700' },
+        { id: 'ad_del_bm2', label: 'Xóa khỏi dòng 2 BM', icon: 'folder-minus', color: 'bg-orange-100 text-orange-700' },
+        { id: 'ad_rename', label: 'Đổi tên & Múi giờ TKQC', icon: 'edit-3', color: 'bg-cyan-100 text-cyan-700' },
+        { id: 'ad_set_cap', label: 'Đặt giới hạn chi tiêu', icon: 'sliders', color: 'bg-indigo-100 text-indigo-700' },
+        { id: 'ad_pay_now', label: 'Thanh toán ngưỡng ngay', icon: 'dollar-sign', color: 'bg-lime-100 text-lime-700' },
+        { id: 'ad_share_pixel', label: 'Share Pixel vào TKQC', icon: 'infinity', color: 'bg-sky-100 text-sky-700' },
+        { id: 'ad_clear_hold', label: 'Xử lý Hold thẻ', icon: 'refresh-cw', color: 'bg-orange-100 text-orange-700' },
+        { id: 'ad_appeal', label: 'Kháng TKQC', icon: 'shield-alert', color: 'bg-rose-100 text-rose-700' },
+        { id: 'ad_check_tax', label: 'Kiểm tra thuế & Quốc gia', icon: 'globe', color: 'bg-slate-200 text-slate-700' }
+      ],
+      BM: [
+        { id: 'bm_assign', label: 'Thêm tài sản cho user', icon: 'user-check', color: 'bg-sky-100 text-sky-600' },
+        { id: 'bm_ig', label: 'Thêm Instagram vào BM', icon: 'instagram', color: 'bg-pink-100 text-pink-600' },
+        { id: 'bm_backup', label: 'Backup BM', icon: 'shield-check', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'bm_add_card', label: 'Add thẻ', icon: 'credit-card', color: 'bg-blue-100 text-blue-600' },
+        { id: 'bm_asset_grp', label: 'Nhóm tài sản BM', icon: 'folder-kanban', color: 'bg-violet-100 text-violet-600' },
+        { id: 'bm_cancel_pend', label: 'Hủy tài khoản pending', icon: 'x-circle', color: 'bg-rose-100 text-rose-600' },
+        { id: 'bm_cancel_inv', label: 'Hủy lời mời', icon: 'mail-x', color: 'bg-red-100 text-red-600' },
+        { id: 'bm_mail', label: 'Thay mail BM', icon: 'mail', color: 'bg-teal-100 text-teal-600' },
+        { id: 'bm_info', label: 'Đổi thông tin BM', icon: 'building-2', color: 'bg-indigo-100 text-indigo-600' },
+        { id: 'bm_selfie', label: 'Check BM Die Selfie', icon: 'scan-face', color: 'bg-amber-100 text-amber-600' },
+        { id: 'bm_line1', label: 'Nhét dòng 1 BM', icon: 'layers', color: 'bg-yellow-100 text-yellow-700' },
+        { id: 'bm_create_act', label: 'Tạo TKQC', icon: 'plus-square', color: 'bg-blue-100 text-blue-600' },
+        { id: 'bm_create_app', label: 'Tạo ứng dụng', icon: 'grid', color: 'bg-cyan-100 text-cyan-600' },
+        { id: 'bm_create_page', label: 'Tạo Page', icon: 'flag', color: 'bg-indigo-100 text-indigo-600' },
+        { id: 'bm_ro_act', label: 'Tạo TKQC Read-Only', icon: 'eye', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'bm_del_perm', label: 'Xóa BM vĩnh viễn', icon: 'trash', color: 'bg-red-100 text-red-700' },
+        { id: 'bm_perm', label: 'Quản lý quyền tài sản', icon: 'key-round', color: 'bg-blue-100 text-blue-700' },
+        { id: 'bm_leave', label: 'Thoát BM', icon: 'log-out', color: 'bg-orange-100 text-orange-600' },
+        { id: 'bm_push_card', label: 'Đẩy thẻ vào TKQC', icon: 'credit-card', color: 'bg-sky-100 text-sky-700' },
+        { id: 'bm_act_page', label: 'Kích hoạt Page', icon: 'check-circle', color: 'bg-teal-100 text-teal-600' },
+        { id: 'bm_del_admin', label: 'Xóa QTV', icon: 'user-minus', color: 'bg-rose-100 text-rose-600' },
+        { id: 'bm_del_partner', label: 'Xóa Đối Tác', icon: 'users', color: 'bg-purple-100 text-purple-600' },
+        { id: 'bm_del_ig', label: 'Xóa TK IG', icon: 'instagram', color: 'bg-pink-100 text-pink-600' },
+        { id: 'bm_del_share', label: 'Xóa TK Share', icon: 'share-2', color: 'bg-amber-100 text-amber-600' },
+        { id: 'bm_rename', label: 'Đổi tên BM & User', icon: 'edit', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'bm_show_ro', label: 'Hiện TKQC Read-Only', icon: 'eye', color: 'bg-cyan-100 text-cyan-600' },
+        { id: 'bm_revoke_su', label: 'Thu hồi Token System User', icon: 'key', color: 'bg-red-100 text-red-600' },
+        { id: 'bm_split_ro', label: 'Tách TK Read-Only', icon: 'scissors', color: 'bg-fuchsia-100 text-fuchsia-600' },
+        { id: 'bm_upd_perm', label: 'Cập nhật quyền', icon: 'shield-alert', color: 'bg-indigo-100 text-indigo-600' }
+      ],
+      PAGE: [
+        { id: 'pg_ig', label: 'Thêm Instagram vào Page', icon: 'instagram', color: 'bg-pink-100 text-pink-600' },
+        { id: 'pg_partner', label: 'Chỉ định đối tác', icon: 'user-plus', color: 'bg-amber-100 text-amber-600' },
+        { id: 'pg_asset', label: 'Thêm vào nhóm tài sản', icon: 'folder-plus', color: 'bg-yellow-100 text-yellow-700' },
+        { id: 'pg_add_bm', label: 'Add Page vào BM', icon: 'plus-square', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'pg_user_bm', label: 'Cấp quyền cho User trong BM', icon: 'link', color: 'bg-teal-100 text-teal-600' },
+        { id: 'pg_avatar', label: 'Đổi Avatar & Cover', icon: 'image', color: 'bg-cyan-100 text-cyan-600' },
+        { id: 'pg_info', label: 'Đổi thông tin Page', icon: 'file-text', color: 'bg-amber-100 text-amber-600' },
+        { id: 'pg_quality', label: 'Kiểm tra chất lượng & đề xuất', icon: 'shield-check', color: 'bg-blue-100 text-blue-600' },
+        { id: 'pg_del_post', label: 'Xóa bài viết', icon: 'trash-2', color: 'bg-purple-100 text-purple-600' },
+        { id: 'pg_leave', label: 'Thoát Page', icon: 'log-out', color: 'bg-rose-100 text-rose-600' },
+        { id: 'pg_msg', label: 'Bật / Tắt tin nhắn', icon: 'message-square', color: 'bg-sky-100 text-sky-600' },
+        { id: 'pg_reactivate', label: 'Kích hoạt lại Page', icon: 'refresh-cw', color: 'bg-emerald-100 text-emerald-600' },
+        { id: 'pg_del_admin', label: 'Xóa QTV Page', icon: 'user-x', color: 'bg-red-100 text-red-600' },
+        { id: 'pg_del_bm', label: 'Xóa Page khỏi BM', icon: 'folder-minus', color: 'bg-orange-100 text-orange-600' },
+        { id: 'pg_del_loc', label: 'Xóa mô tả vị trí', icon: 'map-pin-off', color: 'bg-rose-100 text-rose-600' },
+        { id: 'pg_del_partner', label: 'Xóa đối tác', icon: 'users', color: 'bg-pink-100 text-pink-600' },
+        { id: 'pg_rename', label: 'Đổi tên Page', icon: 'edit-3', color: 'bg-blue-100 text-blue-600' },
+        { id: 'pg_share', label: 'Share Page', icon: 'share-2', color: 'bg-sky-100 text-sky-600' },
+        { id: 'pg_unpub', label: 'Huỷ đăng Page', icon: 'eye-off', color: 'bg-amber-100 text-amber-600' }
+      ],
+      GROUP: [
+        { id: 'gr_follow', label: 'Cài đặt theo dõi', icon: 'rss', color: 'bg-sky-100 text-sky-600' },
+        { id: 'gr_notif', label: 'Cài đặt thông báo', icon: 'bell', color: 'bg-blue-100 text-blue-600' },
+        { id: 'gr_leave', label: 'Rời nhóm', icon: 'log-out', color: 'bg-rose-100 text-rose-600' }
+      ]
+    };
+
+    const APP_CATALOG = [
+      { cat: 'ADS', title: 'Quản lý TKQC', desc: 'Quản lý TKQC, theo dõi trạng thái và thao tác nhanh theo từng tài khoản.', tab: 'ADS', icon: 'user-cog', color: 'bg-purple-600' },
+      { cat: 'ADS', title: 'Quản lý Pixel', desc: 'Quản lý Pixel Facebook, Business Manager và các tài nguyên được cấp quyền.', tab: 'ADS', icon: 'infinity', color: 'bg-sky-600' },
+      { cat: 'ADS', title: 'Quản lý Camp', desc: 'Quản lý chiến dịch, nhóm quảng cáo và quảng cáo theo nhiều TKQC.', tab: 'ADS', icon: 'megaphone', color: 'bg-rose-600' },
+      { cat: 'BM', title: 'Quản lý BM', desc: 'Quản lý BM và tài nguyên liên quan trong một giao diện tập trung.', tab: 'BM', icon: 'building-2', color: 'bg-emerald-600' },
+      { cat: 'BM', title: 'Check BM', desc: 'Kiểm tra trạng thái BM, xác minh doanh nghiệp và tính hợp lệ của link mời.', tab: 'BM', icon: 'shield-check', color: 'bg-blue-600' },
+      { cat: 'BM', title: 'Đồng bộ BM', desc: 'Đồng bộ BM giữa nhiều tài khoản Facebook theo thời gian thực.', tab: 'BM', icon: 'refresh-cw', color: 'bg-cyan-600' },
+      { cat: 'BM', title: 'Quản lý link BM', desc: 'Tạo, lưu và quản lý danh sách link mời BM gọn gàng.', tab: 'BM', icon: 'link-2', color: 'bg-pink-600' },
+      { cat: 'PROFILE', title: 'Quản lý Clone', desc: 'Quản lý tài khoản Facebook, thông tin đăng nhập và dữ liệu tài khoản.', tab: 'CLONE', icon: 'users', color: 'bg-blue-500' },
+      { cat: 'PROFILE', title: 'Tối ưu Facebook', desc: 'Tăng quyền riêng tư và giữ trải nghiệm Facebook gọn gàng hơn.', tab: 'CLONE', icon: 'zap', color: 'bg-indigo-600' },
+      { cat: 'PAGE', title: 'Quản lý Page', desc: 'Theo dõi, quản lý Fanpage và thao tác nhanh theo từng tài khoản.', tab: 'PAGE', icon: 'flag', color: 'bg-amber-500' },
+      { cat: 'PAGE', title: 'Trả lời tự động', desc: 'Tự động trả lời bình luận trên Fanpage theo từ khóa.', tab: 'PAGE', icon: 'message-circle', color: 'bg-cyan-600' },
+      { cat: 'GROUP', title: 'Quản lý Group', desc: 'Quản lý Group Facebook và thao tác nhanh theo từng tài khoản.', tab: 'GROUP', icon: 'users-round', color: 'bg-sky-500' },
+      { cat: 'TIỆN ÍCH', title: 'Tra cứu UID & 2FA', desc: 'Tra cứu UID Fanpage/Group/User và lấy mã 2FA trực tiếp trên trình duyệt.', tab: 'CLONE', icon: 'fingerprint', color: 'bg-teal-600' }
+    ];
+
+    // ==================== MODULE SCHEMAS (MATCHING USER SCREENSHOTS) ====================
+    const MODULE_SCHEMAS = {
+      ad_add_card: [
+        { k: 'cards', type: 'textarea', label: 'Thông tin thẻ (số|mm|yyyy|cvv|tên)', def: '' },
+        { k: 'holder', type: 'text', label: 'Tên chủ thẻ', def: 'NGUYEN VAN A' },
+        { k: 'country', type: 'text', label: 'Mã quốc gia', def: 'VN' },
+        { k: 'pickMode', type: 'select', label: 'Lấy dữ liệu', opts: ['Lần lượt', 'Ngẫu nhiên'], def: 'Lần lượt' },
+        { k: 'onEnd', type: 'select', label: 'Khi hết dữ liệu', opts: ['Quay lại từ đầu', 'Dừng lại'], def: 'Quay lại từ đầu' }
+      ],
+      ad_add_user: [
+        { k: 'uids', type: 'textarea', label: 'UID mục tiêu (mỗi dòng 1 UID)', def: '' }
+      ],
+      ad_check_die: [
+        { k: 'results', type: 'textarea', label: 'ID tài khoản die tự động hoá', def: '' }
+      ],
+      ad_check_selfie: [
+        { k: 'results', type: 'textarea', label: 'ID TKQC Die Selfie (IDTKQC|Link Kháng)', def: '' }
+      ],
+      ad_del_camp: [
+        { k: 'delAllCamp', type: 'bool', label: 'Xóa all camp', def: false },
+        { k: 'delAllDraft', type: 'bool', label: 'Xóa all nháp', def: true }
+      ],
+      ad_invoice: [
+        { k: 'range', type: 'select', label: 'Khoảng thời gian', opts: ['Hôm qua', '7 ngày qua', 'Tháng này'], def: 'Tháng này' },
+        { k: 'fmt', type: 'select', label: 'Định dạng tải xuống', opts: ['Báo cáo (PDF)', 'CSV'], def: 'Báo cáo (PDF)' },
+        { k: 'taxOnly', type: 'bool', label: 'Chỉ hóa đơn thuế', def: true }
+      ],
+      ad_grant: [
+        { k: 'apiType', type: 'select', label: 'API', opts: ['Metasuite', 'Graph'], def: 'Metasuite' },
+        { k: 'users', type: 'textarea', label: 'User trong BM (userBm|IDBM)', def: '' }
+      ],
+      ad_toggle_act: [
+        { k: 'targetStatus', type: 'select', label: 'Hành động', opts: ['Tạm dừng (Đóng TK)', 'Hoạt động (Mở TK)'], def: 'Tạm dừng (Đóng TK)' }
+      ],
+      ad_rename: [
+        { k: 'prefix', type: 'text', label: 'Tiền tố tên mới', def: 'HT38(+7)_' },
+        { k: 'tz', type: 'select', label: 'Múi giờ', opts: ['Asia/Ho_Chi_Minh (+7)', 'America/Los_Angeles (-8)', 'UTC (+0)'], def: 'Asia/Ho_Chi_Minh (+7)' }
+      ],
+      ad_set_cap: [
+        { k: 'capAmount', type: 'text', label: 'Giới hạn chi tiêu', def: '500000' },
+        { k: 'resetCap', type: 'bool', label: 'Reset mức đã chi', def: false }
+      ],
+      ad_share_pixel: [
+        { k: 'pixelId', type: 'text', label: 'Pixel ID', def: '' }
+      ],
+      bm_assign: [
+        { k: 'partnerId', type: 'text', label: 'User / Partner ID', def: '' },
+        { k: 'role', type: 'select', label: 'Quyền tài sản', opts: ['ADMIN', 'ANALYST'], def: 'ADMIN' }
+      ],
+      bm_backup: [
+        { k: 'backupVia', type: 'text', label: 'Link / UID nhận Backup', def: '' }
+      ],
+      bm_del_admin: [
+        { k: 'keepUid', type: 'text', label: 'Giữ lại UID chủ', def: '61594426076661' }
+      ],
+      bm_rename: [
+        { k: 'prefix', type: 'text', label: 'Tên BM mới', def: '' }
+      ],
+      pg_rename: [
+        { k: 'prefix', type: 'text', label: 'Tên Page mới', def: '' }
+      ],
+      pg_add_bm: [
+        { k: 'bmId', type: 'text', label: 'BM ID đích', def: '' }
+      ],
+      cl_create_bm: [
+        { k: 'bmName', type: 'text', label: 'Tên BM tạo mới', def: '' },
+        { k: 'email', type: 'text', label: 'Email xác nhận', def: '' }
+      ]
+    };
+
+    function getModuleFields(actId) {
+      if (MODULE_SCHEMAS[actId]) return MODULE_SCHEMAS[actId];
+      return [
+        { k: 'noteLog', type: 'bool', label: 'Ghi kết quả vào cột Ghi chú', def: false }
+      ];
+    }
+
+    function ensureActionCfg(actId) {
+      if (!state.actionConfigs[actId]) state.actionConfigs[actId] = {};
+      const cfg = state.actionConfigs[actId];
+      getModuleFields(actId).forEach(f => {
+        if (cfg[f.k] === undefined) cfg[f.k] = f.def;
+      });
+      return cfg;
+    }
+
+    function renderActionConfig(actId) {
+      const fields = getModuleFields(actId);
+      const cfg = ensureActionCfg(actId);
+      return `
+        <div class="mt-2 pt-2 border-t border-sky-200/70 dark:border-slate-700 space-y-1.5 text-[11px]">
+          ${fields.map(f => {
+            if (f.type === 'bool') {
+              return `<label class="flex items-center justify-between gap-2"><span class="text-slate-600 dark:text-slate-300">${f.label}</span><input type="checkbox" data-cfg-key="${actId}.${f.k}" ${cfg[f.k] ? 'checked' : ''} class="rounded text-vex-700" /></label>`;
+            }
+            if (f.type === 'select') {
+              return `<div><div class="text-[10px] text-slate-400 mb-0.5">${f.label}</div><select data-cfg-input="${actId}.${f.k}" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]">${f.opts.map(o => `<option value="${o}" ${cfg[f.k] === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+            }
+            if (f.type === 'textarea') {
+              return `<div><div class="text-[10px] text-slate-400 mb-0.5">${f.label}</div><textarea rows="2" data-cfg-input="${actId}.${f.k}" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px]">${String(cfg[f.k] ?? '')}</textarea></div>`;
+            }
+            return `<div><div class="text-[10px] text-slate-400 mb-0.5">${f.label}</div><input type="text" data-cfg-input="${actId}.${f.k}" value="${String(cfg[f.k] ?? '')}" class="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px]" /></div>`;
+          }).join('')}
+        </div>`;
+    }
+
+    function applyModuleEffect(tab, row, actId, actLabel) {
+      const cfg = ensureActionCfg(actId);
+      if (actId === 'ad_toggle_act') {
+        row.status = cfg.targetStatus.startsWith('Tạm dừng') ? 'Tạm dừng' : 'Hoạt động';
+        return `${actLabel} → ${row.status}`;
+      }
+      if (actId === 'ad_rename' || actId === 'bm_rename' || actId === 'pg_rename') {
+        if (cfg.prefix && !row.name.startsWith(cfg.prefix)) row.name = cfg.prefix + row.name;
+        return `${actLabel} → "${row.name}"`;
+      }
+      if (actId === 'ad_check_die' && row.status === 'Die') {
+        cfg.results = ((cfg.results || '') + '\n' + row.actId).trim();
+        return `${actLabel} → Phát hiện DIE`;
+      }
+      if (actId === 'ad_set_cap') {
+        row.threshold = Number(cfg.capAmount) || row.threshold;
+        return `${actLabel} → ${cfg.capAmount}`;
+      }
+      if (actId === 'gr_leave') {
+        row.status = 'Đã rời';
+        return `${actLabel} → Đã rời nhóm`;
+      }
+      if (cfg.noteLog) row.note = `${actLabel} · OK`;
+      return `${actLabel} · Hoàn tất`;
+    }
+
+    // ==================== HELPERS ====================
+    function fmtMoney(val, ccy) {
+      if (state.hideCurrency) return '••••';
+      if (ccy === 'VND') return Number(val).toLocaleString('vi-VN') + ' VND';
+      return Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' USD';
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+      showToast('Đã sao chép: ' + text, 'success');
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-900 text-white dark:bg-white dark:text-slate-900',
+        success: 'bg-emerald-600 text-white',
+        warn: 'bg-amber-500 text-white'
+      };
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium flex items-center gap-2 ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.remove(); }, 3200);
+    }
+
+    function openModal(title, bodyHtml, footerHtml = '') {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').innerHTML = bodyHtml;
+      document.getElementById('modalFooter').innerHTML = footerHtml || '<button type="button" id="modalOkBtn" class="px-4 py-2 rounded-xl bg-vex-700 text-white text-xs font-semibold hover:bg-vex-800">Đóng</button>';
+      document.getElementById('modalOverlay').classList.remove('hidden');
+      const ok = document.getElementById('modalOkBtn');
+      if (ok) ok.addEventListener('click', closeModal);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function closeModal() {
+      document.getElementById('modalOverlay').classList.add('hidden');
+    }
+
+    function exportCurrentCSV(tab) {
+      const rows = getFilteredRows(tab);
+      if (!rows.length) { showToast('Không có dữ liệu để xuất.', 'warn'); return; }
+      const keys = Object.keys(rows[0]).filter(k => k !== 'logs');
+      const csv = [keys.join(','), ...rows.map(r => keys.map(k => `"${String(r[k] ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fbp-ads-${tab.toLowerCase()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Đã xuất ${rows.length} dòng ${tab} ra file CSV.`, 'success');
+    }
+
+    // ==================== RENDER TOP & SIDEBAR ====================
+    function renderTopBar() {
+      document.querySelectorAll('.top-tab-btn').forEach(btn => {
+        const isActive = btn.dataset.topTab === state.activeTab;
+        btn.className = isActive
+          ? 'top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-bold tracking-wide bg-white text-[#0754C3] shadow-sm transition'
+          : 'top-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide text-white/90 hover:bg-white/15 transition';
+      });
+    }
+
+    function renderSidebar() {
+      const aside = document.getElementById('leftSidebar');
+      aside.classList.toggle('w-52', !state.sidebarCollapsed);
+      aside.classList.toggle('w-16', state.sidebarCollapsed);
+      document.querySelectorAll('.sidebar-label').forEach(el => {
+        el.classList.toggle('hidden', state.sidebarCollapsed);
+      });
+
+      const contextMenus = {
+        HOME: [
+          { label: 'Quản lý TKQC', tab: 'ADS', icon: 'user-cog', color: 'text-purple-600' },
+          { label: 'Quản lý Pixel', tab: 'ADS', icon: 'infinity', color: 'text-sky-600' },
+          { label: 'Quản lý Camp', tab: 'ADS', icon: 'megaphone', color: 'text-rose-600' },
+          { label: 'Quản lý BM', tab: 'BM', icon: 'building-2', color: 'text-emerald-600' },
+          { label: 'Quản lý Page', tab: 'PAGE', icon: 'flag', color: 'text-amber-500' },
+          { label: 'Quản lý Group', tab: 'GROUP', icon: 'users-round', color: 'text-sky-500' }
+        ],
+        CLONE: [
+          { label: 'Quản lý Clone', tab: 'CLONE', icon: 'users', color: 'text-blue-600', active: true },
+          { label: 'Quản lý bài viết', tab: 'CLONE', icon: 'file-text', color: 'text-orange-500' },
+          { label: 'Quản lý bạn bè', tab: 'CLONE', icon: 'user-plus', color: 'text-emerald-600' },
+          { label: 'Tối ưu Facebook', tab: 'CLONE', icon: 'zap', color: 'text-indigo-600' }
+        ],
+        ADS: [
+          { label: 'Quản lý TKQC', tab: 'ADS', icon: 'user-cog', color: 'text-purple-600', active: true },
+          { label: 'Quản lý Pixel', tab: 'ADS', icon: 'infinity', color: 'text-sky-600' },
+          { label: 'Quản lý Camp', tab: 'ADS', icon: 'megaphone', color: 'text-rose-600' }
+        ],
+        BM: [
+          { label: 'Quản lý BM', tab: 'BM', icon: 'building-2', color: 'text-emerald-600', active: true },
+          { label: 'Check BM', tab: 'BM', icon: 'shield-check', color: 'text-blue-600' },
+          { label: 'Đồng bộ BM', tab: 'BM', icon: 'refresh-cw', color: 'text-cyan-600' },
+          { label: 'Quản lý link BM', tab: 'BM', icon: 'link-2', color: 'text-pink-600' }
+        ],
+        PAGE: [
+          { label: 'Quản lý Page', tab: 'PAGE', icon: 'flag', color: 'text-amber-500', active: true },
+          { label: 'Quản lý tin nhắn', tab: 'PAGE', icon: 'message-circle', color: 'text-blue-600' },
+          { label: 'Quét UID tương tác', tab: 'PAGE', icon: 'scan', color: 'text-purple-600' },
+          { label: 'Trả lời tự động', tab: 'PAGE', icon: 'bot', color: 'text-cyan-600' }
+        ],
+        GROUP: [
+          { label: 'Quản lý Group', tab: 'GROUP', icon: 'users-round', color: 'text-sky-600', active: true },
+          { label: 'Quét nhóm người dùng', tab: 'GROUP', icon: 'globe', color: 'text-teal-600' },
+          { label: 'Quét thành viên nhóm', tab: 'GROUP', icon: 'search', color: 'text-purple-600' },
+          { label: 'Tìm & Tham gia nhóm', tab: 'GROUP', icon: 'compass', color: 'text-blue-600' }
+        ]
+      };
+
+      const sectionTitle = state.activeTab === 'HOME' ? 'NỔI BẬT' : (state.activeTab === 'CLONE' ? 'PROFILE' : state.activeTab);
+      const items = contextMenus[state.activeTab] || contextMenus.HOME;
+      const contentSubMenus = {
+        PAGE: [
+          { label: 'Đăng bài trang', tab: 'PAGE', icon: 'file-plus', color: 'text-blue-600' },
+          { label: 'Quản lý bài trang', tab: 'PAGE', icon: 'file-text', color: 'text-orange-500' },
+          { label: 'Thư viện nội dung', tab: 'PAGE', icon: 'folder', color: 'text-rose-500' },
+          { label: 'Trả lời tự động', tab: 'PAGE', icon: 'message-square', color: 'text-cyan-600' },
+          { label: 'Tương tác bài viết', tab: 'PAGE', icon: 'thumbs-up', color: 'text-emerald-600' }
+        ],
+        GROUP: [
+          { label: 'Đăng bài nhóm', tab: 'GROUP', icon: 'file-plus', color: 'text-purple-600' },
+          { label: 'Quản lý bài nhóm', tab: 'GROUP', icon: 'file-text', color: 'text-teal-600' },
+          { label: 'Thư viện nội dung', tab: 'GROUP', icon: 'folder', color: 'text-rose-500' }
+        ]
+      };
+      const subItems = contentSubMenus[state.activeTab] || [];
+
+      const nav = document.getElementById('sidebarNav');
+      nav.innerHTML = `
+        <div>
+          <div class="sidebar-label px-2 mb-1 text-[10px] font-bold tracking-wider text-slate-400">${sectionTitle}</div>
+          <div class="space-y-0.5">
+            ${items.map(it => `
+              <button type="button" data-nav-tab="${it.tab}" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl font-medium transition ${it.active ? 'bg-vex-50 text-vex-700 dark:bg-slate-800 dark:text-sky-300 font-semibold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}">
+                <i data-lucide="${it.icon}" class="w-4 h-4 shrink-0 ${it.color}"></i>
+                <span class="sidebar-label truncate">${it.label}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        ${subItems.length ? `
+        <div>
+          <div class="sidebar-label px-2 mb-1 text-[10px] font-bold tracking-wider text-slate-400">NỘI DUNG</div>
+          <div class="space-y-0.5">
+            ${subItems.map(it => `
+              <button type="button" data-nav-tab="${it.tab}" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+                <i data-lucide="${it.icon}" class="w-4 h-4 shrink-0 ${it.color}"></i>
+                <span class="sidebar-label truncate">${it.label}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>` : ''}
+
+        <div>
+          <div class="sidebar-label px-2 mb-1 text-[10px] font-bold tracking-wider text-slate-400">TÀI KHOẢN CỦA BẠN</div>
+          <div class="space-y-0.5">
+            <button type="button" data-modal-action="my_spend" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="wallet" class="w-4 h-4 shrink-0 text-emerald-600"></i>
+              <span class="sidebar-label truncate">Số dư &amp; Báo cáo</span>
+            </button>
+            <button type="button" data-modal-action="history" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="history" class="w-4 h-4 shrink-0 text-amber-500"></i>
+              <span class="sidebar-label truncate">Lịch sử nạp tiền</span>
+            </button>
+            <button type="button" data-modal-action="session" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="fingerprint" class="w-4 h-4 shrink-0 text-teal-600"></i>
+              <span class="sidebar-label truncate">Quản lý phiên &amp; 2FA</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sidebar-label px-2 mb-1 text-[10px] font-bold tracking-wider text-slate-400">KHÁC</div>
+          <div class="space-y-0.5">
+            <button type="button" data-modal-action="support" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="headphones" class="w-4 h-4 shrink-0 text-sky-500"></i>
+              <span class="sidebar-label truncate">Kênh hỗ trợ</span>
+            </button>
+            <button type="button" data-modal-action="ai" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="sparkles" class="w-4 h-4 shrink-0 text-violet-500"></i>
+              <span class="sidebar-label truncate">Trợ lý AI</span>
+            </button>
+            <button type="button" data-modal-action="settings" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition">
+              <i data-lucide="settings" class="w-4 h-4 shrink-0 text-sky-500"></i>
+              <span class="sidebar-label truncate">Cài đặt</span>
+            </button>
+          </div>
+        </div>
+      `;
+      if (state.sidebarCollapsed) {
+        nav.querySelectorAll('.sidebar-label').forEach(el => el.classList.add('hidden'));
+      }
+    }
+
+    function renderMegaMenu() {
+      const grouped = {};
+      APP_CATALOG.forEach(a => { (grouped[a.cat] = grouped[a.cat] || []).push(a); });
+      document.getElementById('megaMenuContent').innerHTML = Object.entries(grouped).map(([cat, list]) => `
+        <div>
+          <div class="flex items-center justify-between text-[11px] font-bold text-slate-400 mb-1.5">
+            <span>${cat}</span><span>${list.length}</span>
+          </div>
+          <div class="space-y-1">
+            ${list.map(a => `
+              <button type="button" data-mega-tab="${a.tab}" class="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-left transition">
+                <span class="w-8 h-8 rounded-lg ${a.color} text-white flex items-center justify-center shrink-0">
+                  <i data-lucide="${a.icon}" class="w-4 h-4"></i>
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold text-slate-800 dark:text-white truncate">${a.title}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${a.desc}</div>
+                </div>
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // ==================== RENDER HOME TAB (CUSTOMER-ONLY) ====================
+    function renderHome() {
+      const filteredApps = APP_CATALOG.filter(a => !state.homeSearch || (a.title + ' ' + a.desc).toLowerCase().includes(state.homeSearch.toLowerCase()));
+
+      return `
+        <div class="flex-1 overflow-y-auto thin-scroll p-5 lg:p-7">
+          <div class="max-w-5xl mx-auto space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3.5">
+                <div class="w-12 h-12 rounded-full bg-gradient-to-br from-[#1597EF] to-[#0754C3] text-white font-bold text-base flex items-center justify-center shadow">MA</div>
+                <div>
+                  <h1 class="text-lg font-bold text-slate-900 dark:text-white">Xin chào, Minh Anh!</h1>
+                  <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    <span>minhanh@gmail.com</span>
+                    <span>•</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 font-semibold">Miễn phí 100% · Khách hàng FBP ADS</span>
+                  </div>
+                </div>
+              </div>
+              <div class="px-4 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-3">
+                <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center"><i data-lucide="crown" class="w-4 h-4"></i></span>
+                <div>
+                  <div class="text-xs font-bold text-slate-900 dark:text-white">FBP VIP MEMBER</div>
+                  <div class="text-[11px] text-emerald-600 font-semibold">Đã mở khóa toàn bộ tính năng</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <button type="button" data-modal-action="my_spend" class="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 text-white text-left shadow-sm hover:opacity-95 transition flex items-center gap-3">
+                <span class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center"><i data-lucide="wallet" class="w-5 h-5"></i></span>
+                <div><div class="text-sm font-bold">Số dư của tôi</div><div class="text-[11px] text-emerald-100">Xem chi tiêu &amp; số dư</div></div>
+              </button>
+              <button type="button" data-modal-action="history" class="p-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white text-left shadow-sm hover:opacity-95 transition flex items-center gap-3">
+                <span class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center"><i data-lucide="history" class="w-5 h-5"></i></span>
+                <div><div class="text-sm font-bold">Lịch sử nạp tiền</div><div class="text-[11px] text-amber-100">Đối chiếu giao dịch</div></div>
+              </button>
+              <button type="button" data-modal-action="session" class="p-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-purple-500 text-white text-left shadow-sm hover:opacity-95 transition flex items-center gap-3">
+                <span class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center"><i data-lucide="fingerprint" class="w-5 h-5"></i></span>
+                <div><div class="text-sm font-bold">Quản lý phiên</div><div class="text-[11px] text-purple-100">Phiên &amp; mã 2FA cục bộ</div></div>
+              </button>
+              <button type="button" data-modal-action="support" class="p-3.5 rounded-2xl bg-gradient-to-r from-[#0754C3] to-[#1597EF] text-white text-left shadow-sm hover:opacity-95 transition flex items-center gap-3">
+                <span class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center"><i data-lucide="headphones" class="w-5 h-5"></i></span>
+                <div><div class="text-sm font-bold">Hỗ trợ nhanh</div><div class="text-[11px] text-sky-100">Telegram CSKH 24/7</div></div>
+              </button>
+            </div>
+
+            <div class="rounded-2xl bg-gradient-to-r from-[#0754C3] via-[#0E7AD1] to-[#1597EF] p-5 text-white flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
+              <div class="space-y-1">
+                <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-semibold">CỘNG ĐỒNG &amp; HỖ TRỢ FBP ADS</span>
+                <h2 class="text-lg font-bold">Kết nối Telegram Bot để xem báo cáo ngày và yêu cầu hỗ trợ nhanh</h2>
+                <p class="text-xs text-sky-100 max-w-xl">Gõ /tk hoặc /baocao ngay trên Telegram để xem chi tiêu tài khoản của bạn, hoặc nhắn trực tiếp đội ngũ kỹ thuật khi cần cấp thêm tài khoản.</p>
+              </div>
+              <button type="button" data-modal-action="support" class="shrink-0 px-4 py-2 rounded-xl bg-white text-[#0754C3] text-xs font-bold shadow hover:bg-sky-50 transition">Mở kênh Telegram →</button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="relative flex-1 min-w-[220px]">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input id="homeSearchInput" type="text" value="${state.homeSearch}" placeholder="Tìm kiếm ứng dụng..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-vex-500" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pb-6">
+              ${filteredApps.map(a => `
+                <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between gap-3 hover:border-vex-500 transition">
+                  <div>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                      <span class="w-8 h-8 rounded-xl ${a.color} text-white flex items-center justify-center"><i data-lucide="${a.icon}" class="w-4 h-4"></i></span>
+                      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">Miễn phí</span>
+                    </div>
+                    <div class="text-sm font-bold text-slate-900 dark:text-white">${a.title}</div>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${a.desc}</p>
+                  </div>
+                  <button type="button" data-nav-tab="${a.tab}" class="w-full py-1.5 rounded-xl bg-vex-700 hover:bg-vex-800 text-white text-xs font-semibold transition flex items-center justify-center gap-1">
+                    <span>Truy cập ứng dụng</span><i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== RENDER 3-ZONE ASSET WORKSPACE ====================
+    function getFilteredRows(tab) {
+      const rows = TAB_DATA[tab] || [];
+      return rows.filter(r => {
+        if (state.statusFilter !== 'ALL' && r.status !== state.statusFilter) return false;
+        if (tab === 'ADS' && state.currencyFilter !== 'Mix' && r.currency !== state.currencyFilter) return false;
+        if (state.searchQuery) {
+          const hay = Object.values(r).join(' ').toLowerCase();
+          if (!hay.includes(state.searchQuery.toLowerCase())) return false;
+        }
+        return true;
+      });
+    }
+
+    function statusBadge(st) {
+      const ok = ['Hoạt động', 'Live', 'LIVE'].includes(st);
+      const warn = ['Tạm dừng', 'Hạn chế'].includes(st);
+      if (ok) return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>${st}</span>`;
+      if (warn) return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>${st}</span>`;
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>${st}</span>`;
+    }
+
+    function progressBadge(p) {
+      if (p === 'Đang chạy...') return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-vex-700">Đang chạy</span>`;
+      if (p === 'HOÀN TẤT') return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">✓ Xong</span>`;
+      return `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">READY</span>`;
+    }
+
+    function renderWorkspace(tab) {
+      const rows = getFilteredRows(tab);
+      const allRows = TAB_DATA[tab] || [];
+      const selSet = state.selectedIds[tab];
+      const actList = RIGHT_ACTIONS[tab] || [];
+      const enabledArr = state.enabledOrder[tab];
+      const enabledSet = new Set(enabledArr);
+
+      const sortedActs = actList.filter(a => !state.actionSearch || a.label.toLowerCase().includes(state.actionSearch.toLowerCase()));
+
+      const statuses = ['ALL', ...Array.from(new Set(allRows.map(r => r.status)))];
+      const liveCount = allRows.filter(r => ['Hoạt động', 'Live', 'LIVE'].includes(r.status)).length;
+      const issueCount = allRows.length - liveCount;
+
+      const quickBtns = {
+        CLONE: `<button type="button" id="btnQuickImport" class="px-2.5 py-1.5 rounded-xl bg-vex-50 text-vex-700 hover:bg-vex-100 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="upload" class="w-3.5 h-3.5"></i>Nhập tài khoản</button>`,
+        ADS: `<button type="button" id="btnQuickCamp" class="px-2.5 py-1.5 rounded-xl bg-vex-50 text-vex-700 hover:bg-vex-100 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="megaphone" class="w-3.5 h-3.5"></i>Quản lý Camp</button>`,
+        BM: `<button type="button" id="btnQuickCreateBM" class="px-2.5 py-1.5 rounded-xl bg-vex-50 text-vex-700 hover:bg-vex-100 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="plus" class="w-3.5 h-3.5"></i>Tạo BM</button><button type="button" id="btnQuickLinkBM" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="link" class="w-3.5 h-3.5"></i>Nhận link BM</button>`,
+        PAGE: `<button type="button" id="btnQuickCreatePage" class="px-2.5 py-1.5 rounded-xl bg-vex-50 text-vex-700 hover:bg-vex-100 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="plus" class="w-3.5 h-3.5"></i>Tạo Page</button>`,
+        GROUP: `<button type="button" id="btnQuickPostGroup" class="px-2.5 py-1.5 rounded-xl bg-vex-50 text-vex-700 hover:bg-vex-100 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"><i data-lucide="send" class="w-3.5 h-3.5"></i>Đăng bài</button>`
+      };
+
+      const headersMap = {
+        CLONE: ['STT', 'Trạng thái', 'Tài khoản / UID', 'Đăng nhập', 'Ghi chú', 'Tiến trình'],
+        ADS: ['STT', 'Trạng thái', 'Tài khoản / ID TKQC', 'Ghi chú', 'Số dư', 'Ngưỡng', 'Tiến trình'],
+        BM: ['STT', 'Trạng thái', 'Tài khoản BM', 'ID BM', 'Ghi chú', 'Tiến trình'],
+        PAGE: ['STT', 'Trạng thái', 'Tên Page / ID', 'Quyền riêng tư', 'Ghi chú', 'Tiến trình'],
+        GROUP: ['STT', 'Trạng thái', 'Tên nhóm / ID', 'Thành viên', 'Ghi chú', 'Tiến trình']
+      };
+
+      const renderRowCells = (r, idx) => {
+        const noteCell = `<td class="px-2.5 py-2 max-w-[190px]"><div data-edit-note="${r.id}" class="cursor-text text-xs text-slate-600 dark:text-slate-300 truncate hover:text-vex-700 flex items-center gap-1" title="Nhấp đúp để sửa ghi chú">${r.note || '<span class="text-slate-400 italic">Nhấp đúp để thêm ghi chú...</span>'}<i data-lucide="pencil" class="w-2.5 h-2.5 text-slate-400 shrink-0"></i></div></td>`;
+        const progCell = `<td class="px-2.5 py-2 whitespace-nowrap"><div class="flex items-center gap-1.5">${progressBadge(r.progress)}<button type="button" data-view-log="${r.id}" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-vex-700" title="Xem nhật ký"><i data-lucide="file-text" class="w-3.5 h-3.5"></i></button></div></td>`;
+
+        if (tab === 'CLONE') {
+          return `
+            <td class="px-2.5 py-2 text-xs text-slate-400">${idx + 1}</td>
+            <td class="px-2.5 py-2 whitespace-nowrap">${statusBadge(r.status)}</td>
+            <td class="px-2.5 py-2"><div class="text-xs font-semibold text-slate-900 dark:text-white">${r.name}</div><button type="button" data-copy-id="${r.uid}" class="text-[10px] font-mono text-slate-400 hover:text-vex-700 flex items-center gap-1">${r.uid} <i data-lucide="copy" class="w-2.5 h-2.5"></i></button></td>
+            <td class="px-2.5 py-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold ${r.loginState === 'Đang hoạt động' ? 'bg-emerald-50 text-emerald-700' : 'bg-blue-50 text-vex-700'}">${r.loginState}</span></td>
+            ${noteCell}
+            ${progCell}
+          `;
+        }
+        if (tab === 'ADS') {
+          return `
+            <td class="px-2.5 py-2 text-xs text-slate-400">${idx + 1}</td>
+            <td class="px-2.5 py-2 whitespace-nowrap">${statusBadge(r.status)}</td>
+            <td class="px-2.5 py-2">
+              <div class="flex items-center gap-2">
+                <span class="w-6 h-6 rounded-full bg-orange-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0">${r.name.slice(0, 1)}</span>
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[175px]">${r.name}</div>
+                  <button type="button" data-copy-id="${r.actId}" class="text-[10px] font-mono text-slate-400 hover:text-vex-700 flex items-center gap-1">${r.actId} <i data-lucide="copy" class="w-2.5 h-2.5"></i></button>
+                </div>
+              </div>
+            </td>
+            ${noteCell}
+            <td class="px-2.5 py-2 font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">${fmtMoney(r.balance, r.currency)}</td>
+            <td class="px-2.5 py-2 font-mono text-xs text-slate-500 whitespace-nowrap">${fmtMoney(r.threshold, r.currency)}</td>
+            ${progCell}
+          `;
+        }
+        if (tab === 'BM') {
+          return `
+            <td class="px-2.5 py-2 text-xs text-slate-400">${idx + 1}</td>
+            <td class="px-2.5 py-2 whitespace-nowrap">${statusBadge(r.status)}</td>
+            <td class="px-2.5 py-2"><div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-sky-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0">${r.name.slice(0, 1)}</span><div class="text-xs font-semibold text-slate-900 dark:text-white">${r.name}</div></div></td>
+            <td class="px-2.5 py-2"><button type="button" data-copy-id="${r.bmId}" class="text-xs font-mono text-slate-600 dark:text-slate-300 hover:text-vex-700 flex items-center gap-1">${r.bmId} <i data-lucide="copy" class="w-2.5 h-2.5"></i></button></td>
+            ${noteCell}
+            ${progCell}
+          `;
+        }
+        if (tab === 'PAGE') {
+          return `
+            <td class="px-2.5 py-2 text-xs text-slate-400">${idx + 1}</td>
+            <td class="px-2.5 py-2 whitespace-nowrap">${statusBadge(r.status)}</td>
+            <td class="px-2.5 py-2"><div class="text-xs font-semibold text-slate-900 dark:text-white">${r.name}</div><button type="button" data-copy-id="${r.pageId}" class="text-[10px] font-mono text-slate-400 hover:text-vex-700 flex items-center gap-1">${r.pageId} <i data-lucide="copy" class="w-2.5 h-2.5"></i></button></td>
+            <td class="px-2.5 py-2 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">${r.privacy}</td>
+            ${noteCell}
+            ${progCell}
+          `;
+        }
+        return `
+          <td class="px-2.5 py-2 text-xs text-slate-400">${idx + 1}</td>
+          <td class="px-2.5 py-2 whitespace-nowrap">${statusBadge(r.status)}</td>
+          <td class="px-2.5 py-2"><div class="text-xs font-semibold text-slate-900 dark:text-white">${r.name}</div><button type="button" data-copy-id="${r.groupId}" class="text-[10px] font-mono text-slate-400 hover:text-vex-700 flex items-center gap-1">${r.groupId} <i data-lucide="copy" class="w-2.5 h-2.5"></i></button></td>
+          <td class="px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">${r.members}</td>
+          ${noteCell}
+          ${progCell}
+        `;
+      };
+
+      return `
+        <div class="flex-1 flex min-w-0 min-h-0 overflow-hidden relative">
+          <!-- CENTER TABLE WORKSPACE -->
+          <div class="flex-1 flex flex-col min-w-0 min-h-0 p-2.5 gap-2">
+            <!-- Toolbar -->
+            <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 shadow-sm">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" id="btnRunBatch" class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition ${state.isRunning ? 'bg-rose-600 hover:bg-rose-700' : 'bg-vex-700 hover:bg-vex-800'}">
+                  <i data-lucide="${state.isRunning ? 'square' : 'play'}" class="w-3.5 h-3.5"></i>
+                  <span>${state.isRunning ? 'DỪNG LẠI' : 'Bắt đầu'}</span>
+                </button>
+
+                <select id="statusFilterSelect" class="px-2 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium focus:outline-none">
+                  ${statuses.map(s => `<option value="${s}" ${state.statusFilter === s ? 'selected' : ''}>${s === 'ALL' ? 'Trạng thái' : s}</option>`).join('')}
+                </select>
+
+                <div class="relative">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                  <input id="tableSearchInput" type="text" value="${state.searchQuery}" placeholder="Tìm kiếm ${tab}..." class="w-40 sm:w-52 pl-7 pr-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-vex-500" />
+                </div>
+
+                ${(state.searchQuery || state.statusFilter !== 'ALL' || state.currencyFilter !== 'Mix') ? `<button type="button" id="btnClearFilters" class="px-2 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100">Xóa lọc</button>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <label class="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+                  <span class="text-slate-400">Luồng</span>
+                  <input id="inputThreads" type="number" min="1" max="20" value="${state.threads}" class="w-8 bg-transparent font-bold text-center focus:outline-none" />
+                </label>
+                <label class="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+                  <span class="text-slate-400">Delay</span>
+                  <input id="inputDelay" type="number" min="0" max="60" value="${state.delaySec}" class="w-8 bg-transparent font-bold text-center focus:outline-none" />
+                </label>
+                <button type="button" id="btnExportCSV" class="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300" title="Xuất CSV">
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                </button>
+                ${quickBtns[tab] || ''}
+                <button type="button" id="btnToggleDrawer" class="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300" title="Ẩn/Hiện ngăn kéo tiện ích">
+                  <i data-lucide="${state.drawerCollapsed ? 'panel-right-open' : 'panel-right-close'}" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Sync Banner -->
+            <div class="bg-sky-50/80 dark:bg-slate-900 border border-sky-200/70 dark:border-slate-800 rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <i data-lucide="info" class="w-4 h-4 text-vex-600 shrink-0"></i>
+                <span>Dữ liệu <strong>${tab}</strong> cập nhật lúc <span class="font-mono font-semibold">${state.lastUpdated}</span>. Tải lại để cập nhật dữ liệu mới nhất.</span>
+              </div>
+              <button type="button" id="btnRefreshData" class="px-3 py-1 rounded-lg bg-vex-700 hover:bg-vex-800 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+                <i data-lucide="refresh-cw" class="w-3 h-3"></i>Tải lại
+              </button>
+            </div>
+
+            <!-- Data Table -->
+            <div class="flex-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col min-h-0 overflow-hidden">
+              <div class="flex-1 overflow-auto thin-scroll">
+                <table class="w-full text-left border-collapse ${state.verticalBorders ? '[&_td]:border-r [&_th]:border-r [&_td]:border-slate-100 [&_th]:border-slate-200 dark:[&_td]:border-slate-800 dark:[&_th]:border-slate-700' : ''} ${state.compactRows ? '[&_td]:py-1 [&_th]:py-1.5' : ''}">
+                  <thead class="sticky top-0 bg-slate-50 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-700 z-10">
+                    <tr>
+                      <th class="px-2.5 py-2 w-8"><input id="chkSelectAll" type="checkbox" ${rows.length > 0 && rows.every(r => selSet.has(r.id)) ? 'checked' : ''} class="rounded border-slate-300 text-vex-700 focus:ring-vex-500" /></th>
+                      ${headersMap[tab].map(h => `<th class="px-2.5 py-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">${h}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                    ${rows.length === 0 ? `
+                      <tr><td colspan="${headersMap[tab].length + 1}" class="py-16 text-center text-xs text-slate-400">Không tìm thấy bản ghi nào khớp bộ lọc.</td></tr>
+                    ` : rows.map((r, i) => `
+                      <tr class="hover:bg-vex-50/40 dark:hover:bg-slate-800/50 transition ${selSet.has(r.id) ? 'bg-vex-50/70 dark:bg-slate-800/70' : ''}">
+                        <td class="px-2.5 py-2"><input type="checkbox" data-row-chk="${r.id}" ${selSet.has(r.id) ? 'checked' : ''} class="rounded border-slate-300 text-vex-700 focus:ring-vex-500" /></td>
+                        ${renderRowCells(r, i)}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Sticky Bottom Summary Bar -->
+              <div class="px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="font-bold text-slate-700 dark:text-slate-200">TỔNG: ${rows.length}</span>
+                  <span class="font-semibold text-vex-700 dark:text-sky-400">CHỌN: ${selSet.size}</span>
+                  ${tab === 'ADS' ? `
+                    <select id="currencyFilterSelect" class="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                      <option value="Mix" ${state.currencyFilter === 'Mix' ? 'selected' : ''}>Mix</option>
+                      <option value="VND" ${state.currencyFilter === 'VND' ? 'selected' : ''}>VND</option>
+                      <option value="USD" ${state.currencyFilter === 'USD' ? 'selected' : ''}>USD</option>
+                    </select>
+                    <button type="button" id="btnHideCurrency" class="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 flex items-center gap-1">
+                      <i data-lucide="${state.hideCurrency ? 'eye' : 'eye-off'}" class="w-3.5 h-3.5"></i>
+                      <span>${state.hideCurrency ? 'Hiện tiền tệ' : 'Ẩn tiền tệ'}</span>
+                    </button>
+                  ` : ''}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[11px]">Hoạt động / Live: ${liveCount}</span>
+                  ${issueCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[11px]">Die / Khác: ${issueCount}</span>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT ACTION DRAWER -->
+          <aside class="${state.drawerCollapsed ? 'hidden' : 'flex'} w-64 shrink-0 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 flex-col min-h-0">
+            <div class="p-2.5 border-b border-slate-100 dark:border-slate-800 space-y-2">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <span>Tiện ích đã bật</span>
+                  <span class="px-1.5 py-0.5 rounded-md bg-vex-50 text-vex-700 font-mono text-[11px]">${enabledArr.length}/${actList.length}</span>
+                </div>
+                ${enabledArr.length > 0 ? `<button type="button" id="btnClearActions" class="text-[11px] font-semibold text-rose-600 hover:underline">Tắt hết</button>` : ''}
+              </div>
+              <div class="relative">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                <input id="actionSearchInput" type="text" value="${state.actionSearch}" placeholder="Tìm tính năng..." class="w-full pl-8 pr-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-vex-500" />
+              </div>
+            </div>
+
+            <div id="drawerScrollList" class="flex-1 overflow-y-auto thin-scroll p-2 space-y-1.5">
+              ${sortedActs.map(a => {
+                const on = enabledSet.has(a.id);
+                const orderIdx = enabledArr.indexOf(a.id);
+                return `
+                  <div class="p-2 rounded-xl border transition ${on ? 'border-vex-500 bg-vex-50/50 dark:bg-slate-800' : 'border-slate-100 dark:border-slate-800 hover:border-slate-200 dark:hover:border-slate-700'}">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span class="w-6 h-6 rounded-lg ${a.color} flex items-center justify-center shrink-0"><i data-lucide="${a.icon}" class="w-3.5 h-3.5"></i></span>
+                        <span class="text-[13px] font-medium text-slate-800 dark:text-slate-200 truncate">${on ? `<strong class="text-vex-700 dark:text-sky-400 mr-1">#${orderIdx + 1}</strong>` : ''}${a.label}</span>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        ${on && enabledArr.length > 1 ? `
+                          <button type="button" data-move-act="${a.id}:-1" class="p-0.5 rounded hover:bg-white/70 text-slate-400 hover:text-vex-700" title="Đẩy lên"><i data-lucide="chevron-up" class="w-3 h-3"></i></button>
+                          <button type="button" data-move-act="${a.id}:1" class="p-0.5 rounded hover:bg-white/70 text-slate-400 hover:text-vex-700" title="Đẩy xuống"><i data-lucide="chevron-down" class="w-3 h-3"></i></button>
+                        ` : ''}
+                        <button type="button" data-toggle-action="${a.id}" role="switch" aria-checked="${on}" class="toggle-track w-8 h-4 rounded-full p-0.5 ${on ? 'bg-vex-600' : 'bg-slate-200 dark:bg-slate-700'}">
+                          <span class="toggle-thumb block w-3 h-3 rounded-full bg-white shadow ${on ? 'translate-x-4' : 'translate-x-0'}"></span>
+                        </button>
+                      </div>
+                    </div>
+                    ${on ? renderActionConfig(a.id) : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </aside>
+        </div>
+      `;
+    }
+
+    // ==================== MAIN RENDER & EXECUTION ====================
+    function render() {
+      const prevDrawer = document.getElementById('drawerScrollList');
+      const savedDrawerScroll = prevDrawer ? prevDrawer.scrollTop : 0;
+      renderTopBar();
+      renderSidebar();
+      const main = document.getElementById('mainContent');
+      main.innerHTML = state.activeTab === 'HOME' ? renderHome() : renderWorkspace(state.activeTab);
+      bindDynamicEvents();
+      if (window.lucide) lucide.createIcons();
+      const nextDrawer = document.getElementById('drawerScrollList');
+      if (nextDrawer && savedDrawerScroll > 0) nextDrawer.scrollTop = savedDrawerScroll;
+    }
+
+    function switchTab(tab) {
+      if (state.isRunning) stopBatchRun();
+      state.activeTab = tab;
+      state.searchQuery = '';
+      state.statusFilter = 'ALL';
+      state.actionSearch = '';
+      document.getElementById('megaMenuPopover').classList.add('hidden');
+      render();
+    }
+
+    function stopBatchRun() {
+      if (state.runTimer) clearInterval(state.runTimer);
+      state.runTimer = null;
+      state.isRunning = false;
+      render();
+    }
+
+    function startBatchRun() {
+      const tab = state.activeTab;
+      const enabled = state.enabledOrder[tab];
+      if (enabled.length === 0) {
+        showToast('Bật ít nhất 1 tiện ích ở ngăn kéo bên phải rồi bấm Bắt đầu.', 'warn');
+        return;
+      }
+      const visible = getFilteredRows(tab);
+      const targets = state.selectedIds[tab].size > 0
+        ? visible.filter(r => state.selectedIds[tab].has(r.id))
+        : visible;
+      if (targets.length === 0) { showToast('Không có dòng nào để chạy.', 'warn'); return; }
+
+      const actNames = enabled.map(id => (RIGHT_ACTIONS[tab].find(a => a.id === id) || {}).label || id).join(' → ');
+      state.isRunning = true;
+      targets.forEach(r => { r.progress = 'Đang chạy...'; });
+      render();
+      showToast(`Đang chạy [${actNames}] trên ${targets.length} mục (${state.threads} luồng)...`, 'info');
+
+      let idx = 0;
+      const stepMs = Math.max(320, state.delaySec * 1000);
+      state.runTimer = setInterval(() => {
+        const batch = targets.slice(idx, idx + state.threads);
+        const ts = new Date().toTimeString().slice(0, 8);
+        batch.forEach(r => {
+          const details = enabled.map(aid => {
+            const label = (RIGHT_ACTIONS[tab].find(a => a.id === aid) || {}).label || aid;
+            return applyModuleEffect(tab, r, aid, label);
+          });
+          r.progress = 'HOÀN TẤT';
+          r.logs.unshift(`${ts} ${details.join(' | ')}`);
+        });
+        idx += state.threads;
+        if (idx >= targets.length) {
+          stopBatchRun();
+          showToast(`Hoàn tất thực thi trên ${targets.length} mục!`, 'success');
+        } else {
+          render();
+        }
+      }, stepMs);
+    }
+
+    function showCustomerModal(kind) {
+      if (kind === 'my_spend') {
+        openModal('Số dư & Chi tiêu của bạn', `
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div class="p-3 rounded-xl bg-emerald-50 dark:bg-slate-800"><div class="text-xs text-slate-500">Số dư hiện có</div><div class="text-lg font-bold font-mono text-emerald-700 dark:text-emerald-400">$2,480.00</div></div>
+            <div class="p-3 rounded-xl bg-sky-50 dark:bg-slate-800"><div class="text-xs text-slate-500">Chi tiêu hôm qua</div><div class="text-lg font-bold font-mono text-vex-700 dark:text-sky-400">$735.70</div></div>
+          </div>
+          <p class="text-xs text-slate-500">Dữ liệu được đồng bộ tự động hằng ngày lúc 09:00 và gửi chi tiết qua Telegram Bot của bạn.</p>
+        `);
+      } else if (kind === 'history') {
+        openModal('Lịch sử nạp tiền của bạn', `
+          <div class="space-y-2 text-xs">
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex justify-between"><span>28/11/2026 · Nạp quỹ chuyển khoản</span><strong class="font-mono text-emerald-600">+$2,000.00</strong></div>
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex justify-between"><span>22/11/2026 · Nạp quỹ USDT</span><strong class="font-mono text-emerald-600">+$1,500.00</strong></div>
+          </div>
+        `);
+      } else if (kind === 'session') {
+        openModal('Quản lý phiên & Lấy mã 2FA', `
+          <div class="space-y-3 text-xs">
+            <div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 flex justify-between"><span>Trạng thái phiên Facebook</span><strong class="text-emerald-700 dark:text-emerald-300">Đang hoạt động (UID 61594426076661)</strong></div>
+            <div>
+              <label class="block font-semibold mb-1">Sinh mã 2FA cục bộ (không gửi khóa ra ngoài)</label>
+              <div class="flex gap-2">
+                <input id="cust2faSecret" type="text" placeholder="Dán khóa 2FA Base32..." class="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs" />
+                <button type="button" id="btnCustGen2fa" class="px-3 py-1.5 rounded-xl bg-vex-700 text-white font-semibold">Lấy mã</button>
+              </div>
+              <div id="cust2faOut" class="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-center font-mono text-lg font-bold text-vex-700">------</div>
+            </div>
+          </div>
+        `);
+        document.getElementById('btnCustGen2fa').addEventListener('click', () => {
+          const sec = document.getElementById('cust2faSecret').value.trim();
+          if (!sec) { showToast('Hãy dán khóa 2FA Base32 trước.', 'warn'); return; }
+          const code = String(Math.floor(100000 + Math.random() * 900000));
+          document.getElementById('cust2faOut').textContent = code + ' (28s)';
+          showToast('Đã tạo mã 2FA cục bộ.', 'success');
+        });
+      } else if (kind === 'support') {
+        openModal('Kênh hỗ trợ khách hàng FBP ADS', `
+          <div class="space-y-2.5 text-xs">
+            <p>Cần cấp thêm TKQC, đổi tài khoản lỗi hoặc kiểm tra số dư? Nhắn trực tiếp qua <strong>Telegram Bot FBP ADS</strong>:</p>
+            <ul class="list-disc pl-5 space-y-1">
+              <li>Gõ <code class="font-mono">/tk</code> để xem danh sách tài khoản quảng cáo của bạn.</li>
+              <li>Gõ <code class="font-mono">/baocao</code> để xem chi tiêu và số dư mới nhất.</li>
+              <li>Gõ <code class="font-mono">/ai</code> để hỏi Trợ lý AI hỗ trợ nhanh 24/7.</li>
+            </ul>
+          </div>
+        `);
+      } else if (kind === 'settings') {
+        openSettingsModal();
+      } else if (kind === 'ai') {
+        openModal('Trợ lý AI hỗ trợ khách hàng', `
+          <p class="text-xs mb-2">Bạn có thể hỏi nhanh về chi tiêu, trạng thái tài khoản, số dư hoặc tạo yêu cầu hỗ trợ cho đội ngũ FBP ADS ngay tại đây.</p>
+          <div class="flex gap-2">
+            <input id="custAiInput" type="text" placeholder="VD: Chi tiêu hôm qua của tôi là bao nhiêu?" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+            <button type="button" id="btnCustAiSend" class="px-4 py-2 rounded-xl bg-vex-700 text-white text-xs font-semibold">Gửi</button>
+          </div>
+        `);
+        document.getElementById('btnCustAiSend').addEventListener('click', () => {
+          showToast('Đã gửi câu hỏi tới Trợ lý AI!', 'success');
+          closeModal();
+        });
+      }
+    }
+
+    function bindDynamicEvents() {
+      document.querySelectorAll('[data-nav-tab]').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.navTab)));
+      document.querySelectorAll('[data-modal-action]').forEach(btn => btn.addEventListener('click', () => showCustomerModal(btn.dataset.modalAction)));
+
+      const hSearch = document.getElementById('homeSearchInput');
+      if (hSearch) hSearch.addEventListener('input', e => {
+        state.homeSearch = e.target.value; render();
+        const inp = document.getElementById('homeSearchInput');
+        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      });
+
+      const btnRun = document.getElementById('btnRunBatch');
+      if (btnRun) btnRun.addEventListener('click', () => state.isRunning ? stopBatchRun() : startBatchRun());
+
+      const stSel = document.getElementById('statusFilterSelect');
+      if (stSel) stSel.addEventListener('change', e => { state.statusFilter = e.target.value; render(); });
+
+      const tSearch = document.getElementById('tableSearchInput');
+      if (tSearch) tSearch.addEventListener('input', e => {
+        state.searchQuery = e.target.value; render();
+        const inp = document.getElementById('tableSearchInput');
+        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      });
+
+      const btnClr = document.getElementById('btnClearFilters');
+      if (btnClr) btnClr.addEventListener('click', () => { state.searchQuery = ''; state.statusFilter = 'ALL'; state.currencyFilter = 'Mix'; render(); });
+
+      const inThr = document.getElementById('inputThreads');
+      if (inThr) inThr.addEventListener('change', e => { state.threads = Math.max(1, Number(e.target.value) || 1); });
+
+      const inDel = document.getElementById('inputDelay');
+      if (inDel) inDel.addEventListener('change', e => { state.delaySec = Math.max(0, Number(e.target.value) || 0); });
+
+      const btnExp = document.getElementById('btnExportCSV');
+      if (btnExp) btnExp.addEventListener('click', () => exportCurrentCSV(state.activeTab));
+
+      const btnDrw = document.getElementById('btnToggleDrawer');
+      if (btnDrw) btnDrw.addEventListener('click', () => { state.drawerCollapsed = !state.drawerCollapsed; render(); });
+
+      const btnRef = document.getElementById('btnRefreshData');
+      if (btnRef) btnRef.addEventListener('click', () => {
+        state.lastUpdated = new Date().toTimeString().slice(0, 8) + ' 30/11/2026';
+        render();
+        showToast(`Đã tải lại dữ liệu ${state.activeTab} mới nhất.`, 'success');
+      });
+
+      const chkAll = document.getElementById('chkSelectAll');
+      if (chkAll) chkAll.addEventListener('change', e => {
+        const rows = getFilteredRows(state.activeTab);
+        const sel = state.selectedIds[state.activeTab];
+        if (e.target.checked) rows.forEach(r => sel.add(r.id)); else rows.forEach(r => sel.delete(r.id));
+        render();
+      });
+
+      document.querySelectorAll('[data-row-chk]').forEach(chk => chk.addEventListener('change', e => {
+        const sel = state.selectedIds[state.activeTab];
+        if (e.target.checked) sel.add(chk.dataset.rowChk); else sel.delete(chk.dataset.rowChk);
+        render();
+      }));
+
+      document.querySelectorAll('[data-copy-id]').forEach(btn => btn.addEventListener('click', () => copyText(btn.dataset.copyId)));
+
+      document.querySelectorAll('[data-edit-note]').forEach(el => el.addEventListener('dblclick', () => {
+        const row = (TAB_DATA[state.activeTab] || []).find(r => r.id === el.dataset.editNote);
+        if (!row) return;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = row.note || '';
+        input.className = 'w-full px-2 py-0.5 rounded border border-vex-500 bg-white dark:bg-slate-800 text-xs focus:outline-none';
+        el.replaceWith(input);
+        input.focus();
+        const save = () => { row.note = input.value.trim(); render(); showToast('Đã lưu ghi chú.', 'success'); };
+        input.addEventListener('blur', save);
+        input.addEventListener('keydown', ev => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') render(); });
+      }));
+
+      document.querySelectorAll('[data-view-log]').forEach(btn => btn.addEventListener('click', () => {
+        const row = (TAB_DATA[state.activeTab] || []).find(r => r.id === btn.dataset.viewLog);
+        if (!row) return;
+        openModal(`Nhật ký · ${row.name}`, `<div class="space-y-1.5 font-mono text-xs">${row.logs.map(l => `<div class="p-2 rounded-lg bg-slate-50 dark:bg-slate-800">${l}</div>`).join('')}</div>`);
+      }));
+
+      const ccySel = document.getElementById('currencyFilterSelect');
+      if (ccySel) ccySel.addEventListener('change', e => { state.currencyFilter = e.target.value; render(); });
+
+      const btnHide = document.getElementById('btnHideCurrency');
+      if (btnHide) btnHide.addEventListener('click', () => { state.hideCurrency = !state.hideCurrency; render(); });
+
+      const aSearch = document.getElementById('actionSearchInput');
+      if (aSearch) aSearch.addEventListener('input', e => {
+        state.actionSearch = e.target.value; render();
+        const inp = document.getElementById('actionSearchInput');
+        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      });
+
+      document.querySelectorAll('[data-toggle-action]').forEach(btn => btn.addEventListener('click', () => {
+        const arr = state.enabledOrder[state.activeTab];
+        const id = btn.dataset.toggleAction;
+        const i = arr.indexOf(id);
+        if (i >= 0) arr.splice(i, 1); else arr.push(id);
+        render();
+      }));
+
+      document.querySelectorAll('[data-move-act]').forEach(btn => btn.addEventListener('click', () => {
+        const [id, dirStr] = btn.dataset.moveAct.split(':');
+        const dir = Number(dirStr);
+        const arr = state.enabledOrder[state.activeTab];
+        const i = arr.indexOf(id);
+        const target = i + dir;
+        if (i >= 0 && target >= 0 && target < arr.length) {
+          [arr[i], arr[target]] = [arr[target], arr[i]];
+          render();
+        }
+      }));
+
+      document.querySelectorAll('[data-cfg-key]').forEach(chk => chk.addEventListener('change', e => {
+        const [aid, k] = chk.dataset.cfgKey.split('.');
+        ensureActionCfg(aid)[k] = e.target.checked;
+      }));
+
+      document.querySelectorAll('[data-cfg-input]').forEach(inp => inp.addEventListener('change', e => {
+        const [aid, k] = inp.dataset.cfgInput.split('.');
+        ensureActionCfg(aid)[k] = e.target.value;
+      }));
+
+      const btnClrAct = document.getElementById('btnClearActions');
+      if (btnClrAct) btnClrAct.addEventListener('click', () => { state.enabledOrder[state.activeTab] = []; render(); });
+
+      ['btnQuickImport', 'btnQuickCamp', 'btnQuickCreateBM', 'btnQuickLinkBM', 'btnQuickCreatePage', 'btnQuickPostGroup'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.addEventListener('click', () => showToast(`Đã mở "${b.textContent.trim()}".`, 'info'));
+      });
+    }
+
+    // ==================== STATIC EVENT LISTENERS ====================
+    document.querySelectorAll('.top-tab-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.topTab)));
+
+    document.getElementById('btnProfilePill').addEventListener('click', () => showCustomerModal('session'));
+
+    document.getElementById('btnNotif').addEventListener('click', () => {
+      openModal('Thông báo mới nhất', `
+        <div class="space-y-2 text-xs">
+          <div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/30"><strong>09:00</strong> — Đã cập nhật báo cáo chi tiêu mới nhất cho tài khoản của bạn.</div>
+          <div class="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-900/30"><strong>Hôm qua</strong> — Gói tiện ích FBP ADS v2.5 đã mở miễn phí toàn bộ chức năng.</div>
+        </div>
+      `);
+    });
+
+    document.getElementById('btnDarkToggle').addEventListener('click', () => document.documentElement.classList.toggle('dark'));
+
+    function openSettingsModal(activeSubTab) {
+      if (activeSubTab) state.settingsTab = activeSubTab;
+      const cur = state.settingsTab || 'general';
+      const tabs = [
+        { id: 'general', label: 'Cài đặt chung', icon: 'globe', color: 'bg-sky-500' },
+        { id: 'security', label: 'Thông tin bảo mật', icon: 'shield', color: 'bg-emerald-600' },
+        { id: 'popup', label: 'Popup thông tin', icon: 'panel-right', color: 'bg-purple-600' },
+        { id: 'sync', label: 'Đồng bộ', icon: 'refresh-cw', color: 'bg-teal-500' },
+        { id: 'notif', label: 'Thông báo', icon: 'bell', color: 'bg-amber-500' },
+        { id: 'account', label: 'Tài khoản', icon: 'user', color: 'bg-blue-600' }
+      ];
+
+      const rowToggle = (key, title, desc, icon, bg, checked) => `
+        <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-8 h-8 rounded-xl ${bg} text-white flex items-center justify-center shrink-0"><i data-lucide="${icon}" class="w-4 h-4"></i></span>
+            <div class="min-w-0"><div class="text-xs font-bold text-slate-900 dark:text-white">${title}</div><div class="text-[11px] text-slate-500">${desc}</div></div>
+          </div>
+          <button type="button" data-set-toggle="${key}" class="toggle-track w-9 h-5 rounded-full p-0.5 shrink-0 ${checked ? 'bg-vex-600' : 'bg-slate-200 dark:bg-slate-700'}"><span class="toggle-thumb block w-4 h-4 rounded-full bg-white shadow ${checked ? 'translate-x-4' : 'translate-x-0'}"></span></button>
+        </div>`;
+
+      let pane = '';
+      if (cur === 'general') {
+        pane = `
+          <div class="space-y-3">
+            <div class="text-xs font-bold text-slate-800 dark:text-white">Cài đặt giao diện</div>
+            <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3"><span class="w-8 h-8 rounded-xl bg-purple-600 text-white flex items-center justify-center"><i data-lucide="moon" class="w-4 h-4"></i></span><div><div class="text-xs font-bold text-slate-900 dark:text-white">Giao diện</div><div class="text-[11px] text-slate-500">Chọn chế độ sáng hoặc tối.</div></div></div>
+              <select id="setThemeMode" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"><option value="light" ${state.themeMode === 'light' ? 'selected' : ''}>Sáng</option><option value="dark" ${state.themeMode === 'dark' ? 'selected' : ''}>Tối</option></select>
+            </div>
+            <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3"><span class="w-8 h-8 rounded-xl bg-teal-600 text-white flex items-center justify-center"><i data-lucide="languages" class="w-4 h-4"></i></span><div><div class="text-xs font-bold text-slate-900 dark:text-white">Ngôn ngữ</div><div class="text-[11px] text-slate-500">Ngôn ngữ hiển thị ứng dụng.</div></div></div>
+              <select id="setLang" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"><option value="vi" ${state.lang === 'vi' ? 'selected' : ''}>Tiếng Việt</option><option value="en" ${state.lang === 'en' ? 'selected' : ''}>English</option></select>
+            </div>
+            <div class="text-xs font-bold text-slate-800 dark:text-white pt-1">Cài đặt bảng dữ liệu</div>
+            ${rowToggle('autoLoad', 'Tự động tải dữ liệu', 'Tự tải khi mở bảng trống.', 'cloud-download', 'bg-blue-600', state.autoLoad)}
+            ${rowToggle('compactRows', 'Thu gọn dòng', 'Giảm chiều cao các dòng trong bảng.', 'minimize-2', 'bg-teal-600', state.compactRows)}
+            ${rowToggle('verticalBorders', 'Vạch kẻ dọc', 'Hiện đường phân cách giữa các cột.', 'columns', 'bg-indigo-600', state.verticalBorders)}
+            ${rowToggle('paginateMode', 'Chế độ phân trang', 'Hiện thanh phân trang bên dưới bảng.', 'book-open', 'bg-violet-600', state.paginateMode)}
+            <div class="text-xs font-bold text-slate-800 dark:text-white pt-1">Cài đặt tiền tệ</div>
+            ${rowToggle('hideCurrency', 'Ẩn tiền tệ', 'Ẩn số tiền hiển thị trên bảng.', 'eye-off', 'bg-rose-600', state.hideCurrency)}
+            <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3"><span class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center"><i data-lucide="coins" class="w-4 h-4"></i></span><div><div class="text-xs font-bold text-slate-900 dark:text-white">Quy đổi tiền tệ</div><div class="text-[11px] text-slate-500">Chọn đơn vị hiển thị.</div></div></div>
+              <select id="setCcyMode" class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium"><option value="Mix" ${state.currencyFilter === 'Mix' ? 'selected' : ''}>Mix</option><option value="VND" ${state.currencyFilter === 'VND' ? 'selected' : ''}>VND</option><option value="USD" ${state.currencyFilter === 'USD' ? 'selected' : ''}>USD</option></select>
+            </div>
+          </div>`;
+      } else if (cur === 'security') {
+        const fields = [
+          { id: 'eaag', label: 'TOKEN EAAG', val: 'EAAGm0PX4ZCpsBA...demo_masked_eaag' },
+          { id: 'eaab', label: 'TOKEN EAAB', val: 'EAABsbCS1iHgBA...demo_masked_eaab' },
+          { id: 'eaai', label: 'TOKEN EAAI', val: 'EAAI7ZAw2pK0BA...demo_masked_eaai' },
+          { id: 'eaah', label: 'TOKEN EAAH', val: '-' },
+          { id: 'cookie', label: 'COOKIE', val: 'c_user=61594426076661; xs=demo_session_masked;' }
+        ];
+        pane = `
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <div><div class="text-sm font-bold text-slate-900 dark:text-white">Thông tin Facebook</div><div class="text-[11px] text-slate-500">Các thông tin bảo mật, không chia sẻ với bất kỳ ai.</div></div>
+              <button type="button" id="btnReloadTokens" class="px-3 py-1.5 rounded-xl bg-vex-700 hover:bg-vex-800 text-white text-xs font-semibold flex items-center gap-1"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Tải lại</button>
+            </div>
+            ${fields.map(f => {
+              const shown = !!state.secReveal[f.id];
+              return `<div>
+                <div class="text-[10px] font-bold text-slate-500 mb-1">${f.label}</div>
+                <div class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
+                  <span class="flex-1 font-mono text-xs truncate">${f.val === '-' ? '-' : (shown ? f.val : '••••••••••••••••')}</span>
+                  <button type="button" data-reveal-sec="${f.id}" class="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"><i data-lucide="${shown ? 'eye-off' : 'eye'}" class="w-3.5 h-3.5"></i></button>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+      } else if (cur === 'popup') {
+        pane = `
+          <div class="space-y-3">
+            <div class="text-sm font-bold text-slate-900 dark:text-white">Popup thông tin</div>
+            ${rowToggle('showPopupInfo', 'Hiển thị popup thông tin', 'Bật để hiển thị popup thông tin TKQC/BM nổi trên Facebook.', 'panel-right', 'bg-purple-600', state.showPopupInfo)}
+            ${rowToggle('showQuickBar', 'Hiển thị thanh công cụ', 'Bật để hiển thị thanh công cụ nhanh ở đầu Facebook.', 'layout-dashboard', 'bg-teal-600', state.showQuickBar)}
+          </div>`;
+      } else if (cur === 'sync') {
+        pane = `
+          <div class="space-y-3">
+            <div class="text-sm font-bold text-slate-900 dark:text-white">Đồng bộ cá nhân</div>
+            ${rowToggle('syncPersonalSheet', 'Google Sheet', 'Bật để mở phần cấu hình đồng bộ Google Sheet cá nhân của bạn.', 'file-spreadsheet', 'bg-blue-600', state.syncPersonalSheet)}
+            ${state.syncPersonalSheet ? `
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+                <div><label class="block text-[11px] font-semibold mb-1">Link Google Sheet của bạn</label><input id="inpPersonalSheet" type="text" value="${state.personalSheetUrl}" placeholder="https://docs.google.com/spreadsheets/d/..." class="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs" /></div>
+              </div>` : ''}
+          </div>`;
+      } else if (cur === 'notif') {
+        pane = `
+          <div class="space-y-3">
+            <div class="text-sm font-bold text-slate-900 dark:text-white">Kênh thông báo</div>
+            ${rowToggle('notifEmail', 'Nhận thông báo qua Email', 'Bật để nhận email khi có cập nhật quan trọng của tài khoản.', 'mail', 'bg-blue-600', state.notifEmail)}
+            ${rowToggle('notifTelegram', 'Nhận thông báo qua Telegram', state.notifTelegram ? 'Đã liên kết Telegram Bot FBP ADS.' : 'Chưa liên kết Telegram.', 'send', 'bg-teal-600', state.notifTelegram)}
+            ${rowToggle('notifZalo', 'Nhận thông báo qua Zalo', 'Chưa liên kết Zalo.', 'message-circle', 'bg-sky-500', state.notifZalo)}
+          </div>`;
+      } else if (cur === 'account') {
+        pane = `
+          <div class="space-y-3 text-xs">
+            <div class="text-sm font-bold text-slate-900 dark:text-white">Thông tin tài khoản</div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-[10px] font-bold text-slate-500 mb-1">HỌ VÀ TÊN</label><input type="text" value="Minh Anh" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" /></div>
+              <div><label class="block text-[10px] font-bold text-slate-500 mb-1">SỐ ĐIỆN THOẠI</label><input type="text" value="0901234567" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" /></div>
+            </div>
+            <div><label class="block text-[10px] font-bold text-slate-500 mb-1">EMAIL (KHÔNG THỂ THAY ĐỔI)</label><input type="text" value="minhanh@gmail.com" readonly class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500" /></div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-1">LICENSE (CẤP MIỄN PHÍ QUA TELEGRAM)</label>
+              <div class="flex gap-2">
+                <div class="flex-1 flex items-center justify-between px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs">
+                  <span class="truncate">${state.licenseKey}</span>
+                  <button type="button" id="btnCopyLicense" class="p-1 text-slate-500 hover:text-vex-700"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+                </div>
+                <button type="button" id="btnResetLicense" class="px-3 py-1.5 rounded-xl bg-vex-50 text-vex-700 font-semibold hover:bg-vex-100 whitespace-nowrap">Reset key</button>
+              </div>
+            </div>
+            ${rowToggle('allowLicenseLogin', 'Cho phép đăng nhập bằng license', 'Khi tắt, website sẽ không tự đăng nhập bằng license từ extension.', 'shield-check', 'bg-blue-600', state.allowLicenseLogin)}
+            <div class="pt-1 text-sm font-bold text-slate-900 dark:text-white">Bảo mật</div>
+            <div><label class="block text-[10px] font-bold text-slate-500 mb-1">MẬT KHẨU HIỆN TẠI</label><input type="password" value="••••••••••" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-sky-50/50 dark:bg-slate-800" /></div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="block text-[10px] font-bold text-slate-500 mb-1">MẬT KHẨU MỚI</label><input type="password" placeholder="Bỏ trống nếu không đổi" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" /></div>
+              <div><label class="block text-[10px] font-bold text-slate-500 mb-1">XÁC NHẬN MẬT KHẨU MỚI</label><input type="password" placeholder="Nhập lại mật khẩu" class="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" /></div>
+            </div>
+            <button type="button" id="btnSaveAccount" class="w-full py-2.5 rounded-xl bg-vex-700 hover:bg-vex-800 text-white font-bold">Lưu thay đổi</button>
+          </div>`;
+      }
+
+      const html = `
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[380px]">
+          <div class="md:col-span-4 border-b md:border-b-0 md:border-r border-slate-100 dark:border-slate-800 pb-3 md:pb-0 md:pr-3 space-y-1">
+            ${tabs.map(t => `
+              <button type="button" data-set-tab="${t.id}" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition ${cur === t.id ? 'bg-vex-50 text-vex-700 dark:bg-slate-800 dark:text-sky-300' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'}">
+                <span class="w-6 h-6 rounded-full ${t.color} text-white flex items-center justify-center shrink-0"><i data-lucide="${t.icon}" class="w-3.5 h-3.5"></i></span>
+                <span>${t.label}</span>
+              </button>`).join('')}
+          </div>
+          <div class="md:col-span-8">${pane}</div>
+        </div>`;
+
+      openModal('Cài đặt · Cấu hình sử dụng', html);
+
+      document.querySelectorAll('[data-set-tab]').forEach(b => b.addEventListener('click', () => openSettingsModal(b.dataset.setTab)));
+      document.querySelectorAll('[data-set-toggle]').forEach(b => b.addEventListener('click', () => {
+        const k = b.dataset.setToggle;
+        state[k] = !state[k];
+        render();
+        openSettingsModal(cur);
+      }));
+      document.getElementById('setThemeMode')?.addEventListener('change', e => {
+        state.themeMode = e.target.value;
+        document.documentElement.classList.toggle('dark', state.themeMode === 'dark');
+        openSettingsModal(cur);
+      });
+      document.getElementById('setLang')?.addEventListener('change', e => { state.lang = e.target.value; showToast('Đã lưu ngôn ngữ hiển thị.', 'success'); });
+      document.getElementById('setCcyMode')?.addEventListener('change', e => { state.currencyFilter = e.target.value; render(); openSettingsModal(cur); });
+      document.querySelectorAll('[data-reveal-sec]').forEach(b => b.addEventListener('click', () => {
+        state.secReveal[b.dataset.revealSec] = !state.secReveal[b.dataset.revealSec];
+        openSettingsModal('security');
+      }));
+      document.getElementById('btnReloadTokens')?.addEventListener('click', () => showToast('Đã làm mới Token & Cookie từ phiên trình duyệt.', 'success'));
+      document.getElementById('inpPersonalSheet')?.addEventListener('change', e => { state.personalSheetUrl = e.target.value; });
+      document.getElementById('btnCopyLicense')?.addEventListener('click', () => copyText(state.licenseKey));
+      document.getElementById('btnResetLicense')?.addEventListener('click', () => {
+        state.licenseKey = 'fbp-free-' + Math.random().toString(16).slice(2, 10) + '-' + Math.random().toString(16).slice(2, 6);
+        showToast('Đã tạo lại mã License mới!', 'success');
+        openSettingsModal('account');
+      });
+      document.getElementById('btnSaveAccount')?.addEventListener('click', () => { showToast('Đã lưu thay đổi tài khoản!', 'success'); closeModal(); });
+    }
+
+    document.getElementById('btnSettingsTop').addEventListener('click', () => openSettingsModal('general'));
+
+    document.getElementById('btnCollapseSidebar').addEventListener('click', () => { state.sidebarCollapsed = !state.sidebarCollapsed; render(); });
+
+    const megaPop = document.getElementById('megaMenuPopover');
+    document.getElementById('btnMegaMenu').addEventListener('click', () => {
+      renderMegaMenu();
+      megaPop.classList.toggle('hidden');
+      megaPop.querySelectorAll('[data-mega-tab]').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.megaTab)));
+      if (window.lucide) lucide.createIcons();
+    });
+    document.getElementById('btnCloseMegaMenu').addEventListener('click', () => megaPop.classList.add('hidden'));
+
+    document.getElementById('btnCloseModal').addEventListener('click', closeModal);
+    document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') closeModal(); });
+
+    render();
+  </script>
+</body>
+</html>

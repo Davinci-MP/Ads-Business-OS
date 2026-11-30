@@ -311,7 +311,7 @@ def list_vias(
     offset: int = Query(0, ge=0, description="Độ lệch phân trang"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Lấy danh sách dàn VIA kèm thống kê tổng quan (Live/Die/Token/BM) bằng SQL aggregation và phân trang."""
+    """Lấy danh sách  VIA kèm thống kê tổng quan (Live/Die/Token/BM) bằng SQL aggregation và phân trang."""
     # 1. Thống kê KPI tổng thể bằng 1 câu truy vấn SQL Aggregation duy nhất
     stats_row = db.execute(
         select(

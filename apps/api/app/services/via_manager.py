@@ -256,6 +256,32 @@ def normalize_amount(raw_value: Any, currency: str = "VND") -> float:
     return float(value / Decimal("100"))
 
 
+def normalize_adtrust_dsl(raw_value: Any) -> float:
+    """adtrust_dsl từ Meta là đơn vị tiền tệ chính (-1 = Nolimit), không chia 100."""
+    if raw_value is None or str(raw_value).strip() == "":
+        return 0.0
+    try:
+        value = Decimal(str(raw_value))
+    except Exception:
+        return 0.0
+    if not value.is_finite():
+        return 0.0
+    if value < 0:
+        return -1.0
+    return float(value)
+
+
+def _extract_threshold_amount(pay_cycle: Any, currency: str) -> float:
+    if not isinstance(pay_cycle, dict):
+        return 0.0
+    if "data" in pay_cycle and isinstance(pay_cycle["data"], list) and pay_cycle["data"]:
+        raw_t = pay_cycle["data"][0].get("threshold_amount")
+        return normalize_amount(raw_t, currency) if raw_t is not None else 0.0
+    if pay_cycle.get("threshold_amount") is not None:
+        return normalize_amount(pay_cycle["threshold_amount"], currency)
+    return 0.0
+
+
 def clean_meta_token(token: Optional[str]) -> Optional[str]:
     """Làm sạch và chuẩn hóa Meta Access Token (EAAB/EAAG/EAA), loại bỏ ký tự escape JSON, nháy kép, khoảng trắng."""
     if not token or not isinstance(token, str):
@@ -1557,8 +1583,8 @@ def fetch_accounts_for_bm_service(
         if norm and norm.get("url"):
             kwargs["proxy"] = norm["url"]
 
-    tier1_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,timezone_name,business{id,name},adspaymentcycle{threshold_amount},funding_source_details"
-    tier2_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,timezone_name,funding_source_details"
+    tier1_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,adtrust_dsl,timezone_name,business{id,name},adspaymentcycle{threshold_amount},funding_source_details{id,display_string,type}"
+    tier2_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,adtrust_dsl,timezone_name,funding_source_details{id,display_string,type}"
     tier3_fields = "account_id,id,name,account_status,currency,amount_spent,balance,spend_cap"
 
     discovered_accounts_map: dict[str, dict[str, Any]] = {}
@@ -1662,10 +1688,8 @@ def fetch_accounts_for_bm_service(
                 if parts:
                     card_brand = parts[0].upper()
 
-        thresh = 0.0
-        pay_cycle = raw_item.get("adspaymentcycle")
-        if isinstance(pay_cycle, dict) and pay_cycle.get("threshold_amount"):
-            thresh = normalize_amount(pay_cycle["threshold_amount"], curr)
+        thresh = _extract_threshold_amount(raw_item.get("adspaymentcycle"), curr)
+        ad_trust_dsl = normalize_adtrust_dsl(raw_item.get("adtrust_dsl"))
 
         balance = normalize_amount(raw_item.get("balance", 0.0), curr)
         total_spend = normalize_amount(raw_item.get("amount_spent", 0.0), curr)
@@ -1860,7 +1884,7 @@ def sync_via_all_assets(
                 ad_primary_fields = (
                     "account_id,id,name,account_status,disable_reason,currency,"
                     "amount_spent,balance,spend_cap,timezone_name,business{id,name},"
-                    "adspaymentcycle{threshold_amount},funding_source_details"
+                    "adspaymentcycle{threshold_amount},funding_source_details{id,display_string,type}"
                 )
                 ad_fallback_fields = (
                     "account_id,id,name,account_status,disable_reason,currency,"
@@ -1949,11 +1973,10 @@ def sync_via_all_assets(
                         disable_reason = str(a.get("disable_reason", "NONE")).upper().strip()
                         timezone_name = str(a.get("timezone_name") or "Asia/Ho_Chi_Minh | GMT+7")
 
-                        cycle = a.get("adspaymentcycle") or {}
-                        threshold = normalize_amount(cycle.get("threshold_amount", 0.0), currency)
+                        threshold = _extract_threshold_amount(a.get("adspaymentcycle"), currency)
 
                         funding = a.get("funding_source_details") or {}
-                        card_brand = funding.get("type") or funding.get("display_string")
+                        card_brand = funding.get("display_string") or funding.get("type")
                         card_last4 = funding.get("last_four_digits")
 
                         biz = a.get("business")
@@ -1976,7 +1999,7 @@ def sync_via_all_assets(
                             "status_dot": status_dot,
                             "balance": balance,
                             "threshold": threshold,
-                            "ad_trust_dsl": normalize_amount(a.get("adtrust_dsl", 0.0), currency),
+                            "ad_trust_dsl": normalize_adtrust_dsl(a.get("adtrust_dsl")),
                             "total_spend": total_spend,
                             "currency": currency,
                             "payment_card_brand": card_brand,

@@ -98,6 +98,31 @@ export default function AdsCheckPage() {
   return <StandardWorkspace onReview={staff.detail.endsWith("· OWNER") ? () => setReview(true) : undefined} />;
 }
 
+type CustomerQuickFilter = "ALL" | "ASSIGNED" | "UNASSIGNED";
+type CardQuickFilter = "ALL" | "HAS_CARD" | "NO_CARD";
+type MetricQuickFilter = "ALL" | "HAS_SPEND" | "HAS_BALANCE" | "NOLIMIT";
+
+const FILTER_STORAGE_KEY = "adsos.adscheck.filters.v1";
+
+function loadSavedFilters() {
+  try {
+    const raw = window.localStorage.getItem(FILTER_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<{
+      viaId: string;
+      status: string;
+      accountType: string;
+      currency: CurrencyFilter;
+      search: string;
+      customerFilter: CustomerQuickFilter;
+      cardFilter: CardQuickFilter;
+      metricFilter: MetricQuickFilter;
+    }>;
+  } catch {
+    return null;
+  }
+}
+
 function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [view, setView] = useState<WorkspaceView>("accounts");
   const [storageKey] = useState(userStorageKey);
@@ -107,12 +132,21 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [list, setList] = useState<AssetResponse | null>(null);
   const [viaList, setViaList] = useState<{ items: ViaProfile[]; error?: string } | null>(null);
-  const [viaId, setViaId] = useState(incomingVia);
-  const [status, setStatus] = useState("");
-  const [accountType, setAccountType] = useState("");
-  const [currency, setCurrency] = useState<CurrencyFilter>("Mix");
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  const [viaId, setViaId] = useState(() => incomingVia() || loadSavedFilters()?.viaId || "");
+  const [status, setStatus] = useState(() => loadSavedFilters()?.status || "");
+  const [accountType, setAccountType] = useState(() => loadSavedFilters()?.accountType || "");
+  const [currency, setCurrency] = useState<CurrencyFilter>(() => loadSavedFilters()?.currency || "Mix");
+  const [customerFilter, setCustomerFilter] = useState<CustomerQuickFilter>(
+    () => loadSavedFilters()?.customerFilter || "ALL"
+  );
+  const [cardFilter, setCardFilter] = useState<CardQuickFilter>(
+    () => loadSavedFilters()?.cardFilter || "ALL"
+  );
+  const [metricFilter, setMetricFilter] = useState<MetricQuickFilter>(
+    () => loadSavedFilters()?.metricFilter || "ALL"
+  );
+  const [search, setSearch] = useState(() => loadSavedFilters()?.search || "");
+  const [debounced, setDebounced] = useState(() => (loadSavedFilters()?.search || "").trim());
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -142,6 +176,26 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       });
     return () => { active = false; };
   }, [revision]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        FILTER_STORAGE_KEY,
+        JSON.stringify({
+          viaId,
+          status,
+          accountType,
+          currency,
+          search,
+          customerFilter,
+          cardFilter,
+          metricFilter,
+        })
+      );
+    } catch {
+      /* bỏ qua nếu trình duyệt chặn localStorage */
+    }
+  }, [viaId, status, accountType, currency, search, customerFilter, cardFilter, metricFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -434,14 +488,101 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       ) : unavailable ? (
         <section className="ws-table-panel"><div className="ws-table-message"><MonoIcon name="link" /><strong>Chưa có kết nối dữ liệu</strong>
           <span>Mục {titles[view]} chưa có API trong Workspace.</span></div></section>
-      ) : (
-        <AssetTable key={view} audience="staff" rows={rows} columns={columns} settings={settings} totals={totals} accountTable={hasAccountFilters}
-          notes={notes} onSaveNote={saveNote} selected={selected} onSelect={setSelected}
-          currency={hasAccountFilters ? currency : undefined} onCurrency={(next) => { setCurrency(next); changePage(1); }}
-          onHideCurrency={() => updateSettings({ ...settings, hideCurrency: !settings.hideCurrency })}
-          page={page} pages={Math.max(1, current?.data?.total_pages || 1)} onPage={changePage} busy={busy}
-          emptyMessage={authorizedVias.length ? "Thử bỏ bớt bộ lọc hoặc làm mới dữ liệu." : "Cấp quyền Meta trong Dàn VIA rồi quét tài sản."} />
-      )}
+      ) : (() => {
+        const filteredAccounts = hasAccountFilters
+          ? accounts.filter((acc) => {
+              if (customerFilter === "ASSIGNED" && acc.customer_id == null) return false;
+              if (customerFilter === "UNASSIGNED" && acc.customer_id != null) return false;
+              const hasCard = Boolean(acc.funding_source_summary || acc.card_display);
+              if (cardFilter === "HAS_CARD" && !hasCard) return false;
+              if (cardFilter === "NO_CARD" && hasCard) return false;
+              const spent = Number(acc.amount_spent ?? acc.total_spend ?? 0);
+              const bal = Number(acc.balance ?? 0);
+              if (metricFilter === "HAS_SPEND" && spent <= 0) return false;
+              if (metricFilter === "HAS_BALANCE" && bal <= 0) return false;
+              if (metricFilter === "NOLIMIT" && Number(acc.ad_trust_dsl ?? 0) >= 0) return false;
+              return true;
+            })
+          : accounts;
+        const displayedRows = hasAccountFilters ? filteredAccounts.map(accountRow) : rows;
+        const hasAnyFilter = Boolean(
+          viaId || status || accountType || currency !== "Mix" || search ||
+          customerFilter !== "ALL" || cardFilter !== "ALL" || metricFilter !== "ALL"
+        );
+        const clearAllFilters = () => {
+          setViaId("");
+          setStatus("");
+          setAccountType("");
+          setCurrency("Mix");
+          setSearch("");
+          setDebounced("");
+          setCustomerFilter("ALL");
+          setCardFilter("ALL");
+          setMetricFilter("ALL");
+          changePage(1);
+        };
+        return (
+          <>
+            {hasAccountFilters && (
+              <div
+                className="sticky top-0 z-20 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-300 bg-white/95 px-3.5 py-2.5 text-xs shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Lọc khách hàng"
+                    value={customerFilter}
+                    onChange={(e) => setCustomerFilter(e.target.value as CustomerQuickFilter)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="ALL">Khách: Tất cả</option>
+                    <option value="ASSIGNED">Đã gán khách</option>
+                    <option value="UNASSIGNED">Chưa gán khách</option>
+                  </select>
+                  <select
+                    aria-label="Lọc thẻ"
+                    value={cardFilter}
+                    onChange={(e) => setCardFilter(e.target.value as CardQuickFilter)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="ALL">Thẻ: Tất cả</option>
+                    <option value="HAS_CARD">Đã gắn thẻ</option>
+                    <option value="NO_CARD">Chưa gắn thẻ</option>
+                  </select>
+                  <select
+                    aria-label="Lọc chi tiêu và limit"
+                    value={metricFilter}
+                    onChange={(e) => setMetricFilter(e.target.value as MetricQuickFilter)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="ALL">Chi tiêu / Limit: Tất cả</option>
+                    <option value="HAS_SPEND">Có chi tiêu &gt; 0</option>
+                    <option value="HAS_BALANCE">Có số dư &gt; 0</option>
+                    <option value="NOLIMIT">Nolimit (-1)</option>
+                  </select>
+                  {hasAnyFilter && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  )}
+                </div>
+                <span className="font-bold text-slate-600 tabular-nums dark:text-slate-300">
+                  Khớp {filteredAccounts.length} / {accounts.length} TKQC
+                </span>
+              </div>
+            )}
+            <AssetTable key={view} audience="staff" rows={displayedRows} columns={columns} settings={settings} totals={totals} accountTable={hasAccountFilters}
+              notes={notes} onSaveNote={saveNote} selected={selected} onSelect={setSelected}
+              currency={hasAccountFilters ? currency : undefined} onCurrency={(next) => { setCurrency(next); changePage(1); }}
+              onHideCurrency={() => updateSettings({ ...settings, hideCurrency: !settings.hideCurrency })}
+              page={page} pages={Math.max(1, current?.data?.total_pages || 1)} onPage={changePage} busy={busy}
+              emptyMessage={authorizedVias.length ? "Thử bỏ bớt bộ lọc hoặc làm mới dữ liệu." : "Cấp quyền Meta trong Dàn VIA rồi quét tài sản."} />
+          </>
+        );
+      })()}
       {settingsOpen && <SettingsModal audience="staff" settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
     </WorkspaceShell>
   );
