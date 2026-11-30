@@ -46,9 +46,9 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
     finally:
         app.dependency_overrides.pop(get_db, None)
 
-    assert [data.get("language_code") for data in requests] == [None, "vi", "en"]
-    assert all(data["scope"] == {"type": "all_private_chats"} for data in requests)
-    assert all([item["command"] for item in data["commands"]] == ["myid", "tk", "baocao", "help"] for data in requests)
+    private_reqs = [data for data in requests if data.get("scope") == {"type": "all_private_chats"}]
+    assert [data.get("language_code") for data in private_reqs] == [None, "vi", "en"]
+    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts"] for data in private_reqs)
 
 
 def test_telegram_agent_unauthorized_rejection(db):

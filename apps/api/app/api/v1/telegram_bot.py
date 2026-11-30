@@ -6,6 +6,7 @@ from asyncio import Lock
 from decimal import Decimal
 from urllib.parse import urlsplit
 import hmac
+import json
 import re
 import secrets
 from typing import Any, Optional
@@ -96,8 +97,45 @@ class UpdateBotConfigRequest(BaseModel):
     bot_token: Optional[str] = Field(None, description="Telegram Bot Token mới")
     admin_chat_id: Optional[str] = Field(None, description="Chat ID của Admin nhận thông báo")
     allowed_chat_ids: Optional[str] = Field(None, description="Danh sách Chat ID được phân quyền (phân tách bởi dấu phẩy)")
+    staff_customer_scope: Optional[dict[str, Any]] = Field(None, description="Ánh xạ phạm vi khách hàng cho từng nhân viên")
     webhook_url: Optional[str] = Field(None, description="URL Webhook tiếp nhận Telegram update")
     webhook_secret: Optional[str] = Field(None, description="Secret token xác thực Webhook header (X-Telegram-Bot-Api-Secret-Token)")
+
+
+def _normalize_staff_scope(raw: Any) -> dict[str, dict[str, Any]]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for raw_cid, val in raw.items():
+        cid = str(raw_cid or "").strip()
+        if not cid:
+            continue
+        name = ""
+        ids_raw: Any = []
+        if isinstance(val, list):
+            ids_raw = val
+        elif isinstance(val, dict):
+            name = str(val.get("name") or "").strip()[:120]
+            ids_raw = val.get("customer_ids") or []
+        else:
+            continue
+        seen: set[int] = set()
+        clean_ids: list[int] = []
+        for item in ids_raw if isinstance(ids_raw, list) else []:
+            try:
+                num = int(item)
+            except (TypeError, ValueError):
+                continue
+            if num > 0 and num not in seen:
+                seen.add(num)
+                clean_ids.append(num)
+        out[cid] = {"name": name, "customer_ids": clean_ids}
+    return out
 
 
 class CreateAutomationRuleRequest(BaseModel):
@@ -202,6 +240,7 @@ def get_bot_config(request: Request, db: Session = Depends(get_db)) -> dict[str,
         "has_webhook_secret": has_webhook_secret,
         "admin_chat_id": admin_id or "",
         "allowed_chat_ids": allowed or "",
+        "staff_customer_scope": _normalize_staff_scope(cfg.staff_customer_scope if cfg else None),
         "webhook_url": webhook_url or "",
         "suggested_webhook_url": _suggested_webhook_url(request),
     }
@@ -246,6 +285,15 @@ def update_bot_config(
 
     if req.allowed_chat_ids is not None:
         cfg.allowed_chat_ids = req.allowed_chat_ids.strip()
+
+    if req.staff_customer_scope is not None:
+        normalized_scope = _normalize_staff_scope(req.staff_customer_scope)
+        cfg.staff_customer_scope = json.dumps(normalized_scope, ensure_ascii=False)
+        existing_allowed = [c.strip() for c in (cfg.allowed_chat_ids or "").split(",") if c.strip()]
+        for staff_cid in normalized_scope:
+            if staff_cid not in existing_allowed:
+                existing_allowed.append(staff_cid)
+        cfg.allowed_chat_ids = ", ".join(existing_allowed)
 
     if new_webhook_url is not None:
         cfg.webhook_url = new_webhook_url
@@ -297,14 +345,36 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
     connector = get_configured_telegram_connector(db)
     try:
         connector.set_private_commands([
+            {"command": "start", "description": "Bắt đầu / Xem menu"},
             {"command": "myid", "description": "Lấy Chat ID và Username Telegram"},
-            {"command": "tk", "description": "Xem tài khoản quảng cáo"},
-            {"command": "baocao", "description": "Xem báo cáo hiệu suất hôm nay"},
-            {"command": "help", "description": "Xem hướng dẫn sử dụng"},
+            {"command": "balance", "description": "Xem số dư và chi tiêu"},
+            {"command": "accounts", "description": "Xem tài khoản quảng cáo"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return {"message": "Đã cập nhật menu chat riêng: /myid, /tk, /baocao và /help."}
+
+    staff_commands = [
+        {"command": "start", "description": "Mở Menu nhân viên"},
+        {"command": "menu", "description": "Mở Menu nhân viên"},
+        {"command": "khach", "description": "Tra cứu khách hàng được giao"},
+        {"command": "tk", "description": "Xem TKQC trong phạm vi"},
+        {"command": "baocao", "description": "Xem báo cáo chi tiêu"},
+        {"command": "myid", "description": "Lấy Chat ID và Username"},
+        {"command": "help", "description": "Hướng dẫn sử dụng"},
+    ]
+    staff_synced = 0
+    for staff_cid in sorted(connector.allowed_chat_ids):
+        try:
+            connector.set_chat_commands(staff_cid, staff_commands)
+            staff_synced += 1
+        except TelegramAPIError:
+            continue
+    return {
+        "message": (
+            f"Đã cập nhật menu khách hàng (/start, /myid, /balance, /accounts)"
+            f" và menu riêng cho {staff_synced} chat nhân viên/admin."
+        )
+    }
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---

@@ -24,6 +24,7 @@ class TelegramBotConfig(Base):
     encrypted_webhook_secret: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     admin_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     allowed_chat_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    staff_customer_scope: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     webhook_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)

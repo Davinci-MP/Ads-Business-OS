@@ -675,7 +675,153 @@ def test_start_chua_xac_thuc_hien_nut_myid_va_bam_callback_tra_id(db):
 def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
     captured: list[list[dict[str, str]]] = []
     monkeypatch.setattr(TelegramBotConnector, "set_private_commands", lambda self, cmds: captured.append(cmds))
+    monkeypatch.setattr(TelegramBotConnector, "set_chat_commands", lambda self, cid, cmds: None)
     res = remote.post("/api/v1/telegram/commands/sync", headers=_owner_headers(db))
     assert res.status_code == 200
     assert "/myid" in res.json()["message"]
-    assert any(cmd["command"] == "myid" for cmd in captured[0])
+    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts"]
+
+
+# --------------------------------------------------------------------- phân quyền nhân viên theo phạm vi khách hàng
+def _staff_scope_config(db, admin_id: str, staff_ids: list[str], scope_map: dict):
+    import json
+    cfg = TelegramBotConfig(
+        admin_chat_id=admin_id,
+        allowed_chat_ids=", ".join([admin_id, *staff_ids]),
+        staff_customer_scope=json.dumps(scope_map),
+        is_active=True,
+    )
+    db.add(cfg)
+    db.commit()
+    return cfg
+
+
+def test_nhan_vien_chi_xem_duoc_khach_duoc_gan_va_bi_chan_khach_ngoai_pham_vi(db):
+    staff_a = "2001"
+    via = _via(db)
+    c1 = _customer(db, "Khach Scope 1")
+    c2 = _customer(db, "Khach Scope 2")
+    acc1 = _account(db, via, c1, "TK Scope 1")
+    acc2 = _account(db, via, c2, "TK Scope 2")
+    _staff_scope_config(db, STAFF_CHAT, [staff_a], {staff_a: {"name": "Sale A", "customer_ids": [c1.id]}})
+
+    tg = TelegramBotConnector(
+        bot_token="x",
+        admin_chat_id=STAFF_CHAT,
+        allowed_chat_ids=[STAFF_CHAT, staff_a],
+        use_mock=True,
+    )
+    agent = TelegramBotAgent(meta_connector=SpyMeta(), telegram_connector=tg)
+
+    # /tk chỉ hiện TKQC của khách #1
+    res_tk = agent.process_update(db, _update(staff_a, "/tk", username="sale_a"))
+    assert res_tk["status"] == "processed"
+    assert acc1.act_id in _last_text(tg)
+    assert acc2.act_id not in _last_text(tg)
+
+    # /khach Khach Scope 2 bị chặn
+    agent.process_update(db, _update(staff_a, "/khach Khach Scope 2", username="sale_a"))
+    assert "không tìm thấy khách hàng phù hợp trong phạm vi" in _last_text(tg).lower()
+
+    # /khach Khach Scope 1 xem được
+    agent.process_update(db, _update(staff_a, "/khach Khach Scope 1", username="sale_a"))
+    assert "Khach Scope 1" in _last_text(tg)
+
+
+def test_nhan_vien_chua_gan_khach_fail_closed_va_cam_xem_quy(db):
+    staff_empty = "2002"
+    via = _via(db)
+    c1 = _customer(db, "Khach Bi Mat Scope")
+    _account(db, via, c1, "TK Bi Mat Scope")
+    _staff_scope_config(db, STAFF_CHAT, [staff_empty], {staff_empty: {"name": "Sale Moi", "customer_ids": []}})
+
+    tg = TelegramBotConnector(
+        bot_token="x",
+        admin_chat_id=STAFF_CHAT,
+        allowed_chat_ids=[STAFF_CHAT, staff_empty],
+        use_mock=True,
+    )
+    agent = TelegramBotAgent(meta_connector=SpyMeta(), telegram_connector=tg)
+
+    agent.process_update(db, _update(staff_empty, "/tk", username="sale_moi"))
+    assert "chưa được phân công phụ trách khách hàng nào" in _last_text(tg).lower()
+
+    res_treasury = agent.process_update(db, _update(staff_empty, "/binance", username="sale_moi"))
+    assert res_treasury["status"] == "rejected"
+    assert "không có quyền xem quỹ" in _last_text(tg).lower()
+
+
+def test_staff_menu_va_callback_query_kem_huong_dan_buoc_tiep_theo(db):
+    staff_a = "2003"
+    via = _via(db)
+    c1 = _customer(db, "Khach Menu 1")
+    c2 = _customer(db, "Khach Menu 2")
+    acc1 = _account(db, via, c1, "TK Menu 1")
+    acc1.status_dot = "LIVE"
+    acc2 = _account(db, via, c2, "TK Menu 2")
+    acc2.status_dot = "LIVE"
+    db.commit()
+
+    _staff_scope_config(db, STAFF_CHAT, [staff_a], {staff_a: {"name": "Sale Menu", "customer_ids": [c1.id]}})
+    tg = TelegramBotConnector(
+        bot_token="x",
+        admin_chat_id=STAFF_CHAT,
+        allowed_chat_ids=[STAFF_CHAT, staff_a],
+        use_mock=True,
+    )
+    agent = TelegramBotAgent(meta_connector=SpyMeta(), telegram_connector=tg)
+
+    # /start hiển thị menu nhân viên 4 nút
+    res_start = agent.process_update(db, _update(staff_a, "/start", username="sale_menu"))
+    assert res_start["status"] == "processed"
+    menu_msg = tg.sent_messages[-1]
+    assert "MENU NHÂN VIÊN" in menu_msg["text"]
+    assert len(menu_msg["reply_markup"]["inline_keyboard"]) == 4
+
+    # Bấm nút staff:live -> chỉ thấy acc1 + hướng dẫn bước tiếp theo + nút Quay lại Menu
+    cb_live = {
+        "update_id": next(_seq) + 5_000_000,
+        "callback_query": {
+            "id": "cb_live_1",
+            "from": {"id": int(staff_a), "username": "sale_menu", "first_name": "Sale"},
+            "message": {"chat": {"id": int(staff_a), "type": "private"}},
+            "data": "staff:live",
+        },
+    }
+    agent.process_update(db, cb_live)
+    live_msg = tg.sent_messages[-1]
+    assert acc1.act_id in live_msg["text"]
+    assert acc2.act_id not in live_msg["text"]
+    assert "Hướng dẫn bước tiếp theo" in live_msg["text"]
+    assert live_msg["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == "staff:menu"
+
+    # Bấm callback khách ngoài phạm vi staff:cust:<c2.id> bị từ chối
+    cb_other = {
+        "update_id": next(_seq) + 5_000_000,
+        "callback_query": {
+            "id": "cb_other_2",
+            "from": {"id": int(staff_a), "username": "sale_menu", "first_name": "Sale"},
+            "message": {"chat": {"id": int(staff_a), "type": "private"}},
+            "data": f"staff:cust:{c2.id}",
+        },
+    }
+    agent.process_update(db, cb_other)
+    assert "ngoài phạm vi" in _last_text(tg).lower()
+
+
+def test_group_chat_kiem_tra_from_user_id_nhan_vien(db):
+    group_id = "-100555666777"
+    stranger_id = 888999
+    tg = TelegramBotConnector(
+        bot_token="x",
+        admin_chat_id=STAFF_CHAT,
+        allowed_chat_ids=[STAFF_CHAT, group_id],
+        use_mock=True,
+    )
+    agent = TelegramBotAgent(meta_connector=SpyMeta(), telegram_connector=tg)
+    res = agent.process_update(
+        db,
+        _update(group_id, "/tk", username="stranger", chat_type="supergroup", sender_id=stranger_id),
+    )
+    assert res["status"] == "rejected"
+    assert res["reason"] == "unauthorized"
