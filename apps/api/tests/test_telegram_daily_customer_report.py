@@ -26,6 +26,10 @@ def _master_key(monkeypatch):
 
 
 def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gui_trung(db):
+    # Cô lập dữ liệu Customer khỏi các test trước đó trong cùng SQLite session
+    db.query(Customer).update({"is_active": False})
+    db.flush()
+
     now_vn = datetime(2026, 11, 30, 10, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
     now_utc = now_vn.astimezone(timezone.utc)
 

@@ -1459,7 +1459,7 @@ export default function SheetsPage() {
                         Tab Tổng Hợp — {summaryPreview.source.title}
                       </h4>
                       {summaryJokerRow ? (
-                        <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
+                        <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
                           <table className="min-w-[760px] w-full text-left text-xs">
                             <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                               <tr>
@@ -1533,7 +1533,7 @@ export default function SheetsPage() {
                                   {group.accounts.length} dòng TKQC
                                 </span>
                               </div>
-                              <div className="overflow-x-auto">
+                              <div className="w-full min-w-0 overflow-x-auto">
                                 <table className="min-w-[900px] w-full text-left text-xs">
                                   <thead className="bg-slate-900/60 text-slate-400 text-[11px]">
                                     <tr>

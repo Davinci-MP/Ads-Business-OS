@@ -216,6 +216,8 @@ def get_telegram_status(db: Session = Depends(get_db)) -> dict[str, Any]:
         "bot_info": bot_info,
         "connection_ok": connection_ok,
         "webhook_info": webhook_info,
+        "webhook_url": webhook_info.get("url") or "",
+        "webhook_last_error": webhook_info.get("last_error_message") or None,
         "active_rules_count": len(rules_count),
     }
 

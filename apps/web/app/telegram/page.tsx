@@ -511,7 +511,7 @@ export default function TelegramManagementPage() {
       </div>
 
       {/* KPI Cards Bar */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 28 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 14, marginBottom: 28 }}>
         <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
           <div style={{ fontSize: 12, color: "#666666" }}>Tên định danh Bot</div>
           <div style={{ fontSize: 18, fontWeight: 700, color: "#171717", marginTop: 4 }}>
