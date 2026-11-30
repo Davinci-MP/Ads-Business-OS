@@ -596,3 +596,86 @@ class _FakeConnector:
 def test_polling_khong_xoa_webhook_cua_may_chu_khac(monkeypatch, url, error, explicit, blocks):
     monkeypatch.setattr(settings, "telegram_polling_enabled", explicit)
     assert remote_webhook_blocks_polling(_FakeConnector(url, error)) is blocks
+
+
+# --------------------------------------------------------------------- /myid công khai & nút bấm nhanh
+def test_myid_khach_moi_co_username_va_khong_lo_du_lieu_noi_bo(db):
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    _customer(db, "Khach Bi Mat", _chat_id(), "secret_cust")
+
+    res = agent.process_update(db, _update(chat, "/myid@AdsOSBot", username="khach_moi"))
+    assert res["status"] == "processed"
+    msg = tg.sent_messages[-1]
+    assert msg["parse_mode"] == "HTML"
+    assert f"<code>{chat}</code>" in msg["text"]
+    assert "<code>@khach_moi</code>" in msg["text"]
+    assert "User ID của bạn" not in msg["text"]
+    assert "Khach Bi Mat" not in msg["text"]
+    assert "secret_cust" not in msg["text"]
+
+
+def test_myid_khach_chua_dat_username(db):
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    update = {
+        "update_id": next(_seq) + 5_000_000,
+        "message": {
+            "chat": {"id": int(chat), "type": "private"},
+            "text": "/myid",
+            "from": {"id": int(chat), "first_name": "Khach"},
+        },
+    }
+    res = agent.process_update(db, update)
+    assert res["status"] == "processed"
+    text = _last_text(tg)
+    assert f"<code>{chat}</code>" in text
+    assert "Chưa có (bạn cần đặt Username trong Cài đặt Telegram)" in text
+
+
+def test_myid_trong_group_hien_them_user_id(db):
+    agent, tg, _ = _agent()
+    group_chat = -100999888777
+    user_id = 7123456
+    res = agent.process_update(
+        db,
+        _update(group_chat, "/myid", username="member_nhom", chat_type="supergroup", sender_id=user_id),
+    )
+    assert res["status"] == "processed"
+    text = _last_text(tg)
+    assert f"<code>{group_chat}</code>" in text
+    assert "<code>@member_nhom</code>" in text
+    assert f"User ID của bạn: <code>{user_id}</code>" in text
+
+
+def test_start_chua_xac_thuc_hien_nut_myid_va_bam_callback_tra_id(db):
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    res = agent.process_update(db, _update(chat, "/start", username="new_user"))
+    assert res["status"] == "processed"
+    start_msg = tg.sent_messages[-1]
+    buttons = start_msg["reply_markup"]["inline_keyboard"][0]
+    assert buttons[0]["callback_data"] == "/myid"
+
+    cb_update = {
+        "update_id": next(_seq) + 5_000_000,
+        "callback_query": {
+            "id": "cb_123",
+            "from": {"id": int(chat), "username": "new_user", "first_name": "New"},
+            "message": {"chat": {"id": int(chat), "type": "private"}},
+            "data": "/myid",
+        },
+    }
+    cb_res = agent.process_update(db, cb_update)
+    assert cb_res["status"] == "processed"
+    assert f"<code>{chat}</code>" in _last_text(tg)
+    assert "<code>@new_user</code>" in _last_text(tg)
+
+
+def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
+    captured: list[list[dict[str, str]]] = []
+    monkeypatch.setattr(TelegramBotConnector, "set_private_commands", lambda self, cmds: captured.append(cmds))
+    res = remote.post("/api/v1/telegram/commands/sync", headers=_owner_headers(db))
+    assert res.status_code == 200
+    assert "/myid" in res.json()["message"]
+    assert any(cmd["command"] == "myid" for cmd in captured[0])

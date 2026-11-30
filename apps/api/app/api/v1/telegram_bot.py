@@ -297,13 +297,14 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
     connector = get_configured_telegram_connector(db)
     try:
         connector.set_private_commands([
+            {"command": "myid", "description": "Lấy Chat ID và Username Telegram"},
             {"command": "tk", "description": "Xem tài khoản quảng cáo"},
             {"command": "baocao", "description": "Xem báo cáo hiệu suất hôm nay"},
             {"command": "help", "description": "Xem hướng dẫn sử dụng"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    return {"message": "Đã cập nhật menu chat riêng: /tk, /baocao và /help."}
+    return {"message": "Đã cập nhật menu chat riêng: /myid, /tk, /baocao và /help."}
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---

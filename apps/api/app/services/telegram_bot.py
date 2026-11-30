@@ -34,13 +34,17 @@ logger = logging.getLogger(__name__)
 # Khách hàng đã liên kết chỉ được dùng các lệnh này.
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
-    "/start", "/help", "/ai", "/copilot", "/hoi",
+    "/start", "/help", "/myid", "/ai", "/copilot", "/hoi",
     "/setcamp", "/set_camp", "/autocamp",
     "/tk", "/accounts", "/taikhoan", "/baocao", "/report",
 }
+PUBLIC_COMMANDS = {"/myid"}
 ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan"}
 REPORT_COMMANDS = {"/baocao", "/report"}
 ACCOUNTS_PER_PAGE = 6
+_MYID_REPLY_MARKUP = {
+    "inline_keyboard": [[{"text": "🆔 Lấy Chat ID & Username", "callback_data": "/myid"}]],
+}
 
 _ACCOUNT_STATUS_VI = {
     1: ("🟢", "Hoạt động"), 2: ("🔴", "Bị vô hiệu hóa"), 3: ("🟡", "Chưa thanh toán (nợ)"),
@@ -129,7 +133,71 @@ class TelegramBotAgent:
                 raise
         return {"status": "paused", "chat_id": chat_id}
 
+    @staticmethod
+    def _format_myid_reply(chat_id: Any, from_user: dict[str, Any]) -> str:
+        """Tạo phản hồi /myid chỉ từ payload update Telegram, tuyệt đối không truy vấn DB."""
+        cid = html.escape(str(chat_id))
+        raw_username = (from_user.get("username") or "").strip().lstrip("@")
+        username_line = (
+            f"<code>@{html.escape(raw_username)}</code>"
+            if raw_username
+            else "Chưa có (bạn cần đặt Username trong Cài đặt Telegram)"
+        )
+        lines = [
+            "🆔 <b>Thông tin Telegram của bạn</b>",
+            "",
+            f"• Chat ID: <code>{cid}</code>",
+            f"• Username: {username_line}",
+        ]
+        user_id = from_user.get("id")
+        if user_id is not None and str(user_id) != str(chat_id):
+            lines.append(f"• User ID của bạn: <code>{html.escape(str(user_id))}</code>")
+        lines.append("")
+        lines.append("<i>Chạm vào mã để sao chép và gửi cho nhân viên hỗ trợ.</i>")
+        return "\n".join(lines)
+
     def _process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
+        callback = update.get("callback_query")
+        if callback:
+            cb_data = (callback.get("data") or "").strip()
+            cb_cmd = cb_data.split()[0].lower().split("@")[0] if cb_data else ""
+            cb_msg = callback.get("message") or {}
+            cb_chat = cb_msg.get("chat") or {}
+            cb_chat_id = cb_chat.get("id")
+            cb_from = callback.get("from") or {}
+            if not cb_chat_id or cb_cmd not in ("/myid", "myid"):
+                return None
+            update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
+            if update_id and session.scalar(
+                select(TelegramActivityLog.id).where(TelegramActivityLog.update_id == update_id)
+            ):
+                return {"status": "duplicate", "chat_id": cb_chat_id}
+            if telegram_delivery_paused(session):
+                return self._record_paused_update(
+                    session,
+                    {"chat": cb_chat, "from": cb_from, "text": "/myid"},
+                    update_id,
+                )
+            self.telegram.answer_callback_query(callback.get("id"))
+            reply_text = self._format_myid_reply(cb_chat_id, cb_from)
+            self.telegram.send_message(cb_chat_id, reply_text)
+            cb_username = cb_from.get("username") or cb_from.get("first_name") or str(cb_chat_id)
+            try:
+                session.add(
+                    TelegramActivityLog(
+                        update_id=update_id,
+                        chat_id=str(cb_chat_id),
+                        username=cb_username,
+                        command="/myid",
+                        response_summary=reply_text[:250],
+                        status="SUCCESS",
+                    )
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+            return {"status": "processed", "chat_id": cb_chat_id, "text": reply_text}
+
         message = update.get("message") or update.get("edited_message")
         if not message:
             return None
@@ -155,6 +223,27 @@ class TelegramBotAgent:
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref"}
         cmd_first = text.split()[0].lower().split("@")[0]
+
+        # Lệnh công khai (/myid): mọi người dùng đều dùng được, không truy vấn dữ liệu nội bộ.
+        if cmd_first in PUBLIC_COMMANDS:
+            reply_text = self._format_myid_reply(chat_id, from_user)
+            self.telegram.send_message(chat_id, reply_text)
+            try:
+                session.add(
+                    TelegramActivityLog(
+                        update_id=update_id,
+                        chat_id=str(chat_id),
+                        username=username,
+                        command=text[:255],
+                        response_summary=reply_text[:250],
+                        status="SUCCESS",
+                    )
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+            return {"status": "processed", "chat_id": chat_id, "text": reply_text}
+
         account_list_command = cmd_first in ACCOUNT_LIST_COMMANDS
         admin_command = cmd_first in ADMIN_COMMANDS
         natural_setcamp = re.match(
@@ -195,6 +284,29 @@ class TelegramBotAgent:
             return {"status": "rejected", "chat_id": chat_id, "reason": "customer_not_linked", "text": reject_msg}
 
         if not is_setcamp and not is_staff and linked_customer is None:
+            if cmd_first == "/start":
+                welcome_msg = (
+                    "👋 <b>Chào mừng bạn đến với Ads Business OS!</b>\n\n"
+                    "Tài khoản Telegram của bạn chưa được liên kết với hồ sơ khách hàng.\n"
+                    "Hãy bấm nút bên dưới hoặc gõ <code>/myid</code> để lấy <b>Chat ID</b> và <b>Username</b> gửi cho nhân viên hỗ trợ."
+                )
+                self.telegram.send_message(chat_id, welcome_msg, reply_markup=_MYID_REPLY_MARKUP)
+                try:
+                    session.add(
+                        TelegramActivityLog(
+                            update_id=update_id,
+                            chat_id=str(chat_id),
+                            username=username,
+                            command=text[:255],
+                            response_summary=welcome_msg[:250],
+                            status="SUCCESS",
+                        )
+                    )
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                return {"status": "processed", "chat_id": chat_id, "text": welcome_msg}
+
             reject_msg = "⛔ <b>Từ chối truy cập</b>\n\nVui lòng nhắn riêng cho bot để tra cứu thông tin khách hàng."
             if private_sender:
                 reject_msg = (
@@ -341,7 +453,11 @@ class TelegramBotAgent:
                 if chunk.strip():
                     self.telegram.send_message(chat_id, chunk.rstrip())
             else:
-                self.telegram.send_message(chat_id, reply_text)
+                self.telegram.send_message(
+                    chat_id,
+                    reply_text,
+                    reply_markup=_MYID_REPLY_MARKUP if cmd_first == "/start" else None,
+                )
             # Ghi Activity Log
             try:
                 log = TelegramActivityLog(
@@ -418,6 +534,8 @@ class TelegramBotAgent:
         try:
             if cmd in ("/start", "/help", "tro-giup", "help"):
                 return self._cmd_help_customer(customer) if customer is not None else self._cmd_help()
+            elif cmd == "/myid":
+                return self._format_myid_reply(chat_id or "0", {"id": chat_id, "username": username})
             elif cmd in ("/setcamp", "/set_camp", "/autocamp"):
                 if len(args) >= 2:
                     return self._handle_remote_setcamp(

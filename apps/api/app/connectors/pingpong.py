@@ -6,7 +6,9 @@ No endpoint for inspecting credential permissions is documented: never fabricate
 """
 from __future__ import annotations
 
+import base64
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 import hashlib
 import hmac
 import json
@@ -18,6 +20,10 @@ from typing import Any
 import urllib.parse
 
 import httpx
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.serialization import load_der_public_key, load_pem_public_key
 
 DEFAULT_PINGPONG_BASE_URL = "https://gateway.pingpongx.com"
 PINGPONG_SANDBOX_BASE_URL = "https://sandbox-gateway.pingpongx.com"
@@ -43,6 +49,28 @@ _MAX_RETRIES = 2
 _PAN_REGEX = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
 _CVV_REGEX = re.compile(r"""(?i)(["']?(?:cvv|cvc|security_code)["']?\s*[:=]\s*["']?)(\d{3,4})(["']?)""")
 _EXCLUDED_SIGN_KEYS = frozenset({"sign", "signature", "pingpong-signature", "pingpong_signature"})
+
+
+@lru_cache(maxsize=1)
+def _webhook_public_key(value: str) -> rsa.RSAPublicKey:
+    text = value.strip()
+    if text.startswith("-----BEGIN"):
+        key = load_pem_public_key(text.encode("ascii"))
+    else:
+        key = load_der_public_key(base64.b64decode("".join(text.split()), validate=True))
+    if not isinstance(key, rsa.RSAPublicKey):
+        raise ValueError("PingPong Issuing webhook requires an RSA public key")
+    return key
+
+
+def verify_webhook_signature(public_key: str, body: bytes, signature: str) -> bool:
+    key = _webhook_public_key(public_key)
+    try:
+        # Issuing 2.7.1 signs the original UTF-8 body with SHA1withRSA.
+        key.verify(base64.b64decode(signature, validate=True), body, padding.PKCS1v15(), hashes.SHA1())
+    except (InvalidSignature, ValueError):
+        return False
+    return True
 
 
 class PingPongError(ValueError):
@@ -181,10 +209,7 @@ def generate_signature(secret: str, string_to_sign: str) -> str:
     # Hỗ trợ RSA Private Key PEM
     if secret.startswith("-----BEGIN"):
         try:
-            from cryptography.hazmat.primitives import hashes
-            from cryptography.hazmat.primitives.asymmetric import padding
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
-            import base64
 
             private_key = load_pem_private_key(secret.encode("utf-8"), password=None)
             signature_bytes = private_key.sign(
