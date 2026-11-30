@@ -47,6 +47,9 @@ def test_final_source_debit_separate_and_negative_allowed(db):
 def test_low_balance_outbox_once_then_rearms(db):
     c = make_customer(db, "prepaid-alert")
     b = balance_for(db, c.id, "VND")
+    # The suite shares SQLite and other tests may reuse customer IDs.
+    b.amount = Decimal("0")
+    b.low_alert_active = False
     b.low_threshold = Decimal("200")
     count = db.scalar(select(func.count()).select_from(TelegramOutbox))
     check_low_balance(db, b); db.flush()

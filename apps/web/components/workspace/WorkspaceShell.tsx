@@ -20,7 +20,7 @@ const areas = Object.keys(topViews) as WorkspaceArea[];
 const featured = new Set(["accounts", "pixels", "campaigns", "bm", "pages", "groups"]);
 const contentViews = { PAGE: "page-content", GROUP: "group-content" } as const;
 
-export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer, toolbar, staff, profile, notice, children }: {
+export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer, toolbar, staff, profile, notice, officialReview = false, onReview, children }: {
   audience: WorkspaceAudience;
   view: WorkspaceView;
   onNavigate: (view: WorkspaceView) => void;
@@ -30,14 +30,16 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
   staff: WorkspaceIdentity;
   profile: WorkspaceIdentity;
   notice?: string;
+  officialReview?: boolean;
+  onReview?: () => void;
   children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [openPanel, setOpenPanel] = useState<"apps" | "notifications" | "copilot" | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const tabs = areas.filter((area) => audience === "staff" || area !== "CLONE");
-  const apps = workspaceApps.filter((app) => tabs.includes(app.area));
+  const tabs = areas.filter((area) => officialReview ? area !== "CLONE" && area !== "GROUP" : audience === "staff" || area !== "CLONE");
+  const apps = workspaceApps.filter((app) => tabs.includes(app.area) && (!officialReview || ["accounts", "bm", "pages"].includes(app.id)));
   const activeTab: WorkspaceArea = view === "group-content" ? "GROUP" : apps.find((app) => app.view === view)?.area ?? "HOME";
   const isHome = activeTab === "HOME";
   const hasDrawer = !isHome && Boolean(drawer);
@@ -92,9 +94,10 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
           ))}
         </nav>
         <div className="ws-top-actions">
+          {onReview && <button type="button" className="ws-back" onClick={onReview}>{officialReview ? "Thoát Review" : "Meta App Review"}</button>}
           {audience === "staff" && <Link href="/dashboard" className="ws-back">← Về CRM</Link>}
           <button type="button" className="ws-profile rounded-full" title={`${profile.name} · ${profile.detail}`}
-            aria-label={`Hồ sơ VIA: ${profile.name}, ${profile.detail}`} onClick={() => navigate("vias")}>
+            aria-label={`Hồ sơ VIA: ${profile.name}, ${profile.detail}`} onClick={() => navigate(officialReview ? "home" : "vias")}>
             <span className="ws-profile-avatar">{initials(profile.name)}</span>
             <span className="ws-profile-label"><strong>{profile.name}</strong><small>{profile.detail}</small></span>
             <span className="ws-profile-dot" data-active={profile.active} aria-label={profile.active ? "Đã kết nối" : "Chưa xác nhận kết nối"} />
@@ -130,20 +133,20 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
               <div className="ws-side-group">{isHome ? "NỔI BẬT" : activeTab === "CLONE" ? "PROFILE" : activeTab}</div>
               {sideApps.map(appLink)}
             </div>
-            {content && <div>
+            {!officialReview && content && <div>
               <div className="ws-side-group">NỘI DUNG</div>
               <button type="button" className="ws-side-link" title={content === "page-content" ? "Bài viết Fanpage" : "Bài viết nhóm"}
                 aria-current={view === content ? "page" : undefined} onClick={() => navigate(content)}>
                 <MonoIcon name="campaign" data-tone="amber" /><span className="ws-sidebar-label">{content === "page-content" ? "Bài viết Fanpage" : "Bài viết nhóm"}</span>
               </button>
             </div>}
-            {audience === "staff" && <div>
+            {audience === "staff" && !officialReview && <div>
               <div className="ws-side-group">TÀI KHOẢN</div>
               <Link href="/reports" className="ws-side-link" title="Số dư & Báo cáo"><MonoIcon name="analytics" data-tone="emerald" /><span className="ws-sidebar-label">Số dư &amp; Báo cáo</span></Link>
               <Link href="/balances" className="ws-side-link" title="Lịch sử nạp tiền"><MonoIcon name="account" data-tone="amber" /><span className="ws-sidebar-label">Lịch sử nạp tiền</span></Link>
               <button type="button" className="ws-side-link" title="Quản lý phiên & 2FA" onClick={() => navigate("vias")}><MonoIcon name="key" data-tone="violet" /><span className="ws-sidebar-label">Quản lý phiên &amp; 2FA</span></button>
             </div>}
-            <div>
+            {!officialReview && <div>
               <div className="ws-side-group">KHÁC</div>
               <Link href="/telegram" className="ws-side-link" title="Kênh hỗ trợ"><MonoIcon name="link" data-tone="sky" /><span className="ws-sidebar-label">Kênh hỗ trợ</span></Link>
               {audience === "staff" && <button type="button" className="ws-side-link" title="Trợ lý AI" onClick={() => setOpenPanel("copilot")}>
@@ -152,7 +155,7 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
               <button type="button" className="ws-side-link" title="Cài đặt" onClick={onSettings}>
                 <MonoIcon name="settings" /><span className="ws-sidebar-label">Cài đặt</span>
               </button>
-            </div>
+            </div>}
           </nav>
           <div className="ws-side-bottom">
             <button type="button" className="ws-side-link ws-collapse" onClick={() => setCollapsed((value) => !value)}

@@ -7,6 +7,7 @@ import { AssetTable } from "../../components/workspace/AssetTable";
 import { ActionDrawer, adsDrawerActions, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
 import { SettingsModal } from "../../components/workspace/SettingsModal";
 import { WorkspaceHome } from "../../components/workspace/WorkspaceHome";
+import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorkspace";
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
@@ -74,7 +75,30 @@ function incomingVia() {
 
 type AssetResponse = { key: string; data?: AdsCheckResponse; pixels?: PixelItem[]; error?: string };
 
+const officialReviewMode = process.env.NEXT_PUBLIC_META_REVIEW_MODE === "true";
+
 export default function AdsCheckPage() {
+  const [review, setReview] = useState(() => officialReviewMode ||
+    (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("review") === "1"));
+  const [staff] = useState(signedInStaff);
+  const [oauthResult] = useState(() => {
+    if (typeof window === "undefined") return undefined;
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("review") !== "1") return undefined;
+    return query.get("success") === "true" ? "Đã kết nối Meta OAuth cho App Review." :
+      query.get("success") === "false" ? "Meta OAuth chưa kết nối. Hãy kiểm tra hồ sơ và quyền trong Meta App Dashboard." : undefined;
+  });
+  if (review) return <MetaReviewWorkspace staff={staff} initialVia={incomingVia()} oauthResult={oauthResult}
+    onExit={officialReviewMode ? undefined : () => {
+      const url = new URL(window.location.href);
+      ["review", "success", "oauth_error"].forEach((key) => url.searchParams.delete(key));
+      window.history.replaceState(window.history.state, "", url);
+      setReview(false);
+    }} />;
+  return <StandardWorkspace onReview={staff.detail.endsWith("· OWNER") ? () => setReview(true) : undefined} />;
+}
+
+function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [view, setView] = useState<WorkspaceView>("accounts");
   const [storageKey] = useState(userStorageKey);
   const [staff] = useState(signedInStaff);
@@ -391,7 +415,7 @@ export default function AdsCheckPage() {
   const displayError = current?.error || viaList?.error;
   const visibleNotice = notice && (!notice.success || settings.notifications) ? notice : null;
   return (
-    <WorkspaceShell audience="staff" view={view} onNavigate={navigate} onSettings={() => setSettingsOpen(true)}
+    <WorkspaceShell audience="staff" view={view} onNavigate={navigate} onSettings={() => setSettingsOpen(true)} onReview={onReview}
       staff={staff} profile={profile} notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
       drawer={<ActionDrawer audience="staff" actions={adsArea ? adsDrawerActions(actions) : actions} />}>
       {(displayError || visibleNotice) && <div className="ws-banners">

@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 
 from app.api.v1.oauth import get_oauth_http_client
 from app.core.config import settings
+from app.core.security import require_owner
 from app.db import get_db
 from app.main import app
 from app.models.via import ViaProfile
+from app.services.meta_review import remove_review_token, review_token
 from app.services.via_manager import encrypt_via_credentials
 
 
@@ -92,6 +94,42 @@ def test_login_tao_url_chinh_thuc_va_state_da_ky(oauth_client, db):
     }
     assert state.count(".") == 1
     assert settings.facebook_app_secret not in authorization_url
+
+
+def test_review_oauth_requests_own_scopes_and_preserves_standard_token(oauth_client, db):
+    via = _add_via(db, "910000000009")
+    path = f"/api/v1/oauth/facebook/review-login?via_id={via.id}"
+    assert oauth_client.get(path).status_code == 401
+    app.dependency_overrides[require_owner] = lambda: None
+    response = oauth_client.get(path, headers={"origin": "http://localhost:3000"})
+    url = urlparse(response.json()["authorization_url"])
+    params = parse_qs(url.query)
+    assert url.path == "/v26.0/dialog/oauth"
+    assert set(params["scope"][0].split(",")) == {
+        "public_profile", "email", "ads_read", "ads_management", "business_management",
+        "pages_show_list", "pages_read_engagement", "instagram_basic", "catalog_management",
+    }
+
+    def mocked(request):
+        assert request.url.path.startswith("/v26.0/")
+        if request.url.path.endswith("/me"):
+            return httpx.Response(200, json={"id": "910000000019"})
+        return httpx.Response(200, json={"access_token": "fixture-review-oauth", "expires_in": 3600})
+
+    async def http_client():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(mocked)) as client:
+            yield client
+
+    app.dependency_overrides[get_oauth_http_client] = http_client
+    response = oauth_client.get("/api/v1/oauth/facebook/callback",
+        params={"state": params["state"][0], "code": "fixture"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"http://localhost:3000/adscheck?success=true&review=1&via_id={via.id}"
+    assert review_token(db, via.id) == "fixture-review-oauth"
+    assert via.access_token == "token-cu"
+    remove_review_token(db, via.id)
+    db.delete(via)
+    db.commit()
 
 
 def test_callback_luu_token_dai_han_duoi_dang_ma_hoa(oauth_client, db):

@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Official Meta App Review
+
+- OWNER mở **Meta App Review** tại `/adscheck` hoặc đặt `NEXT_PUBLIC_META_REVIEW_MODE=true` trước khi build frontend để mở thẳng chế độ Review. Chọn VIA và kết nối OAuth cho App Review. Token được mã hóa bằng khóa Fernet hiện có, tách khỏi token của Workspace thường và Page access token chỉ dùng phía server. Các quyền phải được cấu hình trong Meta App Dashboard.
+- Module Graph API v26.0 đọc hồ sơ, TKQC, campaign, ad set, Insights hôm qua, BM, người dùng, danh mục, sản phẩm, Page, Instagram và tương tác bài viết. Các form ghi áp dụng ngân sách và Spend Cap theo tiền tệ của TKQC, kiểm tra quyền, ghi audit và yêu cầu OWNER xác nhận. Staging chỉ đọc. Ghi Meta cần `ADSOS_META_WRITES_ENABLED` theo quy tắc dự án. Chưa làm phát sinh yêu cầu Meta thật.
+- Meta API Health ghi nhận riêng các yêu cầu Graph và Marketing của Workspace Review theo Meta App ID. Bộ chỉ báo dùng 500 lượt trong 15 ngày và tỷ lệ lỗi dưới 15% trong 500 lượt Marketing gần nhất. Dùng trạng thái trong Meta App Dashboard để xác nhận điều kiện App Review. [Thông báo của Meta](https://developers.meta.com/blog/updates-to-ads-management-standard-access-feature/).
+- `npm.cmd run build`, 13 bài kiểm thử frontend và kiểm thử trình duyệt với API mô phỏng đều đạt. Backend đạt 822/822 sau khi đặt số dư đầu vào tường minh cho bài cảnh báo trả trước trong SQLite dùng chung.
+- Pilot với cấu hình staging trên DB thử nghiệm xác minh yêu cầu ẩn danh bị từ chối, Insights hôm qua hoạt động qua Graph API mô phỏng, bộ đếm ghi nhận đúng hai yêu cầu và thao tác ghi bị chặn. Bản sao lưu PostgreSQL trước phát hành nằm ngoài repo, đã kiểm tra gzip, dấu kết thúc và 65 bảng. D-070 ghi quy trình phát hành mặc định cho các phiên sau.
+
 ## Cập nhật 2026-11-30 — Giao diện FBP ADS theo bản mẫu
 
 - Cập nhật giao diện Workspace ADS và HOME theo `fbp-ads-os-workspace.html`. HOME có bốn ô dữ liệu theo tiền tệ, banner Telegram và danh mục 13 ứng dụng. ADS có thanh công cụ một dòng, cột tùy chọn và danh mục 24 tiện ích mở tại chỗ. Đối chiếu mã xác nhận các hàm tải dữ liệu, quét, xuất CSV và form đang kết nối API giữ nguyên.

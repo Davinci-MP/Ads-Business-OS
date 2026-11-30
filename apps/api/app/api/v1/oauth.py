@@ -24,14 +24,18 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.local_admin import require_local_admin_or_owner
 from app.core.meta_proof import with_appsecret_proof
+from app.core.security import require_owner
+from app.connectors.meta_review import VERSION as REVIEW_VERSION
 from app.db import get_db
 from app.models.customer import utcnow
 from app.models.via import ViaProfile
+from app.services.meta_review import save_review_token
 
 router = APIRouter(prefix="/oauth", tags=["meta-oauth"])
 logger = logging.getLogger(__name__)
 
 _OAUTH_SCOPES = ("ads_read", "business_management", "pages_show_list")
+_REVIEW_SCOPES = (*_OAUTH_SCOPES, "public_profile", "email", "ads_management", "pages_read_engagement", "instagram_basic", "catalog_management")
 _STATE_MAX_AGE_SECONDS = 600
 
 
@@ -86,12 +90,13 @@ def _frontend_origin(request: Request) -> str:
     return sorted(allowed)[0]
 
 
-def _create_state(via_id: int, frontend_origin: str) -> str:
+def _create_state(via_id: int, frontend_origin: str, review: bool = False) -> str:
     payload = {
         "via_id": via_id,
         "iat": int(time.time()),
         "nonce": secrets.token_urlsafe(16),
         "frontend_origin": frontend_origin,
+        "review": review,
     }
     encoded = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signature = hmac.new(
@@ -110,7 +115,7 @@ def _read_state(state: str) -> dict[str, Any]:
             encoded.encode("ascii"),
             hashlib.sha256,
         ).digest()
-        if not hmac.compare_digest(_b64decode(supplied_signature), expected_signature):
+        if not hmac.compare_digest(supplied_signature, _b64encode(expected_signature)):
             raise ValueError("Chữ ký không hợp lệ")
         payload = json.loads(_b64decode(encoded))
         issued_at = int(payload["iat"])
@@ -121,7 +126,7 @@ def _read_state(state: str) -> dict[str, Any]:
             raise ValueError("State đã hết hạn")
         if via_id <= 0 or frontend_origin not in _allowed_frontend_origins():
             raise ValueError("Nội dung state không hợp lệ")
-        return {"via_id": via_id, "frontend_origin": frontend_origin}
+        return {"via_id": via_id, "frontend_origin": frontend_origin, "review": payload.get("review") is True}
     except (binascii.Error, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=400,
@@ -129,11 +134,14 @@ def _read_state(state: str) -> dict[str, Any]:
         ) from exc
 
 
-def _callback_redirect(frontend_origin: str, *, success: bool, reason: str = "") -> RedirectResponse:
+def _callback_redirect(frontend_origin: str, *, success: bool, reason: str = "", review_via: int | None = None) -> RedirectResponse:
     query: dict[str, str] = {"success": "true" if success else "false"}
     if reason:
         query["oauth_error"] = reason
-    return RedirectResponse(f"{frontend_origin}/vias?{urlencode(query)}", status_code=303)
+    screen = "adscheck" if review_via else "vias"
+    if review_via:
+        query.update(review="1", via_id=str(review_via))
+    return RedirectResponse(f"{frontend_origin}/{screen}?{urlencode(query)}", status_code=303)
 
 
 async def _get_meta_json(
@@ -149,9 +157,7 @@ async def _get_meta_json(
     except ValueError as exc:
         raise RuntimeError("Meta trả về phản hồi không hợp lệ") from exc
     if response.is_error or not isinstance(payload, dict) or payload.get("error"):
-        # Chỉ log nội dung lỗi Meta trả về (không log params vì chứa client_secret).
-        meta_error = payload.get("error") if isinstance(payload, dict) else payload
-        logger.error("Meta OAuth bị từ chối: status=%s error=%s", response.status_code, meta_error)
+        logger.error("Meta OAuth bị từ chối: status=%s", response.status_code)
         raise RuntimeError("Meta từ chối yêu cầu OAuth")
     return payload
 
@@ -163,23 +169,33 @@ def facebook_login(
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     """Tạo URL cấp quyền chính thức, không lấy token từ cookie hoặc DOM."""
+    return _authorization_url(request, via_id, db)
+
+
+@router.get("/facebook/review-login", dependencies=[Depends(require_owner)])
+def facebook_review_login(request: Request, via_id: int = Query(gt=0), db: Session = Depends(get_db)) -> dict[str, str]:
+    return _authorization_url(request, via_id, db, review=True)
+
+
+def _authorization_url(request: Request, via_id: int, db: Session, *, review: bool = False) -> dict[str, str]:
     _require_oauth_config()
     if db.get(ViaProfile, via_id) is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy VIA cần cấp quyền.")
 
-    state = _create_state(via_id, _frontend_origin(request))
+    state = _create_state(via_id, _frontend_origin(request), review)
+    version = REVIEW_VERSION if review else settings.meta_api_version
     query = urlencode(
         {
             "client_id": settings.facebook_app_id,
             "redirect_uri": settings.facebook_redirect_uri,
-            "scope": ",".join(_OAUTH_SCOPES),
+            "scope": ",".join(_REVIEW_SCOPES if review else _OAUTH_SCOPES),
             "response_type": "code",
             "state": state,
         }
     )
     return {
         "authorization_url": (
-            f"https://www.facebook.com/{settings.meta_api_version}/dialog/oauth?{query}"
+            f"https://www.facebook.com/{version}/dialog/oauth?{query}"
         )
     }
 
@@ -196,18 +212,24 @@ async def facebook_callback(
     _require_oauth_config()
     context = _read_state(state)
     frontend_origin = context["frontend_origin"]
+    review = context["review"]
+    version = REVIEW_VERSION if review else settings.meta_api_version
+
+    def redirect(success: bool, reason: str = "") -> RedirectResponse:
+        return _callback_redirect(frontend_origin, success=success, reason=reason,
+                                  review_via=context["via_id"] if review else None)
 
     if error:
         reason = "access_denied" if error == "access_denied" else "meta_error"
-        return _callback_redirect(frontend_origin, success=False, reason=reason)
+        return redirect(False, reason)
     if not code:
-        return _callback_redirect(frontend_origin, success=False, reason="missing_code")
+        return redirect(False, "missing_code")
 
     via = db.get(ViaProfile, context["via_id"])
     if via is None:
-        return _callback_redirect(frontend_origin, success=False, reason="via_not_found")
+        return redirect(False, "via_not_found")
 
-    token_url = f"https://graph.facebook.com/{settings.meta_api_version}/oauth/access_token"
+    token_url = f"https://graph.facebook.com/{version}/oauth/access_token"
     try:
         short_lived = await _get_meta_json(
             client,
@@ -239,7 +261,7 @@ async def facebook_callback(
 
         identity = await _get_meta_json(
             client,
-            f"https://graph.facebook.com/{settings.meta_api_version}/me",
+            f"https://graph.facebook.com/{version}/me",
             params=with_appsecret_proof({"fields": "id,name"}, long_token),
             headers={"Authorization": f"Bearer {long_token}"},
         )
@@ -249,14 +271,14 @@ async def facebook_callback(
         if not meta_user_id:
             raise RuntimeError("Meta không trả về id người dùng")
         if via.meta_app_user_id and via.meta_app_user_id != meta_user_id:
-            return _callback_redirect(frontend_origin, success=False, reason="uid_mismatch")
+            return redirect(False, "uid_mismatch")
         linked_elsewhere = db.scalar(
             select(ViaProfile.id).where(
                 ViaProfile.meta_app_user_id == meta_user_id, ViaProfile.id != via.id
             )
         )
         if linked_elsewhere is not None:
-            return _callback_redirect(frontend_origin, success=False, reason="account_linked_elsewhere")
+            return redirect(False, "account_linked_elsewhere")
 
         via.meta_app_user_id = meta_user_id
         meta_user_name = str(identity.get("name") or "").strip()
@@ -264,20 +286,24 @@ async def facebook_callback(
             via.meta_user_name = meta_user_name[:255]
 
         refreshed_at = utcnow()
-        via.access_token = long_token
-        via.token_status = "ACTIVE"
-        via.last_token_refresh = refreshed_at
         try:
             expires_in = int(long_lived.get("expires_in") or 0)
         except (TypeError, ValueError):
             expires_in = 0
-        via.token_expires_at = refreshed_at + timedelta(seconds=expires_in) if expires_in > 0 else None
+        expires_at = refreshed_at + timedelta(seconds=expires_in) if expires_in > 0 else None
+        if review:
+            save_review_token(db, via.id, long_token, expires_at)
+        else:
+            via.access_token = long_token
+            via.token_status = "ACTIVE"
+            via.last_token_refresh = refreshed_at
+            via.token_expires_at = expires_at
         db.commit()
     except (httpx.HTTPError, RuntimeError):
         db.rollback()
-        return _callback_redirect(frontend_origin, success=False, reason="token_exchange_failed")
+        return redirect(False, "token_exchange_failed")
     except Exception:
         db.rollback()
-        return _callback_redirect(frontend_origin, success=False, reason="secure_storage_failed")
+        return redirect(False, "secure_storage_failed")
 
-    return _callback_redirect(frontend_origin, success=True)
+    return redirect(True)

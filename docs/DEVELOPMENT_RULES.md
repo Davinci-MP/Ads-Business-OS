@@ -56,6 +56,6 @@ Lệnh dùng hàng ngày sẽ được bổ sung chính xác vào đây + `AGENT
 
 ## 6. Phê duyệt & khôi phục
 
-- Deploy Production: chỉ khi chủ dự án phê duyệt. Trước deploy: backup DB + chạy pilot ở staging.
+- Deploy Production theo phê duyệt của chủ dự án. D-070 phê duyệt quy trình mặc định trong `AGENTS.md` cho các phiên triển khai mã của dự án. Trước deploy, sao lưu DB và chạy pilot ở staging.
 - Khi làm hỏng dữ liệu: dừng job liên quan, khôi phục từ backup, báo chủ dự án — không cố "sửa lại bằng tay" để che lỗi.
 - Thay đổi quy tắc kinh doanh: phải được duyệt → ghi vào `docs/DECISIONS.md` → rồi mới sửa code. Không đảo ngược trình tự.
