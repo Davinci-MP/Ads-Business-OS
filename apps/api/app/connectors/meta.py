@@ -611,7 +611,7 @@ class MetaAdsConnector:
         token = self.token_for_source(meta_ad_account_id)
         if not token:
             raise MetaAPIError(f"Không tìm thấy token cho nguồn {meta_ad_account_id}")
-        fields = "id,name,status,effective_status,objective,created_time"
+        fields = "id,name,status,effective_status,objective,created_time,daily_budget"
         page = self._graph_get_paginated(
             f"{meta_ad_account_id}/campaigns",
             {"fields": fields, "limit": "500", "access_token": token},
@@ -623,6 +623,8 @@ class MetaAdsConnector:
                 "name": row.get("name") or "",
                 "status": row.get("status") or "ACTIVE",
                 "effective_status": row.get("effective_status") or [],
+                "daily_budget": row.get("daily_budget"),
+                "created_time": row.get("created_time"),
             }
             for row in page
             if row.get("id")

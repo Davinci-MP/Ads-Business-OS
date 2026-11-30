@@ -23,7 +23,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.connectors.meta import MetaAdsConnector, MetaAPIError
@@ -273,6 +273,8 @@ def sync_campaigns_for_account(
     account: AdAccount,
     customers: list[Customer],
     summary: SyncSummary,
+    new_campaigns_collector: Optional[list[tuple[Campaign, AdAccount, bool]]] = None,
+    daily_budget_map: Optional[dict[str, Any]] = None,
 ) -> list[Campaign]:
     try:
         meta_campaigns = connector.get_account_campaigns(account.meta_ad_account_id)
@@ -281,11 +283,15 @@ def sync_campaigns_for_account(
             raise
         summary.api_errors.append(f"campaigns[{account.meta_ad_account_id}]: {type(exc).__name__}")
         return []
+    had_existing_campaigns = (
+        session.scalar(select(func.count(Campaign.id)).where(Campaign.ad_account_id == account.id)) or 0
+    ) > 0
     result: list[Campaign] = []
     for meta_campaign in meta_campaigns:
         campaign = session.execute(
             select(Campaign).where(Campaign.meta_campaign_id == meta_campaign["meta_campaign_id"])
         ).scalar_one_or_none()
+        is_new = campaign is None
         if campaign is None:
             campaign = Campaign(
                 meta_campaign_id=meta_campaign["meta_campaign_id"],
@@ -301,6 +307,10 @@ def sync_campaigns_for_account(
         if meta_campaign["status"] in STOPPED_STATUSES and campaign.stopped_at is None:
             campaign.stopped_at = utcnow()
         recognize_campaign(session, campaign, account, customers)
+        if daily_budget_map is not None and meta_campaign.get("daily_budget") is not None:
+            daily_budget_map[campaign.meta_campaign_id] = meta_campaign.get("daily_budget")
+        if is_new and new_campaigns_collector is not None:
+            new_campaigns_collector.append((campaign, account, had_existing_campaigns))
         if campaign.recognition_status == RECOGNITION_UNRECOGNIZED:
             summary.unrecognized.append(campaign.meta_campaign_id)
         result.append(campaign)
@@ -471,12 +481,92 @@ def run_meta_sync(
         is_checkpoint_run = force_checkpoint_9h or is_checkpoint_time(now)
         summary = SyncSummary()
         customers = session.execute(select(Customer).where(Customer.is_active.is_(True))).scalars().all()
+        new_campaigns_collector: list[tuple[Campaign, AdAccount, bool]] = []
+        daily_budget_map: dict[str, Any] = {}
         for account in sync_ad_accounts(session, connector, summary):
-            for campaign in sync_campaigns_for_account(session, connector, account, customers, summary):
+            for campaign in sync_campaigns_for_account(
+                session,
+                connector,
+                account,
+                customers,
+                summary,
+                new_campaigns_collector=new_campaigns_collector,
+                daily_budget_map=daily_budget_map,
+            ):
                 snapshot_campaign_spend(session, connector, campaign, account, now, is_checkpoint_run, summary)
         record_drift_after_sync(session, connector, now, summary)
+        from app.services.realtime_monitor import (
+            check_customer_budget_alerts,
+            detect_new_campaigns_and_anomalies,
+        )
+
+        detect_new_campaigns_and_anomalies(
+            session, new_campaigns_collector, now=now, daily_budget_map=daily_budget_map
+        )
+        check_customer_budget_alerts(session, now=now)
         session.flush()
         LAST_SYNC_COMPLETED_AT = now
         return summary.as_dict()
+    finally:
+        SYNC_LOCK.release()
+
+
+def run_realtime_campaign_monitor(
+    session: Session,
+    connector: MetaAdsConnector,
+    now: Optional[datetime] = None,
+    notifier: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Job nhẹ 5 phút/lần: quét campaign mới trên TKQC đang gán khách & kiểm tra ngưỡng ngân sách."""
+    now = now or utcnow()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    if not SYNC_LOCK.acquire(blocking=False):
+        return {"status": "SKIPPED_CONCURRENT_RUN", "at": now.isoformat()}
+    try:
+        summary = SyncSummary()
+        customers = session.execute(select(Customer).where(Customer.is_active.is_(True))).scalars().all()
+        assigned_accounts = session.execute(
+            select(AdAccount)
+            .join(AdAccountAssignment, AdAccountAssignment.ad_account_id == AdAccount.id)
+            .where(
+                AdAccountAssignment.valid_from <= now,
+                (AdAccountAssignment.valid_to.is_(None)) | (AdAccountAssignment.valid_to > now),
+            )
+            .distinct()
+        ).scalars().all()
+        new_campaigns_collector: list[tuple[Campaign, AdAccount, bool]] = []
+        daily_budget_map: dict[str, Any] = {}
+        for account in assigned_accounts:
+            sync_campaigns_for_account(
+                session,
+                connector,
+                account,
+                customers,
+                summary,
+                new_campaigns_collector=new_campaigns_collector,
+                daily_budget_map=daily_budget_map,
+            )
+        from app.services.realtime_monitor import (
+            check_customer_budget_alerts,
+            detect_new_campaigns_and_anomalies,
+        )
+
+        camp_res = detect_new_campaigns_and_anomalies(
+            session,
+            new_campaigns_collector,
+            notifier=notifier,
+            now=now,
+            daily_budget_map=daily_budget_map,
+        )
+        budget_res = check_customer_budget_alerts(session, notifier=notifier, now=now)
+        session.flush()
+        return {
+            "status": "OK",
+            "accounts_checked": len(assigned_accounts),
+            "campaigns_synced": summary.campaigns_synced,
+            "new_campaign_alerts": camp_res,
+            "budget_alerts": budget_res,
+        }
     finally:
         SYNC_LOCK.release()

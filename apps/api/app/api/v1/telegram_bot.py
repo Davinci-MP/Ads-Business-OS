@@ -28,7 +28,9 @@ _tg_optional_bearer = HTTPBearer(auto_error=False)
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
 from app.services.app_settings import (
     AppSettingsError,
+    get_realtime_monitor_config,
     get_telegram_daily_report_config,
+    save_realtime_monitor_config,
     save_telegram_daily_report_config,
     save_telegram_delivery_pause,
     telegram_delivery_paused,
@@ -355,14 +357,16 @@ def update_bot_config(
 def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
     connector = get_configured_telegram_connector(db)
     try:
-        # Xóa sạch cache menu cũ ở all_private_chats để không còn lệnh CLI cũ đè lên.
+        # Bỏ hoàn toàn /myid ở nhóm (all_group_chats & default), chỉ giữ ở chat riêng (all_private_chats).
+        connector.delete_my_commands(scope={"type": "all_group_chats"})
+        connector.delete_my_commands(scope={"type": "default"})
         connector.delete_my_commands(scope={"type": "all_private_chats"})
-        # Menu mặc định cho khách hàng (4 lệnh gọn nhẹ)
-        connector.set_default_commands([
+        connector.set_private_commands([
             {"command": "start", "description": "Bắt đầu & hướng dẫn kết nối"},
             {"command": "myid", "description": "Lấy Chat ID và Username Telegram"},
             {"command": "balance", "description": "Kiểm tra ngân sách & ngày cập nhật Sheet"},
             {"command": "accounts", "description": "Số tài khoản quảng cáo còn live"},
+            {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -432,6 +436,39 @@ def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depe
     except AppSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
+    return saved
+
+
+class RealtimeMonitorConfigUpdate(BaseModel):
+    usdt_trc20_address: str = ""
+    bank_name: str = ""
+    bank_account_number: str = ""
+    bank_account_holder: str = ""
+    bank_transfer_note: str = ""
+    cron_enabled: bool = True
+    cron_interval_minutes: int = 5
+    cron_active_start: str = "07:00"
+    cron_active_end: str = "23:59"
+
+
+@router.get("/realtime-config", dependencies=[Depends(require_telegram_admin)])
+def get_realtime_config(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return get_realtime_monitor_config(db)
+
+
+@router.put("/realtime-config", dependencies=[Depends(require_telegram_admin)])
+def update_realtime_config(
+    body: RealtimeMonitorConfigUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.jobs.scheduler import reschedule_realtime_monitor_job
+
+    try:
+        saved = save_realtime_monitor_config(db, body.model_dump())
+    except AppSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    db.commit()
+    reschedule_realtime_monitor_job(saved["cron_interval_minutes"])
     return saved
 
 

@@ -326,6 +326,92 @@ def save_telegram_daily_report_config(session: Session, *, enabled: bool, send_t
     return payload
 
 
+REALTIME_MONITOR_CONFIG_KEY = "agency.realtime_monitor_config"
+ALLOWED_CRON_INTERVALS = (5, 10, 15, 30)
+
+
+def get_realtime_monitor_config(session: Session) -> dict[str, Any]:
+    """Đọc cấu hình Ví TRC20, Ngân hàng và Cron giám sát realtime."""
+    import json
+
+    default: dict[str, Any] = {
+        "usdt_trc20_address": "",
+        "bank_name": "",
+        "bank_account_number": "",
+        "bank_account_holder": "",
+        "bank_transfer_note": "",
+        "cron_enabled": True,
+        "cron_interval_minutes": 5,
+        "cron_active_start": "07:00",
+        "cron_active_end": "23:59",
+    }
+    token = session.scalar(
+        select(AppSetting.encrypted_value).where(AppSetting.key == REALTIME_MONITOR_CONFIG_KEY)
+    )
+    if token is None:
+        return default
+    try:
+        parsed = json.loads(_decrypt(token))
+        if not isinstance(parsed, dict):
+            return default
+        interval = int(parsed.get("cron_interval_minutes", 5))
+        if interval not in ALLOWED_CRON_INTERVALS:
+            interval = 5
+        start = str(parsed.get("cron_active_start") or "07:00").strip()
+        end = str(parsed.get("cron_active_end") or "23:59").strip()
+        return {
+            "usdt_trc20_address": str(parsed.get("usdt_trc20_address") or "").strip(),
+            "bank_name": str(parsed.get("bank_name") or "").strip(),
+            "bank_account_number": str(parsed.get("bank_account_number") or "").strip(),
+            "bank_account_holder": str(parsed.get("bank_account_holder") or "").strip(),
+            "bank_transfer_note": str(parsed.get("bank_transfer_note") or "").strip(),
+            "cron_enabled": bool(parsed.get("cron_enabled", True)),
+            "cron_interval_minutes": interval,
+            "cron_active_start": start if len(start) == 5 and start[2] == ":" else "07:00",
+            "cron_active_end": end if len(end) == 5 and end[2] == ":" else "23:59",
+        }
+    except Exception:
+        return default
+
+
+def save_realtime_monitor_config(
+    session: Session,
+    data: dict[str, Any],
+    updated_by: str = "admin",
+) -> dict[str, Any]:
+    import json
+    import re
+
+    interval = int(data.get("cron_interval_minutes", 5))
+    if interval not in ALLOWED_CRON_INTERVALS:
+        raise AppSettingsError("Chu kỳ Cron chỉ hỗ trợ 5, 10, 15 hoặc 30 phút.")
+    start = str(data.get("cron_active_start") or "07:00").strip()
+    end = str(data.get("cron_active_end") or "23:59").strip()
+    time_re = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+    if not time_re.fullmatch(start) or not time_re.fullmatch(end):
+        raise AppSettingsError("Khung giờ hoạt động phải theo định dạng HH:MM (00:00 - 23:59).")
+
+    payload = {
+        "usdt_trc20_address": str(data.get("usdt_trc20_address") or "").strip(),
+        "bank_name": str(data.get("bank_name") or "").strip(),
+        "bank_account_number": str(data.get("bank_account_number") or "").strip(),
+        "bank_account_holder": str(data.get("bank_account_holder") or "").strip(),
+        "bank_transfer_note": str(data.get("bank_transfer_note") or "").strip(),
+        "cron_enabled": bool(data.get("cron_enabled", True)),
+        "cron_interval_minutes": interval,
+        "cron_active_start": start,
+        "cron_active_end": end,
+    }
+    token = _encrypt(json.dumps(payload))
+    row = session.get(AppSetting, REALTIME_MONITOR_CONFIG_KEY)
+    if row is None:
+        session.add(AppSetting(key=REALTIME_MONITOR_CONFIG_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    return payload
+
+
 # --------------------------------------------------------------------- áp dụng vào tiến trình
 _ORIGINAL: dict[str, Any] = {}
 

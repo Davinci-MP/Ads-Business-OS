@@ -35,6 +35,7 @@ from app.services.meta_sync import (
     is_checkpoint_time,
     is_recent_sync_completed,
     run_meta_sync,
+    run_realtime_campaign_monitor,
 )
 
 CHECKPOINT_TITLE = "⏰ Đồng bộ checkpoint 09:00"
@@ -185,6 +186,56 @@ def checkpoint_9h_job(
             session.commit()  # outbox (D-031)
             summary.setdefault("status", "OK")
         return summary or {"status": "OK"}
+    finally:
+        if own_session:
+            session.close()
+
+
+def realtime_campaign_monitor_job(
+    session: Optional[Any] = None,
+    connector: Optional[Any] = None,
+    now: Optional[datetime] = None,
+    notifier: Optional[TelegramBotConnector] = None,
+) -> dict[str, Any]:
+    """Job nhẹ 5 phút/lần: phát hiện campaign mới / set trộm ads & cảnh báo ngưỡng ngân sách."""
+    own_session = session is None
+    session = session or SessionLocal()
+    connector = connector or build_job_connector(session)
+    notifier = notifier or TelegramBotConnector()
+    if mock_blocked(connector):
+        if own_session:
+            session.close()
+        if settings.app_env == "production":
+            return {"status": "MOCK_NOT_ALLOWED_IN_PRODUCTION"}
+        return {"status": NO_META_TOKEN_STATUS, "app_env": settings.app_env}
+    now = now or _default_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        from app.services.app_settings import get_realtime_monitor_config
+
+        cfg = get_realtime_monitor_config(session)
+        if not cfg.get("cron_enabled", True):
+            return {"status": "DISABLED"}
+        vn_hhmm = now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
+        start_hhmm = cfg.get("cron_active_start", "07:00")
+        end_hhmm = cfg.get("cron_active_end", "23:59")
+        in_window = (
+            start_hhmm <= vn_hhmm <= end_hhmm
+            if start_hhmm <= end_hhmm
+            else (vn_hhmm >= start_hhmm or vn_hhmm <= end_hhmm)
+        )
+        if not in_window:
+            return {"status": "OUTSIDE_ACTIVE_HOURS", "vn_time": vn_hhmm}
+
+        flush_outbox(session, notifier)
+        result = run_realtime_campaign_monitor(session, connector, now=now, notifier=notifier)
+        session.commit()
+        return result
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        return {"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}
     finally:
         if own_session:
             session.close()

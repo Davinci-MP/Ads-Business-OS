@@ -26,6 +26,13 @@ type CustomerReport = {
     fee_rate: string;
     recon_mode: string;
     profit_share_enabled: boolean;
+    budget_alert_threshold_vnd?: string | null;
+  };
+  ad_habit_profile?: {
+    usual_hours: number[];
+    usual_hours_summary: string;
+    known_name_tokens: string[];
+    sample_count: number;
   };
   meta_source_label: string;
   company_reference_state: string;
@@ -149,6 +156,8 @@ export default function CustomerDetailPage() {
   // Assign TKQC modal states
   const [assignSelection, setAssignSelection] = useState<string[]>([]);
   const [assignSearch, setAssignSearch] = useState("");
+  const [thresholdInput, setThresholdInput] = useState("");
+  const [thresholdSaving, setThresholdSaving] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!id) return;
@@ -166,6 +175,7 @@ export default function CustomerDetailPage() {
         setError(repRes.value.error);
       } else {
         setReport(repRes.value);
+        setThresholdInput(repRes.value.customer?.budget_alert_threshold_vnd ?? "");
       }
     } else {
       setError(repRes.reason instanceof Error ? repRes.reason.message : "Không thể tải hồ sơ khách hàng.");
@@ -990,6 +1000,74 @@ export default function CustomerDetailPage() {
                 <div className="mt-1 font-semibold tabular-nums">Phí dịch vụ: {feePct}</div>
                 <div className="text-xs text-slate-500">
                   Tính riêng trên chi tiêu, không gộp vào Meta.
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+                <div className="text-xs font-bold uppercase text-slate-500">Ngưỡng nhắc nạp tiền (VNĐ)</div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Tự động cảnh báo qua Telegram cho khách &amp; Admin khi số dư thực tế (đã trừ tiền trôi Meta) ≤ ngưỡng này (mặc định ≤ 0 đ).
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    placeholder="VD: 1000000"
+                    className="w-48 rounded-md border border-slate-300 px-3 py-1.5 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                    value={thresholdInput}
+                    onChange={(e) => setThresholdInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={thresholdSaving}
+                    onClick={async () => {
+                      if (!id) return;
+                      setThresholdSaving(true);
+                      try {
+                        await postJson(`/customers/${id}/budget-alert`, {
+                          threshold_vnd: thresholdInput.trim() ? Number(thresholdInput.trim()) : null,
+                        });
+                        await loadAll();
+                      } finally {
+                        setThresholdSaving(false);
+                      }
+                    }}
+                  >
+                    {thresholdSaving ? "Đang lưu…" : "Lưu ngưỡng"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={thresholdSaving}
+                    onClick={async () => {
+                      if (!id) return;
+                      setThresholdSaving(true);
+                      try {
+                        await postJson(`/customers/${id}/budget-alert`, { threshold_vnd: null });
+                        setThresholdInput("");
+                        await loadAll();
+                      } finally {
+                        setThresholdSaving(false);
+                      }
+                    }}
+                  >
+                    Xóa ngưỡng
+                  </button>
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+                <div className="text-xs font-bold uppercase text-slate-500">Khung giờ set ads quen thuộc</div>
+                <div className="mt-1 text-sm font-semibold">
+                  {report.ad_habit_profile?.usual_hours_summary || "Chưa đủ dữ liệu"}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  Đã học từ {report.ad_habit_profile?.sample_count ?? 0} chiến dịch
+                  {report.ad_habit_profile?.known_name_tokens?.length
+                    ? ` · Từ khóa quen: ${report.ad_habit_profile.known_name_tokens.slice(0, 8).join(", ")}`
+                    : ""}
                 </div>
               </div>
             </div>
