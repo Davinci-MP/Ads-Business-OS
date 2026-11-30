@@ -1,8 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PageHeading } from "../../components/admin-ui";
 import { fetchJson, postJson } from "../../lib/api";
-import { RealtimeMonitorConfigPanel } from "./realtime-monitor-panel";
+import {
+  EMPTY_REALTIME_CONFIG,
+  RealtimeMonitorConfigPanel,
+  type RealtimeConfig,
+} from "./realtime-monitor-panel";
 
 type MetaCheck = {
   mode: string;
@@ -52,8 +58,8 @@ type VerifyResult = {
 };
 
 type SavedResult = { saved: boolean; wallet_address: string; verified: boolean };
-
 type ReadResult = { balance: string | null; read_at: string | null; note: string | null };
+
 type MetaAccountItem =
   | string
   | {
@@ -62,6 +68,8 @@ type MetaAccountItem =
       timezone_name?: string;
       currency?: string;
     };
+
+type ConfigTab = "meta_sheets" | "payments" | "cron" | "system";
 
 function formatMetaAccount(acc: MetaAccountItem): string {
   if (typeof acc === "string") return acc;
@@ -98,10 +106,13 @@ function normalizeMetaCheckResponse(raw: unknown): MetaCheck {
     error: obj.error != null ? String(obj.error) : null,
   };
 }
+
 export default function ConfigPage() {
+  const [activeTab, setActiveTab] = useState<ConfigTab>("meta_sheets");
   const [check, setCheck] = useState<MetaCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rtConfig, setRtConfig] = useState<RealtimeConfig>(EMPTY_REALTIME_CONFIG);
 
   const runCheck = useCallback(async () => {
     setBusy(true);
@@ -121,7 +132,18 @@ export default function ConfigPage() {
   }, []);
 
   useEffect(() => {
-    runCheck();
+    void runCheck();
+    fetchJson<RealtimeConfig>("/telegram/realtime-config")
+      .then((res) => {
+        if (res && typeof res === "object") {
+          setRtConfig({
+            ...EMPTY_REALTIME_CONFIG,
+            ...res,
+            cron_interval_minutes: Number(res.cron_interval_minutes) || 5,
+          });
+        }
+      })
+      .catch(() => {});
   }, [runCheck]);
 
   // ===== Ví USDT TRC20 =====
@@ -151,10 +173,17 @@ export default function ConfigPage() {
       setWalletError((e as Error).message);
     }
   }, []);
-  useEffect(() => { void loadWallet(); }, [loadWallet]);
+
+  useEffect(() => {
+    void loadWallet();
+  }, [loadWallet]);
 
   const verify = useCallback(async () => {
-    setVerifying(true); setWalletMsg(null); setConflict(null); setWalletError(null); setVerifyResult(null);
+    setVerifying(true);
+    setWalletMsg(null);
+    setConflict(null);
+    setWalletError(null);
+    setVerifyResult(null);
     try {
       const result = await postJson<VerifyResult>("/usdt/wallet/verify", { address: wAddr });
       setVerifyResult(result);
@@ -163,11 +192,16 @@ export default function ConfigPage() {
       const msg = (e as Error).message;
       setWalletError(msg);
       setVerifyResult({ ok: false, balance: null, read_at: null, note: null, error: msg });
-    } finally { setVerifying(false); }
+    } finally {
+      setVerifying(false);
+    }
   }, [wAddr]);
 
   const save = useCallback(async () => {
-    setSaving(true); setWalletMsg(null); setConflict(null); setWalletError(null);
+    setSaving(true);
+    setWalletMsg(null);
+    setConflict(null);
+    setWalletError(null);
     try {
       const res = await postJson<SavedResult>("/usdt/wallet", { wallet_name: wName, address: wAddr });
       setWalletMsg(`Đã lưu ví ${res.wallet_address} (đã kiểm tra kết nối).`);
@@ -180,29 +214,47 @@ export default function ConfigPage() {
       } else {
         setWalletError(message);
       }
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }, [wAddr, wName, loadWallet]);
 
-  const toggleSync = useCallback(async (next: boolean) => {
-    setWalletMsg(null); setWalletError(null);
-    try {
-      await fetch("/api/v1/usdt/wallet", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto_sync: next }) });
-      setWalletMsg(next ? "Đã BẬT tự đồng bộ." : "Đã TẮT tự đồng bộ.");
-      await loadWallet();
-    } catch (e) { setWalletError((e as Error).message); }
-  }, [loadWallet]);
+  const toggleSync = useCallback(
+    async (next: boolean) => {
+      setWalletMsg(null);
+      setWalletError(null);
+      try {
+        await fetch("/api/v1/usdt/wallet", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auto_sync: next }),
+        });
+        setWalletMsg(next ? "Đã BẬT tự đồng bộ." : "Đã TẮT tự đồng bộ.");
+        await loadWallet();
+      } catch (e) {
+        setWalletError((e as Error).message);
+      }
+    },
+    [loadWallet]
+  );
 
   const readBalance = useCallback(async () => {
-    setReading(true); setWalletMsg(null); setWalletError(null);
+    setReading(true);
+    setWalletMsg(null);
+    setWalletError(null);
     try {
       const res = await postJson<ReadResult>("/usdt/wallet/read-balance", {});
-      setWalletMsg(res.balance == null
-        ? `Đã kiểm tra (${res.read_at}) — chưa có dữ liệu USDT GLU trên ví; không giả 0.`
-        : `Số dư hiện tại: ${res.balance} USDT (lúc ${res.read_at}).`);
+      setWalletMsg(
+        res.balance == null
+          ? `Đã kiểm tra (${res.read_at}) — chưa có dữ liệu USDT trên ví; không giả 0.`
+          : `Số dư hiện tại: ${res.balance} USDT (lúc ${res.read_at}).`
+      );
       await loadWallet();
     } catch (e) {
       setWalletError(`Không đọc được số dư: ${(e as Error).message}`);
-    } finally { setReading(false); }
+    } finally {
+      setReading(false);
+    }
   }, [loadWallet]);
 
   const fmtAt = (iso?: string | null) => {
@@ -217,166 +269,320 @@ export default function ConfigPage() {
     }
   };
 
+  const hasAgencyPay = Boolean(rtConfig.usdt_trc20_address || rtConfig.bank_account_number);
+
   return (
-    <div className="w-full space-y-6">
-      <h1>Cấu hình kết nối</h1>
-      <p><a href="/config/wallets" style={{display:"inline-block",background:"#155778",color:"white",padding:"12px 18px",borderRadius:8}}>Ví &amp; tài khoản sàn — Binance</a></p>
-      <p>
-        Meta: API v26.0 mặc định (D-040, env <code>ADSOS_META_API_VERSION</code>), nhiều BM + token map theo
-        BM/ad account, chỉ đọc (GET). Token KHÔNG được dán vào chat — chỉ qua biến môi trường.
-      </p>
-
-      <section id="usdt-wallet" style={{ border: "1px solid #ddd", borderRadius: 12, padding: 16, marginTop: 16 }}>
-        <h2>Ví USDT TRC20 (TRON Mainnet)</h2>
-        <p>
-          Theo dõi số dư on-chain của địa chỉ ví công khai — chỉ ĐỌC. Không yêu cầu private key / seed
-          phrase / ký ví / quyền chuyển tiền. API key provider (nếu cần) đặt qua env
-          <code> ADSOS_TRON_API_KEY</code> phía backend, không đưa vào giao diện.
-        </p>
-        {walletError && (
-          <p style={{ color: "crimson" }} role="alert">
-            {walletError}{" "}
-            <button type="button" onClick={() => void loadWallet()}>Thử lại</button>
-          </p>
-        )}
-        {conflict && <p style={{ color: "crimson" }} role="alert">{conflict}</p>}
-        {walletMsg && <p style={{ color: "seagreen" }}>{walletMsg}</p>}
-
-        {config?.wallet == null ? (
-          <>
-            <p style={{ fontStyle: "italic" }}>Chưa lưu ví nào. Nhập tên ví + địa chỉ rồi bấm Kiểm tra kết nối.</p>
-            <label style={{ display: "block" }}>Tên ví{" "}
-              <input value={wName} onChange={(e) => setWName(e.target.value)} style={{ width: "min(100%, 320px)" }} />
-            </label>
-            <label style={{ display: "block", marginTop: 8 }}>
-              Địa chỉ công khai{" "}
-              <input value={wAddr} onChange={(e) => setWAddr(e.target.value)} style={{ width: "min(100%, 480px)" }} />
-            </label>
-            <p>Mạng: <b>TRON Mainnet</b></p>
-            <button type="button" onClick={() => void verify()} disabled={verifying || !wAddr.trim()}>
-              {verifying ? "Đang kiểm tra…" : "Kiểm tra kết nối"}
-            </button>{" "}
-            <button type="button" onClick={() => void save()} disabled={saving || !wAddr.trim()}>
-              {saving ? "Đang lưu…" : "Lưu"}
-            </button>{" "}
-            <button type="button" onClick={() => void readBalance()} disabled={reading || !config?.wallet}>
-              {reading ? "Đang đọc…" : "Cập nhật số dư"}
+    <div className="min-w-0 space-y-5">
+      {/* Tầng 1: Header gọn */}
+      <PageHeading
+        eyebrow="HỆ THỐNG & TÍCH HỢP"
+        title="Cài đặt Hệ thống & Kết nối"
+        description="Quản lý kết nối Meta Marketing API, Google Sheets, thanh toán Agency và lịch Cron giám sát realtime."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Link className="btn" href="/telegram">
+              Cấu hình Bot Telegram ↗
+            </Link>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              onClick={() => {
+                void runCheck();
+                void loadWallet();
+              }}
+            >
+              {busy ? "Đang kiểm tra…" : "↻ Kiểm tra kết nối"}
             </button>
-            {verifyResult && (
-              <p>
-                {verifyResult.ok ? "Kết nối OK" : "Kết nối THẤT BẠI"}
-                {verifyResult.balance == null ? " — chưa có dữ liệu USDT trên ví (không giả 0)" : ` — số dư đọc thử: ${verifyResult.balance} USDT`}
-                {verifyResult.read_at ? ` (lúc ${fmtAt(verifyResult.read_at)})` : ""}
-                {verifyResult.note ? ` — ${verifyResult.note}` : ""}
-              </p>
-            )}
-            {verifyResult && !verifyResult.ok && (
-              <p>Lỗi không biến số dư thành 0; kiểm tra địa chỉ/mạng rồi thử lại.</p>
-            )}
-          </>
-        ) : (
-          <>
-            <ul>
-              <li>Tên ví: <b>{config.wallet.wallet_name}</b></li>
-              <li>Địa chỉ: <code>{config.wallet.wallet_address}</code></li>
-              <li>Mạng: <b>{config.wallet.network}</b></li>
-              <li>Hợp đồng USDT: <code>{config.wallet.contract}</code></li>
-              <li>
-                Tự đồng bộ:{" "}
-                <input
-                  type="checkbox"
-                  checked={config.wallet.auto_sync}
-                  onChange={(e) => void toggleSync(e.target.checked)}
-                  aria-label="Bật/tắt tự đồng bộ số dư"
-                />
-                <span style={{ color: config.wallet.auto_sync ? "seagreen" : undefined }}>
-                  {config.wallet.auto_sync ? "ĐANG BẬT" : "TẮT (mặc định)"}
-                </span>
-              </li>
-              <li>
-                Số dư USDT: <b>{typeof config.wallet.latest_balance?.balance === "object" ? "—" : (config.wallet.latest_balance?.balance ?? "—")}</b>
-                {config.wallet.latest_balance?.balance == null && " (không giả 0)"}
-              </li>
-              <li>Thời điểm đọc: {fmtAt(config.wallet.latest_balance?.read_at)}</li>
-              <li>
-                Trạng thái kết nối:{" "}
-                <b>{config.wallet.last_error ? "LỖI" : config.wallet.last_ok_at ? "OK" : "CHƯA ĐỌC"}</b>
-              </li>
-              {config.wallet.last_error && (<li style={{ color: "crimson" }}>Lỗi gần nhất: {String(config.wallet.last_error)}</li>)}
-            </ul>
-            <button type="button" onClick={() => void readBalance()} disabled={reading}>
-              {reading ? "Đang đọc…" : "Cập nhật số dư"}
-            </button>{" "}
-            <button type="button" onClick={() => void loadWallet()}>Tải lại cấu hình</button>
-          </>
-        )}
-        <details style={{ marginTop: 12 }}>
-          <summary>Lưu ý an toàn & đối soát</summary>
-          <ul>
-            {(Array.isArray(config?.disclaimers) ? config.disclaimers : []).map((d, idx) => (<li key={`${idx}-${String(d)}`}>{String(d)}</li>))}
-          </ul>
-        </details>
-      </section>
+          </div>
+        }
+      />
 
-      <h2 style={{ marginTop: 24 }}>Bước 1 — Cấp token Meta (một lần)</h2>
-      <ol>
-        <li>
-          Business Settings → System User → tạo user <code>adsos-readonly</code>.
-        </li>
-        <li>
-          Add Assets → chọn business/ad account → quyền tối thiểu <code>ads_read</code>.
-        </li>
-        <li>Generate Token → quyền <code>ads_read</code>. Không copy token vào hội thoại/log.</li>
-        <li>
-          Đặt biến môi trường trong PowerShell <b>trước khi khởi động backend</b>:
-          <pre style={{ background: "#f6f6f6", padding: 8 }}>$env:ADSOS_META_ACCESS_TOKEN = "..."</pre>
-          hoặc nhiều BM:
-          <pre style={{ background: "#f6f6f6", padding: 8 }}>
-            {"$env:ADSOS_META_TOKEN_MAP = 'act_id_1=TOKEN1,bm_id_2=TOKEN2'"}
-          </pre>
-        </li>
-        <li>Khởi động lại uvicorn (nếu chạy --reload, restart process để đọc env mới).</li>
-      </ol>
+      {/* Tầng 2: 4 thẻ trạng thái nhanh */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Meta Marketing API</div>
+          <div className="mt-1.5 text-lg font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+            {check?.ok ? "Đã kết nối" : "Chưa kết nối"}{" "}
+            <span className="text-sm font-semibold text-blue-600">
+              · {check?.accounts_accessible ?? 0} TKQC
+            </span>
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Mode: {check?.mode || "—"} · {check?.api_version || "v26.0"}
+          </div>
+        </article>
 
-      <h2>Bước 2 — Kiểm tra quyền truy cập Meta</h2>
-      <button onClick={() => runCheck()} disabled={busy}>
-        {busy ? "Đang kiểm…" : "Kiểm tra lại"}
-      </button>
-      <p>
-        Endpoint: <code>GET /api/v1/meta-sync/check</code> — mock mode → 400 (không fallback), live → kiểm
-        token + quyền <code>ads_read</code> + số account truy cập được.
-      </p>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      {check && (
-        <ul>
-          <li>
-            mode: <b>{check.mode}</b>
-          </li>
-          <li>api_version: {check.api_version}</li>
-          <li>
-            token + <code>ads_read</code>: <b>{check.ok ? "OK" : "LỖI"}</b>
-          </li>
-          <li>Số ad account truy cập được: {check.accounts_accessible}</li>
-          {check.accounts.length > 0 && (
-            <li>
-              Danh sách tài khoản mẫu:
-              <ul>
-                {check.accounts.map((accLabel, idx) => (
-                  <li key={getMetaAccountKey(accLabel, idx)}>{accLabel}</li>
-                ))}
+        <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Google Sheets</div>
+          <div className="mt-1.5 text-lg font-extrabold text-slate-900 dark:text-slate-50">
+            Chế độ chỉ đọc
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            <Link href="/sheets" className="font-semibold text-blue-600 hover:underline">
+              Mở trang đối soát Sheets →
+            </Link>
+          </div>
+        </article>
+
+        <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Ví &amp; Thanh toán</div>
+          <div className="mt-1.5 text-lg font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+            {config?.wallet ? "Đã gắn ví TRC20" : "Chưa gắn ví"}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {hasAgencyPay ? "Đã cài TRC20 / Bank nhắc nạp" : "Chưa cài thông tin nhận nạp"}
+          </div>
+        </article>
+
+        <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Cron Giám sát Realtime</div>
+          <div className="mt-1.5 text-lg font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+            {rtConfig.cron_enabled ? `Đang BẬT (${rtConfig.cron_interval_minutes}p)` : "Đang TẮT"}
+          </div>
+          <div className="mt-1 text-xs text-slate-500 tabular-nums">
+            Khung giờ VN: {rtConfig.cron_active_start} – {rtConfig.cron_active_end}
+          </div>
+        </article>
+      </div>
+
+      {/* Thanh chọn 4 Tab */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-700">
+        {(
+          [
+            { id: "meta_sheets", label: "1. Meta & Google Sheets" },
+            { id: "payments", label: "2. Thanh toán & Ví Sàn" },
+            { id: "cron", label: "3. Cron & Giám sát Realtime" },
+            { id: "system", label: "4. Hệ thống & Lưu ý" },
+          ] as Array<{ id: ConfigTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`btn ${activeTab === tab.id ? "primary" : ""}`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: Meta & Google Sheets */}
+      {activeTab === "meta_sheets" && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-base font-bold">Kiểm tra quyền Meta Marketing API</h2>
+              <button type="button" className="btn" onClick={() => void runCheck()} disabled={busy}>
+                {busy ? "Đang kiểm…" : "Kiểm tra lại"}
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Endpoint <code>GET /api/v1/meta-sync/check</code> — không fallback mock khi live lỗi.
+            </p>
+            {error && <p className="text-xs font-semibold text-rose-600">{error}</p>}
+            {check && (
+              <ul className="mt-3 space-y-1 text-xs">
+                <li>
+                  Mode: <b>{check.mode}</b> · API: <b>{check.api_version}</b>
+                </li>
+                <li>
+                  Quyền <code>ads_read</code>: <b>{check.ok ? "OK" : "LỖI"}</b>
+                </li>
+                <li>
+                  Số ad account truy cập được: <b className="tabular-nums">{check.accounts_accessible}</b>
+                </li>
               </ul>
-            </li>
-          )}
-        </ul>
+            )}
+            {check && check.accounts.length > 0 && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs font-semibold text-blue-600">
+                  Xem danh sách {check.accounts.length} tài khoản mẫu
+                </summary>
+                <ul className="mt-2 max-h-[220px] space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700">
+                  {check.accounts.map((accLabel, idx) => (
+                    <li key={getMetaAccountKey(accLabel, idx)}>{accLabel}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="m-0 text-base font-bold">Google Sheets (Chỉ đọc)</h2>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+              Service Account đọc qua biến môi trường <code>ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE</code> hoặc cấu hình tích hợp ở trang Cài đặt.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link className="btn primary" href="/sheets">
+                Mở &amp; Kiểm tra Sheets ↗
+              </Link>
+              <Link className="btn" href="/settings">
+                Cài đặt Tích hợp ↗
+              </Link>
+            </div>
+          </section>
+        </div>
       )}
 
-      <h2>Google Sheets (đã kết nối read-only)</h2>
-      <p>
-        Service account reader qua <code>ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE</code> — chỉ đọc. Spreadsheet
-        đang dùng ở màn <code>/sheets</code>.
-      </p>
+      {/* TAB 2: Thanh toán & Ví Sàn */}
+      {activeTab === "payments" && (
+        <div className="grid gap-4">
+          <RealtimeMonitorConfigPanel section="payments" onLoadedOrSaved={setRtConfig} />
 
-      <RealtimeMonitorConfigPanel />
+          <section
+            id="usdt-wallet"
+            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-base font-bold">Ví USDT TRC20 On-chain (TRON Mainnet)</h2>
+              <Link href="/config/wallets" className="btn">
+                Ví &amp; tài khoản sàn — Binance ↗
+              </Link>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Chỉ ĐỌC số dư on-chain, không yêu cầu private key / seed phrase.
+            </p>
+            {walletError && (
+              <p className="text-xs font-semibold text-rose-600" role="alert">
+                {walletError}{" "}
+                <button type="button" className="underline" onClick={() => void loadWallet()}>
+                  Thử lại
+                </button>
+              </p>
+            )}
+            {conflict && (
+              <p className="text-xs font-semibold text-rose-600" role="alert">
+                {conflict}
+              </p>
+            )}
+            {walletMsg && <p className="text-xs font-semibold text-emerald-600">{walletMsg}</p>}
+
+            {config?.wallet == null ? (
+              <div className="mt-3 grid gap-3">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <label className="grid gap-1 text-xs font-semibold">
+                    <span>Tên ví</span>
+                    <input value={wName} onChange={(e) => setWName(e.target.value)} className="w-full" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold">
+                    <span>Địa chỉ công khai (TRON)</span>
+                    <input value={wAddr} onChange={(e) => setWAddr(e.target.value)} className="w-full" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void verify()}
+                    disabled={verifying || !wAddr.trim()}
+                  >
+                    {verifying ? "Đang kiểm tra…" : "Kiểm tra kết nối"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => void save()}
+                    disabled={saving || !wAddr.trim()}
+                  >
+                    {saving ? "Đang lưu…" : "Lưu ví"}
+                  </button>
+                </div>
+                {verifyResult && (
+                  <p className="text-xs">
+                    {verifyResult.ok ? "Kết nối OK" : "Kết nối THẤT BẠI"}
+                    {verifyResult.balance == null
+                      ? " — chưa có dữ liệu USDT (không giả 0)"
+                      : ` — số dư: ${verifyResult.balance} USDT`}
+                    {verifyResult.read_at ? ` (lúc ${fmtAt(verifyResult.read_at)})` : ""}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2 text-xs">
+                <div>
+                  Tên ví: <b>{config.wallet.wallet_name}</b> · Địa chỉ:{" "}
+                  <code>{config.wallet.wallet_address}</code>
+                </div>
+                <div>
+                  Số dư USDT:{" "}
+                  <b className="tabular-nums">
+                    {typeof config.wallet.latest_balance?.balance === "object"
+                      ? "—"
+                      : (config.wallet.latest_balance?.balance ?? "—")}
+                  </b>{" "}
+                  · Đọc lúc: {fmtAt(config.wallet.latest_balance?.read_at)} · Trạng thái:{" "}
+                  <b>{config.wallet.last_error ? "LỖI" : config.wallet.last_ok_at ? "OK" : "CHƯA ĐỌC"}</b>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <label className="flex items-center gap-2 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={config.wallet.auto_sync}
+                      onChange={(e) => void toggleSync(e.target.checked)}
+                    />
+                    <span>Tự đồng bộ số dư ({config.wallet.auto_sync ? "ĐANG BẬT" : "TẮT"})</span>
+                  </label>
+                  <button type="button" className="btn" onClick={() => void readBalance()} disabled={reading}>
+                    {reading ? "Đang đọc…" : "Cập nhật số dư"}
+                  </button>
+                  <button type="button" className="btn" onClick={() => void loadWallet()}>
+                    Tải lại
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Cron & Giám sát Realtime */}
+      {activeTab === "cron" && (
+        <div className="grid gap-4">
+          <RealtimeMonitorConfigPanel section="cron" onLoadedOrSaved={setRtConfig} />
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h3 className="m-0 text-sm font-bold">Cơ chế cảnh báo tự động theo chu kỳ Cron</h3>
+            <ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <li>• Nhắc nạp tiền: Tính ngân sách thực tế = Số dư Sheet − Tiền trôi Meta − Phí dịch vụ, chỉ gửi chat riêng (private) cho khách hàng.</li>
+              <li>• Phát hiện campaign mới &amp; chống set trộm ads: Đối chiếu khung giờ VN &amp; từ khóa tên camp quen thuộc, gửi Admin kèm nút Tạm dừng / Chính chủ.</li>
+            </ul>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: Hệ thống & Lưu ý */}
+      {activeTab === "system" && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="m-0 text-base font-bold">Tham số vận hành mặc định</h2>
+            <ul className="mt-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <li>• Múi giờ chuẩn đối soát &amp; scheduler: <b>Asia/Ho_Chi_Minh</b> (checkpoint 09:00).</li>
+              <li>• Phí dịch vụ mặc định: <b>4%</b> (khoản riêng, không gộp vào chi tiêu Meta).</li>
+              <li>• Tính toán tiền tệ: <b>Decimal (ROUND_HALF_UP)</b>, tách riêng từng loại tiền tệ.</li>
+            </ul>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link className="btn primary" href="/telegram">
+                Mở cấu hình Bot Telegram ↗
+              </Link>
+              <Link className="btn" href="/settings">
+                Cài đặt chung ↗
+              </Link>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="m-0 text-base font-bold">Lưu ý an toàn &amp; đối soát</h2>
+            <details className="mt-3" open>
+              <summary className="cursor-pointer text-xs font-semibold">Danh sách quy tắc bảo mật tích hợp</summary>
+              <ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                {(Array.isArray(config?.disclaimers) ? config.disclaimers : []).map((d, idx) => (
+                  <li key={`${idx}-${String(d)}`}>{String(d)}</li>
+                ))}
+              </ul>
+            </details>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
