@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
     "/start", "/help", "/myid", "/balance", "/ai", "/copilot", "/hoi",
-    "/setcamp", "/set_camp", "/autocamp",
+    "/setcamp", "/set_camp", "/autocamp", "/stopads",
     "/tk", "/accounts", "/taikhoan", "/baocao", "/report",
 }
 PUBLIC_COMMANDS = {"/myid"}
@@ -452,7 +452,12 @@ class TelegramBotAgent:
 
             is_public_myid = cb_cmd in ("/myid", "myid")
             is_staff_cb = cb_data.startswith("staff:")
-            if not is_public_myid and not is_staff_cb:
+            is_camp_cb = cb_data.startswith("camp_ok:") or cb_data.startswith("camp_pause:")
+            is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
+            cb_chat_type = (cb_chat.get("type") or "").strip().lower()
+            if is_public_myid and cb_chat_type in ("group", "supergroup"):
+                return None
+            if not is_public_myid and not is_staff_cb and not is_camp_cb and not is_stopads_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -473,6 +478,57 @@ class TelegramBotAgent:
                 reply_text = self._format_myid_reply(cb_chat_id, cb_from)
                 self.telegram.send_message(cb_chat_id, reply_text)
                 status_val = "SUCCESS"
+            elif is_camp_cb:
+                _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
+                if not is_admin:
+                    reply_text = "⛔ Chỉ Admin mới có quyền xử lý cảnh báo chiến dịch."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "REJECTED"
+                else:
+                    from app.services.realtime_monitor import confirm_campaign_owner, pause_campaign_from_alert
+
+                    if cb_data.startswith("camp_ok:"):
+                        camp_id = cb_data.split(":", 1)[1].strip()
+                        res = confirm_campaign_owner(session, camp_id, actor=f"tg:{cb_username}")
+                        reply_text = res["message"]
+                        status_val = "SUCCESS" if res.get("ok") else "ERROR"
+                    else:
+                        camp_id = cb_data.split(":", 1)[1].strip()
+                        self._bind_meta(session)
+                        res = pause_campaign_from_alert(session, camp_id, self.meta, actor=f"tg:{cb_username}")
+                        reply_text = res["message"]
+                        status_val = "SUCCESS" if res.get("ok") else "ERROR"
+                    self.telegram.send_message(cb_chat_id, reply_text)
+            elif is_stopads_cb:
+                from app.services.realtime_monitor import stop_all_customer_campaigns
+                from app.services.task_dispatcher import get_verified_customer
+
+                target_cid = cb_data.split(":", 1)[1].strip()
+                verified_cust = (
+                    get_verified_customer(session, str(cb_chat_id), cb_from.get("username"))
+                    if cb_chat_type == "private"
+                    else None
+                )
+                if verified_cust is None or str(verified_cust.id) != target_cid:
+                    reply_text = "⛔ Chỉ chính chủ tài khoản tại chat riêng mới có thể xác nhận tắt quảng cáo."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "REJECTED"
+                elif cb_data.startswith("stopads_cancel:"):
+                    reply_text = "✅ Đã hủy thao tác tắt toàn bộ quảng cáo."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "SUCCESS"
+                else:
+                    self._bind_meta(session)
+                    res = stop_all_customer_campaigns(
+                        session,
+                        verified_cust,
+                        self.meta,
+                        notifier=self.telegram,
+                        actor=f"tg_cust:{cb_username}",
+                    )
+                    reply_text = res["message"]
+                    status_val = "SUCCESS" if res.get("ok") else "ERROR"
+                    self.telegram.send_message(cb_chat_id, reply_text)
             else:
                 is_staff, _is_admin, staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_staff:
@@ -529,8 +585,11 @@ class TelegramBotAgent:
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast"}
         cmd_first = text.split()[0].lower().split("@")[0]
 
-        # Lệnh công khai (/myid): mọi người dùng đều dùng được, không truy vấn dữ liệu nội bộ.
+        # Lệnh công khai (/myid): chỉ hoạt động ở chat riêng; bỏ qua hoàn toàn trong group/supergroup.
+        chat_type = (chat.get("type") or "").strip().lower()
         if cmd_first in PUBLIC_COMMANDS:
+            if chat_type in ("group", "supergroup"):
+                return None
             reply_text = self._format_myid_reply(chat_id, from_user)
             self.telegram.send_message(chat_id, reply_text)
             try:
@@ -672,6 +731,63 @@ class TelegramBotAgent:
             except Exception:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "staff_only"}
+
+        # Lệnh khẩn cấp /stopads hoặc nút "🛑 Tắt toàn bộ quảng cáo" (chỉ chat riêng khách hàng)
+        if cmd_first == "/stopads" or text.strip() == "🛑 Tắt toàn bộ quảng cáo":
+            if chat_type != "private" or linked_customer is None:
+                reject_msg = "⛔ Vui lòng nhắn riêng (private) từ tài khoản Telegram đã liên kết để dùng lệnh tắt quảng cáo."
+                self.telegram.send_message(chat_id, reject_msg)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "private_customer_only", "text": reject_msg}
+            from sqlalchemy import func
+            from app.models.campaign import Campaign
+
+            active_count = session.scalar(
+                select(func.count(Campaign.id)).where(
+                    Campaign.customer_id == linked_customer.id,
+                    Campaign.meta_status == "ACTIVE",
+                )
+            ) or 0
+            if active_count == 0:
+                reply_msg = "ℹ️ Hiện không có chiến dịch nào đang chạy (ACTIVE) để tắt."
+                self.telegram.send_message(chat_id, reply_msg)
+                return {"status": "processed", "chat_id": chat_id, "text": reply_msg}
+
+            confirm_msg = (
+                f"⚠️ <b>XÁC NHẬN TẮT KHẨN CẤP QUẢNG CÁO</b>\n\n"
+                f"• Khách hàng: <b>{html.escape(linked_customer.name)}</b>\n"
+                f"• Số chiến dịch đang chạy (ACTIVE): <b>{active_count}</b>\n\n"
+                f"Bạn có chắc chắn muốn chuyển toàn bộ <b>{active_count}</b> chiến dịch này sang <b>PAUSED</b>?"
+            )
+            markup = {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": "⚠️ Xác nhận TẮT TẤT CẢ",
+                            "callback_data": f"stopads_confirm:{linked_customer.id}",
+                        },
+                        {
+                            "text": "❌ Hủy bỏ",
+                            "callback_data": f"stopads_cancel:{linked_customer.id}",
+                        },
+                    ]
+                ]
+            }
+            self.telegram.send_message(chat_id, confirm_msg, reply_markup=markup)
+            try:
+                session.add(
+                    TelegramActivityLog(
+                        update_id=update_id,
+                        chat_id=str(chat_id),
+                        username=username,
+                        command=text[:255],
+                        response_summary=confirm_msg[:250],
+                        status="SUCCESS",
+                    )
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+            return {"status": "processed", "chat_id": chat_id, "text": confirm_msg}
 
         # Nhân viên không phải Admin bị cấm xem quỹ công ty (Binance/PingPong/TRON)
         if is_staff and not is_admin and cmd_first in TREASURY_COMMANDS:

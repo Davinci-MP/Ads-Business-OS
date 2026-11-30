@@ -43,7 +43,7 @@ def acquire_scheduler_port_lock(port: int) -> socket.socket | None:
 
 def build_scheduler() -> BackgroundScheduler:
     from app.jobs.asset_sync import scheduled_asset_sync
-    from app.jobs.meta_sync_job import checkpoint_9h_job, meta_sync_job
+    from app.jobs.meta_sync_job import checkpoint_9h_job, meta_sync_job, realtime_campaign_monitor_job
     from app.jobs.meta_risk_job import meta_risk_job
     from app.jobs.prepaid_job import prepaid_billing_job
     from app.jobs.token_keepalive import auto_verify_via_tokens
@@ -63,6 +63,8 @@ def build_scheduler() -> BackgroundScheduler:
         replace_existing=True,
     )
     scheduler.add_job(meta_risk_job, "interval", minutes=5, id="meta_risk_monitor",
+                      max_instances=1, coalesce=True, replace_existing=True)
+    scheduler.add_job(realtime_campaign_monitor_job, "interval", minutes=5, id="realtime_campaign_monitor",
                       max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(
         auto_verify_via_tokens,
@@ -99,6 +101,21 @@ def build_scheduler() -> BackgroundScheduler:
         coalesce=True,
     )
     return scheduler
+
+
+def reschedule_realtime_monitor_job(interval_minutes: int) -> bool:
+    """Cập nhật lại chu kỳ Cron giám sát realtime ngay lập tức không cần restart."""
+    if _running_scheduler is None:
+        return False
+    job = _running_scheduler.get_job("realtime_campaign_monitor")
+    if job is None:
+        return False
+    _running_scheduler.reschedule_job(
+        "realtime_campaign_monitor",
+        trigger="interval",
+        minutes=max(1, int(interval_minutes)),
+    )
+    return True
 
 
 def start_scheduler(port_lock: bool = True) -> BackgroundScheduler | None:

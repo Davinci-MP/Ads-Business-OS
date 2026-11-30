@@ -186,6 +186,16 @@ export default function DashboardPage() {
     return () => controller.abort();
   }, [reload]);
 
+  // Auto-refresh nhẹ mỗi 45 giây khi tab đang mở (visible)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        reload();
+      }
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [reload]);
+
   const initialLoading = loading && !data;
   const refreshing = loading && !!data;
   const metrics = data?.metrics;

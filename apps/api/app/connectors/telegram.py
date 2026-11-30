@@ -139,14 +139,21 @@ class TelegramBotConnector:
             pass
         return {"mode": "live", "ok": True}
 
-    def send_admin_message(self, text: str) -> dict[str, Any]:
+    def send_admin_message(
+        self,
+        text: str,
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         """Gửi thông báo cho admin. Mock → buffer; không raise khi chưa cấu hình chat."""
         if self._use_mock:
-            self.sent_messages.append({"chat_id": self.admin_chat_id, "text": text})
+            entry: dict[str, Any] = {"chat_id": self.admin_chat_id, "text": text}
+            if reply_markup is not None:
+                entry["reply_markup"] = reply_markup
+            self.sent_messages.append(entry)
             return {"mode": "mock", "queued": True}
         if not self.admin_chat_id:
             raise TelegramAPIError("Chưa cấu hình ADSOS_TELEGRAM_ADMIN_CHAT_ID")
-        return self.send_message(self.admin_chat_id, text)
+        return self.send_message(self.admin_chat_id, text, reply_markup=reply_markup)
 
     def get_updates(
         self,

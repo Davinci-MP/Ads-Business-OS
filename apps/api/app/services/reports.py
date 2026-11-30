@@ -481,6 +481,12 @@ def customer_report(
             UsdtTransaction.match_status == "MATCHED",
         )
     ).scalars().all()
+    from app.models.realtime_monitor import CustomerAdHabitProfile
+    from app.services.realtime_monitor import format_usual_hours_summary
+
+    habit = db.scalar(
+        select(CustomerAdHabitProfile).where(CustomerAdHabitProfile.customer_id == customer_id)
+    )
     return {
         "customer": {
             "id": customer.id,
@@ -488,6 +494,17 @@ def customer_report(
             "fee_rate": str(customer.fee_rate),
             "recon_mode": customer.recon_mode,
             "profit_share_enabled": customer.profit_share_enabled,
+            "budget_alert_threshold_vnd": (
+                str(customer.budget_alert_threshold_vnd)
+                if customer.budget_alert_threshold_vnd is not None
+                else None
+            ),
+        },
+        "ad_habit_profile": {
+            "usual_hours": list(habit.usual_hours_json or []) if habit else [],
+            "usual_hours_summary": format_usual_hours_summary(habit.usual_hours_json if habit else []),
+            "known_name_tokens": list(habit.known_name_tokens_json or [])[:15] if habit else [],
+            "sample_count": int(habit.sample_count or 0) if habit else 0,
         },
         "meta_source_label": _meta_source_label(db),
         "company_reference_state": kpi["meta_spend"]["data_state"],

@@ -35,6 +35,7 @@ from app.models.sheet_reports import (
 )
 from app.models.manual_review import ManualReview, ManualReviewObservation
 from app.models.app_setting import AppSetting
+from app.models.realtime_monitor import CustomerAdHabitProfile, RealtimeAlertLog
 from app.models.staff import StaffUser, StaffAuditLog, StaffMember, StaffCustomerAssignment
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
 from app.models.extension_remote import (
@@ -105,4 +106,6 @@ __all__ = [
     "StaffUser",
     "StaffAuditLog",
     "AppSetting",
+    "CustomerAdHabitProfile",
+    "RealtimeAlertLog",
 ]

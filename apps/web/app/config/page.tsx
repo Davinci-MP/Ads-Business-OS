@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
- import { fetchJson, postJson } from "../../lib/api";
+import { fetchJson, postJson } from "../../lib/api";
+import { RealtimeMonitorConfigPanel } from "./realtime-monitor-panel";
 
 type MetaCheck = {
   mode: string;
@@ -331,6 +332,8 @@ export default function ConfigPage() {
         Service account reader qua <code>ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE</code> — chỉ đọc. Spreadsheet
         đang dùng ở màn <code>/sheets</code>.
       </p>
+
+      <RealtimeMonitorConfigPanel />
     </div>
   );
 }
