@@ -8,6 +8,7 @@ type MetaCheck = {
   mode: string;
   api_version: string;
   accounts_accessible: number;
+  accounts: string[];
   ok: boolean;
   error: string | null;
 };
@@ -64,16 +65,38 @@ type MetaAccountItem =
 
 function formatMetaAccount(acc: MetaAccountItem): string {
   if (typeof acc === "string") return acc;
-  if (!acc || typeof acc !== "object") return "";
-  const id = acc.meta_ad_account_id || "";
-  const name = acc.name ? `${acc.name} (${id})` : id;
-  const meta = [acc.currency, acc.timezone_name].filter(Boolean).join(" · ");
+  if (!acc || typeof acc !== "object") return String(acc ?? "");
+  const id = String(acc.meta_ad_account_id || "");
+  const name = acc.name ? `${String(acc.name)} (${id})` : id;
+  const meta = [acc.currency, acc.timezone_name].filter(Boolean).map(String).join(" · ");
   return meta ? `${name} — ${meta}` : name;
 }
 
 function getMetaAccountKey(acc: MetaAccountItem, index: number): string {
   if (typeof acc === "string") return `${acc}-${index}`;
-  return acc?.meta_ad_account_id || `acc-${index}`;
+  return String(acc?.meta_ad_account_id || `acc-${index}`);
+}
+
+function normalizeMetaCheckResponse(raw: unknown): MetaCheck {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rawList = Array.isArray(obj.accounts_accessible)
+    ? obj.accounts_accessible
+    : Array.isArray(obj.sample_accounts)
+      ? obj.sample_accounts
+      : Array.isArray(obj.accounts)
+        ? obj.accounts
+        : [];
+  const accounts = rawList.map((item) => formatMetaAccount(item as MetaAccountItem)).filter(Boolean);
+  const count =
+    typeof obj.accounts_accessible === "number" ? obj.accounts_accessible : accounts.length;
+  return {
+    mode: String(obj.mode ?? ""),
+    api_version: String(obj.api_version ?? ""),
+    accounts_accessible: count,
+    accounts,
+    ok: Boolean(obj.ok),
+    error: obj.error != null ? String(obj.error) : null,
+  };
 }
 export default function ConfigPage() {
   const [check, setCheck] = useState<MetaCheck | null>(null);
@@ -84,7 +107,8 @@ export default function ConfigPage() {
     setBusy(true);
     setError(null);
     try {
-      const data = await fetchJson<MetaCheck>("/meta-sync/check");
+      const raw = await fetchJson<unknown>("/meta-sync/check");
+      const data = normalizeMetaCheckResponse(raw);
       setCheck(data);
       if (!data.ok && data.error) setError(data.error);
     } catch (e) {
@@ -333,6 +357,16 @@ export default function ConfigPage() {
             token + <code>ads_read</code>: <b>{check.ok ? "OK" : "LỖI"}</b>
           </li>
           <li>Số ad account truy cập được: {check.accounts_accessible}</li>
+          {check.accounts.length > 0 && (
+            <li>
+              Danh sách tài khoản mẫu:
+              <ul>
+                {check.accounts.map((accLabel, idx) => (
+                  <li key={getMetaAccountKey(accLabel, idx)}>{accLabel}</li>
+                ))}
+              </ul>
+            </li>
+          )}
         </ul>
       )}
 
