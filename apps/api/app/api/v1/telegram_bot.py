@@ -26,8 +26,19 @@ from app.db import get_db
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
-from app.services.app_settings import AppSettingsError, save_telegram_delivery_pause, telegram_delivery_paused
+from app.services.app_settings import (
+    AppSettingsError,
+    get_telegram_daily_report_config,
+    save_telegram_daily_report_config,
+    save_telegram_delivery_pause,
+    telegram_delivery_paused,
+)
 from app.services.automation_rules import ensure_default_rules, evaluate_automation_rules
+from app.services.daily_customer_report import (
+    build_customer_daily_report,
+    eligible_customers,
+    format_customer_daily_report_html,
+)
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
@@ -382,6 +393,82 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
             f" và menu nút bấm (/menu, /myid) cho {staff_synced} nhân viên/admin."
         )
     }
+
+
+# --- Endpoints: Báo cáo ngân sách hàng ngày cho khách hàng ---
+
+
+class DailyReportConfigUpdate(BaseModel):
+    enabled: bool
+    send_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+class DailyReportTestRequest(BaseModel):
+    customer_id: int
+
+
+@router.get("/daily-report/config", dependencies=[Depends(require_telegram_admin)])
+def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
+    cfg = get_telegram_daily_report_config(db)
+    elig = eligible_customers(db)
+    return {
+        **cfg,
+        "eligible_customers": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "telegram_username": c.telegram_username,
+                "telegram_chat_id": c.telegram_chat_id,
+            }
+            for c in elig
+        ],
+    }
+
+
+@router.put("/daily-report/config", dependencies=[Depends(require_telegram_admin)])
+def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        saved = save_telegram_daily_report_config(db, enabled=body.enabled, send_time=body.send_time)
+    except AppSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    db.commit()
+    return saved
+
+
+@router.get("/daily-report/preview", dependencies=[Depends(require_telegram_admin)])
+def preview_daily_report(customer_id: int = Query(...), db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.models.customer import Customer
+
+    cust = db.get(Customer, customer_id)
+    if cust is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng.")
+    data = build_customer_daily_report(db, cust, sync_sheet=False)
+    return {
+        "data": data,
+        "html": format_customer_daily_report_html(data),
+    }
+
+
+@router.post("/daily-report/test", dependencies=[Depends(require_telegram_admin)])
+def send_test_daily_report(body: DailyReportTestRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.models.customer import Customer
+
+    cust = db.get(Customer, body.customer_id)
+    if cust is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng.")
+    chat_id = (cust.telegram_chat_id or "").strip()
+    username = (cust.telegram_username or "").strip().lstrip("@")
+    if not chat_id or not username:
+        raise HTTPException(status_code=400, detail="Khách hàng chưa có đủ Telegram Chat ID và @username.")
+
+    data = build_customer_daily_report(db, cust, sync_sheet=False)
+    html_msg = format_customer_daily_report_html(data)
+    connector = get_configured_telegram_connector(db)
+    try:
+        res = connector.send_message(chat_id, html_msg, parse_mode="HTML")
+    except (TelegramAPIError, TelegramDeliveryPaused) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"success": True, "customer_id": cust.id, "chat_id": chat_id, "result": res, "html": html_msg}
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---

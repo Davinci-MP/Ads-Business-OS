@@ -46,6 +46,17 @@ export default function TelegramManagementPage() {
   const [newStaffChatId, setNewStaffChatId] = useState("");
   const [newStaffName, setNewStaffName] = useState("");
 
+  // Daily Customer Report Config & Preview
+  const [dailyEnabled, setDailyEnabled] = useState(false);
+  const [dailyTime, setDailyTime] = useState("09:30");
+  const [eligibleCustomers, setEligibleCustomers] = useState<
+    Array<{ id: number; name: string; telegram_username: string; telegram_chat_id: string }>
+  >([]);
+  const [selectedTestCustomerId, setSelectedTestCustomerId] = useState<number>(0);
+  const [dailyPreviewHtml, setDailyPreviewHtml] = useState<string | null>(null);
+  const [savingDaily, setSavingDaily] = useState(false);
+  const [testingDaily, setTestingDaily] = useState(false);
+
   // Form Add Rule Modal
   const [showAddRuleModal, setShowAddRuleModal] = useState(false);
   const [ruleName, setRuleName] = useState("");
@@ -64,16 +75,29 @@ export default function TelegramManagementPage() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [st, cfg, rls, custRes] = await Promise.all([
+      const [st, cfg, rls, custRes, dailyCfg] = await Promise.all([
         fetchJson<TelegramFullStatus>("/telegram/status"),
         fetchJson<TelegramConfigInfo>("/telegram/config"),
         fetchJson<AutomationRule[]>("/telegram/rules"),
         fetchJson<Customer[]>("/customers").catch(() => [] as Customer[]),
+        fetchJson<{
+          enabled: boolean;
+          send_time: string;
+          eligible_customers: Array<{ id: number; name: string; telegram_username: string; telegram_chat_id: string }>;
+        }>("/telegram/daily-report/config").catch(() => null),
       ]);
       setStatus(st);
       setConfig(cfg);
       setRules(rls);
       setCustomers(custRes.filter((c) => c.is_active));
+      if (dailyCfg) {
+        setDailyEnabled(dailyCfg.enabled);
+        setDailyTime(dailyCfg.send_time);
+        setEligibleCustomers(dailyCfg.eligible_customers || []);
+        setSelectedTestCustomerId((prev) =>
+          prev || (dailyCfg.eligible_customers?.[0]?.id ?? 0)
+        );
+      }
 
       setAdminChatIdInput(cfg.admin_chat_id || "");
       setAllowedChatsInput(cfg.allowed_chat_ids || "");
@@ -233,6 +257,56 @@ export default function TelegramManagementPage() {
       .map((s) => s.trim())
       .filter((s) => s && s !== staffCid);
     setAllowedChatsInput(remaining.join(", "));
+  };
+
+  const handleSaveDailyConfig = async () => {
+    setSavingDaily(true);
+    try {
+      const res = await putJson<{ enabled: boolean; send_time: string }>("/telegram/daily-report/config", {
+        enabled: dailyEnabled,
+        send_time: dailyTime,
+      });
+      setToast({
+        ok: true,
+        text: `Đã lưu lịch báo cáo hàng ngày: ${res.enabled ? "BẬT" : "TẮT"} lúc ${res.send_time} (giờ VN).`,
+      });
+    } catch (err) {
+      setToast({ ok: false, text: err instanceof Error ? err.message : "Không lưu được lịch báo cáo." });
+    } finally {
+      setSavingDaily(false);
+    }
+  };
+
+  const handlePreviewDailyReport = async () => {
+    if (!selectedTestCustomerId) return;
+    setTestingDaily(true);
+    try {
+      const res = await fetchJson<{ html: string }>(
+        `/telegram/daily-report/preview?customer_id=${selectedTestCustomerId}`
+      );
+      setDailyPreviewHtml(res.html);
+    } catch (err) {
+      setToast({ ok: false, text: err instanceof Error ? err.message : "Không xem trước được báo cáo." });
+    } finally {
+      setTestingDaily(false);
+    }
+  };
+
+  const handleSendTestDailyReport = async () => {
+    if (!selectedTestCustomerId) return;
+    setTestingDaily(true);
+    try {
+      const res = await postJson<{ success: boolean; chat_id: string; html: string }>(
+        "/telegram/daily-report/test",
+        { customer_id: selectedTestCustomerId }
+      );
+      setDailyPreviewHtml(res.html);
+      setToast({ ok: true, text: `Đã gửi báo cáo test tới Chat ID ${res.chat_id}!` });
+    } catch (err) {
+      setToast({ ok: false, text: err instanceof Error ? err.message : "Không gửi được báo cáo test." });
+    } finally {
+      setTestingDaily(false);
+    }
   };
 
   const handleUpdateCommands = async () => {
@@ -905,6 +979,112 @@ export default function TelegramManagementPage() {
               <li><b>Khách hàng</b> nhắn riêng <code>/start</code> để lấy Chat ID nếu chưa liên kết. Vào Khách hàng → Chỉnh sửa, lưu Chat ID và @username hiện tại, rồi gán TKQC. Khách nhắn riêng <code>/tk</code> để xem các tài khoản được gán.</li>
               <li>Webhook Secret được hệ thống tự tạo và lưu mã hóa khi bạn lưu Webhook URL — không cần tự nghĩ ra.</li>
             </ol>
+          </div>
+        </div>
+      </div>
+
+      {/* Báo cáo ngân sách tự động hàng ngày cho Khách hàng */}
+      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+          <div>
+            <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}>
+              Báo cáo ngân sách tự động hàng ngày cho Khách hàng
+            </h2>
+            <p style={{ margin: 0, color: "#666666", fontSize: 12 }}>
+              Tự động đọc số liệu từ Google Sheet và gửi mỗi ngày 1 lần cho khách đã có đủ Telegram Chat ID &amp; @username.
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={dailyEnabled}
+                onChange={(e) => setDailyEnabled(e.target.checked)}
+              />
+              <span>{dailyEnabled ? "Đang BẬT tự động gửi" : "Đang TẮT"}</span>
+            </label>
+            <input
+              type="time"
+              step="60"
+              aria-label="Giờ gửi báo cáo hàng ngày"
+              value={dailyTime}
+              onChange={(e) => setDailyTime(e.target.value)}
+              style={{ border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 13, fontFamily: "monospace" }}
+            />
+            <button
+              type="button"
+              disabled={savingDaily}
+              onClick={() => void handleSaveDailyConfig()}
+              style={{ background: "#0070f3", color: "#fff", border: 0, borderRadius: 6, padding: "7px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+            >
+              {savingDaily ? "Đang lưu…" : "Lưu lịch gửi"}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+              Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
+            </div>
+            {eligibleCustomers.length === 0 ? (
+              <div style={{ fontSize: 12, color: "#666666" }}>
+                Chưa có khách hàng nào có đủ cả Telegram Chat ID và @username.
+              </div>
+            ) : (
+              <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                {eligibleCustomers.map((c) => (
+                  <div key={c.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, background: "#fff", padding: "6px 8px", borderRadius: 6, border: "1px solid rgba(0,0,0,0.06)" }}>
+                    <strong>#{c.id} {c.name}</strong>
+                    <span style={{ fontFamily: "monospace", color: "#555" }}>
+                      @{c.telegram_username} · {c.telegram_chat_id}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+              Xem trước &amp; Gửi test ngay
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+              <select
+                value={selectedTestCustomerId}
+                onChange={(e) => setSelectedTestCustomerId(Number(e.target.value))}
+                style={{ flex: 1, minWidth: 160, background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 8px", fontSize: 12 }}
+              >
+                <option value={0}>-- Chọn khách hàng --</option>
+                {eligibleCustomers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.id} {c.name} (@{c.telegram_username})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={testingDaily || !selectedTestCustomerId}
+                onClick={() => void handlePreviewDailyReport()}
+                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >
+                Xem trước (Preview)
+              </button>
+              <button
+                type="button"
+                disabled={testingDaily || !selectedTestCustomerId}
+                onClick={() => void handleSendTestDailyReport()}
+                style={{ background: "#10b981", color: "#fff", border: 0, borderRadius: 6, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >
+                Gửi test cho 1 khách
+              </button>
+            </div>
+            {dailyPreviewHtml && (
+              <div
+                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.1)", borderRadius: 6, padding: 10, fontSize: 12, whiteSpace: "pre-wrap", lineHeight: 1.5 }}
+                dangerouslySetInnerHTML={{ __html: dailyPreviewHtml }}
+              />
+            )}
           </div>
         </div>
       </div>
