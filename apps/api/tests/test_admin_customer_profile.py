@@ -75,3 +75,28 @@ def test_customer_profile_api_validates_and_serializes_decimal(db):
     finally:
         client.close()
         app.dependency_overrides.clear()
+
+
+def test_list_customers_includes_new_customer_without_ad_accounts(db):
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        created = client.post("/api/v1/customers", json={
+            "name": "Khách Mới Chưa Gán TKQC",
+            "telegram_username": "@khach_moi_chua_gan",
+            "telegram_chat_id": "99887766",
+            "fee_rate": "0.04",
+        })
+        assert created.status_code == 200
+        cid = created.json()["customer_id"]
+
+        rows = client.get("/api/v1/customers").json()
+        found = next((c for c in rows if c["id"] == cid), None)
+        assert found is not None
+        assert found["name"] == "Khách Mới Chưa Gán TKQC"
+        assert found["telegram_username"] == "khach_moi_chua_gan"
+        assert found["telegram_chat_id"] == "99887766"
+        assert found["is_active"] is True
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
