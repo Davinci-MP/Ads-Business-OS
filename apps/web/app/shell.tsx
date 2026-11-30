@@ -98,7 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className={`admin-shell ${collapsed ? "sidebar-is-collapsed" : ""}`}>
+    <div className={`admin-shell min-w-0 w-full overflow-x-hidden ${collapsed ? "sidebar-is-collapsed" : ""}`}>
       <a className="skip-link" href="#noi-dung-chinh">Bỏ qua điều hướng</a>
       <Sidebar
         collapsed={collapsed}
@@ -108,8 +108,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         connected={connected}
         brand="ADSOS"
       />
-      <div className="admin-workspace">
-        <header className="admin-header">
+      <div className="admin-workspace min-w-0 w-full overflow-x-hidden">
+        <header className="admin-header flex-wrap">
           <button className="btn icon-btn mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng">
             <MonoIcon name="menu" width={18} height={18} />
           </button>
@@ -146,7 +146,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
-        <main id="noi-dung-chinh" className="app-content">{children}</main>
+        <main id="noi-dung-chinh" className="app-content min-w-0 w-full">{children}</main>
         <footer className="admin-footer"><span>Ads Business OS</span><span>Vận hành tại múi giờ Asia/Ho_Chi_Minh</span></footer>
 
         {/* Nút nổi Copilot ở góc dưới bên phải */}

@@ -25,7 +25,7 @@ from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
-from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
+from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import (
     AppSettingsError,
     get_realtime_monitor_config,
@@ -376,8 +376,12 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
         {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
     ]
     admin_commands = [
-        {"command": "menu", "description": "Mở bảng nút chức năng"},
+        {"command": "menu", "description": "Mở bảng nút chức năng Admin"},
+        {"command": "start", "description": "Bắt đầu & kiểm tra kết nối"},
         {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
+        {"command": "balance", "description": "Tra cứu ngân sách & Sheet"},
+        {"command": "accounts", "description": "Danh sách TKQC live"},
+        {"command": "stopads", "description": "Tắt khẩn cấp quảng cáo"},
     ]
     admin_cid = str(connector.admin_chat_id or "").strip()
     target_cids = set(connector.allowed_chat_ids)
@@ -393,10 +397,52 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
             continue
     return {
         "message": (
-            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (/start, /myid, /balance, /accounts)"
-            f" và menu nút bấm (/menu, /myid) cho {staff_synced} nhân viên/admin."
+            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (/start, /myid, /balance, /accounts, /stopads)"
+            f" và menu đầy đủ cho {staff_synced} nhân viên/admin."
         )
     }
+
+
+class TelegramMessageReplyRequest(BaseModel):
+    chat_id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=4000)
+    customer_id: Optional[int] = None
+
+
+@router.post("/messages/reply", dependencies=[Depends(require_telegram_admin)])
+def reply_customer_telegram_message(
+    body: TelegramMessageReplyRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    connector = get_configured_telegram_connector(db)
+    target_chat_id = body.chat_id.strip()
+    reply_text = body.text.strip()
+    try:
+        connector.send_message(target_chat_id, reply_text)
+    except (TelegramAPIError, TelegramDeliveryPaused) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    # Đánh dấu các tin nhắn INBOUND trước đó của chat_id này là đã đọc
+    unread_rows = db.scalars(
+        select(TelegramMessage).where(
+            TelegramMessage.chat_id == target_chat_id,
+            TelegramMessage.direction == "INBOUND",
+            TelegramMessage.is_read.is_(False),
+        )
+    ).all()
+    for row in unread_rows:
+        row.is_read = True
+
+    outbound = TelegramMessage(
+        chat_id=target_chat_id,
+        customer_id=body.customer_id,
+        direction="OUTBOUND",
+        text=reply_text,
+        is_read=True,
+    )
+    db.add(outbound)
+    db.commit()
+    return {"ok": True, "id": outbound.id, "chat_id": target_chat_id}
 
 
 # --- Endpoints: Báo cáo ngân sách hàng ngày cho khách hàng ---

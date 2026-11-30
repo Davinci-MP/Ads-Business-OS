@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Empty, ErrorNotice, PageHeading } from "../../components/admin-ui";
 import { SpendChart } from "../../components/spend-chart";
-import { fetchJson } from "../../lib/api";
+import { fetchJson, postJson } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
 import type { OperationalDashboard } from "../../types/admin";
 
@@ -144,6 +144,8 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusyId, setReplyBusyId] = useState<number | null>(null);
   const activeController = useRef<AbortController | null>(null);
 
   const range = useMemo(() => rangeFor(filter, customFrom, customTo), [filter, customFrom, customTo]);
@@ -444,6 +446,105 @@ export default function DashboardPage() {
                 <span className="text-xs font-black uppercase">Kiểm tra →</span>
               </Link>
             )}
+          </div>
+        )}
+      </section>
+
+      {/* Hộp thư tin nhắn mới từ Khách hàng (Telegram) */}
+      <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
+              Tin nhắn mới từ Khách hàng (Telegram)
+            </h2>
+            {(data?.recent_telegram_messages?.unread_count ?? 0) > 0 && (
+              <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-bold text-white tabular-nums">
+                {data?.recent_telegram_messages?.unread_count} chưa đọc
+              </span>
+            )}
+          </div>
+          <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
+            Cấu hình Bot Telegram →
+          </Link>
+        </div>
+        {!data?.recent_telegram_messages?.items?.length ? (
+          <p className="m-0 text-sm text-slate-500">Chưa có tin nhắn văn bản nào từ khách hàng.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {data.recent_telegram_messages.items.map((msg) => {
+              const draftKey = String(msg.id);
+              return (
+                <div
+                  key={msg.id}
+                  className={`rounded-lg border p-3 ${
+                    msg.is_read
+                      ? "border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/30"
+                      : "border-blue-300 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-sm text-slate-900 dark:text-slate-100">
+                        {msg.customer_name || "Khách mới"}
+                      </strong>
+                      {msg.username && <span className="text-slate-500">@{msg.username}</span>}
+                      <code className="text-[11px] text-slate-500">{msg.chat_id}</code>
+                      {!msg.is_read && (
+                        <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                          Mới
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-slate-500 tabular-nums">
+                      {msg.created_at
+                        ? new Intl.DateTimeFormat("vi-VN", {
+                            timeZone: "Asia/Ho_Chi_Minh",
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          }).format(new Date(msg.created_at))
+                        : "—"}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 mb-2 whitespace-pre-wrap text-sm text-slate-800 dark:text-slate-200">
+                    {msg.text}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nhập nội dung trả lời nhanh…"
+                      className="min-w-[220px] flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      value={replyDrafts[draftKey] || ""}
+                      onChange={(e) =>
+                        setReplyDrafts((prev) => ({ ...prev, [draftKey]: e.target.value }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={replyBusyId === msg.id || !(replyDrafts[draftKey] || "").trim()}
+                      onClick={async () => {
+                        const text = (replyDrafts[draftKey] || "").trim();
+                        if (!text) return;
+                        setReplyBusyId(msg.id);
+                        try {
+                          await postJson("/telegram/messages/reply", {
+                            chat_id: msg.chat_id,
+                            customer_id: msg.customer_id,
+                            text,
+                          });
+                          setReplyDrafts((prev) => ({ ...prev, [draftKey]: "" }));
+                          reload();
+                        } finally {
+                          setReplyBusyId(null);
+                        }
+                      }}
+                    >
+                      {replyBusyId === msg.id ? "Đang gửi…" : "Trả lời"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

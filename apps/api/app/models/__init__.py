@@ -37,7 +37,7 @@ from app.models.manual_review import ManualReview, ManualReviewObservation
 from app.models.app_setting import AppSetting
 from app.models.realtime_monitor import CustomerAdHabitProfile, RealtimeAlertLog
 from app.models.staff import StaffUser, StaffAuditLog, StaffMember, StaffCustomerAssignment
-from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig
+from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.models.extension_remote import (
     BrowserNode,
     CampaignDraft,
@@ -103,6 +103,7 @@ __all__ = [
     "TelegramBotConfig",
     "AutomationRule",
     "TelegramActivityLog",
+    "TelegramMessage",
     "StaffUser",
     "StaffAuditLog",
     "AppSetting",

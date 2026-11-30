@@ -550,10 +550,10 @@ export default function TelegramManagementPage() {
       </div>
 
       {/* Grid: Main Control & Automation Rules */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 24, marginBottom: 28 }}>
+      <div className="mb-7 grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* PHẦN 1: BẢNG QUY TẮC TỰ ĐỘNG HÓA (Automation Rules Builder) */}
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
+          <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 16 }}>
             <div>
               <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Quy tắc Tự động hóa (Automation Rules)</h2>
               <div style={{ fontSize: 12, color: "#666666", marginTop: 2 }}>
@@ -749,7 +749,7 @@ export default function TelegramManagementPage() {
               />
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
                   Admin Chat ID <span style={{ color: "#0070f3" }}>(Toàn quyền hệ thống)</span>
@@ -1022,7 +1022,7 @@ export default function TelegramManagementPage() {
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
               Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
@@ -1090,9 +1090,9 @@ export default function TelegramManagementPage() {
       </div>
 
       {/* Grid: Console Runner & Live Activity Logs */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24 }}>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Console Trực tiếp */}
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
+        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Bảng điều khiển thử nghiệm (Web Console)</h2>
           <p style={{ margin: "0 0 14px", color: "#666666", fontSize: 12 }}>
             Mô phỏng gửi lệnh bot như trên Telegram để kiểm tra phản hồi tức thì.
@@ -1181,14 +1181,14 @@ export default function TelegramManagementPage() {
         </div>
 
         {/* Nhật ký tương tác (Activity Logs) */}
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
+          <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 12 }}>
             <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Nhật ký hoạt động Bot gần đây</h2>
             <span style={{ fontSize: 12, color: "#666666" }}>{logs.length} sự kiện · Tự cập nhật mỗi 3 giây</span>
           </div>
           {logsError && <p role="status" style={{ fontSize: 12 }}>Chưa tải được nhật ký mới. Hệ thống sẽ tự thử lại.</p>}
 
-          <div style={{ maxHeight: 310, overflowY: "auto" }}>
+          <div className="w-full overflow-x-auto" style={{ maxHeight: 310, overflowY: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, background: "transparent" }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid rgba(0,0,0,0.08)", color: "#666666", textAlign: "left" }}>
@@ -1343,7 +1343,7 @@ export default function TelegramManagementPage() {
                 </select>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1.2fr 0.8fr", gap: 12 }}>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
                     Ngưỡng kích hoạt

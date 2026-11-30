@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, Numeric, String, Text
+from sqlalchemy import Boolean, ForeignKey, Numeric, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -62,3 +62,18 @@ class TelegramActivityLog(Base):
     response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="SUCCESS")  # SUCCESS, REJECTED, ERROR
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class TelegramMessage(Base):
+    """Hộp thư lưu tin nhắn văn bản 2 chiều giữa Khách hàng và Telegram Bot."""
+
+    __tablename__ = "telegram_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(64), index=True)
+    username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
+    direction: Mapped[str] = mapped_column(String(16), default="INBOUND", index=True)  # INBOUND / OUTBOUND
+    text: Mapped[str] = mapped_column(Text)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
