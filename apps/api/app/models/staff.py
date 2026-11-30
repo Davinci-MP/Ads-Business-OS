@@ -1,21 +1,28 @@
 import hashlib
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Optional
 from sqlalchemy import (
-    Column,
-    Integer,
-    String,
     Boolean,
+    Column,
+    Date,
     DateTime,
-    Text,
-    JSON,
-    func,
     ForeignKey,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
+from .customer import utcnow
+from .types import UTCDateTime
 
 
 # Mật khẩu mặc định từng được seed cho tài khoản admin: dùng để cảnh báo và để CHẶN đặt lại đúng giá trị này.
@@ -108,3 +115,46 @@ class StaffAuditLog(Base):
 
     # Relationships
     staff = relationship("StaffUser", back_populates="audit_logs")
+
+
+class StaffMember(Base):
+    """Hồ sơ nhân viên CRM (lương cứng, ngày vào làm, Telegram, liên kết tài khoản đăng nhập)."""
+
+    __tablename__ = "staff_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    telegram_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    telegram_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    role_title: Mapped[str] = mapped_column(String(64), nullable=False, default="CSKH")
+    joined_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    base_salary: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("staff_users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class StaffCustomerAssignment(Base):
+    """Phân công khách hàng cho nhân viên kèm nguồn khách và tỷ lệ chia sẻ hoa hồng."""
+
+    __tablename__ = "staff_customer_assignments"
+    __table_args__ = (
+        UniqueConstraint("staff_id", "customer_id", name="uq_staff_customer_assignment"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    staff_id: Mapped[int] = mapped_column(ForeignKey("staff_members.id", ondelete="CASCADE"), nullable=False, index=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True)
+    acquisition_type: Mapped[str] = mapped_column(String(32), nullable=False, default="COMPANY_ASSIGNED")
+    commission_basis: Mapped[str] = mapped_column(String(32), nullable=False, default="ON_SERVICE_FEE")
+    commission_rate: Mapped[Decimal] = mapped_column(Numeric(6, 4), nullable=False, default=Decimal("0.0000"))
+    effective_from: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow, nullable=False)
