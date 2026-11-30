@@ -146,7 +146,7 @@ export default function ViasFarmPage() {
       });
       setOtpCountdowns(otps);
     } catch (err: unknown) {
-      setFeedback({ text: err instanceof Error ? err.message : "Lỗi khi tải dữ liệu dàn VIA.", error: true });
+      setFeedback({ text: err instanceof Error ? err.message : "Lỗi khi tải dữ liệu Via.", error: true });
     } finally {
       setLoading(false);
     }
@@ -234,7 +234,7 @@ export default function ViasFarmPage() {
   const handleBulkCheckLive = async () => {
     try {
       setBulkChecking(true);
-      setFeedback({ text: "Đang kiểm tra Live/Die toàn bộ dàn VIA..." });
+      setFeedback({ text: "Đang kiểm tra Live/Die toàn bộ Via..." });
       const res = await checkViasLiveBulk();
       setFeedback({ text: `Đã kiểm tra ${res.total_checked} VIA — ${res.live_count} LIVE, ${res.die_count} DIE.` });
       await loadData();
@@ -428,7 +428,7 @@ export default function ViasFarmPage() {
       <header className="page-heading">
         <div>
           <span className="eyebrow">Tài sản Meta</span>
-          <h1>Dàn VIA</h1>
+          <h1>VIA</h1>
           <p>
             Tài khoản Facebook dùng để cấp quyền Meta qua OAuth chính thức, rồi đồng bộ Business Manager, tài khoản
             quảng cáo và Fanpage.

@@ -24,6 +24,7 @@ from app.services.remote_commands import (
     serialize_command,
 )
 from app.services.telegram_bot import get_configured_telegram_connector
+from app.core.local_admin import require_local_admin_or_owner
 
 router = APIRouter(prefix="/remote-commands", tags=["remote-commands"])
 
@@ -66,7 +67,7 @@ def require_extension_or_local(
     raise HTTPException(status_code=403, detail="Client Key của Extension không hợp lệ.")
 
 
-@router.get("", dependencies=[Depends(require_local_queue_admin)])
+@router.get("", dependencies=[Depends(require_local_admin_or_owner)])
 def list_remote_commands(
     status: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),

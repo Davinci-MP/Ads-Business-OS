@@ -15,7 +15,7 @@ Nguyên tắc bất biến:
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import logging
 import os
@@ -192,6 +192,46 @@ def load_token_map(raw: Optional[str] = None) -> dict[str, str]:
     if not isinstance(parsed, dict):
         return {}
     return {str(k): str(v) for k, v in parsed.items() if v}
+
+
+_META_OFFSET_ONE_CURRENCIES = frozenset(
+    {"CLP", "COP", "CRC", "HUF", "IDR", "ISK", "JPY", "KRW", "PYG", "TWD", "VND"}
+)
+
+
+def _meta_currency_offset(currency: str) -> Decimal:
+    return Decimal("1") if (currency or "").strip().upper() in _META_OFFSET_ONE_CURRENCIES else Decimal("100")
+
+
+def _parse_meta_minor_amount(raw: Any, currency: str) -> Decimal:
+    if raw is None or str(raw).strip() == "":
+        return Decimal("0")
+    try:
+        dec = Decimal(str(raw).strip())
+    except InvalidOperation:
+        return Decimal("0")
+    if not dec.is_finite():
+        return Decimal("0")
+    offset = _meta_currency_offset(currency)
+    res = dec / offset
+    digits = Decimal("1") if offset == Decimal("1") else Decimal("0.01")
+    return res.quantize(digits, rounding=ROUND_HALF_UP)
+
+
+def _parse_adtrust_dsl(raw: Any, currency: str) -> Optional[Decimal]:
+    """adtrust_dsl từ Meta là đơn vị tiền tệ chính (-1 = Nolimit)."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        dec = Decimal(str(raw).strip())
+    except InvalidOperation:
+        return None
+    if not dec.is_finite():
+        return None
+    if dec < 0:
+        return Decimal("-1")
+    digits = Decimal("1") if _meta_currency_offset(currency) == Decimal("1") else Decimal("0.01")
+    return dec.quantize(digits, rounding=ROUND_HALF_UP)
 
 
 class MetaAdsConnector:
@@ -626,39 +666,67 @@ class MetaAdsConnector:
         if not token:
             raise MetaAPIError(f"Không tìm thấy token cho nguồn {meta_ad_account_id}")
 
-        fields = "id,account_id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap"
+        fields = (
+            "id,account_id,name,account_status,disable_reason,currency,"
+            "amount_spent,balance,spend_cap,adtrust_dsl,"
+            "funding_source_details{id,display_string,type}"
+        )
         path = meta_ad_account_id.lstrip("/")
         try:
-            payload = self._graph_get_object(path, {"fields": f"{fields},adspaymentcycle", "access_token": token})
+            payload = self._graph_get_object(
+                path,
+                {
+                    "fields": f"{fields},adspaymentcycle{{threshold_amount}},insights.date_preset(today){{spend}}",
+                    "access_token": token,
+                },
+            )
         except MetaAPIError as exc:
             if exc.status_code != 400:
                 raise
             payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
-            # Chỉ dùng phản hồi thiếu ngưỡng khi số dư đọc được không có dư nợ dương.
             if payload.get("account_status") is None or payload.get("balance") is None:
                 raise
             try:
-                balance = Decimal(str(payload["balance"]))
+                balance_check = Decimal(str(payload["balance"]))
             except InvalidOperation:
                 raise exc from None
-            if not balance.is_finite() or balance > 0:
+            if not balance_check.is_finite() or balance_check > 0:
                 raise
 
         status_code = int(payload.get("account_status", 1))
         disable_reason_code = int(payload.get("disable_reason", 0))
+        currency = str(payload.get("currency") or "USD").strip().upper()
 
-        # Meta trả amount_spent và balance theo đơn vị cent (tiền nhỏ nhất) tùy loại tiền tệ
-        raw_spent = float(payload.get("amount_spent", 0)) / 100.0
-        raw_balance = float(payload.get("balance", 0)) / 100.0
+        spent_dec = _parse_meta_minor_amount(payload.get("amount_spent", 0), currency)
+        balance_dec = _parse_meta_minor_amount(payload.get("balance", 0), currency)
         spend_cap_val = payload.get("spend_cap")
-        spend_cap = float(spend_cap_val) / 100.0 if spend_cap_val else None
+        spend_cap_dec = _parse_meta_minor_amount(spend_cap_val, currency) if spend_cap_val not in (None, "", "0", 0) else None
+        adtrust_dsl_dec = _parse_adtrust_dsl(payload.get("adtrust_dsl"), currency)
 
-        threshold_data = payload.get("adspaymentcycle", {})
-        threshold_amount = None
-        if isinstance(threshold_data, dict) and "data" in threshold_data:
-            cycles = threshold_data["data"]
-            if cycles and isinstance(cycles, list):
-                threshold_amount = float(cycles[0].get("threshold_amount", 0)) / 100.0
+        threshold_data = payload.get("adspaymentcycle") or {}
+        threshold_dec: Optional[Decimal] = None
+        if isinstance(threshold_data, dict):
+            if "data" in threshold_data and isinstance(threshold_data["data"], list) and threshold_data["data"]:
+                raw_t = threshold_data["data"][0].get("threshold_amount")
+                if raw_t is not None:
+                    threshold_dec = _parse_meta_minor_amount(raw_t, currency)
+            elif threshold_data.get("threshold_amount") is not None:
+                threshold_dec = _parse_meta_minor_amount(threshold_data.get("threshold_amount"), currency)
+
+        spend_today_dec = Decimal("0")
+        insights_data = payload.get("insights") or {}
+        if isinstance(insights_data, dict) and isinstance(insights_data.get("data"), list) and insights_data["data"]:
+            try:
+                spend_today_dec = Decimal(str(insights_data["data"][0].get("spend") or "0"))
+            except InvalidOperation:
+                spend_today_dec = Decimal("0")
+
+        funding = payload.get("funding_source_details") or {}
+        card_display: Optional[str] = None
+        if isinstance(funding, dict):
+            card_display = (
+                str(funding.get("display_string") or funding.get("type") or "").strip() or None
+            )
 
         return {
             "meta_ad_account_id": payload.get("id") or meta_ad_account_id,
@@ -668,11 +736,17 @@ class MetaAdsConnector:
             "account_status_label": AD_ACCOUNT_STATUS_MAP.get(status_code, "Không xác định"),
             "disable_reason": disable_reason_code,
             "disable_reason_label": DISABLE_REASON_MAP.get(disable_reason_code, "Khác"),
-            "currency": payload.get("currency", "USD"),
-            "amount_spent": round(raw_spent, 2),
-            "balance": round(raw_balance, 2),
-            "spend_cap": round(spend_cap, 2) if spend_cap is not None else None,
-            "billing_threshold": round(threshold_amount, 2) if threshold_amount is not None else None,
+            "currency": currency,
+            "amount_spent": float(spent_dec),
+            "amount_spent_str": str(spent_dec),
+            "spend_today": float(spend_today_dec),
+            "spend_today_str": str(spend_today_dec),
+            "balance": float(balance_dec),
+            "balance_str": str(balance_dec),
+            "spend_cap": float(spend_cap_dec) if spend_cap_dec is not None else None,
+            "adtrust_dsl": float(adtrust_dsl_dec) if adtrust_dsl_dec is not None else None,
+            "billing_threshold": float(threshold_dec) if threshold_dec is not None else None,
+            "card_display": card_display,
         }
 
     def get_performance_insights(

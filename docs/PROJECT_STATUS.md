@@ -1,10 +1,30 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Webhook PingPong Issuing
+
+- Thêm `POST /api/v1/webhooks/pingpong` nhận bốn topic Issuing. Xác minh chữ ký RSA trên body gốc, callback hợp lệ trả HTTP 200 với chuỗi `success` và ghi log tên sự kiện cùng SHA-256.
+- Kiểm tra cú pháp, 42 bài staging và toàn bộ 857 bài backend đạt trên phạm vi webhook. Kiểm tra HTTP qua Uvicorn bằng khóa thử nghiệm xác nhận cả bốn topic. Bản sao lưu trước phát hành đã xác minh 65 bảng.
+- PR #34 chứa phần webhook đã kiểm thử. Railway và Vercel xác nhận bản `4f41902` chứa chính xác mã webhook đã kiểm thử. Production đã có route và trả HTTP 503 vì cần `ADSOS_PINGPONG_WEBHOOK_PUBLIC_KEY` do PingPong cấp cho môi trường Issuing tương ứng.
+
+## Cập nhật 2026-11-30 — Xác thực PingPong Issuing
+
+- Request lấy token khớp mẫu Issuing 2.7.1 với GET và query `app_id`/`app_secret`. Khi cặp khóa bị từ chối, thông báo chỉ rõ bước lấy token và môi trường đang dùng.
+- VCC đọc gateway từ cấu hình mã hóa đã lưu, cùng nguồn với luồng ví. Nếu cấu hình gateway có nhưng không đọc được, dừng trước khi gọi PingPong. Bản sao lưu PostgreSQL đã xác minh 65 bảng và chưa có kết nối PingPong đã lưu.
+- 68 bài tập trung, 5 bài staging dùng PingPong giả lập và 845 bài backend đều đạt. PR #32 (`c12dc7f`) đã merge tại `0d657db` và triển khai trên Railway/Vercel. API health trả `ok`, trang cấu hình ví trả HTTP 200. Cần xác minh bằng cặp khóa hợp lệ của môi trường Issuing thực tế.
+
+## Cập nhật 2026-11-30 — Kết nối Meta và ví tại /config
+
+- Số tài khoản Meta lấy từ độ dài mảng và mỗi mục hiển thị dưới dạng văn bản. Nút tự đồng bộ ví dùng client API chung để gửi PUT đến Railway và báo lỗi HTTP.
+- Build Next.js, 14 bài kiểm thử frontend và 842 bài kiểm thử backend đạt. Pilot với API giả lập xác minh danh sách Meta hỗn hợp và rỗng, công tắc ví nhận lỗi 403 và hoạt động khi thử lại. Bản sao lưu trước phát hành đã xác minh 65 bảng.
+- PR #31 (`c760d0f`) đã merge tại `136155e`. Vercel và Railway triển khai thành công. Production `/config` trả HTTP 200, phục vụ bundle mới với URL Railway và preflight PUT thành công.
+
 ## Cập nhật 2026-11-30 — Modal quản lý khách hàng
 
 - Modal thêm và sửa khách hàng hiển thị mã HTTP cùng chi tiết FastAPI phía trên nút Lưu khách hàng. Nếu đã lưu hồ sơ nhưng gắn TKQC thất bại, lần lưu lại dùng hồ sơ vừa tạo.
 - Danh sách TKQC hiển thị trạng thái tải, lỗi và nút Thử lại. Ô tìm kiếm lọc theo tên hoặc mã TKQC, giữ lựa chọn ngoài bộ lọc. Tạm khóa lưu khi chưa tải được danh sách để bảo vệ phân công hiện hành.
 - Build Next.js và 14 bài kiểm thử frontend đạt. Pilot trình duyệt dùng 2.905 TKQC mô phỏng để kiểm tra phục hồi sau HTTP 403, tìm tên và ID, giữ lựa chọn, báo lỗi FastAPI 422 và thử lại khi gắn TKQC trả HTTP 500. Bản sao lưu PostgreSQL trước phát hành đã xác minh 65 bảng và dấu kết thúc.
+- Toàn bộ 842 bài kiểm thử backend đạt trên SQLite đã chạy migration. PR #30 (`4e8fac7`) đã merge tại `d3f05a7`. Railway và Vercel xác nhận triển khai, production trả HTTP 200 tại `/customers`, phục vụ bundle mới và API health trả `ok`.
+- Kiểm tra sau triển khai ghi nhận API `GET /customers` vẫn trả danh sách cùng các trường liên hệ Telegram và URL Sheets khi chưa đăng nhập. Tuyến đọc này cần được xử lý ở backend trong phạm vi riêng.
 
 ## Cập nhật 2026-11-30 — Đọc Google Service Account JSON
 
@@ -12,6 +32,7 @@
 - Connector giữ scope chỉ đọc và thứ tự nguồn hiện có. Job Sheets dùng parser chung sau khi kiểm tra môi trường, cờ ghi và lịch đã duyệt. Nhánh ghi trực tiếp chỉ đọc credentials ghi khi ở production và cờ ghi đã bật.
 - Kiểm thử staging với khóa RSA tạo riêng xác minh Google Credentials khởi tạo thành công từ file BOM và env Base64, cấu hình lưu nhận PEM chuẩn hóa, ciphertext trả lỗi rõ. Không làm mới token hay gửi yêu cầu đến Google Sheets.
 - 83 bài kiểm thử tập trung và toàn bộ 842 bài pytest đều đạt. Bản sao lưu PostgreSQL trước phát hành nằm ngoài repo, đã kiểm tra gzip, dấu kết thúc và 65 bảng.
+- PR #29 (`d6ae36c`) đã merge vào `main` tại `479c8b1` và triển khai thành công lên Railway/Vercel. API `/health` và `/api/v1/sheets/mode` trả `200`, Cài đặt tích hợp trả `401` khi chưa đăng nhập và API vẫn ở chế độ staging.
 
 ## Cập nhật 2026-11-30 — Official Meta App Review
 
@@ -20,11 +41,13 @@
 - Meta API Health ghi nhận riêng các yêu cầu Graph và Marketing của Workspace Review theo Meta App ID. Bộ chỉ báo dùng 500 lượt trong 15 ngày và tỷ lệ lỗi dưới 15% trong 500 lượt Marketing gần nhất. Dùng trạng thái trong Meta App Dashboard để xác nhận điều kiện App Review. [Thông báo của Meta](https://developers.meta.com/blog/updates-to-ads-management-standard-access-feature/).
 - `npm.cmd run build`, 13 bài kiểm thử frontend và kiểm thử trình duyệt với API mô phỏng đều đạt. Backend đạt 822/822 sau khi đặt số dư đầu vào tường minh cho bài cảnh báo trả trước trong SQLite dùng chung.
 - Pilot với cấu hình staging trên DB thử nghiệm xác minh yêu cầu ẩn danh bị từ chối, Insights hôm qua hoạt động qua Graph API mô phỏng, bộ đếm ghi nhận đúng hai yêu cầu và thao tác ghi bị chặn. Bản sao lưu PostgreSQL trước phát hành nằm ngoài repo, đã kiểm tra gzip, dấu kết thúc và 65 bảng. D-070 ghi quy trình phát hành mặc định cho các phiên sau.
+- PR #28 (`1d5bab4`) đã merge vào `main` tại `c2e7abb`. Vercel và Railway xác nhận triển khai thành công. Production phục vụ bundle Review, `/health` trả `200` và các tuyến Review Health/OAuth trả `401` khi chưa đăng nhập. Đã xác minh D-070 có trên `main`.
 
 ## Cập nhật 2026-11-30 — Giao diện FBP ADS theo bản mẫu
 
 - Cập nhật giao diện Workspace ADS và HOME theo `fbp-ads-os-workspace.html`. HOME có bốn ô dữ liệu theo tiền tệ, banner Telegram và danh mục 13 ứng dụng. ADS có thanh công cụ một dòng, cột tùy chọn và danh mục 24 tiện ích mở tại chỗ. Đối chiếu mã xác nhận các hàm tải dữ liệu, quét, xuất CSV và form đang kết nối API giữ nguyên.
 - `npm.cmd run build` và 13 bài kiểm thử frontend đạt. Kiểm thử trình duyệt với API mô phỏng xác nhận HOME ẩn ngăn kéo, bộ lọc VIA, tìm ứng dụng, cột Tiến trình ghim khi cuộn ngang, mở Log và giữ `scrollTop` khi bật tiện ích. Bộ backend có 797 bài đạt. Bài cảnh báo số dư trả trước lỗi khi chạy toàn bộ và đạt khi chạy riêng.
+- PR #27 (`92e0d6e`) đã merge vào `main` tại `dfd60d3`. Vercel và Railway xác nhận triển khai thành công. Tên miền production phục vụ bundle giao diện FBP ADS mới, tuyến cũ giữ `via_id`, API `/health` trả `ok` và `/api/v1/auth/me` trả `401` khi chưa đăng nhập.
 
 ## Cập nhật 2026-11-30 — Workspace ADS CHECK
 
@@ -32,14 +55,22 @@
 - Bảng có chọn hàng, sao chép ID, ghi chú theo người dùng trên trình duyệt, Log và tổng kết theo tiền tệ. Sáu tab cài đặt tác động lên hiển thị, tải lại dữ liệu và thông báo. Form tiện ích mở bên dưới đúng công tắc và giữ nguyên vị trí cuộn.
 - Dữ liệu TKQC, BM, Fanpage, Pixel và VIA lấy qua API hiện có. Nhập hồ sơ qua UID, sau đó cấp quyền Meta để quét. Mục bài viết PAGE và các mục GROUP hiển thị trạng thái chưa có API. API backend và client hiện có giữ nguyên, không cần migration.
 - Kiểm thử trên trình duyệt với API mô phỏng xác nhận xác thực, chuyển hướng, lọc USD, chọn hàng loạt, lưu ghi chú qua lần tải lại, Log, cài đặt và các lệnh scan/PATCH/POST. Khi bật tiện ích, `scrollTop` giữ nguyên ở 948,8 px. `npm.cmd run build` và 13 test frontend đạt.
-- Bộ test backend đầy đủ có 796 bài đạt và 2 bài lỗi ở kiểm tra OAuth state và cảnh báo số dư trả trước. Cả hai bài đều đạt khi chạy riêng. Chưa triển khai.
+- Bộ test backend đầy đủ có 796 bài đạt và 2 bài lỗi ở kiểm tra OAuth state và cảnh báo số dư trả trước. Cả hai bài đều đạt khi chạy riêng.
+- PR #26 đã merge vào `main` (`d70754c`) và triển khai thành công trên Vercel và Railway. Tên miền `ads.vextech.vn` phục vụ bundle Workspace mới, tuyến cũ vẫn có bundle chuyển hướng và `api.vextech.vn/health` trả `ok`.
+
+## Cập nhật 2026-11-30 — Rà soát toàn dự án
+
+- Kiểm kê 458 tệp Git, 263 khai báo route, 32 trang web và 40 migration trên checkout `a934219`. Kiểm tra cú pháp tĩnh 252 tệp Python và 12 tệp JSON đạt. Chuỗi Alembic có một đầu và đủ tham chiếu revision.
+- Ưu tiên đóng các đường API đọc hồ sơ/báo cáo hoặc ghi phân công và đối soát chưa có phân quyền. Tách quản trị Client Key khỏi quyền extension, dùng cùng nguồn phân công tài khoản để `/tk` ngừng hiển thị tài khoản đã chuyển khách, và loại checkpoint `UNVERIFIED` khỏi phép tính tiền trôi.
+- Kiểm tra tiếp việc chống gửi lặp của `/baocao`, cấu hình Telegram của job nền, và Docker build context. Đây là rà soát mã nguồn, chưa chạy lại bộ kiểm thử, chưa thử endpoint thật và chưa thay đổi mã ứng dụng.
 
 ## Cập nhật 2026-11-29 — Nút tạm ngưng gửi Telegram
 
 - Trang Telegram có nút **Tạm ngưng gửi Telegram** và **Bật lại gửi Telegram** dành cho quản trị. Cờ lưu mã hóa trong `app_settings`, còn hiệu lực sau khi khởi động lại; không cần migration.
 - Khi tạm ngưng, mọi yêu cầu gửi mới qua connector bị chặn. Webhook/polling xác nhận và ghi nhật ký lệnh nhận trong thời gian ngưng mà không chạy lại khi bật. Tin đã bắt đầu gửi có thể đến Telegram. Tin trong outbox được giữ, mỗi lượt gửi lại thử tối đa 5 tin.
 - Xác minh local: 121 test tập trung và build frontend đạt. Toàn bộ backend có 797 test đạt, còn lỗi đã ghi nhận ở `test_prepaid.py::test_low_balance_outbox_once_then_rearms`. Test mô phỏng xác nhận có thể tạm ngưng một báo cáo đang gửi và chặn các phần còn lại.
-- Hotfix phân trang `/tk` và nút tạm ngưng chưa triển khai lên server.
+- Đã triển khai PR #25 (`fa7d52e`) trên Railway và Vercel. Vercel Preview và 4 luồng kiểm thử với `APP_ENV=staging` trên DB thử nghiệm đạt trước khi merge. Trước khi merge đã sao lưu PostgreSQL qua SSH vào thư mục `AdsOS/Backups` của hồ sơ Windows, kiểm tra gzip, dấu kết thúc bản dump và 65 bảng, rồi thu hồi khóa SSH tạm.
+- Xác minh trên server: Railway và Vercel báo thành công cho cùng commit, `/health` trả `ok`, trang `/telegram` có nút mới và API `/telegram/delivery` từ chối truy cập chưa đăng nhập. Trạng thái gửi của bot thật chưa được thao tác để thử nút.
 
 ## Cập nhật 2026-11-29 — Hotfix chống gửi hàng loạt từ `/tk`
 

@@ -86,9 +86,9 @@ export function accountRow(account: Account): AssetRow {
     cells: {
       type: account.business_name || account.bm_id || (account.account_type === "BM" ? "BM" : "Cá nhân"),
       balance: money(account.balance), spend: money(amount),
-      limit: account.ad_trust_dsl < 0 ? "Không giới hạn" : money(account.ad_trust_dsl),
+      limit: account.ad_trust_dsl < 0 ? "Nolimit" : money(account.ad_trust_dsl),
       threshold: money(account.threshold), cap: account.spend_cap ? money(account.spend_cap) : "Không đặt",
-      card: account.funding_source_summary || account.card_display || "—",
+      card: account.funding_source_summary || account.card_display || "Chưa gắn thẻ",
       role: account.user_role ? roleNames[account.user_role] || account.user_role : "—",
       timezone: account.timezone_name || "—", created: fmtDate(account.created_time), pixels: account.pixel_count ?? 0,
     },

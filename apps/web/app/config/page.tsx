@@ -1,32 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchJson, postJson, putJson } from "../../lib/api";
-
-type MetaAccountItem = string | {
-  meta_ad_account_id: string;
-  name?: string | null;
-  timezone_name?: string | null;
-  currency?: string | null;
-};
-
-function formatMetaAccount(account: MetaAccountItem): string {
-  if (typeof account === "string") return account;
-  return [account.name, account.meta_ad_account_id, account.timezone_name, account.currency]
-    .filter(Boolean).join(" · ");
-}
-
-function getMetaAccountKey(account: MetaAccountItem, index: number): string {
-  const id = typeof account === "string" ? account : account.meta_ad_account_id;
-  return id || `meta-account-${index}`;
-}
+ import { fetchJson, postJson } from "../../lib/api";
 
 type MetaCheck = {
   mode: string;
   api_version: string;
-  accounts_accessible: MetaAccountItem[];
-  ok?: boolean;
-  error?: string | null;
+  accounts_accessible: number;
+  ok: boolean;
+  error: string | null;
 };
 
 type LatestBalance = {
@@ -70,7 +52,28 @@ type VerifyResult = {
 type SavedResult = { saved: boolean; wallet_address: string; verified: boolean };
 
 type ReadResult = { balance: string | null; read_at: string | null; note: string | null };
+type MetaAccountItem =
+  | string
+  | {
+      meta_ad_account_id?: string;
+      name?: string;
+      timezone_name?: string;
+      currency?: string;
+    };
 
+function formatMetaAccount(acc: MetaAccountItem): string {
+  if (typeof acc === "string") return acc;
+  if (!acc || typeof acc !== "object") return "";
+  const id = acc.meta_ad_account_id || "";
+  const name = acc.name ? `${acc.name} (${id})` : id;
+  const meta = [acc.currency, acc.timezone_name].filter(Boolean).join(" · ");
+  return meta ? `${name} — ${meta}` : name;
+}
+
+function getMetaAccountKey(acc: MetaAccountItem, index: number): string {
+  if (typeof acc === "string") return `${acc}-${index}`;
+  return acc?.meta_ad_account_id || `acc-${index}`;
+}
 export default function ConfigPage() {
   const [check, setCheck] = useState<MetaCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,7 +161,7 @@ export default function ConfigPage() {
   const toggleSync = useCallback(async (next: boolean) => {
     setWalletMsg(null); setWalletError(null);
     try {
-      await putJson("/usdt/wallet", { auto_sync: next });
+      await fetch("/api/v1/usdt/wallet", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto_sync: next }) });
       setWalletMsg(next ? "Đã BẬT tự đồng bộ." : "Đã TẮT tự đồng bộ.");
       await loadWallet();
     } catch (e) { setWalletError((e as Error).message); }
@@ -317,18 +320,9 @@ export default function ConfigPage() {
           </li>
           <li>api_version: {check.api_version}</li>
           <li>
-            token + <code>ads_read</code>: <b>{check.ok === false || check.error ? "LỖI" : "OK"}</b>
+            token + <code>ads_read</code>: <b>{check.ok ? "OK" : "LỖI"}</b>
           </li>
-          <li>
-            Số ad account truy cập được: {check.accounts_accessible.length}
-            {check.accounts_accessible.length > 0 && (
-              <ul>
-                {check.accounts_accessible.map((acc, idx) => (
-                  <li key={getMetaAccountKey(acc, idx)}>{formatMetaAccount(acc)}</li>
-                ))}
-              </ul>
-            )}
-          </li>
+          <li>Số ad account truy cập được: {check.accounts_accessible}</li>
         </ul>
       )}
 
