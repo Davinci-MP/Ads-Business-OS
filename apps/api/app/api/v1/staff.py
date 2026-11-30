@@ -1,0 +1,216 @@
+"""API CRM Quản lý Nhân viên (/api/v1/staff-crm): hồ sơ, gán khách hàng, tính lương & hoa hồng."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.local_admin import require_local_admin_or_owner
+from app.db import get_db
+from app.models.customer import Customer
+from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.services import staff_crm as service
+
+router = APIRouter(
+    prefix="/staff-crm",
+    tags=["staff-crm"],
+    dependencies=[Depends(require_local_admin_or_owner)],
+)
+
+
+class StaffCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    phone: Optional[str] = Field(None, max_length=64)
+    telegram_chat_id: Optional[str] = Field(None, max_length=64)
+    telegram_username: Optional[str] = Field(None, max_length=64)
+    role_title: str = Field("CSKH", min_length=1, max_length=64)
+    joined_at: Optional[date] = None
+    base_salary: Decimal = Field(Decimal("0.00"), ge=0, max_digits=18, decimal_places=2)
+    status: Literal["ACTIVE", "INACTIVE"] = "ACTIVE"
+    note: Optional[str] = None
+    user_id: Optional[int] = None
+
+
+class StaffUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    phone: Optional[str] = Field(None, max_length=64)
+    telegram_chat_id: Optional[str] = Field(None, max_length=64)
+    telegram_username: Optional[str] = Field(None, max_length=64)
+    role_title: Optional[str] = Field(None, min_length=1, max_length=64)
+    joined_at: Optional[date] = None
+    base_salary: Optional[Decimal] = Field(None, ge=0, max_digits=18, decimal_places=2)
+    status: Optional[Literal["ACTIVE", "INACTIVE"]] = None
+    note: Optional[str] = None
+    user_id: Optional[int] = None
+
+
+class StaffCustomerItem(BaseModel):
+    customer_id: int
+    acquisition_type: Literal["STAFF_BROUGHT", "COMPANY_ASSIGNED"] = "COMPANY_ASSIGNED"
+    commission_basis: Literal["ON_SERVICE_FEE", "ON_SPEND"] = "ON_SERVICE_FEE"
+    commission_rate: Decimal = Field(Decimal("0.0000"), ge=0, le=1, max_digits=6, decimal_places=4)
+    effective_from: Optional[date] = None
+    note: Optional[str] = None
+
+
+class StaffCustomerAssignRequest(BaseModel):
+    assignments: list[StaffCustomerItem] = Field(default_factory=list, max_length=500)
+
+
+@router.get("")
+def list_staff(
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return service.list_staff_overview(db, month=month)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("", status_code=201)
+def create_staff(payload: StaffCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    member = StaffMember(
+        name=payload.name.strip(),
+        phone=(payload.phone or "").strip() or None,
+        telegram_chat_id=(payload.telegram_chat_id or "").strip() or None,
+        telegram_username=(payload.telegram_username or "").strip().lstrip("@") or None,
+        role_title=payload.role_title.strip(),
+        joined_at=payload.joined_at,
+        base_salary=payload.base_salary,
+        status=payload.status,
+        note=(payload.note or "").strip() or None,
+        user_id=payload.user_id,
+    )
+    db.add(member)
+    db.flush()
+    service.sync_staff_telegram_scope(db)
+    db.commit()
+    db.refresh(member)
+    return {"id": member.id, "name": member.name, "status": member.status}
+
+
+@router.get("/{staff_id}")
+def get_staff(
+    staff_id: int,
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return service.get_staff_detail(db, staff_id, month=month)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.patch("/{staff_id}")
+def update_staff(staff_id: int, payload: StaffUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    member = db.get(StaffMember, staff_id)
+    if member is None:
+        raise HTTPException(404, "Không tìm thấy nhân viên")
+
+    if payload.name is not None:
+        member.name = payload.name.strip()
+    if payload.phone is not None:
+        member.phone = payload.phone.strip() or None
+    if payload.telegram_chat_id is not None:
+        member.telegram_chat_id = payload.telegram_chat_id.strip() or None
+    if payload.telegram_username is not None:
+        member.telegram_username = payload.telegram_username.strip().lstrip("@") or None
+    if payload.role_title is not None:
+        member.role_title = payload.role_title.strip()
+    if payload.joined_at is not None:
+        member.joined_at = payload.joined_at
+    if payload.base_salary is not None:
+        member.base_salary = payload.base_salary
+    if payload.status is not None:
+        member.status = payload.status
+    if payload.note is not None:
+        member.note = payload.note.strip() or None
+    if payload.user_id is not None:
+        member.user_id = payload.user_id
+
+    db.flush()
+    service.sync_staff_telegram_scope(db)
+    db.commit()
+    return {"id": member.id, "name": member.name, "status": member.status}
+
+
+@router.put("/{staff_id}/customers")
+def set_staff_customers(
+    staff_id: int,
+    payload: StaffCustomerAssignRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member = db.get(StaffMember, staff_id)
+    if member is None:
+        raise HTTPException(404, "Không tìm thấy nhân viên")
+
+    existing = {
+        a.customer_id: a
+        for a in db.scalars(
+            select(StaffCustomerAssignment).where(StaffCustomerAssignment.staff_id == staff_id)
+        ).all()
+    }
+    incoming_ids = [item.customer_id for item in payload.assignments]
+    if incoming_ids:
+        valid_cids = set(
+            db.scalars(select(Customer.id).where(Customer.id.in_(incoming_ids))).all()
+        )
+        missing = [cid for cid in incoming_ids if cid not in valid_cids]
+        if missing:
+            raise HTTPException(404, f"Không tìm thấy khách hàng: {missing}")
+
+    incoming_set = set(incoming_ids)
+    for cid, asg in existing.items():
+        if cid not in incoming_set:
+            asg.is_active = False
+
+    for item in payload.assignments:
+        asg = existing.get(item.customer_id)
+        if asg is None:
+            asg = StaffCustomerAssignment(
+                staff_id=staff_id,
+                customer_id=item.customer_id,
+            )
+            db.add(asg)
+        asg.acquisition_type = item.acquisition_type
+        asg.commission_basis = item.commission_basis
+        asg.commission_rate = item.commission_rate
+        asg.effective_from = item.effective_from
+        asg.note = (item.note or "").strip() or None
+        asg.is_active = True
+
+    db.flush()
+    service.sync_staff_telegram_scope(db)
+    db.commit()
+    return {"staff_id": staff_id, "assigned_count": len(incoming_set)}
+
+
+@router.delete("/{staff_id}/customers/{customer_id}")
+def unassign_staff_customer(
+    staff_id: int,
+    customer_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    asg = db.scalar(
+        select(StaffCustomerAssignment).where(
+            StaffCustomerAssignment.staff_id == staff_id,
+            StaffCustomerAssignment.customer_id == customer_id,
+            StaffCustomerAssignment.is_active.is_(True),
+        )
+    )
+    if asg is None:
+        raise HTTPException(404, "Không tìm thấy phân công khách hàng")
+    asg.is_active = False
+    db.flush()
+    service.sync_staff_telegram_scope(db)
+    db.commit()
+    return {"status": "UNASSIGNED", "staff_id": staff_id, "customer_id": customer_id}

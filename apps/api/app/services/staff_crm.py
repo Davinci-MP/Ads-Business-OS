@@ -1,0 +1,354 @@
+"""Dịch vụ CRM Quản lý Nhân viên: hồ sơ, phân công khách hàng, tính lương & hoa hồng bằng Decimal (ROUND_HALF_UP)."""
+
+from __future__ import annotations
+
+import calendar
+import json
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
+from app.models.customer import Customer
+from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
+from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.models.telegram import TelegramBotConfig
+from app.models.via import SyncedAdAccount
+from app.services.telegram_bot import parse_staff_customer_scope
+
+ACQUISITION_STAFF_BROUGHT = "STAFF_BROUGHT"
+ACQUISITION_COMPANY_ASSIGNED = "COMPANY_ASSIGNED"
+BASIS_ON_SERVICE_FEE = "ON_SERVICE_FEE"
+BASIS_ON_SPEND = "ON_SPEND"
+STATUS_ACTIVE = "ACTIVE"
+STATUS_INACTIVE = "INACTIVE"
+
+
+def _round_money(val: Decimal) -> Decimal:
+    return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def default_month_vn() -> str:
+    return datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+
+
+def _month_bounds(month: str) -> tuple[date, date]:
+    parts = month.strip().split("-")
+    if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        raise ValueError("Tháng phải theo định dạng YYYY-MM")
+    year, month_num = int(parts[0]), int(parts[1])
+    if not (1 <= month_num <= 12):
+        raise ValueError("Tháng phải từ 01 đến 12")
+    last_day = calendar.monthrange(year, month_num)[1]
+    return date(year, month_num, 1), date(year, month_num, last_day)
+
+
+def sync_staff_telegram_scope(session: Session) -> None:
+    """Đồng bộ phạm vi khách hàng từ CRM Nhân viên sang TelegramBotConfig.staff_customer_scope."""
+    cfg = session.execute(
+        select(TelegramBotConfig)
+        .where(TelegramBotConfig.is_active.is_(True))
+        .order_by(desc(TelegramBotConfig.id))
+        .limit(1)
+    ).scalar_one_or_none()
+    if cfg is None:
+        return
+
+    scope = parse_staff_customer_scope(cfg.staff_customer_scope)
+    allowed_list = [c.strip() for c in (cfg.allowed_chat_ids or "").split(",") if c.strip()]
+
+    members = session.scalars(select(StaffMember).order_by(StaffMember.id)).all()
+    active_assignments = session.scalars(
+        select(StaffCustomerAssignment).where(StaffCustomerAssignment.is_active.is_(True))
+    ).all()
+    cids_by_staff: dict[int, list[int]] = {}
+    for asg in active_assignments:
+        cids_by_staff.setdefault(asg.staff_id, []).append(asg.customer_id)
+
+    for member in members:
+        chat_id = (member.telegram_chat_id or "").strip()
+        if not chat_id:
+            continue
+        if member.status == STATUS_ACTIVE:
+            cust_ids = sorted(set(cids_by_staff.get(member.id, [])))
+            scope[chat_id] = {"name": member.name, "customer_ids": cust_ids}
+            if chat_id not in allowed_list:
+                allowed_list.append(chat_id)
+        else:
+            scope.pop(chat_id, None)
+
+    cfg.staff_customer_scope = json.dumps(scope, ensure_ascii=False)
+    cfg.allowed_chat_ids = ", ".join(allowed_list)
+
+
+def _customer_month_metrics(
+    session: Session,
+    customer_ids: list[int],
+    month_start: date,
+    month_end: date,
+) -> dict[int, dict[str, Any]]:
+    """Tổng hợp chi tiêu Meta VERIFIED, phí dịch vụ và số TKQC LIVE/DIE theo từng customer_id trong tháng."""
+    if not customer_ids:
+        return {}
+
+    customers = {
+        c.id: c
+        for c in session.scalars(select(Customer).where(Customer.id.in_(customer_ids))).all()
+    }
+
+    campaigns = session.scalars(
+        select(Campaign).where(
+            Campaign.customer_id.in_(customer_ids),
+            Campaign.recognition_status == RECOGNITION_CONFIRMED,
+            Campaign.report_period_end >= month_start,
+            Campaign.report_period_end <= month_end,
+        )
+    ).all()
+
+    latest_snap_by_camp: dict[int, SpendSnapshot] = {}
+    if campaigns:
+        c_ids = [c.id for c in campaigns]
+        rn = func.row_number().over(
+            partition_by=SpendSnapshot.campaign_id,
+            order_by=(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()),
+        ).label("rn")
+        sub = select(SpendSnapshot.id.label("sid"), rn).where(
+            SpendSnapshot.campaign_id.in_(c_ids),
+            SpendSnapshot.data_status == DATA_VERIFIED,
+            SpendSnapshot.source == SOURCE_META_API,
+        ).subquery()
+        for snap in session.scalars(
+            select(SpendSnapshot).join(sub, SpendSnapshot.id == sub.c.sid).where(sub.c.rn == 1)
+        ).all():
+            latest_snap_by_camp[snap.campaign_id] = snap
+
+    spend_by_cust: dict[int, Decimal] = {cid: Decimal("0.00") for cid in customer_ids}
+    for camp in campaigns:
+        snap = latest_snap_by_camp.get(camp.id)
+        if snap is None or camp.customer_id is None:
+            continue
+        spend_by_cust[camp.customer_id] = spend_by_cust.get(camp.customer_id, Decimal("0.00")) + Decimal(
+            str(snap.spend_amount)
+        )
+
+    acc_counts: dict[int, dict[str, int]] = {
+        cid: {"live": 0, "die": 0, "total": 0} for cid in customer_ids
+    }
+    for acc in session.scalars(
+        select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(customer_ids))
+    ).all():
+        if acc.customer_id is None:
+            continue
+        bucket = acc_counts[acc.customer_id]
+        bucket["total"] += 1
+        dot = (acc.status_dot or "").upper()
+        if dot == "LIVE":
+            bucket["live"] += 1
+        elif dot == "DIE":
+            bucket["die"] += 1
+
+    out: dict[int, dict[str, Any]] = {}
+    for cid in customer_ids:
+        cust = customers.get(cid)
+        spend = _round_money(spend_by_cust.get(cid, Decimal("0.00")))
+        fee_rate = Decimal(str(cust.fee_rate)) if cust else Decimal("0.0000")
+        service_fee = _round_money(spend * fee_rate)
+        out[cid] = {
+            "customer": cust,
+            "spend": spend,
+            "service_fee": service_fee,
+            "accounts": acc_counts[cid],
+        }
+    return out
+
+
+def compute_assignment_commission(
+    assignment: StaffCustomerAssignment,
+    spend: Decimal,
+    service_fee: Decimal,
+) -> Decimal:
+    rate = Decimal(str(assignment.commission_rate))
+    if assignment.commission_basis == BASIS_ON_SPEND:
+        return _round_money(spend * rate)
+    return _round_money(service_fee * rate)
+
+
+def _is_new_brought_in_month(
+    assignment: StaffCustomerAssignment,
+    month_start: date,
+    month_end: date,
+) -> bool:
+    if assignment.acquisition_type != ACQUISITION_STAFF_BROUGHT:
+        return False
+    ref_date = assignment.effective_from or (
+        assignment.created_at.date() if assignment.created_at else None
+    )
+    return ref_date is not None and month_start <= ref_date <= month_end
+
+
+def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[str, Any]:
+    target_month = (month or default_month_vn()).strip()
+    month_start, month_end = _month_bounds(target_month)
+
+    members = session.scalars(select(StaffMember).order_by(StaffMember.id.desc())).all()
+    active_assignments = session.scalars(
+        select(StaffCustomerAssignment).where(StaffCustomerAssignment.is_active.is_(True))
+    ).all()
+
+    all_cust_ids = sorted({a.customer_id for a in active_assignments})
+    cust_metrics = _customer_month_metrics(session, all_cust_ids, month_start, month_end)
+
+    asg_by_staff: dict[int, list[StaffCustomerAssignment]] = {}
+    for asg in active_assignments:
+        asg_by_staff.setdefault(asg.staff_id, []).append(asg)
+
+    items: list[dict[str, Any]] = []
+    total_payroll = Decimal("0.00")
+    total_new_brought = 0
+    managed_customer_ids: set[int] = set()
+
+    for m in members:
+        asgs = asg_by_staff.get(m.id, [])
+        base_salary = _round_money(Decimal(str(m.base_salary or 0)))
+        total_commission = Decimal("0.00")
+        total_spend = Decimal("0.00")
+        new_brought = 0
+
+        for asg in asgs:
+            managed_customer_ids.add(asg.customer_id)
+            cm = cust_metrics.get(asg.customer_id, {})
+            spend = cm.get("spend", Decimal("0.00"))
+            service_fee = cm.get("service_fee", Decimal("0.00"))
+            total_spend += spend
+            total_commission += compute_assignment_commission(asg, spend, service_fee)
+            if _is_new_brought_in_month(asg, month_start, month_end):
+                new_brought += 1
+
+        total_commission = _round_money(total_commission)
+        total_income = _round_money(base_salary + total_commission)
+        if m.status == STATUS_ACTIVE:
+            total_payroll += total_income
+        total_new_brought += new_brought
+
+        items.append({
+            "id": m.id,
+            "name": m.name,
+            "phone": m.phone,
+            "telegram_chat_id": m.telegram_chat_id,
+            "telegram_username": m.telegram_username,
+            "role_title": m.role_title,
+            "joined_at": m.joined_at.isoformat() if m.joined_at else None,
+            "base_salary": str(base_salary),
+            "status": m.status,
+            "note": m.note,
+            "user_id": m.user_id,
+            "customers_count": len(asgs),
+            "new_brought_count": new_brought,
+            "customers_spend": str(_round_money(total_spend)),
+            "commission_amount": str(total_commission),
+            "total_income": str(total_income),
+        })
+
+    return {
+        "month": target_month,
+        "summary": {
+            "active_staff_count": sum(1 for m in members if m.status == STATUS_ACTIVE),
+            "managed_customers_count": len(managed_customer_ids),
+            "new_brought_customers_count": total_new_brought,
+            "total_payroll_estimated": str(_round_money(total_payroll)),
+        },
+        "items": items,
+    }
+
+
+def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = None) -> dict[str, Any]:
+    member = session.get(StaffMember, staff_id)
+    if member is None:
+        raise LookupError("Không tìm thấy nhân viên")
+
+    target_month = (month or default_month_vn()).strip()
+    month_start, month_end = _month_bounds(target_month)
+
+    assignments = session.scalars(
+        select(StaffCustomerAssignment)
+        .where(
+            StaffCustomerAssignment.staff_id == member.id,
+            StaffCustomerAssignment.is_active.is_(True),
+        )
+        .order_by(StaffCustomerAssignment.id)
+    ).all()
+    cust_ids = [a.customer_id for a in assignments]
+    cust_metrics = _customer_month_metrics(session, cust_ids, month_start, month_end)
+
+    customer_rows: list[dict[str, Any]] = []
+    total_commission = Decimal("0.00")
+    total_spend = Decimal("0.00")
+    new_brought = 0
+
+    for asg in assignments:
+        cm = cust_metrics.get(asg.customer_id, {})
+        cust = cm.get("customer")
+        if cust is None:
+            continue
+        spend = cm.get("spend", Decimal("0.00"))
+        service_fee = cm.get("service_fee", Decimal("0.00"))
+        commission = compute_assignment_commission(asg, spend, service_fee)
+        total_spend += spend
+        total_commission += commission
+        is_new = _is_new_brought_in_month(asg, month_start, month_end)
+        if is_new:
+            new_brought += 1
+
+        acc = cm.get("accounts", {"live": 0, "die": 0, "total": 0})
+        customer_rows.append({
+            "assignment_id": asg.id,
+            "customer_id": cust.id,
+            "customer_name": cust.name,
+            "customer_fee_rate": str(cust.fee_rate),
+            "acquisition_type": asg.acquisition_type,
+            "commission_basis": asg.commission_basis,
+            "commission_rate": str(asg.commission_rate),
+            "effective_from": asg.effective_from.isoformat() if asg.effective_from else None,
+            "is_new_this_month": is_new,
+            "note": asg.note,
+            "spend": str(spend),
+            "service_fee": str(service_fee),
+            "commission_amount": str(commission),
+            "live_accounts": acc["live"],
+            "die_accounts": acc["die"],
+            "total_accounts": acc["total"],
+        })
+
+    base_salary = _round_money(Decimal(str(member.base_salary or 0)))
+    total_commission = _round_money(total_commission)
+    total_income = _round_money(base_salary + total_commission)
+
+    return {
+        "month": target_month,
+        "staff": {
+            "id": member.id,
+            "name": member.name,
+            "phone": member.phone,
+            "telegram_chat_id": member.telegram_chat_id,
+            "telegram_username": member.telegram_username,
+            "role_title": member.role_title,
+            "joined_at": member.joined_at.isoformat() if member.joined_at else None,
+            "base_salary": str(base_salary),
+            "status": member.status,
+            "note": member.note,
+            "user_id": member.user_id,
+        },
+        "income": {
+            "base_salary": str(base_salary),
+            "total_commission": str(total_commission),
+            "total_income": str(total_income),
+            "customers_spend": str(_round_money(total_spend)),
+            "customers_count": len(customer_rows),
+            "new_brought_count": new_brought,
+        },
+        "customers": customer_rows,
+    }

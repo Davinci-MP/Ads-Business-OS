@@ -10,8 +10,10 @@ export const navigation = [
   { href: "/vias", label: "Dàn VIA", icon: "via" },
   { href: "/adscheck", label: "ADS CHECK", icon: "shield" },
   { href: "/customers", label: "Khách hàng", icon: "customer" },
+  { href: "/staff", label: "Nhân viên", icon: "customer" },
   { href: "/analytics", label: "Phân tích & báo cáo", icon: "analytics" },
   { href: "/auto-set-camp", label: "Thiết lập chiến dịch", icon: "campaign" },
+  { href: "/ads/create", label: "Tạo quảng cáo (thử nghiệm)", icon: "campaign" },
   { href: "/settings", label: "Cài đặt", icon: "settings" },
 ] satisfies Array<{ href: string; label: string; icon: MonoIconName }>;
 export function Sidebar({ collapsed, mobileOpen, onCollapse, onClose, connected, brand }: { collapsed: boolean; mobileOpen: boolean; onCollapse: () => void; onClose: () => void; connected: boolean | null; brand: string }) {
