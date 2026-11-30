@@ -283,6 +283,49 @@ def save_telegram_delivery_pause(session: Session, paused: bool) -> None:
         row.updated_by = "telegram_admin"
 
 
+TELEGRAM_DAILY_REPORT_CONFIG_KEY = "telegram.daily_customer_report"
+
+
+def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
+    """Đọc cấu hình gửi báo cáo ngân sách hàng ngày cho khách hàng (enabled, send_time HH:MM)."""
+    import json
+
+    default = {"enabled": False, "send_time": "09:30"}
+    token = session.scalar(
+        select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DAILY_REPORT_CONFIG_KEY)
+    )
+    if token is None:
+        return default
+    try:
+        parsed = json.loads(_decrypt(token))
+        if not isinstance(parsed, dict):
+            return default
+        send_time = str(parsed.get("send_time") or "09:30").strip()
+        if len(send_time) != 5 or send_time[2] != ":":
+            send_time = "09:30"
+        return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time}
+    except Exception:
+        return default
+
+
+def save_telegram_daily_report_config(session: Session, *, enabled: bool, send_time: str) -> dict[str, Any]:
+    import json
+    import re
+
+    clean_time = send_time.strip()
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clean_time):
+        raise AppSettingsError("Giờ gửi phải theo định dạng HH:MM (00:00 - 23:59).")
+    payload = {"enabled": bool(enabled), "send_time": clean_time}
+    token = _encrypt(json.dumps(payload))
+    row = session.get(AppSetting, TELEGRAM_DAILY_REPORT_CONFIG_KEY)
+    if row is None:
+        session.add(AppSetting(key=TELEGRAM_DAILY_REPORT_CONFIG_KEY, encrypted_value=token, updated_by="telegram_admin"))
+    else:
+        row.encrypted_value = token
+        row.updated_by = "telegram_admin"
+    return payload
+
+
 # --------------------------------------------------------------------- áp dụng vào tiến trình
 _ORIGINAL: dict[str, Any] = {}
 

@@ -43,7 +43,7 @@ def upgrade():
         sa.Column("commission_basis", sa.String(length=32), nullable=False, server_default="ON_SERVICE_FEE"),
         sa.Column("commission_rate", sa.Numeric(6, 4), nullable=False, server_default="0.0000"),
         sa.Column("effective_from", sa.Date(), nullable=True),
-        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),

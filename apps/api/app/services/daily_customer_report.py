@@ -1,0 +1,338 @@
+"""Báo cáo ngân sách hàng ngày qua Telegram cho khách hàng (đọc từ Google Sheet snapshot)."""
+
+from __future__ import annotations
+
+import html
+import logging
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.connectors.sheets import SheetsAPIError
+from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
+from app.db import SessionLocal
+from app.models.customer import Customer
+from app.models.finance import AuditLog, OUTBOX_PENDING, OUTBOX_SENT, TelegramOutbox
+from app.models.sheet_reports import (
+    SheetReportCustomerLink,
+    SheetReportSettings,
+    SheetReportSource,
+)
+from app.services.app_settings import get_telegram_daily_report_config, telegram_delivery_paused
+from app.services.sheet_report_store import SyncBusy, latest_snapshot, sync_source
+from app.services.telegram_bot import get_configured_telegram_connector
+
+logger = logging.getLogger(__name__)
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+DAILY_REPORT_AUDIT_ACTION = "telegram_daily_customer_report"
+
+
+def _fmt_vnd(raw: Any) -> Optional[str]:
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        dec = Decimal(str(raw).strip())
+    except InvalidOperation:
+        return None
+    if not dec.is_finite():
+        return None
+    rounded = dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return f"{rounded:,.0f} đ"
+
+
+def _fmt_currency_amount(raw: Any, currency: str) -> Optional[str]:
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        dec = Decimal(str(raw).strip())
+    except InvalidOperation:
+        return None
+    if not dec.is_finite():
+        return None
+    cur = (currency or "VND").upper()
+    if cur == "VND":
+        return f"{dec.quantize(Decimal('1'), rounding=ROUND_HALF_UP):,.0f} đ"
+    return f"{dec.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f} {cur}"
+
+
+def eligible_customers(session: Session) -> list[Customer]:
+    """Chỉ chọn Customer active đã có đủ cả telegram_chat_id và telegram_username hợp lệ."""
+    rows = session.scalars(
+        select(Customer)
+        .where(
+            Customer.is_active.is_(True),
+            Customer.telegram_chat_id.isnot(None),
+            Customer.telegram_username.isnot(None),
+        )
+        .order_by(Customer.id)
+    ).all()
+    return [
+        c for c in rows
+        if (c.telegram_chat_id or "").strip() and (c.telegram_username or "").strip().lstrip("@")
+    ]
+
+
+def _resolve_current_source(session: Session, period: str) -> Optional[SheetReportSource]:
+    source = session.scalar(
+        select(SheetReportSource).where(
+            SheetReportSource.period == period,
+            SheetReportSource.active.is_(True),
+        )
+    )
+    if source is not None:
+        return source
+    settings_row = session.get(SheetReportSettings, 1)
+    if settings_row and settings_row.default_source_id:
+        default_src = session.get(SheetReportSource, settings_row.default_source_id)
+        if default_src and default_src.active:
+            return default_src
+    return session.scalar(
+        select(SheetReportSource)
+        .where(SheetReportSource.active.is_(True))
+        .order_by(SheetReportSource.period.desc(), SheetReportSource.id.desc())
+        .limit(1)
+    )
+
+
+def _extract_yesterday_spend(tab: Optional[dict[str, Any]], yesterday_iso: str) -> str:
+    if not tab:
+        return "0 đ (Chưa phát sinh)"
+    for day_row in tab.get("daily") or []:
+        if day_row.get("business_date") != yesterday_iso:
+            continue
+        by_cur = day_row.get("spend_by_currency") or {}
+        if not by_cur:
+            break
+        parts = []
+        for cur, val in by_cur.items():
+            formatted = _fmt_currency_amount(val, cur)
+            if formatted:
+                parts.append(formatted)
+        if parts:
+            return " · ".join(parts)
+
+    # Fallback từ account_rows nếu tab chỉ có danh sách dòng tài khoản theo ngày
+    total_by_cur: dict[str, Decimal] = {}
+    for row in tab.get("account_rows") or []:
+        if row.get("business_date") != yesterday_iso:
+            continue
+        orig = row.get("original_spend") or {}
+        val = orig.get("value")
+        cur = str(orig.get("currency") or "VND").upper()
+        if val is None:
+            continue
+        try:
+            dec = Decimal(str(val))
+        except InvalidOperation:
+            continue
+        total_by_cur[cur] = total_by_cur.get(cur, Decimal("0")) + dec
+    if total_by_cur:
+        parts = [_fmt_currency_amount(v, cur) for cur, v in total_by_cur.items()]
+        clean_parts = [p for p in parts if p]
+        if clean_parts:
+            return " · ".join(clean_parts)
+    return "0 đ (Chưa phát sinh)"
+
+
+def build_customer_daily_report(
+    session: Session,
+    customer: Customer,
+    *,
+    now: Optional[datetime] = None,
+    sync_sheet: bool = False,
+) -> dict[str, Any]:
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    now_vn = current.astimezone(VN_TZ)
+    period = now_vn.strftime("%Y-%m")
+    yesterday_vn = (now_vn - timedelta(days=1)).date()
+    yesterday_iso = yesterday_vn.isoformat()
+    yesterday_ddmmyyyy = yesterday_vn.strftime("%d/%m/%Y")
+
+    source = _resolve_current_source(session, period)
+    if sync_sheet and source is not None:
+        try:
+            sync_source(session, source.id, "DAILY_REPORT")
+        except (SheetsAPIError, SyncBusy, ValueError):
+            logger.warning("Không sync lại được Sheet trước giờ gửi báo cáo (source=%s)", source.id)
+
+    tab: Optional[dict[str, Any]] = None
+    link: Optional[SheetReportCustomerLink] = None
+    if source is not None:
+        snapshot = latest_snapshot(session, source.id)
+        link = session.scalar(
+            select(SheetReportCustomerLink).where(
+                SheetReportCustomerLink.source_id == source.id,
+                SheetReportCustomerLink.customer_id == customer.id,
+                SheetReportCustomerLink.active.is_(True),
+            )
+        )
+        if snapshot and link:
+            tabs = snapshot.report.get("customers") or []
+            matches = [t for t in tabs if t.get("sheet_id") == link.sheet_id]
+            if matches:
+                tab = matches[0]
+
+    totals = (tab or {}).get("tab_source_totals") or {}
+    month_spend_val = (totals.get("spend_vnd") or {}).get("value")
+    month_balance_val = (totals.get("current_balance") or {}).get("value")
+
+    month_spend_text = _fmt_vnd(month_spend_val) or "Chưa có số liệu"
+    month_balance_text = _fmt_vnd(month_balance_val) or "Chưa có số liệu"
+    yesterday_spend_text = _extract_yesterday_spend(tab, yesterday_iso)
+
+    sheet_url = (customer.sheet_url or "").strip()
+    if not sheet_url and source is not None:
+        gid = (tab or {}).get("sheet_id") or (link.sheet_id if link else None)
+        if gid is not None:
+            sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={gid}"
+        else:
+            sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit"
+
+    return {
+        "customer_id": customer.id,
+        "customer_name": customer.name,
+        "report_date": now_vn.date().isoformat(),
+        "period": period,
+        "month_spend": month_spend_text,
+        "month_balance": month_balance_text,
+        "yesterday_date": yesterday_ddmmyyyy,
+        "yesterday_spend": yesterday_spend_text,
+        "sheet_url": sheet_url or None,
+    }
+
+
+def format_customer_daily_report_html(data: dict[str, Any]) -> str:
+    safe_name = html.escape(str(data["customer_name"]))
+    safe_period = html.escape(str(data["period"]))
+    safe_month_spend = html.escape(str(data["month_spend"]))
+    safe_month_balance = html.escape(str(data["month_balance"]))
+    safe_yest_date = html.escape(str(data["yesterday_date"]))
+    safe_yest_spend = html.escape(str(data["yesterday_spend"]))
+    sheet_url = data.get("sheet_url")
+    sheet_line = (
+        f'• 🔗 Bảng Sheet chi tiết: <a href="{html.escape(str(sheet_url), quote=True)}">Mở Google Sheet</a>'
+        if sheet_url
+        else "• 🔗 Bảng Sheet chi tiết: Chưa gắn link Sheet"
+    )
+    return (
+        f"📊 <b>BÁO CÁO NGÂN SÁCH HÀNG NGÀY ({safe_period})</b>\n\n"
+        f"• 👤 Khách hàng: <b>{safe_name}</b>\n"
+        f"• 💸 Chi tiêu tháng này: <b>{safe_month_spend}</b>\n"
+        f"• 💰 Số dư tháng này: <b>{safe_month_balance}</b>\n"
+        f"• 📅 Chi tiêu ngày {safe_yest_date}: <b>{safe_yest_spend}</b>\n"
+        f"{sheet_line}\n\n"
+        "<i>Số liệu cập nhật từ Google Sheet đối soát của bạn.</i>"
+    )
+
+
+def _already_queued_today(session: Session, report_date: str, customer_id: int) -> bool:
+    key = f"{report_date}:{customer_id}"
+    return (
+        session.scalar(
+            select(AuditLog.id).where(
+                AuditLog.action == DAILY_REPORT_AUDIT_ACTION,
+                AuditLog.entity_type == "customer",
+                AuditLog.entity_id == key,
+            ).limit(1)
+        )
+        is not None
+    )
+
+
+def run_daily_customer_report_job(
+    session: Optional[Session] = None,
+    *,
+    notifier: Optional[TelegramBotConnector] = None,
+    now: Optional[datetime] = None,
+    force: bool = False,
+    sync_sheet: bool = False,
+) -> dict[str, Any]:
+    """Gửi báo cáo hàng ngày qua TelegramOutbox, chống gửi trùng theo (report_date, customer_id)."""
+    own_session = session is None
+    db = session or SessionLocal()
+    try:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        now_vn = current.astimezone(VN_TZ)
+        report_date = now_vn.date().isoformat()
+        hhmm = now_vn.strftime("%H:%M")
+
+        cfg = get_telegram_daily_report_config(db)
+        if not force:
+            if not cfg["enabled"]:
+                return {"status": "disabled", "queued": 0, "sent": 0}
+            if hhmm < cfg["send_time"]:
+                return {"status": "before_schedule", "send_time": cfg["send_time"], "now": hhmm, "queued": 0, "sent": 0}
+
+        if telegram_delivery_paused(db) and not force:
+            return {"status": "paused", "queued": 0, "sent": 0}
+
+        if sync_sheet:
+            src = _resolve_current_source(db, now_vn.strftime("%Y-%m"))
+            if src is not None:
+                try:
+                    sync_source(db, src.id, "DAILY_REPORT")
+                except (SheetsAPIError, SyncBusy, ValueError):
+                    pass
+
+        tg = notifier or get_configured_telegram_connector(db)
+        customers = eligible_customers(db)
+        queued_rows: list[TelegramOutbox] = []
+        skipped_duplicate = 0
+
+        for cust in customers:
+            if _already_queued_today(db, report_date, cust.id):
+                skipped_duplicate += 1
+                continue
+            data = build_customer_daily_report(db, cust, now=current, sync_sheet=False)
+            html_msg = format_customer_daily_report_html(data)
+            outbox = TelegramOutbox(chat_id=(cust.telegram_chat_id or "").strip(), message=html_msg)
+            db.add(outbox)
+            db.add(
+                AuditLog(
+                    actor="daily_customer_report_job",
+                    action=DAILY_REPORT_AUDIT_ACTION,
+                    entity_type="customer",
+                    entity_id=f"{report_date}:{cust.id}",
+                    detail={"period": data["period"], "chat_id": outbox.chat_id},
+                )
+            )
+            queued_rows.append(outbox)
+
+        db.flush()
+
+        sent_count = 0
+        for row in queued_rows:
+            if telegram_delivery_paused(db):
+                break
+            try:
+                tg.send_message(row.chat_id, row.message, parse_mode="HTML")
+                row.status = OUTBOX_SENT
+                row.sent_at = datetime.now(timezone.utc)
+                row.last_error = None
+                sent_count += 1
+            except TelegramDeliveryPaused:
+                break
+            except TelegramAPIError as exc:
+                row.attempts += 1
+                row.last_error = str(exc)
+
+        db.commit()
+        return {
+            "status": "completed",
+            "report_date": report_date,
+            "eligible": len(customers),
+            "queued": len(queued_rows),
+            "sent": sent_count,
+            "skipped_duplicate": skipped_duplicate,
+        }
+    finally:
+        if own_session:
+            db.close()
