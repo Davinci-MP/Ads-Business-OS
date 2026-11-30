@@ -581,11 +581,17 @@ export type TelegramActivityLog = {
   created_at: string | null;
 };
 
+export type TelegramStaffScopeEntry = {
+  name: string;
+  customer_ids: number[];
+};
+
 export type TelegramConfigInfo = {
   has_token: boolean;
   has_webhook_secret?: boolean;
   admin_chat_id: string;
   allowed_chat_ids: string;
+  staff_customer_scope?: Record<string, TelegramStaffScopeEntry>;
   webhook_url: string;
   /** URL webhook đúng cho máy chủ đang phục vụ (rỗng khi chạy local). */
   suggested_webhook_url?: string;

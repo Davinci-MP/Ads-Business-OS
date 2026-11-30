@@ -16,6 +16,7 @@ class ToolContext:
     telegram_chat_id: Optional[str] = None
     customer_id: Optional[int] = None
     customer_name: Optional[str] = None
+    allowed_customer_ids: Optional[list[int]] = None
 
 
 @dataclass

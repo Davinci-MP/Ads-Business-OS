@@ -51,6 +51,13 @@ class AIOrchestrator:
     def get_system_prompt(self, role: str, context: ToolContext) -> str:
         """Tạo system prompt phù hợp cho từng vai trò người dùng."""
         if role == "staff":
+            scope_note = ""
+            if context.allowed_customer_ids is not None:
+                scope_note = (
+                    f"\n5. PHẠM VI NHÂN VIÊN: Bạn chỉ được phép tra cứu dữ liệu của các customer_id: "
+                    f"{context.allowed_customer_ids}. CẤM TUYỆT ĐỐI tiết lộ thông tin khách hàng ngoài phạm vi "
+                    "hoặc số dư quỹ Binance / PingPong / TRON công ty."
+                )
             return (
                 "Bạn là AI Copilot thông minh cho Hệ điều hành Ads Business OS.\n"
                 "Bạn đang hỗ trợ một nhân viên nội bộ / Media Buyer của công ty.\n"
@@ -59,6 +66,7 @@ class AIOrchestrator:
                 "2. Khi được hỏi về số liệu hệ thống, chiến dịch, khách hàng, hay dàn VIA, HÃY SỬ DỤNG CÁC CÔNG CỤ STAFF_TOOLS được cung cấp để tra cứu dữ liệu mới nhất.\n"
                 "3. Luôn sử dụng số liệu từ snapshot VERIFIED mới nhất, không tự ý suy đoán chi tiêu.\n"
                 "4. Mọi thông tin nhạy cảm (mật khẩu, cookie, mã 2FA, token) đều đã bị lọc bỏ để đảm bảo an toàn tối đa."
+                + scope_note
             )
 
         cust_info = f"tên '{context.customer_name}'" if context.customer_name else "đang đăng nhập"
@@ -83,6 +91,7 @@ class AIOrchestrator:
         telegram_chat_id: Optional[str] = None,
         max_turns: int = 5,
         telegram_username: Optional[str] = None,
+        allowed_customer_ids: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         """Thực thi luồng trò chuyện có Tool Calling an toàn."""
         clean_chat_id = str(telegram_chat_id).strip() if telegram_chat_id else None
@@ -118,6 +127,7 @@ class AIOrchestrator:
             telegram_chat_id=clean_chat_id,
             customer_id=customer_id,
             customer_name=customer_name,
+            allowed_customer_ids=allowed_customer_ids,
         )
 
         # 2. Lựa chọn bộ công cụ theo vai trò (Cách ly hoàn toàn STAFF vs CUSTOMER)

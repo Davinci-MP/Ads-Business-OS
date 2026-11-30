@@ -25,6 +25,40 @@ from app.services.ai.tools.base import ToolContext, ToolDefinition
 
 def staff_get_system_overview(db: Session, context: ToolContext, **kwargs: Any) -> dict[str, Any]:
     """Lấy tổng quan tình hình toàn hệ thống: chi tiêu hôm nay, số chiến dịch, tài khoản và dàn VIA."""
+    if context.allowed_customer_ids is not None:
+        if not context.allowed_customer_ids:
+            return {"status": "restricted", "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+        total_campaigns = db.scalar(
+            select(func.count(Campaign.id)).where(Campaign.customer_id.in_(context.allowed_customer_ids))
+        ) or 0
+        active_campaigns = db.scalar(
+            select(func.count(Campaign.id)).where(
+                Campaign.customer_id.in_(context.allowed_customer_ids),
+                Campaign.meta_status == "ACTIVE",
+            )
+        ) or 0
+        total_accounts = db.scalar(
+            select(func.count(AdAccountAssignment.ad_account_id)).where(
+                AdAccountAssignment.customer_id.in_(context.allowed_customer_ids),
+                AdAccountAssignment.valid_to == None,
+            )
+        ) or 0
+        total_customers = db.scalar(
+            select(func.count(Customer.id)).where(
+                Customer.is_active == True,
+                Customer.id.in_(context.allowed_customer_ids),
+            )
+        ) or 0
+        return {
+            "status": "success",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "total_campaigns": total_campaigns,
+            "active_campaigns": active_campaigns,
+            "total_ad_accounts": total_accounts,
+            "active_customers": total_customers,
+            "scoped_customer_ids": context.allowed_customer_ids,
+        }
+
     total_campaigns = db.scalar(select(func.count(Campaign.id))) or 0
     active_campaigns = db.scalar(select(func.count(Campaign.id)).where(Campaign.meta_status == "ACTIVE")) or 0
     total_accounts = db.scalar(select(func.count(AdAccount.id))) or 0
@@ -88,6 +122,10 @@ def staff_search_campaigns(
 ) -> dict[str, Any]:
     """Tìm kiếm danh sách chiến dịch theo từ khóa hoặc trạng thái."""
     query = select(Campaign)
+    if context.allowed_customer_ids is not None:
+        if not context.allowed_customer_ids:
+            return {"status": "restricted", "count": 0, "campaigns": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+        query = query.where(Campaign.customer_id.in_(context.allowed_customer_ids))
     if keyword and keyword.strip():
         query = query.where(Campaign.name.ilike(f"%{keyword.strip()}%"))
     if status and status.strip():
@@ -192,11 +230,13 @@ def staff_get_customers_summary(
 ) -> dict[str, Any]:
     """Xem danh sách khách hàng, tỷ lệ phí dịch vụ, và số dư ví tạm ứng."""
     limit_val = min(max(1, limit), 50)
+    query = select(Customer).where(Customer.is_active == True)
+    if context.allowed_customer_ids is not None:
+        if not context.allowed_customer_ids:
+            return {"status": "restricted", "count": 0, "customers": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+        query = query.where(Customer.id.in_(context.allowed_customer_ids))
     customers = db.scalars(
-        select(Customer)
-        .where(Customer.is_active == True)
-        .order_by(Customer.name)
-        .limit(limit_val)
+        query.order_by(Customer.name).limit(limit_val)
     ).all()
 
     results = []
@@ -237,6 +277,14 @@ def staff_get_ad_accounts(
 ) -> dict[str, Any]:
     """Tra cứu danh sách tài khoản quảng cáo và Business Manager."""
     query = select(AdAccount)
+    if context.allowed_customer_ids is not None:
+        if not context.allowed_customer_ids:
+            return {"status": "restricted", "count": 0, "ad_accounts": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+        assigned_ids = select(AdAccountAssignment.ad_account_id).where(
+            AdAccountAssignment.customer_id.in_(context.allowed_customer_ids),
+            AdAccountAssignment.valid_to == None,
+        )
+        query = query.where(AdAccount.id.in_(assigned_ids))
     if status and status.strip():
         query = query.where(AdAccount.status == status.strip().upper())
 

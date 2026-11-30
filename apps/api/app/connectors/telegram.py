@@ -251,6 +251,28 @@ class TelegramBotConnector:
             if not isinstance(result, dict) or result.get("ok") is not True or result.get("result") is not True:
                 raise TelegramAPIError("Telegram chưa xác nhận cập nhật menu lệnh. Vui lòng thử lại.")
 
+    def set_chat_commands(self, chat_id: Any, commands: list[dict[str, str]]) -> None:
+        """Cập nhật menu lệnh riêng cho một chat cụ thể (vd: nhân viên)."""
+        cid = str(chat_id or "").strip()
+        if not cid:
+            return
+        if self._use_mock:
+            raise TelegramAPIError("Cần cấu hình Bot Token thật trước khi cập nhật menu lệnh.")
+        scope_chat: int | str = int(cid) if cid.lstrip("-").isdigit() else cid
+        payload: dict[str, Any] = {"commands": commands, "scope": {"type": "chat", "chat_id": scope_chat}}
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{self._token}/setMyCommands",
+                json=payload,
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+            result = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise TelegramAPIError(f"Không cập nhật được menu lệnh cho chat {cid}.") from None
+        if not isinstance(result, dict) or result.get("ok") is not True or result.get("result") is not True:
+            raise TelegramAPIError(f"Telegram chưa xác nhận menu lệnh cho chat {cid}.")
+
     def delete_webhook(self) -> dict[str, Any]:
         """Xoá cấu hình Webhook (để chuyển sang chế độ Polling)."""
         if self._use_mock:
