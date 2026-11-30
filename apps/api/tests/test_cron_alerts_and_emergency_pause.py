@@ -18,7 +18,7 @@ from app.services.telegram_bot import TelegramBotAgent
 
 
 def test_cron_config_save_and_budget_alert_private_only_with_trc20_and_bank(db):
-    now = datetime(2026, 12, 6, 8, 0, tzinfo=timezone.utc)  # 15:00 VN
+    now = datetime(2027, 3, 6, 8, 0, tzinfo=timezone.utc)  # 15:00 VN
     saved = save_realtime_monitor_config(
         db,
         {
@@ -60,9 +60,9 @@ def test_cron_config_save_and_budget_alert_private_only_with_trc20_and_bank(db):
     db.flush()
 
     src = SheetReportSource(
-        period="2026-12",
+        period="2027-03",
         spreadsheet_id="sheet_cron_1",
-        name="T12",
+        name="T03/2027",
         mapping_version="v1",
         mapping_config={},
         active=True,

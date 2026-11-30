@@ -89,7 +89,7 @@ def test_sync_c4_cho_1_khach_va_toan_bo_khach(db):
     db.flush()
 
     src = SheetReportSource(
-        period="2026-11",
+        period="2027-04",
         spreadsheet_id="sheet_c4_test",
         name="Báo cáo C4",
         mapping_version="v1",
@@ -130,6 +130,18 @@ def test_sync_c4_cho_1_khach_va_toan_bo_khach(db):
         },
     )
     db.add(snap)
+    db.flush()
+    # Mô phỏng snapshot #6 PARTIAL / 0 tab mới hơn -> sync C4:C vẫn phải fallback sang snap có dữ liệu tab
+    db.add(
+        SheetReportSnapshot(
+            source_id=src.id,
+            read_at=datetime.now(timezone.utc),
+            mapping_version="v1",
+            mapping_config={},
+            quality="PARTIAL",
+            report={"status": "PARTIAL", "customers": []},
+        )
+    )
     db.add_all([
         SheetReportCustomerLink(
             source_id=src.id, sheet_id=11, source_title="C4_KHACH_1", customer_id=c1.id, active=True

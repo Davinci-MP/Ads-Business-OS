@@ -9,12 +9,29 @@ from sqlalchemy.orm import Session
 
 from app.models.ad_account import AdAccountAssignment
 from app.models.customer import Customer
-from app.models.sheet_reports import SheetReportClosure, SheetReportCustomerLink, SheetReportSource, SheetReportSyncAttempt
+from app.models.sheet_reports import SheetReportClosure, SheetReportCustomerLink, SheetReportSnapshot, SheetReportSource, SheetReportSyncAttempt
 from app.services.sheet_report_store import latest_snapshot
 
 
+def _latest_non_empty_snapshot(session: Session, source_id: int) -> SheetReportSnapshot | None:
+    """Ưu tiên snapshot mới nhất có dữ liệu tab khách hàng (tránh bị snapshot PARTIAL 0 tab che mất)."""
+    latest = latest_snapshot(session, source_id)
+    if latest is not None and (latest.report or {}).get("customers"):
+        return latest
+    recent = session.scalars(
+        select(SheetReportSnapshot)
+        .where(SheetReportSnapshot.source_id == source_id)
+        .order_by(SheetReportSnapshot.id.desc())
+        .limit(10)
+    ).all()
+    for snap in recent:
+        if (snap.report or {}).get("customers"):
+            return snap
+    return latest
+
+
 def customer_sheets_overview(session: Session, source: SheetReportSource) -> dict:
-    snapshot = latest_snapshot(session, source.id)
+    snapshot = _latest_non_empty_snapshot(session, source.id)
     closure = session.scalar(select(SheetReportClosure).where(SheetReportClosure.source_id == source.id))
     last_attempt = session.scalar(
         select(SheetReportSyncAttempt).where(SheetReportSyncAttempt.source_id == source.id)
@@ -448,7 +465,7 @@ def get_customer_c4_suggestions(
             "conflicts": [],
             "missing_in_system": [],
         }
-    snapshot = latest_snapshot(session, source.id)
+    snapshot = _latest_non_empty_snapshot(session, source.id)
     link = session.scalar(
         select(SheetReportCustomerLink).where(
             SheetReportCustomerLink.source_id == source.id,
@@ -570,7 +587,7 @@ def sync_customer_ad_accounts_from_sheets(
             "results": [],
         }
 
-    snapshot = latest_snapshot(session, source.id)
+    snapshot = _latest_non_empty_snapshot(session, source.id)
     tabs_by_sheet = {
         t.get("sheet_id"): t
         for t in ((snapshot.report.get("customers") or []) if snapshot else [])

@@ -1694,6 +1694,11 @@ def fetch_accounts_for_bm_service(
         balance = normalize_amount(raw_item.get("balance", 0.0), curr)
         total_spend = normalize_amount(raw_item.get("amount_spent", 0.0), curr)
 
+        funding_summary = (
+            str(funding.get("display_string") or "").strip()
+            if isinstance(funding, dict)
+            else ""
+        ) or (f"{card_brand or 'CARD'} - {card_last4}" if card_last4 else None)
         acc = session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act_id))
         if acc:
             acc.account_type = "BM"
@@ -1707,11 +1712,17 @@ def fetch_accounts_for_bm_service(
             acc.balance = balance
             if thresh > 0:
                 acc.threshold = thresh
+                acc.threshold_amount = thresh
+            acc.ad_trust_dsl = ad_trust_dsl
+            acc.hidden_limit = ad_trust_dsl
             acc.total_spend = total_spend
             if card_brand:
                 acc.payment_card_brand = card_brand
             if card_last4:
                 acc.payment_card_last4 = card_last4
+                acc.funding_source_last_four = card_last4
+            if funding_summary:
+                acc.funding_source_summary = funding_summary
             acc.updated_at = now
         else:
             acc = SyncedAdAccount(
@@ -1725,10 +1736,14 @@ def fetch_accounts_for_bm_service(
                 currency=curr,
                 balance=balance,
                 threshold=thresh,
-                ad_trust_dsl=0.0,
+                threshold_amount=thresh,
+                ad_trust_dsl=ad_trust_dsl,
+                hidden_limit=ad_trust_dsl,
                 total_spend=total_spend,
                 payment_card_brand=card_brand,
                 payment_card_last4=card_last4,
+                funding_source_last_four=card_last4,
+                funding_source_summary=funding_summary,
                 timezone_name=str(raw_item.get("timezone_name") or "Asia/Ho_Chi_Minh | GMT+7"),
             )
             session.add(acc)
@@ -4181,15 +4196,23 @@ def ingest_extension_payload(
             "balance": str(a.balance or 0),
             "threshold": str(a.threshold or a.threshold_amount or ""),
             "threshold_amount": str(a.threshold_amount or a.threshold or ""),
-            "spend_cap": str(a.daily_budget or "0"),
+            "spend_cap": str(a.spend_cap or a.daily_budget or "0"),
             "daily_budget": str(a.daily_budget or "0"),
             "card_last4": a.payment_card_last4 or a.funding_source_last_four or "",
             "funding_source_last_four": a.funding_source_last_four or a.payment_card_last4 or "",
             "card_type": a.payment_card_brand or "VISA",
             "payment_card_brand": a.payment_card_brand or "VISA",
             "card_bin": a.card_bin or "",
-            "funding_source_summary": a.funding_source_summary or "",
-            "hidden_limit": float(a.hidden_limit or a.ad_trust_dsl or 0.0),
+            "funding_source_summary": (
+                a.funding_source_summary
+                or (
+                    f"{a.payment_card_brand or 'CARD'} - {a.payment_card_last4 or a.funding_source_last_four}"
+                    if (a.payment_card_last4 or a.funding_source_last_four)
+                    else ""
+                )
+            ),
+            "ad_trust_dsl": float(a.ad_trust_dsl if a.ad_trust_dsl is not None else (a.hidden_limit or 0.0)),
+            "hidden_limit": float(a.hidden_limit if a.hidden_limit is not None else (a.ad_trust_dsl or 0.0)),
             "location_verified": bool(a.location_verified),
             "appeal_status": a.appeal_status or "NONE",
             "hidden_admin_count": a.hidden_admin_count or 0,

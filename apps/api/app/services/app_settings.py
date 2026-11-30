@@ -412,6 +412,89 @@ def save_realtime_monitor_config(
     return payload
 
 
+TELEGRAM_DAILY_BROADCAST_CONFIG_KEY = "telegram.daily_customer_broadcast"
+ALLOWED_BROADCAST_TYPES = ("Nhắc nhở", "Chúc mừng", "Khuyến mãi", "Thông báo")
+
+
+def get_daily_broadcast_config(session: Session) -> dict[str, Any]:
+    """Đọc cấu hình gửi tin nhắn thông báo/khuyến mãi/chúc mừng tự động hàng ngày."""
+    import json
+
+    default: dict[str, Any] = {
+        "enabled": False,
+        "send_time": "09:00",
+        "message_type": "Thông báo",
+        "message_template": "Xin chào {customer_name}, chúc bạn một ngày chạy quảng cáo hiệu quả!",
+        "recipient_mode": "all",
+        "customer_ids": [],
+    }
+    token = session.scalar(
+        select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DAILY_BROADCAST_CONFIG_KEY)
+    )
+    if token is None:
+        return default
+    try:
+        parsed = json.loads(_decrypt(token))
+        if not isinstance(parsed, dict):
+            return default
+        send_time = str(parsed.get("send_time") or "09:00").strip()
+        if len(send_time) != 5 or send_time[2] != ":":
+            send_time = "09:00"
+        mtype = str(parsed.get("message_type") or "Thông báo").strip()
+        if mtype not in ALLOWED_BROADCAST_TYPES:
+            mtype = "Thông báo"
+        rmode = str(parsed.get("recipient_mode") or "all").strip()
+        if rmode not in ("all", "selected"):
+            rmode = "all"
+        cids = [int(x) for x in (parsed.get("customer_ids") or []) if str(x).isdigit()]
+        return {
+            "enabled": bool(parsed.get("enabled", False)),
+            "send_time": send_time,
+            "message_type": mtype,
+            "message_template": str(parsed.get("message_template") or default["message_template"]),
+            "recipient_mode": rmode,
+            "customer_ids": cids,
+        }
+    except Exception:
+        return default
+
+
+def save_daily_broadcast_config(session: Session, data: dict[str, Any], updated_by: str = "telegram_admin") -> dict[str, Any]:
+    import json
+    import re
+
+    send_time = str(data.get("send_time") or "09:00").strip()
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", send_time):
+        raise AppSettingsError("Giờ gửi phải theo định dạng HH:MM (00:00 - 23:59).")
+    mtype = str(data.get("message_type") or "Thông báo").strip()
+    if mtype not in ALLOWED_BROADCAST_TYPES:
+        mtype = "Thông báo"
+    rmode = str(data.get("recipient_mode") or "all").strip()
+    if rmode not in ("all", "selected"):
+        rmode = "all"
+    template = str(data.get("message_template") or "").strip()
+    if not template:
+        raise AppSettingsError("Nội dung tin nhắn không được để trống.")
+    cids = sorted({int(x) for x in (data.get("customer_ids") or []) if str(x).isdigit()})
+
+    payload = {
+        "enabled": bool(data.get("enabled", False)),
+        "send_time": send_time,
+        "message_type": mtype,
+        "message_template": template,
+        "recipient_mode": rmode,
+        "customer_ids": cids,
+    }
+    token = _encrypt(json.dumps(payload, ensure_ascii=False))
+    row = session.get(AppSetting, TELEGRAM_DAILY_BROADCAST_CONFIG_KEY)
+    if row is None:
+        session.add(AppSetting(key=TELEGRAM_DAILY_BROADCAST_CONFIG_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    return payload
+
+
 # --------------------------------------------------------------------- áp dụng vào tiến trình
 _ORIGINAL: dict[str, Any] = {}
 

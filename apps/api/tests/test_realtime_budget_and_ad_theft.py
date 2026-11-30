@@ -22,7 +22,7 @@ from app.services.telegram_bot import TelegramBotAgent
 
 
 def test_budget_alert_sends_once_per_day_no_spam(db):
-    now = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)  # 17:00 VN
+    now = datetime(2027, 2, 5, 10, 0, tzinfo=timezone.utc)  # 17:00 VN
     cust = Customer(
         name="XINZHAO",
         telegram_chat_id="900111",
@@ -58,7 +58,7 @@ def test_budget_alert_sends_once_per_day_no_spam(db):
     db.add(
         SpendSnapshot(
             campaign_id=camp.id,
-            snapshot_at=datetime(2026, 12, 5, 2, 0, tzinfo=timezone.utc),
+            snapshot_at=datetime(2027, 2, 5, 2, 0, tzinfo=timezone.utc),
             spend_amount=Decimal("1000000"),
             currency="VND",
             source="META_API",
@@ -80,9 +80,9 @@ def test_budget_alert_sends_once_per_day_no_spam(db):
     )
 
     src = SheetReportSource(
-        period="2026-12",
+        period="2027-02",
         spreadsheet_id="sheet_rt_test_1",
-        name="Tháng 12/2026",
+        name="Tháng 02/2027",
         mapping_version="v1",
         mapping_config={},
         active=True,

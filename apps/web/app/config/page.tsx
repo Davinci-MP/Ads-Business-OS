@@ -181,8 +181,17 @@ export default function ConfigPage() {
     } finally { setReading(false); }
   }, [loadWallet]);
 
-  const fmtAt = (iso?: string | null) =>
-    iso ? new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "—";
+  const fmtAt = (iso?: string | null) => {
+    if (!iso) return "—";
+    try {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime())
+        ? "—"
+        : d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+    } catch {
+      return "—";
+    }
+  };
 
   return (
     <div className="w-full space-y-6">
@@ -261,7 +270,7 @@ export default function ConfigPage() {
                 </span>
               </li>
               <li>
-                Số dư USDT: <b>{config.wallet.latest_balance?.balance ?? "—"}</b>
+                Số dư USDT: <b>{typeof config.wallet.latest_balance?.balance === "object" ? "—" : (config.wallet.latest_balance?.balance ?? "—")}</b>
                 {config.wallet.latest_balance?.balance == null && " (không giả 0)"}
               </li>
               <li>Thời điểm đọc: {fmtAt(config.wallet.latest_balance?.read_at)}</li>
@@ -269,7 +278,7 @@ export default function ConfigPage() {
                 Trạng thái kết nối:{" "}
                 <b>{config.wallet.last_error ? "LỖI" : config.wallet.last_ok_at ? "OK" : "CHƯA ĐỌC"}</b>
               </li>
-              {config.wallet.last_error && (<li style={{ color: "crimson" }}>Lỗi gần nhất: {config.wallet.last_error}</li>)}
+              {config.wallet.last_error && (<li style={{ color: "crimson" }}>Lỗi gần nhất: {String(config.wallet.last_error)}</li>)}
             </ul>
             <button type="button" onClick={() => void readBalance()} disabled={reading}>
               {reading ? "Đang đọc…" : "Cập nhật số dư"}
@@ -280,7 +289,7 @@ export default function ConfigPage() {
         <details style={{ marginTop: 12 }}>
           <summary>Lưu ý an toàn & đối soát</summary>
           <ul>
-            {(config?.disclaimers ?? []).map((d) => (<li key={d}>{d}</li>))}
+            {(Array.isArray(config?.disclaimers) ? config.disclaimers : []).map((d, idx) => (<li key={`${idx}-${String(d)}`}>{String(d)}</li>))}
           </ul>
         </details>
       </section>

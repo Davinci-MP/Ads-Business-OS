@@ -47,6 +47,7 @@ def build_scheduler() -> BackgroundScheduler:
     from app.jobs.meta_risk_job import meta_risk_job
     from app.jobs.prepaid_job import prepaid_billing_job
     from app.jobs.token_keepalive import auto_verify_via_tokens
+    from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
     from app.services.daily_customer_report import run_daily_customer_report_job
 
     scheduler = BackgroundScheduler(timezone=VN_TZ)
@@ -58,6 +59,15 @@ def build_scheduler() -> BackgroundScheduler:
         minutes=1,
         id="daily_customer_telegram_report",
         kwargs={"sync_sheet": True},
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_daily_customer_broadcast_job,
+        "interval",
+        minutes=1,
+        id="daily_customer_broadcast",
         max_instances=1,
         coalesce=True,
         replace_existing=True,
