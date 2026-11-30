@@ -1,0 +1,176 @@
+"""Kiểm thử đọc cột C4:C trên Google Sheet và tự động đối chiếu/gán TKQC cho khách hàng."""
+
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+from app.db import get_db
+from app.main import app
+from app.models.customer import Customer
+from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSnapshot, SheetReportSource
+from app.models.via import SyncedAdAccount, ViaProfile
+from app.services.customer_sheets import (
+    extract_c4_act_ids_from_tab,
+    get_customer_c4_suggestions,
+    normalize_act_id,
+    sync_customer_ad_accounts_from_sheets,
+)
+from app.services.via_manager import encrypt_via_credentials
+
+
+def test_normalize_act_id_va_extract_c4():
+    assert normalize_act_id("1234567890") == "1234567890"
+    assert normalize_act_id(" 'act_1234567890' ") == "1234567890"
+    assert normalize_act_id("ACT_98765432") == "98765432"
+    assert normalize_act_id("Tổng cộng") is None
+    assert normalize_act_id("12345") is None
+    assert normalize_act_id("") is None
+
+    tab = {
+        "account_rows": [
+            {"row_number": 3, "account_id": "1111111111"},  # dòng tiêu đề (<4) -> bỏ qua
+            {"row_number": 4, "account_id": "act_2222222222"},
+            {"row_number": 5, "account_id": "Tổng"},
+            {"row_number": 6, "account_id": "'3333333333'"},
+            {"row_number": 7, "account_id": "2222222222"},  # trùng -> dedupe
+        ]
+    }
+    assert extract_c4_act_ids_from_tab(tab) == ["2222222222", "3333333333"]
+
+
+def test_sync_c4_cho_1_khach_va_toan_bo_khach(db):
+    via = ViaProfile(
+        uid="9900112233",
+        profile_name="VIA C4 Test",
+        profile_dir="profiles/c4",
+        user_agent="UA",
+        encrypted_credentials=encrypt_via_credentials({"access_token": "EAAQc4test"}),
+        token_status="ACTIVE",
+    )
+    db.add(via)
+    db.flush()
+
+    c1 = Customer(name="C4_KHACH_1", is_active=True)
+    c2 = Customer(name="C4_KHACH_2", is_active=True)
+    db.add_all([c1, c2])
+    db.flush()
+
+    acc_unassigned = SyncedAdAccount(
+        via_profile_id=via.id,
+        act_id="1000000001",
+        name="TK Chưa Gán",
+        status_dot="LIVE",
+        currency="USD",
+    )
+    acc_matched = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=c1.id,
+        act_id="1000000002",
+        name="TK Đã Khớp C1",
+        status_dot="LIVE",
+        currency="USD",
+    )
+    acc_conflict = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=c2.id,
+        act_id="1000000003",
+        name="TK Thuộc C2",
+        status_dot="LIVE",
+        currency="USD",
+    )
+    acc_for_c2 = SyncedAdAccount(
+        via_profile_id=via.id,
+        act_id="1000000004",
+        name="TK Chưa Gán Cho C2",
+        status_dot="LIVE",
+        currency="USD",
+    )
+    db.add_all([acc_unassigned, acc_matched, acc_conflict, acc_for_c2])
+    db.flush()
+
+    src = SheetReportSource(
+        period="2026-11",
+        spreadsheet_id="sheet_c4_test",
+        name="Báo cáo C4",
+        mapping_version="v1",
+        mapping_config={},
+        active=True,
+        sync_enabled=False,
+    )
+    db.add(src)
+    db.flush()
+
+    snap = SheetReportSnapshot(
+        source_id=src.id,
+        read_at=datetime.now(timezone.utc),
+        mapping_version="v1",
+        mapping_config={},
+        quality="READY",
+        report={
+            "status": "READY",
+            "customers": [
+                {
+                    "sheet_id": 11,
+                    "source_sheet": "C4_KHACH_1",
+                    "account_rows": [
+                        {"row_number": 4, "account_id": "1000000001"},
+                        {"row_number": 5, "account_id": "act_1000000002"},
+                        {"row_number": 6, "account_id": "1000000003"},
+                        {"row_number": 7, "account_id": "9999999999"},
+                    ],
+                },
+                {
+                    "sheet_id": 22,
+                    "source_sheet": "C4_KHACH_2",
+                    "account_rows": [
+                        {"row_number": 4, "account_id": "1000000004"},
+                    ],
+                },
+            ],
+        },
+    )
+    db.add(snap)
+    db.add_all([
+        SheetReportCustomerLink(
+            source_id=src.id, sheet_id=11, source_title="C4_KHACH_1", customer_id=c1.id, active=True
+        ),
+        SheetReportCustomerLink(
+            source_id=src.id, sheet_id=22, source_title="C4_KHACH_2", customer_id=c2.id, active=True
+        ),
+    ])
+    db.commit()
+
+    # 1. Kiểm tra gợi ý chỉ đọc trước khi sync
+    sugg = get_customer_c4_suggestions(db, c1.id, source_id=src.id)
+    assert sugg["suggested_account_ids"] == ["1000000001", "1000000002"]
+    assert sugg["missing_in_system"] == ["9999999999"]
+    assert len(sugg["conflicts"]) == 1
+    assert sugg["conflicts"][0]["current_customer_id"] == c2.id
+
+    # 2. Đồng bộ C4:C cho riêng c1
+    res_c1 = sync_customer_ad_accounts_from_sheets(db, source_id=src.id, customer_id=c1.id)
+    db.commit()
+    assert [x["act_id"] for x in res_c1["auto_assigned"]] == ["1000000001"]
+    assert [x["act_id"] for x in res_c1["already_matched"]] == ["1000000002"]
+    assert [x["act_id"] for x in res_c1["conflicts"]] == ["1000000003"]
+    assert res_c1["missing_in_system"] == ["9999999999"]
+
+    db.refresh(acc_unassigned)
+    db.refresh(acc_conflict)
+    assert acc_unassigned.customer_id == c1.id
+    assert acc_conflict.customer_id == c2.id  # không tự ý ghi đè
+
+    # 3. Đồng bộ toàn bộ khách hàng trên nguồn Sheet (qua API endpoint)
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        all_res = client.post(f"/api/v1/sheets/sources/{src.id}/sync-customer-ad-accounts")
+        assert all_res.status_code == 200
+        body = all_res.json()
+        assert body["total_customers_processed"] == 2
+        assert body["total_auto_assigned"] == 1  # acc_for_c2 cho c2
+        db.refresh(acc_for_c2)
+        assert acc_for_c2.customer_id == c2.id
+    finally:
+        client.close()
+        app.dependency_overrides.clear()

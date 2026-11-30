@@ -92,6 +92,19 @@ type CustomerReport = {
     observed_spend: string | null;
     sheet_spend: string | null;
   }[];
+  sheet_c4_suggestions?: {
+    source_id: number | null;
+    c4_act_ids: string[];
+    suggested_account_ids: string[];
+    already_matched: Array<{ act_id: string; name: string; status_dot: string | null }>;
+    conflicts: Array<{
+      act_id: string;
+      name: string;
+      current_customer_id: number;
+      current_customer_name: string;
+    }>;
+    missing_in_system: string[];
+  };
   fee_note: string;
   error?: string;
 };
@@ -120,6 +133,9 @@ export default function CustomerDetailPage() {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [c4SyncMsg, setC4SyncMsg] = useState<string | null>(null);
+  const [dismissMissingC4, setDismissMissingC4] = useState(false);
+  const [ignoredConflicts, setIgnoredConflicts] = useState<string[]>([]);
 
   // Edit profile form states
   const [editName, setEditName] = useState("");
@@ -199,13 +215,26 @@ export default function CustomerDetailPage() {
     });
   }, [accountQuery, assignedAccounts, statusFilter]);
 
+  const suggestedIdSet = useMemo(
+    () => new Set(report?.sheet_c4_suggestions?.suggested_account_ids || []),
+    [report?.sheet_c4_suggestions?.suggested_account_ids]
+  );
+
   const visibleAssignModalAccounts = useMemo(() => {
     const q = assignSearch.trim().toLowerCase();
-    if (!q) return allAccounts;
-    return allAccounts.filter((acc) =>
-      `${acc.name || ""} act_${acc.act_id.replace(/^act_/, "")}`.toLowerCase().includes(q)
-    );
-  }, [allAccounts, assignSearch]);
+    const filtered = !q
+      ? allAccounts
+      : allAccounts.filter((acc) =>
+          `${acc.name || ""} act_${acc.act_id.replace(/^act_/, "")}`.toLowerCase().includes(q)
+        );
+    return [...filtered].sort((a, b) => {
+      const aClean = a.act_id.replace(/^act_/, "");
+      const bClean = b.act_id.replace(/^act_/, "");
+      const aHit = suggestedIdSet.has(aClean) ? 1 : 0;
+      const bHit = suggestedIdSet.has(bClean) ? 1 : 0;
+      return bHit - aHit;
+    });
+  }, [allAccounts, assignSearch, suggestedIdSet]);
 
   const latestDaily = useMemo(() => {
     const rows = report?.daily_spend.rows || [];
@@ -320,6 +349,31 @@ export default function CustomerDetailPage() {
     try {
       await postJson(`/customers/${id}/sheet-sync/approve`, { actor: "owner" });
       await loadAll();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const syncFromSheetC4 = async (forceActIds?: string[]) => {
+    if (!id || saving) return;
+    setSaving(true);
+    setC4SyncMsg(null);
+    try {
+      const res = await postJson<{
+        auto_assigned: Array<{ act_id: string }>;
+        already_matched: Array<{ act_id: string }>;
+        conflicts: Array<{ act_id: string }>;
+        missing_in_system: string[];
+      }>(`/customers/${id}/sync-ad-accounts-from-sheet`, {
+        force_act_ids: forceActIds || [],
+      });
+      setC4SyncMsg(
+        `Đã tự gán ${res.auto_assigned.length} TKQC từ cột C4:C (${res.already_matched.length} đã khớp, ${res.conflicts.length} xung đột, ${res.missing_in_system.length} chưa có trên hệ thống).`
+      );
+      setDismissMissingC4(false);
+      await loadAll();
+    } catch (err) {
+      setC4SyncMsg(err instanceof Error ? err.message : "Không đồng bộ được TKQC từ Sheet.");
     } finally {
       setSaving(false);
     }
@@ -505,15 +559,110 @@ export default function CustomerDetailPage() {
       {/* TAB 1: TKQC đang gán */}
       {activeTab === "accounts" && (
         <div className="space-y-4">
+          {c4SyncMsg && (
+            <div className="rounded-xl border border-blue-300 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-900 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-200">
+              {c4SyncMsg}
+            </div>
+          )}
+
+          {(() => {
+            const missing = dismissMissingC4
+              ? []
+              : report.sheet_c4_suggestions?.missing_in_system || [];
+            const conflicts = (report.sheet_c4_suggestions?.conflicts || []).filter(
+              (item) => !ignoredConflicts.includes(item.act_id)
+            );
+            if (missing.length === 0 && conflicts.length === 0) return null;
+            return (
+              <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 shadow-sm dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                <h3 className="m-0 text-sm font-extrabold uppercase tracking-wide">
+                  Cảnh báo đối chiếu TKQC từ Sheet (C4:C)
+                </h3>
+                {missing.length > 0 && (
+                  <div className="mt-2 space-y-2 text-xs">
+                    <p className="m-0 font-semibold">
+                      Các ID có trên Sheet nhưng chưa tồn tại trong dữ liệu TKQC hệ thống:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 font-mono">
+                      {missing.map((actId) => (
+                        <span key={actId} className="rounded bg-white px-2 py-0.5 font-bold text-amber-900 shadow-sm dark:bg-slate-900 dark:text-amber-200">
+                          act_{actId}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Link href="/adscheck" className="btn primary">
+                        Quét lại VIA / Meta →
+                      </Link>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setDismissMissingC4(true)}
+                      >
+                        Bỏ qua cảnh báo này
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {conflicts.length > 0 && (
+                  <div className="mt-3 space-y-2 border-t border-amber-200 pt-3 text-xs dark:border-amber-800">
+                    <p className="m-0 font-semibold">
+                      Các ID trên Sheet nhưng đang gán cho khách hàng khác (không tự ghi đè):
+                    </p>
+                    {conflicts.map((item) => (
+                      <div
+                        key={item.act_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 dark:bg-slate-900"
+                      >
+                        <div>
+                          <code className="font-bold">act_{item.act_id}</code> ({item.name}) · Đang gán cho:{" "}
+                          <strong>{item.current_customer_name}</strong>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={saving}
+                            onClick={() => void syncFromSheetC4([item.act_id])}
+                          >
+                            Chuyển về khách này
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setIgnoredConflicts((prev) => [...prev, item.act_id])}
+                          >
+                            Giữ nguyên
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
           <section className="panel">
             <div className="panel-heading">
               <div>
                 <h2 className="text-lg font-extrabold">Danh sách TKQC đang gán</h2>
-                <p className="text-xs">Lọc nhanh theo trạng thái hoặc tìm theo ID / tên tài khoản.</p>
+                <p className="text-xs">Lọc nhanh theo trạng thái hoặc đồng bộ tự động từ cột C4:C của Google Sheet.</p>
               </div>
-              <button type="button" className="btn primary" onClick={openAssignModal}>
-                Gán / Gỡ hàng loạt
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={saving}
+                  onClick={() => void syncFromSheetC4()}
+                >
+                  Đồng bộ &amp; Tự gán từ Sheet (C4:C)
+                </button>
+                <button type="button" className="btn primary" onClick={openAssignModal}>
+                  Gán / Gỡ hàng loạt
+                </button>
+              </div>
             </div>
 
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -968,12 +1117,17 @@ export default function CustomerDetailPage() {
                   setAssignSelection([...hidden, ...picked]);
                 }}
               >
-                {visibleAssignModalAccounts.map((acc) => (
-                  <option key={acc.act_id} value={acc.act_id}>
-                    {acc.name} · act_{acc.act_id.replace(/^act_/, "")}{" "}
-                    {acc.customer_name ? `· ${acc.customer_name}` : "· Chưa gán"}
-                  </option>
-                ))}
+                {visibleAssignModalAccounts.map((acc) => {
+                  const cleanId = acc.act_id.replace(/^act_/, "");
+                  const isSuggested = suggestedIdSet.has(cleanId);
+                  return (
+                    <option key={acc.act_id} value={acc.act_id}>
+                      {isSuggested ? "✨ Có trên Sheet (C4:C) · " : ""}
+                      {acc.name} · act_{cleanId}{" "}
+                      {acc.customer_name ? `· ${acc.customer_name}` : "· Chưa gán"}
+                    </option>
+                  );
+                })}
               </select>
               <small>{assignSelection.length} TKQC đã chọn.</small>
             </label>

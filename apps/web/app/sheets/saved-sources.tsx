@@ -475,6 +475,26 @@ export default function SavedSources() {
                 </button>
                 <button
                   className={BTN_ALT}
+                  disabled={busy || !selected.active}
+                  onClick={() =>
+                    void run(async () => {
+                      const res = await postJson<{
+                        total_customers_processed: number;
+                        total_auto_assigned: number;
+                        total_already_matched: number;
+                        total_conflicts: number;
+                        total_missing: number;
+                      }>(`/sheets/sources/${selected.id}/sync-customer-ad-accounts`);
+                      setMessage(
+                        `Đã quét ${res.total_customers_processed} khách từ cột C4:C: tự gán ${res.total_auto_assigned} TKQC, ${res.total_already_matched} đã khớp, ${res.total_conflicts} xung đột, ${res.total_missing} chưa có trong hệ thống.`
+                      );
+                    }, "Đã đồng bộ TKQC từ cột C4:C.")
+                  }
+                >
+                  Đồng bộ TKQC từ cột C4:C
+                </button>
+                <button
+                  className={BTN_ALT}
                   disabled={busy || !selected.active || selected.is_default}
                   onClick={() =>
                     void run(async () => {

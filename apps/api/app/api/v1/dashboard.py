@@ -206,6 +206,30 @@ def delete_customer(customer_id: int, db: Session = Depends(get_db)) -> dict[str
     return {"status": "DEACTIVATED", "customer_id": customer.id, "is_active": customer.is_active}
 
 
+class SheetC4SyncRequest(BaseModel):
+    force_act_ids: list[str] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/customers/{customer_id}/sync-ad-accounts-from-sheet", dependencies=[Depends(require_local_admin_or_owner)])
+def sync_customer_accounts_from_sheet(
+    customer_id: int,
+    payload: Optional[SheetC4SyncRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    customer = db.get(Customer, customer_id)
+    if customer is None or not customer.is_active:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng đang hoạt động")
+    from app.services.customer_sheets import sync_customer_ad_accounts_from_sheets
+
+    res = sync_customer_ad_accounts_from_sheets(
+        db,
+        customer_id=customer_id,
+        force_act_ids=payload.force_act_ids if payload else None,
+    )
+    db.commit()
+    return res
+
+
 @router.put("/customers/{customer_id}/ad-accounts", dependencies=[Depends(require_local_admin_or_owner)])
 def replace_customer_accounts(customer_id: int, payload: CustomerAccountSet,
                               db: Session = Depends(get_db)) -> dict[str, Any]:
