@@ -15,7 +15,7 @@ export default function CustomersPage() {
 }
 
 function CustomersContent() {
-  const { data, loading, errors, reload, accountsLoading, accountsError, reloadAccounts } = useAdminData();
+  const { data, customersLoading, errors, reload, reloadCustomers, accountsLoading, accountsError, reloadAccounts } = useAdminData();
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [view, setView] = useState("table");
@@ -76,7 +76,7 @@ function CustomersContent() {
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editing || saving || accountsLoading || accountsError) return;
+    if (!editing || saving) return;
     setFormError(null);
     setSaving(true);
     let profileSaved = false;
@@ -110,16 +110,22 @@ function CustomersContent() {
       };
       setSelection(selected);
       setEditing(retained);
-      await putJson(`/customers/${result.customer_id}/ad-accounts`, { act_ids: selected }, { detailedErrors: true });
-      toast("Đã lưu khách hàng, lịch đồng bộ và danh sách TKQC.");
+      if (!accountsLoading && !accountsError) {
+        await putJson(`/customers/${result.customer_id}/ad-accounts`, { act_ids: selected }, { detailedErrors: true });
+        toast("Đã lưu khách hàng, lịch đồng bộ và danh sách TKQC.");
+        void reload();
+      } else {
+        toast("Đã lưu hồ sơ khách hàng.");
+        void reloadCustomers();
+      }
       setEditing(null);
-      await reload();
+      await reloadCustomers();
     } catch (error) {
       const message = error instanceof FieldErrors ? Object.entries(error.errors).map(([field, detail]) => `${field}: ${detail}`).join(" · ")
         : error instanceof Error ? error.message : "Không thể lưu khách hàng.";
       const status = error instanceof ApiError && !message.includes(`HTTP ${error.status}`) ? `HTTP ${error.status} · ` : "";
       setFormError(`${profileSaved ? "Đã lưu hồ sơ khách hàng. Chưa cập nhật TKQC. " : ""}${status}${message}`);
-      if (profileSaved) void reload();
+      if (profileSaved) void reloadCustomers();
     } finally {
       setSaving(false);
     }
@@ -131,7 +137,8 @@ function CustomersContent() {
       await deleteJson(`/customers/${deleting.id}`);
       toast("Đã vô hiệu hóa khách hàng và đóng các phân công đang mở.");
       setDeleting(null);
-      await reload();
+      await reloadCustomers();
+      void reloadAccounts();
     } catch (error) {
       toast(error instanceof Error ? error.message : "Không thể vô hiệu hóa khách hàng.", "error");
     } finally { setSaving(false); }
@@ -140,7 +147,7 @@ function CustomersContent() {
     try {
       await postJson(`/customers/${customer.id}/sheet-sync/approve`, { actor: "owner" });
       toast("Đã phê duyệt lịch ghi Google Sheets cho khách hàng.");
-      await reload();
+      await reloadCustomers();
     } catch (error) {
       toast(error instanceof Error ? error.message : "Không thể phê duyệt lịch đồng bộ.", "error");
     }
@@ -154,9 +161,9 @@ function CustomersContent() {
   return <>
     <PageHeading eyebrow="QUẢN LÝ KHÁCH THUÊ" title="Khách hàng & đối soát" description="Quản lý hồ sơ, TKQC và lịch Google Sheets riêng cho từng khách hàng." actions={<><Link href="/customers/finance" className="btn">Tổng tài chính ↗</Link><button className="btn primary" onClick={() => open("new")}>+ Thêm khách hàng</button></>}/>
     <ErrorNotice message={errors.join(" · ") || null}/>
-    <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={loading ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={data.accounts.filter(account => account.customer_id != null).length} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
+    <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={data.accounts.filter(account => account.customer_id != null).length} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
     <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><Link href="/clients" className="btn">Định tuyến BM</Link></div>
-      {!rows.length ? <Empty description={loading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.sheet_tab_name || "Chưa cấu hình"}<small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">{customer.telegram_username ? `@${customer.telegram_username}` : "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
+      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.sheet_tab_name || "Chưa cấu hình"}<small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
       <Pagination total={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
     </section>
     {editing && <Modal title={editing === "new" ? "Thêm khách hàng" : "Chỉnh sửa khách hàng"} onClose={() => { if (!saving) setEditing(null); }}>
@@ -215,7 +222,7 @@ function CustomersContent() {
         <ErrorNotice message={formError}/>
         <div className="form-footer">
           <button type="button" className="btn" disabled={saving} onClick={() => setEditing(null)}>Hủy</button>
-          <button type="submit" className="btn primary" disabled={saving || accountsLoading || !!accountsError}>
+          <button type="submit" className="btn primary" disabled={saving}>
             {saving ? "Đang lưu…" : "Lưu khách hàng"}
           </button>
         </div>

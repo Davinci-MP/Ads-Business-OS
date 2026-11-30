@@ -1,291 +1,1003 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { fetchJson, ClientBMPreference } from "../../../lib/api";
+import {
+  fetchJson,
+  patchJson,
+  postJson,
+  putJson,
+  type ClientBMPreference,
+  type SyncedAdAccount,
+} from "../../../lib/api";
+import { loadAllAccounts } from "../../../components/admin-data";
+import { ErrorNotice, Modal } from "../../../components/admin-ui";
+import { moneyText, sumMoney } from "../../../lib/admin-utils.mjs";
 import CustomerSheets from "../../customer-sheets";
 import CustomerYearSummary from "../../customer-year-summary";
 import ClientBMPreferenceModal from "../../../components/client-bm-preference-modal";
+import type { Customer } from "../../../types/admin";
 
 type CustomerReport = {
-  customer: { id: number; name: string; fee_rate: string; recon_mode: string; profit_share_enabled: boolean };
+  customer: {
+    id: number;
+    name: string;
+    fee_rate: string;
+    recon_mode: string;
+    profit_share_enabled: boolean;
+  };
   meta_source_label: string;
   company_reference_state: string;
-  daily_spend: { rows: { business_date: string; meta_spend: number | null; manual_spend: number | null; fee: number | null; billing_total: number | null; manual_by_currency?: Record<string, number>; fee_by_currency?: Record<string, number>; meta_source: string; campaign_count: number }[]; meta_mode: string; meta_source_label: string; note: string };
-  accounts_history: { ad_account_meta_id: string | null; status: string | null; valid_from: string | null; valid_to: string | null }[];
-  campaigns: { meta_campaign_id: string; name: string; recognition_status: string | null; report_period_start: string | null; report_period_end: string | null; meta_status: string | null }[];
-  deposits_usdt: { tx_hash: string; amount: string; currency: string; occurred_at: string | null }[];
-  account_summary_by_day: { business_date: string; ad_account_meta_id: string; currency: string; total_observed: number | null; total_sheet: number | null; delta_account_day: number | null; match_status: string | null; baseline_confirmed: boolean; campaign_set_complete: boolean; campaigns: { campaign_meta_id: string | null; observed_spend: string | null; match_status: string; review_kind: string }[] }[];
-  reviews: { id: number; review_kind: string; match_status: string; business_date: string; ad_account_meta_id: string; campaign_meta_id: string | null; observed_spend: string | null; sheet_spend: string | null }[];
+  daily_spend: {
+    rows: {
+      business_date: string;
+      meta_spend: number | null;
+      manual_spend: number | null;
+      fee: number | null;
+      billing_total: number | null;
+      manual_by_currency?: Record<string, number>;
+      fee_by_currency?: Record<string, number>;
+      meta_source: string;
+      campaign_count: number;
+    }[];
+    meta_mode: string;
+    meta_source_label: string;
+    note: string;
+  };
+  accounts_history: {
+    ad_account_meta_id: string | null;
+    status: string | null;
+    valid_from: string | null;
+    valid_to: string | null;
+  }[];
+  campaigns: {
+    meta_campaign_id: string;
+    name: string;
+    recognition_status: string | null;
+    report_period_start: string | null;
+    report_period_end: string | null;
+    meta_status: string | null;
+  }[];
+  deposits_usdt: {
+    tx_hash: string;
+    amount: string;
+    currency: string;
+    occurred_at: string | null;
+  }[];
+  account_summary_by_day: {
+    business_date: string;
+    ad_account_meta_id: string;
+    currency: string;
+    total_observed: number | null;
+    total_sheet: number | null;
+    delta_account_day: number | null;
+    match_status: string | null;
+    baseline_confirmed: boolean;
+    campaign_set_complete: boolean;
+    campaigns: {
+      campaign_meta_id: string | null;
+      observed_spend: string | null;
+      match_status: string;
+      review_kind: string;
+    }[];
+  }[];
+  reviews: {
+    id: number;
+    review_kind: string;
+    match_status: string;
+    business_date: string;
+    ad_account_meta_id: string;
+    campaign_meta_id: string | null;
+    observed_spend: string | null;
+    sheet_spend: string | null;
+  }[];
   fee_note: string;
   error?: string;
 };
 
-const cell: React.CSSProperties = {
-  border: "1px solid #ddd",
-  padding: "4px 8px",
-  verticalAlign: "top",
-  textAlign: "left",
-};
+type DetailTab = "accounts" | "finance" | "settings";
+type AccountStatusFilter = "ALL" | "LIVE" | "WARNING" | "DIE";
 
 export default function CustomerDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
+
   const [report, setReport] = useState<CustomerReport | null>(null);
+  const [profile, setProfile] = useState<Customer | null>(null);
   const [bmPref, setBmPref] = useState<ClientBMPreference | null>(null);
-  const [showBmModal, setShowBmModal] = useState(false);
+  const [allAccounts, setAllAccounts] = useState<SyncedAdAccount[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBmPref = (customerId: string) => {
-    fetchJson<ClientBMPreference>(`/clients/${customerId}/bm-preferences`)
-      .then((data) => setBmPref(data))
-      .catch(() => {});
-  };
+  const [activeTab, setActiveTab] = useState<DetailTab>("accounts");
+  const [statusFilter, setStatusFilter] = useState<AccountStatusFilter>("ALL");
+  const [accountQuery, setAccountQuery] = useState("");
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+
+  const [showBmModal, setShowBmModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // Edit profile form states
+  const [editName, setEditName] = useState("");
+  const [editTgUser, setEditTgUser] = useState("");
+  const [editTgChat, setEditTgChat] = useState("");
+  const [editFee, setEditFee] = useState("4");
+  const [editSheetUrl, setEditSheetUrl] = useState("");
+  const [editSheetTab, setEditSheetTab] = useState("");
+  const [editSyncTime, setEditSyncTime] = useState("");
+
+  // Assign TKQC modal states
+  const [assignSelection, setAssignSelection] = useState<string[]>([]);
+  const [assignSearch, setAssignSearch] = useState("");
+
+  const loadAll = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    const [repRes, bmRes, custRes, accRes] = await Promise.allSettled([
+      fetchJson<CustomerReport>(`/reports/customers/${id}`),
+      fetchJson<ClientBMPreference>(`/clients/${id}/bm-preferences`),
+      fetchJson<Customer[]>("/customers"),
+      loadAllAccounts(),
+    ]);
+
+    if (repRes.status === "fulfilled") {
+      if (repRes.value && "error" in repRes.value && repRes.value.error) {
+        setError(repRes.value.error);
+      } else {
+        setReport(repRes.value);
+      }
+    } else {
+      setError(repRes.reason instanceof Error ? repRes.reason.message : "Không thể tải hồ sơ khách hàng.");
+    }
+
+    if (bmRes.status === "fulfilled") setBmPref(bmRes.value);
+    if (custRes.status === "fulfilled") {
+      const found = custRes.value.find((item) => item.id === Number(id)) || null;
+      setProfile(found);
+    }
+    if (accRes.status === "fulfilled") setAllAccounts(accRes.value);
+    setLoading(false);
+  }, [id]);
 
   useEffect(() => {
-    if (!id) return;
-    fetchJson<CustomerReport>(`/reports/customers/${id}`)
-      .then((data) => {
-        if (data && "error" in data && data.error) setError(data.error);
-        else setReport(data);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    void loadAll();
+  }, [loadAll]);
 
-    loadBmPref(id);
-  }, [id]);
+  const assignedAccounts = useMemo(
+    () => allAccounts.filter((acc) => acc.customer_id === Number(id)),
+    [allAccounts, id]
+  );
+
+  const accountCounts = useMemo(() => {
+    let live = 0;
+    let warning = 0;
+    let die = 0;
+    for (const acc of assignedAccounts) {
+      const dot = (acc.status_dot || "").toUpperCase();
+      if (dot === "LIVE") live += 1;
+      else if (dot === "WARNING") warning += 1;
+      else if (dot === "DIE") die += 1;
+    }
+    return { live, warning, die, total: assignedAccounts.length };
+  }, [assignedAccounts]);
+
+  const filteredAssignedAccounts = useMemo(() => {
+    const q = accountQuery.trim().toLowerCase();
+    return assignedAccounts.filter((acc) => {
+      const dot = (acc.status_dot || "").toUpperCase();
+      if (statusFilter !== "ALL" && dot !== statusFilter) return false;
+      if (q) {
+        const hay = `${acc.act_id} ${acc.name || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [accountQuery, assignedAccounts, statusFilter]);
+
+  const visibleAssignModalAccounts = useMemo(() => {
+    const q = assignSearch.trim().toLowerCase();
+    if (!q) return allAccounts;
+    return allAccounts.filter((acc) =>
+      `${acc.name || ""} act_${acc.act_id.replace(/^act_/, "")}`.toLowerCase().includes(q)
+    );
+  }, [allAccounts, assignSearch]);
+
+  const latestDaily = useMemo(() => {
+    const rows = report?.daily_spend.rows || [];
+    return rows.length ? rows[rows.length - 1] : null;
+  }, [report?.daily_spend.rows]);
+
+  const totalUsdtMatched = useMemo(() => {
+    const list = report?.deposits_usdt || [];
+    if (!list.length) return null;
+    return sumMoney(list.map((d) => d.amount));
+  }, [report?.deposits_usdt]);
+
+  const spendByCurrencyText = useMemo(() => {
+    const groups = new Map<string, (string | number)[]>();
+    for (const acc of assignedAccounts) {
+      const list = groups.get(acc.currency) || [];
+      list.push(acc.total_spend);
+      groups.set(acc.currency, list);
+    }
+    return [...groups].map(([cur, vals]) => moneyText(sumMoney(vals), cur)).join(" · ") || "Chưa có dữ liệu";
+  }, [assignedAccounts]);
+
+  const copyText = (value: string, label: string) => {
+    void navigator.clipboard?.writeText(value);
+    setCopiedMsg(`Đã copy ${label}`);
+    setTimeout(() => setCopiedMsg(null), 2000);
+  };
+
+  const openEditProfile = () => {
+    if (!report) return;
+    const c = report.customer;
+    setEditName(profile?.name || c.name);
+    setEditTgUser(profile?.telegram_username || "");
+    setEditTgChat(profile?.telegram_chat_id || "");
+    setEditFee(String(Number(profile?.fee_rate ?? c.fee_rate) * 100));
+    setEditSheetUrl(profile?.sheet_url || "");
+    setEditSheetTab(profile?.sheet_tab_name || "");
+    setEditSyncTime(profile?.sync_time || "");
+    setModalError(null);
+    setShowEditModal(true);
+  };
+
+  const saveEditProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!id || saving) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      const normalizedFee = editFee.trim();
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalizedFee) || Number(normalizedFee) > 100) {
+        throw new Error("Phí phải từ 0 đến 100%, tối đa 2 chữ số thập phân.");
+      }
+      const [whole, fraction = ""] = normalizedFee.split(".");
+      const units = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+      const rate = `${units / 10000n}.${String(units % 10000n).padStart(4, "0")}`;
+      await patchJson(`/customers/${id}`, {
+        name: editName.trim(),
+        telegram_username: editTgUser.trim().replace(/^@/, "") || null,
+        telegram_chat_id: editTgChat.trim() || null,
+        fee_rate: rate,
+        sheet_url: editSheetUrl.trim() || null,
+        sheet_tab_name: editSheetTab.trim() || null,
+        sync_time: editSyncTime || null,
+      });
+      setShowEditModal(false);
+      await loadAll();
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Không thể cập nhật hồ sơ.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openAssignModal = () => {
+    setAssignSelection(assignedAccounts.map((a) => a.act_id));
+    setAssignSearch("");
+    setModalError(null);
+    setShowAssignModal(true);
+  };
+
+  const saveAssignAccounts = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!id || saving) return;
+    setSaving(true);
+    setModalError(null);
+    try {
+      await putJson(`/customers/${id}/ad-accounts`, { act_ids: assignSelection });
+      setShowAssignModal(false);
+      await loadAll();
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : "Không thể cập nhật danh sách TKQC.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const unassignAccount = async (actId: string) => {
+    if (!id || saving) return;
+    setSaving(true);
+    try {
+      const next = assignedAccounts.filter((a) => a.act_id !== actId).map((a) => a.act_id);
+      await putJson(`/customers/${id}/ad-accounts`, { act_ids: next });
+      await loadAll();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const approveSheetSync = async () => {
+    if (!id || saving) return;
+    setSaving(true);
+    try {
+      await postJson(`/customers/${id}/sheet-sync/approve`, { actor: "owner" });
+      await loadAll();
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (error) {
     return (
       <div className="w-full space-y-4">
-        <p style={{ color: "crimson" }}>Lỗi: {error}</p>
-        <Link href="/reports">← Về báo cáo</Link>
+        <ErrorNotice message={error} retry={() => void loadAll()} />
+        <Link href="/customers" className="btn">
+          ← Quay lại /customers
+        </Link>
       </div>
     );
   }
-  if (!report) {
-    return <div className="w-full space-y-4">Đang tải…</div>;
+
+  if (loading && !report) {
+    return <p className="loading">Đang tải hồ sơ khách hàng…</p>;
   }
 
+  if (!report) return null;
+
   const c = report.customer;
+  const feePct = `${(Number(profile?.fee_rate ?? c.fee_rate) * 100).toLocaleString("vi-VN")}%`;
+  const tgUsername = profile?.telegram_username;
+  const tgChatId = profile?.telegram_chat_id;
+  const isActive = profile ? profile.is_active : true;
+  const approvalStatus = profile?.sheet_sync_approval_status;
+
   return (
-    <div className="w-full space-y-6">
-      <p>
-        <Link href="/reports">← Báo cáo</Link>
-      </p>
-      <h1>{c.name}</h1>
-      <CustomerSheets customerId={c.id} />
-      <CustomerYearSummary customerId={c.id} />
-      <p>
-        ID {c.id} · fee_rate {c.fee_rate} (khoản riêng) · recon_mode {c.recon_mode} · profit_share{" "}
-        {c.profit_share_enabled ? "BẬT" : "TẮT"} · {c.profit_share_enabled ? "chỉ theo D-022" : "mặc định"}
-      </p>
-      <p style={{ color: "#666" }}>
-        Nguồn số Meta: {report.meta_source_label} · {report.fee_note}
-      </p>
-
-      <div style={{ background: "#111827", border: "1px solid #1F2937", borderRadius: 12, padding: 16, margin: "16px 0", color: "#f3f4f6" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 18 }}></span>
-            <strong style={{ fontSize: 15, color: "#fff" }}>Phân Quyền Multi-BM &amp; Bộ Nhớ Định Tuyến</strong>
-            {bmPref?.is_configured ? (
-              <span style={{ fontSize: 11, background: "rgba(16, 185, 129, 0.2)", color: "#34d399", padding: "2px 8px", borderRadius: 999, border: "1px solid rgba(16, 185, 129, 0.3)" }}>
-                 Đã ghi nhớ
+    <div className="w-full space-y-5">
+      {/* Tầng 1: Header hồ sơ CRM gọn */}
+      <header className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+                #{c.id}
               </span>
-            ) : (
-              <span style={{ fontSize: 11, background: "rgba(245, 158, 11, 0.2)", color: "#fbbf24", padding: "2px 8px", borderRadius: 999, border: "1px solid rgba(245, 158, 11, 0.3)" }}>
-                Chưa thiết lập
+              <h1 className="m-0 text-2xl font-black tracking-tight text-slate-900 dark:text-slate-50">
+                {profile?.name || c.name}
+              </h1>
+              <span className={`pill ${isActive ? "good" : "warn"}`}>
+                {isActive ? "Hoạt động" : "Đã vô hiệu hóa"}
               </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowBmModal(true)}
-            style={{ background: "#9333ea", color: "#fff", border: "none", padding: "6px 14px", borderRadius: 8, cursor: "pointer", fontSize: 12, fontWeight: 600 }}
-          >
-             Chỉnh Sửa Phân Quyền (1-Click)
-          </button>
-        </div>
+              {approvalStatus === "PENDING" && <span className="pill warn">Sheets: Chờ duyệt</span>}
+              {approvalStatus === "APPROVED" && <span className="pill good">Sheets: Đã duyệt</span>}
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 tabular-nums dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                Phí {feePct}
+              </span>
+            </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, fontSize: 12, background: "#1A2234", padding: 12, borderRadius: 8 }}>
-          <div>
-            <span style={{ color: "#9ca3af", display: "block", fontSize: 11 }}>BM Chỉ Định:</span>
-            <strong style={{ color: "#c084fc", fontSize: 13 }}>{bmPref?.bm_full_name || bmPref?.bm_name || "BM 1 (Mặc định)"}</strong>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+              {tgUsername || tgChatId ? (
+                <button
+                  type="button"
+                  onClick={() => copyText(tgChatId || `@${tgUsername}`, "Telegram")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-50 px-3 py-1 font-medium text-slate-800 transition hover:bg-slate-100 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  title="Bấm để copy"
+                >
+                  <span>Telegram:</span>
+                  {tgUsername && <strong>@{tgUsername}</strong>}
+                  {tgChatId && <span className="font-mono">({tgChatId})</span>}
+                  <span className="text-[10px] text-[#0070f3]">{copiedMsg ? "✓" : "Copy"}</span>
+                </button>
+              ) : (
+                <span className="rounded-full border border-dashed border-slate-300 px-3 py-1 text-slate-500">
+                  Chưa gắn Telegram
+                </span>
+              )}
+
+              {profile?.sheet_url && (
+                <a
+                  href={profile.sheet_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                >
+                  Mở Google Sheet {profile.sheet_tab_name ? `(${profile.sheet_tab_name})` : ""} ↗
+                </a>
+              )}
+            </div>
           </div>
-          <div>
-            <span style={{ color: "#9ca3af", display: "block", fontSize: 11 }}>Vai Trò BM:</span>
-            <strong style={{ color: "#60a5fa", fontSize: 13 }}>{bmPref?.bm_role_label || "Nhân viên (EMPLOYEE)"}</strong>
-          </div>
-          <div>
-            <span style={{ color: "#9ca3af", display: "block", fontSize: 11 }}>Quyền Hạn TKQC:</span>
-            <strong style={{ color: "#34d399", fontSize: 13 }}>{bmPref?.ad_account_access_label || "Truy cập đầy đủ (FULL)"}</strong>
-            {bmPref?.ad_account_access_type === "PARTIAL" && bmPref?.partial_permissions_labels && (
-              <div style={{ color: "#9ca3af", fontSize: 10, marginTop: 2 }}>{bmPref.partial_permissions_labels.join(", ")}</div>
-            )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/customers" className="btn">
+              ← Danh sách khách
+            </Link>
+            <button type="button" className="btn" onClick={openEditProfile}>
+              Chỉnh sửa hồ sơ
+            </button>
+            <button type="button" className="btn primary" onClick={openAssignModal}>
+              + Gán TKQC
+            </button>
           </div>
         </div>
+      </header>
+
+      {/* Tầng 2: Hàng 4 KPI tài chính & tài nguyên lõi */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <p className="m-0 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Nạp USDT (Matched)
+          </p>
+          <div className="mt-2 text-2xl font-black text-[#0070f3] tabular-nums">
+            {totalUsdtMatched !== null ? `${totalUsdtMatched} USDT` : "Chưa có giao dịch"}
+          </div>
+          <p className="mt-1 text-xs font-medium text-slate-500 tabular-nums">
+            {report.deposits_usdt.length} giao dịch khớp · Phí {feePct}
+          </p>
+        </article>
+
+        <article className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <p className="m-0 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Chi tiêu (Kỳ gần nhất / Lũy kế)
+          </p>
+          <div className="mt-2 text-2xl font-black text-slate-900 tabular-nums dark:text-slate-50">
+            {latestDaily?.meta_spend != null
+              ? moneyText(latestDaily.meta_spend, "USD")
+              : spendByCurrencyText}
+          </div>
+          <p className="mt-1 text-xs font-medium text-slate-500 tabular-nums">
+            {latestDaily ? `Ngày ${latestDaily.business_date}` : "Tổng lũy kế TKQC đang gán"}
+          </p>
+        </article>
+
+        <article className="rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <p className="m-0 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Phí dịch vụ ({feePct})
+          </p>
+          <div className="mt-2 text-2xl font-black text-[#f59e0b] tabular-nums">
+            {latestDaily?.fee != null ? moneyText(latestDaily.fee, "USD") : "Chưa phát sinh"}
+          </div>
+          <p className="mt-1 text-xs font-medium text-slate-500">Khoản riêng, không gộp vào Meta</p>
+        </article>
+
+        <article
+          className={`rounded-xl border bg-white p-4 shadow-sm dark:bg-slate-900 ${
+            accountCounts.die > 0
+              ? "border-rose-300 dark:border-rose-900/60"
+              : accountCounts.warning > 0
+              ? "border-amber-300 dark:border-amber-900/60"
+              : "border-slate-300 dark:border-slate-700"
+          }`}
+        >
+          <p className="m-0 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            TKQC LIVE / Tổng gán
+          </p>
+          <div className="mt-2 text-2xl font-black text-slate-900 tabular-nums dark:text-slate-50">
+            <span className="text-emerald-600">{accountCounts.live} LIVE</span>{" "}
+            <span className="text-base font-bold text-slate-500">/ {accountCounts.total} TKQC</span>
+          </div>
+          <p className="mt-1 text-xs font-medium text-slate-500 tabular-nums">
+            {accountCounts.warning} cảnh báo · {accountCounts.die} DIE
+          </p>
+        </article>
       </div>
 
-      <h2>Xếp lịch sử ad account</h2>
-      <table style={{ borderCollapse: "collapse", marginBottom: 16 }}>
-        <thead>
-          <tr>
-            <th style={cell}>Account</th>
-            <th style={cell}>Trạng thái</th>
-            <th style={cell}>Từ</th>
-            <th style={cell}>Đến</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.accounts_history.map((h, i) => (
-            <tr key={`${h.ad_account_meta_id}-${i}`}>
-              <td style={cell}>{h.ad_account_meta_id ?? "—"}</td>
-              <td style={cell}>{h.status ?? "—"}</td>
-              <td style={cell}>{h.valid_from ?? "—"}</td>
-              <td style={cell}>{h.valid_to ?? "hiện tại"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* Tầng 3: Chia Tab nghiệp vụ rõ ràng */}
+      <nav aria-label="Nghiệp vụ khách hàng" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-700">
+        {(
+          [
+            { key: "accounts", label: `TKQC đang gán (${accountCounts.total})` },
+            { key: "finance", label: "Công nợ & Google Sheet" },
+            { key: "settings", label: "Cấu hình & Ghi chú" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setActiveTab(tab.key)}
+            className={`rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
+              activeTab === tab.key
+                ? "bg-[#0070f3] text-white shadow-sm"
+                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
 
-      <h2>Campaigns</h2>
-      <table style={{ borderCollapse: "collapse", marginBottom: 16 }}>
-        <thead>
-          <tr>
-            <th style={cell}>Campaign ID</th>
-            <th style={cell}>Tên</th>
-            <th style={cell}>Nhận diện</th>
-            <th style={cell}>Kỳ (start → end)</th>
-            <th style={cell}>Trạng thái Meta</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.campaigns.map((cmp) => (
-            <tr key={cmp.meta_campaign_id}>
-              <td style={cell}>{cmp.meta_campaign_id}</td>
-              <td style={cell}>{cmp.name}</td>
-              <td style={cell}>{cmp.recognition_status ?? "—"}</td>
-              <td style={cell}>
-                {cmp.report_period_start ?? "—"} → {cmp.report_period_end ?? "—"}
-              </td>
-              <td style={cell}>{cmp.meta_status ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* TAB 1: TKQC đang gán */}
+      {activeTab === "accounts" && (
+        <div className="space-y-4">
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="text-lg font-extrabold">Danh sách TKQC đang gán</h2>
+                <p className="text-xs">Lọc nhanh theo trạng thái hoặc tìm theo ID / tên tài khoản.</p>
+              </div>
+              <button type="button" className="btn primary" onClick={openAssignModal}>
+                Gán / Gỡ hàng loạt
+              </button>
+            </div>
 
-      <h2>Nạp USDT (MATCHED — đơn vị riêng, không trộn profit)</h2>
-      {report.deposits_usdt.length === 0 ? (
-        <p>Chưa có giao dịch MATCHED.</p>
-      ) : (
-        <ul>
-          {report.deposits_usdt.map((d) => (
-            <li key={d.tx_hash}>
-              {d.tx_hash} · {d.amount} {d.currency} · {d.occurred_at ?? "—"}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h2>Chi tiêu theo ngày</h2>
-      <p style={{ fontSize: 13, color: "#666" }}>Các cột số là phần USD; tiền khác hiển thị theo đơn vị riêng.</p>
-      {report.daily_spend.rows.length === 0 ? (
-        <p>Không có dòng nào — KHÔNG hiển thị 0 giả.</p>
-      ) : (
-        <table style={{ borderCollapse: "collapse", marginBottom: 16 }}>
-          <thead>
-            <tr>
-              <th style={cell}>Ngày</th>
-              <th style={cell}>Meta</th>
-              <th style={cell}>Manual</th>
-              <th style={cell}>Phí</th>
-              <th style={cell}>Billing</th>
-              <th style={cell}>Nguồn</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.daily_spend.rows.map((row) => {
-              const manualOther = Object.entries(row.manual_by_currency ?? {})
-                .filter(([cur, v]) => cur !== "USD" && v !== 0)
-                .map(([cur, v]) => `${v.toLocaleString("vi-VN")} ${cur}`)
-                .join(" · ");
-              const feeOther = Object.entries(row.fee_by_currency ?? {})
-                .filter(([cur, v]) => cur !== "USD" && v !== 0)
-                .map(([cur, v]) => `${v.toLocaleString("vi-VN")} ${cur}`)
-                .join(" · ");
-              return (
-                <tr key={row.business_date}>
-                  <td style={cell}>{row.business_date}</td>
-                  <td style={cell}>{row.meta_spend ?? "—"}</td>
-                  <td style={cell}>
-                    {row.manual_spend ?? "—"}
-                    {manualOther && <div style={{ fontSize: 12 }}>{manualOther}</div>}
-                  </td>
-                  <td style={cell}>
-                    {row.fee ?? "—"}
-                    {feeOther && <div style={{ fontSize: 12 }}>{feeOther}</div>}
-                  </td>
-                  <td style={cell}>{row.billing_total ?? "—"}</td>
-                  <td style={cell}>{row.meta_source}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      <h2>Kết luận theo account + ngày nghiệp vụ</h2>
-      <table style={{ borderCollapse: "collapse" }}>
-        <thead>
-          <tr>
-            <th style={cell}>Ngày</th>
-            <th style={cell}>Account</th>
-            <th style={cell}>Đơn vị</th>
-            <th style={cell}>Tổng quan sát</th>
-            <th style={cell}>Baseline</th>
-            <th style={cell}>Chênh lệch</th>
-            <th style={cell}>Kết luận</th>
-            <th style={cell}>Campaigns (mỗi ID 1 dòng)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.account_summary_by_day.map((row, idx) => (
-            <tr key={`${row.business_date}-${row.ad_account_meta_id}-${idx}`}>
-              <td style={cell}>{row.business_date}</td>
-              <td style={cell}>{row.ad_account_meta_id}</td>
-              <td style={cell}>{row.currency}</td>
-              <td style={cell}>{row.total_observed ?? "—"}</td>
-              <td style={cell}>
-                {row.total_sheet ?? "—"}
-                <div style={{ fontSize: 12 }}>
-                  {row.baseline_confirmed ? "mapping CONFIRMED " : "preview chưa chốt "} ·{" "}
-                  {row.campaign_set_complete ? "đủ tập campaign " : "chưa xác nhận tập "}
-                </div>
-              </td>
-              <td style={cell}>{row.delta_account_day ?? "—"}</td>
-              <td style={cell}>
-                <strong>{row.match_status ?? "—"}</strong>
-              </td>
-              <td style={cell}>
-                {row.campaigns.map((cmp, i) => (
-                  <div key={i}>
-                    {cmp.campaign_meta_id ?? "—"}: {cmp.observed_spend ?? "—"} ({cmp.review_kind})
-                  </div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="search"
+                placeholder="Tìm theo act_... hoặc tên TKQC..."
+                value={accountQuery}
+                onChange={(e) => setAccountQuery(e.target.value)}
+                className="w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { key: "ALL", label: `Tất cả (${accountCounts.total})` },
+                    { key: "LIVE", label: `LIVE (${accountCounts.live})` },
+                    { key: "WARNING", label: `Cảnh báo (${accountCounts.warning})` },
+                    { key: "DIE", label: `DIE (${accountCounts.die})` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setStatusFilter(item.key)}
+                    className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                      statusFilter === item.key
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                        : "border border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
                 ))}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </div>
+            </div>
 
+            {filteredAssignedAccounts.length === 0 ? (
+              <p className="py-6 text-center text-sm text-slate-500">
+                {assignedAccounts.length === 0
+                  ? "Khách hàng này chưa được gán TKQC nào."
+                  : "Không có TKQC phù hợp bộ lọc."}
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID TKQC</th>
+                      <th>Tên tài khoản</th>
+                      <th>Trạng thái</th>
+                      <th className="text-right">Chi tiêu lũy kế</th>
+                      <th className="text-right">Số dư / Ngưỡng</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAssignedAccounts.map((acc) => {
+                      const dot = (acc.status_dot || "UNKNOWN").toUpperCase();
+                      const pillClass = dot === "LIVE" ? "good" : dot === "DIE" ? "bad" : "warn";
+                      return (
+                        <tr key={acc.act_id}>
+                          <td className="mono tabular-nums">act_{acc.act_id.replace(/^act_/, "")}</td>
+                          <td>
+                            <strong>{acc.name}</strong>
+                          </td>
+                          <td>
+                            <span className={`pill ${pillClass}`}>{dot}</span>
+                          </td>
+                          <td className="mono text-right font-bold text-[#0070f3] tabular-nums">
+                            {moneyText(acc.total_spend, acc.currency)}
+                          </td>
+                          <td className="mono text-right tabular-nums">
+                            {moneyText(acc.balance, acc.currency)}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn danger"
+                              disabled={saving}
+                              onClick={() => void unassignAccount(acc.act_id)}
+                            >
+                              Gỡ
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {report.campaigns.length === 0 && report.accounts_history.length === 0 ? (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+              Chưa có chiến dịch và lịch sử gán TKQC nào được ghi nhận.
+            </p>
+          ) : (
+            <details className="rounded-xl border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+              <summary className="cursor-pointer text-sm font-bold">
+                Chiến dịch ({report.campaigns.length}) &amp; Lịch sử gán TKQC ({report.accounts_history.length})
+              </summary>
+              <div className="mt-4 space-y-4">
+                {report.campaigns.length > 0 && (
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Campaign ID</th>
+                          <th>Tên</th>
+                          <th>Nhận diện</th>
+                          <th>Kỳ</th>
+                          <th>Meta</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.campaigns.map((cmp) => (
+                          <tr key={cmp.meta_campaign_id}>
+                            <td className="mono tabular-nums">{cmp.meta_campaign_id}</td>
+                            <td>{cmp.name}</td>
+                            <td>{cmp.recognition_status ?? "—"}</td>
+                            <td className="tabular-nums">
+                              {cmp.report_period_start ?? "—"} → {cmp.report_period_end ?? "—"}
+                            </td>
+                            <td>{cmp.meta_status ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {report.accounts_history.length > 0 && (
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Account</th>
+                          <th>Trạng thái</th>
+                          <th>Từ</th>
+                          <th>Đến</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.accounts_history.map((h, i) => (
+                          <tr key={`${h.ad_account_meta_id}-${i}`}>
+                            <td className="mono tabular-nums">{h.ad_account_meta_id ?? "—"}</td>
+                            <td>{h.status ?? "—"}</td>
+                            <td className="tabular-nums">{h.valid_from ?? "—"}</td>
+                            <td className="tabular-nums">{h.valid_to ?? "hiện tại"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: Công nợ & Google Sheet */}
+      {activeTab === "finance" && (
+        <div className="space-y-5">
+          <CustomerSheets customerId={c.id} />
+          <CustomerYearSummary customerId={c.id} singleCustomerMode />
+
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="text-lg font-extrabold">Nạp USDT (Matched)</h2>
+                <p className="text-xs">Đơn vị riêng, không trộn với phí dịch vụ.</p>
+              </div>
+            </div>
+            {report.deposits_usdt.length === 0 ? (
+              <p className="text-sm text-slate-500">Chưa có giao dịch MATCHED.</p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Tx Hash</th>
+                      <th className="text-right">Số lượng</th>
+                      <th>Thời gian</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.deposits_usdt.map((d) => (
+                      <tr key={d.tx_hash}>
+                        <td className="mono tabular-nums">{d.tx_hash}</td>
+                        <td className="mono text-right font-bold tabular-nums">
+                          {d.amount} {d.currency}
+                        </td>
+                        <td className="tabular-nums">{d.occurred_at ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="text-lg font-extrabold">Chi tiêu theo ngày</h2>
+                <p className="text-xs">Cột chính tính theo USD; tiền tệ khác hiển thị riêng.</p>
+              </div>
+            </div>
+            {report.daily_spend.rows.length === 0 ? (
+              <p className="text-sm text-slate-500">Chưa có dữ liệu chi tiêu theo ngày.</p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th className="text-right">Meta</th>
+                      <th className="text-right">Manual</th>
+                      <th className="text-right">Phí</th>
+                      <th className="text-right">Billing</th>
+                      <th>Nguồn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.daily_spend.rows.map((row) => (
+                      <tr key={row.business_date}>
+                        <td className="tabular-nums">{row.business_date}</td>
+                        <td className="mono text-right tabular-nums">{row.meta_spend ?? "—"}</td>
+                        <td className="mono text-right tabular-nums">{row.manual_spend ?? "—"}</td>
+                        <td className="mono text-right tabular-nums">{row.fee ?? "—"}</td>
+                        <td className="mono text-right font-bold tabular-nums">{row.billing_total ?? "—"}</td>
+                        <td>{row.meta_source}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {report.account_summary_by_day.length === 0 ? (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+              Chưa có dữ liệu đối chiếu chi tiết theo ngày.
+            </p>
+          ) : (
+            <details className="rounded-xl border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+              <summary className="cursor-pointer text-sm font-bold">
+                Đối chiếu chi tiết theo account + ngày ({report.account_summary_by_day.length} dòng)
+              </summary>
+              <div className="table-scroll mt-3">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th>Account</th>
+                      <th>Đơn vị</th>
+                      <th className="text-right">Quan sát</th>
+                      <th className="text-right">Baseline</th>
+                      <th className="text-right">Chênh lệch</th>
+                      <th>Kết luận</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.account_summary_by_day.map((row, idx) => (
+                      <tr key={`${row.business_date}-${row.ad_account_meta_id}-${idx}`}>
+                        <td className="tabular-nums">{row.business_date}</td>
+                        <td className="mono tabular-nums">{row.ad_account_meta_id}</td>
+                        <td>{row.currency}</td>
+                        <td className="mono text-right tabular-nums">{row.total_observed ?? "—"}</td>
+                        <td className="mono text-right tabular-nums">{row.total_sheet ?? "—"}</td>
+                        <td className="mono text-right tabular-nums">{row.delta_account_day ?? "—"}</td>
+                        <td>
+                          <strong>{row.match_status ?? "—"}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Cấu hình & Ghi chú */}
+      {activeTab === "settings" && (
+        <div className="space-y-5">
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="text-lg font-extrabold">Cấu hình Telegram &amp; Google Sheets</h2>
+                <p className="text-xs">Thông tin liên kết bot và lịch đồng bộ riêng của khách.</p>
+              </div>
+              <div className="flex gap-2">
+                {approvalStatus === "PENDING" && (
+                  <button type="button" className="btn" disabled={saving} onClick={() => void approveSheetSync()}>
+                    Phê duyệt lịch Sheets
+                  </button>
+                )}
+                <button type="button" className="btn primary" onClick={openEditProfile}>
+                  Chỉnh sửa cấu hình
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <div className="text-xs font-bold uppercase text-slate-500">Telegram</div>
+                <div className="mt-1 font-semibold">
+                  {tgUsername ? `@${tgUsername}` : "Chưa có username"}
+                </div>
+                <div className="font-mono text-xs text-slate-500 tabular-nums">
+                  Chat ID: {tgChatId || "Chưa gắn"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <div className="text-xs font-bold uppercase text-slate-500">Google Sheets</div>
+                <div className="mt-1 font-semibold">{profile?.sheet_tab_name || "Chưa cấu hình tab"}</div>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  Giờ đồng bộ: {profile?.sync_time || "Chưa đặt"} · {approvalStatus || "Chưa duyệt"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <div className="text-xs font-bold uppercase text-slate-500">Phí dịch vụ</div>
+                <div className="mt-1 font-semibold tabular-nums">Phí dịch vụ: {feePct}</div>
+                <div className="text-xs text-slate-500">
+                  Tính riêng trên chi tiêu, không gộp vào Meta.
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 text-gray-100">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <strong className="text-base text-white">Phân Quyền Multi-BM &amp; Bộ Nhớ Định Tuyến</strong>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    bmPref?.is_configured
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-amber-500/20 text-amber-300"
+                  }`}
+                >
+                  {bmPref?.is_configured ? "Đã ghi nhớ" : "Chưa thiết lập"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBmModal(true)}
+                className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-purple-700"
+              >
+                Chỉnh Sửa Phân Quyền (1-Click)
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 rounded-lg bg-[#1A2234] p-3 text-xs sm:grid-cols-3">
+              <div>
+                <span className="block text-[11px] text-gray-400">BM Chỉ Định</span>
+                <strong className="text-sm text-purple-300">
+                  {bmPref?.bm_full_name || bmPref?.bm_name || "BM 1 (Mặc định)"}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[11px] text-gray-400">Vai Trò BM</span>
+                <strong className="text-sm text-blue-300">
+                  {bmPref?.bm_role_label || "Nhân viên (EMPLOYEE)"}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[11px] text-gray-400">Quyền Hạn TKQC</span>
+                <strong className="text-sm text-emerald-300">
+                  {bmPref?.ad_account_access_label || "Truy cập đầy đủ (FULL)"}
+                </strong>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Modal: Chỉnh sửa hồ sơ */}
+      {showEditModal && (
+        <Modal title="Chỉnh sửa hồ sơ khách hàng" onClose={() => { if (!saving) setShowEditModal(false); }}>
+          <form className="admin-form" onSubmit={(e) => void saveEditProfile(e)}>
+            <label>
+              Tên khách hàng
+              <input required maxLength={255} value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </label>
+            <div className="form-grid">
+              <label>
+                Username Telegram
+                <input maxLength={64} placeholder="@khachhang" value={editTgUser} onChange={(e) => setEditTgUser(e.target.value)} />
+              </label>
+              <label>
+                Telegram Chat ID
+                <input maxLength={64} value={editTgChat} onChange={(e) => setEditTgChat(e.target.value)} />
+              </label>
+            </div>
+            <label>
+              Phí dịch vụ (%)
+              <input required type="number" min="0" max="100" step="0.01" value={editFee} onChange={(e) => setEditFee(e.target.value)} />
+            </label>
+            <label>
+              URL Google Sheets
+              <input type="url" maxLength={1024} value={editSheetUrl} onChange={(e) => setEditSheetUrl(e.target.value)} />
+            </label>
+            <div className="form-grid">
+              <label>
+                Tên tab Sheets
+                <input maxLength={255} value={editSheetTab} onChange={(e) => setEditSheetTab(e.target.value)} />
+              </label>
+              <label>
+                Giờ đồng bộ
+                <input type="time" step="60" value={editSyncTime} onChange={(e) => setEditSyncTime(e.target.value)} />
+              </label>
+            </div>
+            <ErrorNotice message={modalError} />
+            <div className="form-footer">
+              <button type="button" className="btn" disabled={saving} onClick={() => setShowEditModal(false)}>
+                Hủy
+              </button>
+              <button type="submit" className="btn primary" disabled={saving}>
+                {saving ? "Đang lưu…" : "Lưu thay đổi"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Modal: Gán / gỡ TKQC */}
+      {showAssignModal && (
+        <Modal title="Gán / gỡ TKQC cho khách hàng" onClose={() => { if (!saving) setShowAssignModal(false); }}>
+          <form className="admin-form" onSubmit={(e) => void saveAssignAccounts(e)}>
+            <label>
+              Tìm TKQC
+              <input
+                type="search"
+                placeholder="Tìm theo tên hoặc ID act_..."
+                value={assignSearch}
+                onChange={(e) => setAssignSearch(e.target.value)}
+              />
+            </label>
+            <label>
+              Danh sách TKQC (giữ Ctrl/Cmd để chọn nhiều)
+              <select
+                multiple
+                size={8}
+                value={assignSelection}
+                disabled={saving}
+                onChange={(e) => {
+                  const visibleIds = new Set(visibleAssignModalAccounts.map((a) => a.act_id));
+                  const hidden = assignSelection.filter((x) => !visibleIds.has(x));
+                  const picked = [...e.currentTarget.selectedOptions].map((o) => o.value);
+                  setAssignSelection([...hidden, ...picked]);
+                }}
+              >
+                {visibleAssignModalAccounts.map((acc) => (
+                  <option key={acc.act_id} value={acc.act_id}>
+                    {acc.name} · act_{acc.act_id.replace(/^act_/, "")}{" "}
+                    {acc.customer_name ? `· ${acc.customer_name}` : "· Chưa gán"}
+                  </option>
+                ))}
+              </select>
+              <small>{assignSelection.length} TKQC đã chọn.</small>
+            </label>
+            <ErrorNotice message={modalError} />
+            <div className="form-footer">
+              <button type="button" className="btn" disabled={saving} onClick={() => setShowAssignModal(false)}>
+                Hủy
+              </button>
+              <button type="submit" className="btn primary" disabled={saving}>
+                {saving ? "Đang lưu…" : "Lưu phân công"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Modal: Phân quyền Multi-BM */}
       {showBmModal && id && (
         <ClientBMPreferenceModal
           clientId={Number(id)}
-          clientName={c.name}
+          clientName={profile?.name || c.name}
           isOpen={showBmModal}
           onClose={() => setShowBmModal(false)}
-          onSaved={() => loadBmPref(id)}
+          onSaved={() => void loadAll()}
         />
       )}
     </div>

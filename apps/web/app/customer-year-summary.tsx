@@ -103,10 +103,17 @@ function cellTitle(field: FlowField, value: MonthValue | undefined): string | un
   return parts.join(" · ");
 }
 
-export default function CustomerYearSummary({ customerId }: { customerId: number }) {
+export default function CustomerYearSummary({
+  customerId,
+  singleCustomerMode = false,
+}: {
+  customerId: number;
+  singleCustomerMode?: boolean;
+}) {
   const [year, setYear] = useState(() => loadPref("customerYear.year", String(new Date().getFullYear())));
   const [basis, setBasis] = useState(() => loadPref("customerYear.basis", "current"));
   const [rankBy, setRankBy] = useState(() => loadPref("customerYear.rankBy", ""));
+  const [showAllMonths, setShowAllMonths] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,28 +164,49 @@ export default function CustomerYearSummary({ customerId }: { customerId: number
             <option value="closed">Chỉ bản chốt</option>
           </select>
         </label>
-        <label>
-          Xếp hạng theo
-          <select
-            aria-label="Xếp hạng theo chỉ tiêu"
-            value={rankBy}
-            onChange={(e) => setRankBy(e.target.value)}
-          >
-            <option value="">Không xếp hạng (theo tên)</option>
-            {FLOW_FIELDS.map((field) => <option key={field} value={field}>{FIELD_LABELS[field]}</option>)}
-          </select>
-        </label>
+        {!singleCustomerMode && (
+          <label>
+            Xếp hạng theo
+            <select
+              aria-label="Xếp hạng theo chỉ tiêu"
+              value={rankBy}
+              onChange={(e) => setRankBy(e.target.value)}
+            >
+              <option value="">Không xếp hạng (theo tên)</option>
+              {FLOW_FIELDS.map((field) => <option key={field} value={field}>{FIELD_LABELS[field]}</option>)}
+            </select>
+          </label>
+        )}
         <button onClick={() => setSubmit((n) => n + 1)}>Xem báo cáo năm</button>
       </div>
       {error && <p className="error-box">Không tải được báo cáo năm: {error} <button onClick={() => setSubmit((n) => n + 1)}>Thử lại</button></p>}
       {loading && <p className="loading">Đang tải báo cáo năm…</p>}
-      {summary && summary.customer_id === customerId && <>
-        <p className="muted">
-          {summary.basis === "closed"
-            ? "Mỗi kỳ dùng đúng bản chốt; kỳ chưa chốt để trống, không tự thay bằng bản hiện hành."
-            : "Mỗi kỳ dùng bản đọc thành công mới nhất của nguồn hiệu lực; nếu kỳ đã có bản chốt, bản này chỉ là bản đọc mới hơn (không ghi đè bản chốt)."}
-          Không cộng số dư qua các tháng (D-052); ô thiếu hiển thị “—”, không thay bằng 0.
-        </p>
+      {summary && summary.customer_id === customerId && (() => {
+        const monthsWithData = summary.months.filter((month) =>
+          month.snapshot_id != null ||
+          Object.values(month.values).some((v) => v?.value != null)
+        );
+        const visibleMonths =
+          singleCustomerMode && !showAllMonths && monthsWithData.length > 0
+            ? monthsWithData
+            : summary.months;
+        return <>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+          <p className="muted" style={{ margin: 0 }}>
+            {summary.basis === "closed"
+              ? "Dữ liệu từ các kỳ đã chốt; ô thiếu hiển thị “—”."
+              : "Dữ liệu từ bản đọc mới nhất; ô thiếu hiển thị “—”."}
+          </p>
+          {singleCustomerMode && summary.months.length > monthsWithData.length && monthsWithData.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowAllMonths((prev) => !prev)}
+            >
+              {showAllMonths ? `Chỉ hiện tháng có số (${monthsWithData.length})` : `Hiện đủ ${summary.months.length} tháng`}
+            </button>
+          )}
+        </div>
         <div style={{ overflowX: "auto" }}>
           <table>
             <thead>
@@ -188,23 +216,17 @@ export default function CustomerYearSummary({ customerId }: { customerId: number
               </tr>
             </thead>
             <tbody>
-              {summary.months.map((month) => {
+              {visibleMonths.map((month) => {
                 const hasState = STATE_LABELS[month.state] ?? month.state;
                 const linkLabel = month.link_state == null ? "—" : (LINK_LABELS[month.link_state] ?? month.link_state);
-                const readInfo = [
-                  month.state === "PROVISIONAL" || month.state === "CLOSED" ? `Bản #${month.snapshot_id}` : null,
-                  month.last_attempt ? `Đọc gần nhất: ${month.last_attempt.status}` : null,
-                ].filter(Boolean).join(" · ");
                 return (
                   <tr key={month.period}>
-                    <td><strong>{month.period}</strong></td>
+                    <td className="tabular-nums"><strong>{month.period}</strong></td>
                     <td>{hasState}{month.closure_note && <div style={{ fontSize: 11 }}>{month.closure_note}</div>}
-                      {(month.state === "NOT_CLOSED" || month.state === "NOT_CLOSED_NO_SOURCE") &&
-                        " · Không tự thay bằng bản hiện hành"}
                       {month.source_name && <div style={{ fontSize: 11 }}>{month.source_name}</div>}</td>
                     <td>{linkLabel}</td>
                     {FLOW_FIELDS.map((field) => (
-                      <td key={field} title={cellTitle(field, month.values[field])}>
+                      <td key={field} className="tabular-nums" title={cellTitle(field, month.values[field])}>
                         {cellText(field, month.values[field])}
                       </td>
                     ))}
@@ -247,38 +269,43 @@ export default function CustomerYearSummary({ customerId }: { customerId: number
             <span className="muted"> — chưa phải số dư cuối năm vì chưa có tháng 12</span>}
         </p>
 
-        <h3 className="section-title">Tổng hợp theo khách trong năm</h3>
-        <p className="muted">Chỉ cộng các phát sinh (K1/F1/G1/H1 và USDT có căn cứ kỳ); không cộng số dư qua các tháng. Khách chưa liên kết tab không có số.</p>
-        <div style={{ overflowX: "auto" }}>
-          <table>
-            <thead>
-              <tr>
-                <Th>#</Th><Th>Khách</Th>
-                {FLOW_FIELDS.map((field) => <Th key={field}>{FIELD_LABELS[field]}</Th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {summary.ranking.map((row, index) => (
-                <tr key={row.customer_id} style={row.customer_id === customerId ? { background: "#f4f8ff" } : undefined}>
-                  <td>{index + 1}</td>
-                  <td><Link href={`/customers/${row.customer_id}`}>{row.name}</Link></td>
-                  {FLOW_FIELDS.map((field) => {
-                    const value = row.totals[field];
-                    return (
-                      <td key={field}>{value == null ? "—" : flowValue(field, { value, source: null })}
-                        <div style={{ fontSize: 11 }}>{row.months_with_value[field]} tháng có số</div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div style={{ marginTop: 8 }}>
-          <Link href="/reports#tong">Xem tổng tất cả khách trong kỳ ở tab Tổng</Link>
-        </div>
-      </>}
+        {!singleCustomerMode && (
+          <>
+            <h3 className="section-title">Tổng hợp theo khách trong năm</h3>
+            <p className="muted">Chỉ cộng các phát sinh (K1/F1/G1/H1 và USDT có căn cứ kỳ); không cộng số dư qua các tháng. Khách chưa liên kết tab không có số.</p>
+            <div style={{ overflowX: "auto" }}>
+              <table>
+                <thead>
+                  <tr>
+                    <Th>#</Th><Th>Khách</Th>
+                    {FLOW_FIELDS.map((field) => <Th key={field}>{FIELD_LABELS[field]}</Th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.ranking.map((row, index) => (
+                    <tr key={row.customer_id} style={row.customer_id === customerId ? { background: "#f4f8ff" } : undefined}>
+                      <td>{index + 1}</td>
+                      <td><Link href={`/customers/${row.customer_id}`}>{row.name}</Link></td>
+                      {FLOW_FIELDS.map((field) => {
+                        const value = row.totals[field];
+                        return (
+                          <td key={field}>{value == null ? "—" : flowValue(field, { value, source: null })}
+                            <div style={{ fontSize: 11 }}>{row.months_with_value[field]} tháng có số</div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <Link href="/reports#tong">Xem tổng tất cả khách trong kỳ ở tab Tổng</Link>
+            </div>
+          </>
+        )}
+      </>;
+      })()}
     </section>
   );
 }
