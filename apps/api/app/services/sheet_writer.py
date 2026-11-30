@@ -20,6 +20,9 @@ from typing import Any, Optional
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.connectors.sheets import SERVICE_ACCOUNT_FILE_ENV, SERVICE_ACCOUNT_JSON_ENV
+from app.core.config import settings
+from app.core.google_service_account import ServiceAccountConfigError, load_service_account_info
 from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.customer import Customer, DEFAULT_FEE_RATE
 from app.models.sheet_reports import (
@@ -359,14 +362,14 @@ def writeback_reporting_rows_to_sheets(
     results = calc["clients"]
 
     # 1. Check if live Google Sheets service account credentials exist
-    service_account_file = os.environ.get("ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE", "")
-    service_account_json = os.environ.get("ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "")
+    service_account_file = os.environ.get(SERVICE_ACCOUNT_FILE_ENV, "")
+    service_account_json = os.environ.get(SERVICE_ACCOUNT_JSON_ENV, "")
     has_live_credentials = bool(service_account_file or service_account_json)
 
     execution_status = "SIMULATED_SUCCESS_LOCAL_FALLBACK"
     live_written_count = 0
 
-    if has_live_credentials:
+    if has_live_credentials and settings.app_env == "production" and settings.customer_sheets_writes_enabled:
         try:
             # We attempt live writeback via Google API if write scope is granted
             # Otherwise safely fallback to local snapshot update
@@ -374,16 +377,11 @@ def writeback_reporting_rows_to_sheets(
             import httpx
 
             scopes = ["https://www.googleapis.com/auth/spreadsheets"]
-            if service_account_file and os.path.exists(service_account_file):
-                creds = service_account.Credentials.from_service_account_file(service_account_file, scopes=scopes)
-            elif service_account_json:
-                import json
-                info = json.loads(service_account_json)
-                creds = service_account.Credentials.from_service_account_info(info, scopes=scopes)
-            else:
-                creds = None
+            file_path = service_account_file if os.path.exists(service_account_file) else ""
+            info = load_service_account_info(file_path, service_account_json)
 
-            if creds:
+            if info is not None:
+                creds = service_account.Credentials.from_service_account_info(info, scopes=scopes)
                 from google.auth.transport.requests import Request
                 creds.refresh(Request())
                 token = creds.token
@@ -428,7 +426,8 @@ def writeback_reporting_rows_to_sheets(
                         else:
                             logger.warning("Google Sheets batchUpdate returned %s: %s", resp.status_code, resp.text)
         except Exception as exc:
-            logger.warning("Live Google Sheets writeback fallback to local: %s", exc)
+            reason = str(exc) if isinstance(exc, ServiceAccountConfigError) else type(exc).__name__
+            logger.warning("Live Google Sheets writeback fallback to local: %s", reason)
             execution_status = "SIMULATED_SUCCESS_LOCAL_FALLBACK"
 
     # 2. Update local SheetReportSnapshot cache

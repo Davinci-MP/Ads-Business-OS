@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Đọc Google Service Account JSON
+
+- Dùng chung parser cho file, biến môi trường và cấu hình Google trong `app_settings`. Parser xử lý BOM, dấu nháy bọc ngoài, xuống dòng thật hoặc escape trong PEM và Base64. Nếu cấu hình còn là Fernet ciphertext hoặc bản ghi Google không giải mã được, thông báo nêu `ADSOS_EXCHANGE_MASTER_KEY` mà không lộ dữ liệu khóa.
+- Connector giữ scope chỉ đọc và thứ tự nguồn hiện có. Job Sheets dùng parser chung sau khi kiểm tra môi trường, cờ ghi và lịch đã duyệt. Nhánh ghi trực tiếp chỉ đọc credentials ghi khi ở production và cờ ghi đã bật.
+- Kiểm thử staging với khóa RSA tạo riêng xác minh Google Credentials khởi tạo thành công từ file BOM và env Base64, cấu hình lưu nhận PEM chuẩn hóa, ciphertext trả lỗi rõ. Không làm mới token hay gửi yêu cầu đến Google Sheets.
+- 83 bài kiểm thử tập trung và toàn bộ 842 bài pytest đều đạt. Bản sao lưu PostgreSQL trước phát hành nằm ngoài repo, đã kiểm tra gzip, dấu kết thúc và 65 bảng.
+
 ## Cập nhật 2026-11-30 — Official Meta App Review
 
 - OWNER mở **Meta App Review** tại `/adscheck` hoặc đặt `NEXT_PUBLIC_META_REVIEW_MODE=true` trước khi build frontend để mở thẳng chế độ Review. Chọn VIA và kết nối OAuth cho App Review. Token được mã hóa bằng khóa Fernet hiện có, tách khỏi token của Workspace thường và Page access token chỉ dùng phía server. Các quyền phải được cấu hình trong Meta App Dashboard.

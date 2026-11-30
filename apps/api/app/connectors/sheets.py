@@ -13,7 +13,6 @@ Nguyên tắc bất biến:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -23,6 +22,8 @@ from typing import Any, Optional
 from urllib.parse import quote
 
 import httpx
+
+from app.core.google_service_account import ServiceAccountConfigError, load_service_account_info
 
 SPREADSHEET_ID_ENV = "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID"
 ACCESS_TOKEN_ENV = "ADSOS_GOOGLE_SHEETS_ACCESS_TOKEN"
@@ -92,22 +93,19 @@ class _ServiceAccountTokenProvider:
         from google.oauth2 import service_account
 
         scopes = [SHEETS_READONLY_SCOPE]
-        file_path = os.environ.get(SERVICE_ACCOUNT_FILE_ENV, "")
-        json_content = os.environ.get(SERVICE_ACCOUNT_JSON_ENV, "")
-        gac_path = os.environ.get(GOOGLE_APP_CREDENTIALS_ENV, "")
         try:
-            if file_path:
-                return service_account.Credentials.from_service_account_file(file_path, scopes=scopes)
-            if json_content:
-                return service_account.Credentials.from_service_account_info(json.loads(json_content), scopes=scopes)
-            if gac_path:
-                return service_account.Credentials.from_service_account_file(gac_path, scopes=scopes)
+            info = load_service_account_info(*self._current_config())
+        except ServiceAccountConfigError as exc:
+            raise SheetsAuthError(str(exc)) from None
+        if info is None:
+            raise SheetsAuthError("Chưa cấu hình service account Google qua biến môi trường")
+        try:
+            return service_account.Credentials.from_service_account_info(info, scopes=scopes)
         except Exception as exc:  # noqa: BLE001 — không lộ nội dung file key
             raise SheetsAuthError(
                 f"Service account JSON không đọc được ({type(exc).__name__}) — kiểm tra env "
                 f"{SERVICE_ACCOUNT_FILE_ENV}/{SERVICE_ACCOUNT_JSON_ENV} và quyền Viewer"
             ) from None
-        raise SheetsAuthError("Chưa cấu hình service account Google qua biến môi trường")
 
     def bearer_token(self) -> str:
         with self._lock:

@@ -7,7 +7,6 @@ giữ preview để không ghi nhầm bảng vận hành.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -18,8 +17,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.connectors.sheets import parse_spreadsheet_url
+from app.connectors.sheets import SERVICE_ACCOUNT_FILE_ENV, SERVICE_ACCOUNT_JSON_ENV, parse_spreadsheet_url
 from app.core.config import settings
+from app.core.google_service_account import ServiceAccountConfigError, load_service_account_info
 from app.db import SessionLocal
 from app.models import (
     AdAccount,
@@ -128,14 +128,10 @@ def _execute_live_write(db: Session, run: CustomerSheetSyncRun, customer: Custom
 
     import gspread
 
-    service_account_file = os.environ.get("ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE", "")
-    service_account_json = os.environ.get("ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "")
-    if service_account_file:
-        client = gspread.service_account(filename=service_account_file)
-    elif service_account_json:
-        client = gspread.service_account_from_dict(json.loads(service_account_json))
-    else:
+    info = load_service_account_info(os.environ.get(SERVICE_ACCOUNT_FILE_ENV, ""), os.environ.get(SERVICE_ACCOUNT_JSON_ENV, ""))
+    if info is None:
         raise RuntimeError("Chưa cấu hình service account Google Sheets")
+    client = gspread.service_account_from_dict(info)
 
     workbook = client.open_by_key(parse_spreadsheet_url(customer.sheet_url or ""))
     worksheet = workbook.worksheet(customer.sheet_tab_name or "")
@@ -219,7 +215,10 @@ def run_customer_sheets_sync(now: datetime | None = None, session: Session | Non
                     _execute_live_write(db, run, customer)
                 except Exception as exc:
                     run.status = "FAILED"
-                    run.error_message = f"{type(exc).__name__}: không thể ghi Google Sheets"
+                    if isinstance(exc, ServiceAccountConfigError):
+                        run.error_message = str(exc)
+                    else:
+                        run.error_message = f"{type(exc).__name__}: không thể ghi Google Sheets"
                     summary["failed"] += 1
                     logger.exception("Đồng bộ Sheets thất bại cho khách hàng ID %s", customer.id)
             if run.status == "EXECUTED":

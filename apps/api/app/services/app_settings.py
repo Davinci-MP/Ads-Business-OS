@@ -28,12 +28,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR, _parse_service_account_json
 from app.models.app_setting import AppSetting
 
 logger = logging.getLogger(__name__)
 
 FACEBOOK_CALLBACK_PATH = "/api/v1/oauth/facebook/callback"
 TELEGRAM_DELIVERY_PAUSE_KEY = "TELEGRAM_DELIVERY_PAUSED"
+GOOGLE_SERVICE_ACCOUNT_KEY = "GOOGLE_SERVICE_ACCOUNT_JSON"
 
 
 class AppSettingsError(Exception):
@@ -96,20 +98,14 @@ def _facebook_redirect(raw: Any) -> str:
 
 
 def _service_account_json(raw: Any) -> str:
-    text = _clean(raw)
-    if not text:
-        raise ValueError("Service Account JSON không được để trống")
-    try:
-        data = json.loads(text, strict=False)  # strict=False: chấp nhận xuống dòng thật trong private_key
-    except ValueError as exc:
-        raise ValueError("Không đọc được JSON — hãy dán nguyên nội dung file khóa .json từ Google Cloud") from exc
-    if not isinstance(data, dict) or data.get("type") != "service_account":
+    data = _parse_service_account_json(str(raw if raw is not None else ""))
+    if data.get("type") != "service_account":
         raise ValueError('Đây không phải khóa Service Account (thiếu "type": "service_account")')
     email = str(data.get("client_email") or "")
-    key = str(data.get("private_key") or "")
+    key = data.get("private_key")
     if "@" not in email:
         raise ValueError("Khóa thiếu client_email")
-    if "PRIVATE KEY" not in key:
+    if not isinstance(key, str) or "PRIVATE KEY" not in key:
         raise ValueError("Khóa thiếu private_key hợp lệ")
     return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
 
@@ -178,7 +174,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
         _facebook_redirect, f"https://api.vextech.vn{FACEBOOK_CALLBACK_PATH}",
     ),
     SettingSpec(
-        "GOOGLE_SERVICE_ACCOUNT_JSON", "google_sheets", "Service Account JSON",
+        GOOGLE_SERVICE_ACCOUNT_KEY, "google_sheets", "Service Account JSON",
         "Dán nguyên nội dung file khóa .json (Google Cloud → IAM → Service Accounts → Keys). "
         "Chỉ cần quyền xem; hãy chia sẻ bảng tính cho email của service account.",
         "secret_text", ("env", "ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON"), _service_account_json, "",
@@ -341,9 +337,12 @@ def load_overrides(session: Session) -> dict[str, list[str]]:
         try:
             _apply(spec, _decrypt(row.encrypted_value))
             applied.append(row.key)
-        except (AppSettingsError, InvalidToken):
+        except (AppSettingsError, InvalidToken, UnicodeError):
             failed.append(row.key)
-            logger.warning("Không giải mã được cấu hình %s (khóa mã hóa đã đổi?)", row.key)
+            if row.key == GOOGLE_SERVICE_ACCOUNT_KEY:
+                logger.warning(SERVICE_ACCOUNT_DECRYPT_ERROR)
+            else:
+                logger.warning("Không giải mã được cấu hình %s (khóa mã hóa đã đổi?)", row.key)
     return {"applied": applied, "failed": failed}
 
 
@@ -406,7 +405,7 @@ def _current_text(spec: SettingSpec) -> str:
 def _secret_hint(spec: SettingSpec, value: str) -> Optional[str]:
     if spec.kind == "secret_text":
         try:
-            return str(json.loads(value, strict=False).get("client_email") or "") or None
+            return str(_parse_service_account_json(value).get("client_email") or "") or None
         except ValueError:
             return None
     if spec.kind == "secret" and len(value) >= 12:
@@ -422,7 +421,7 @@ def describe_item(spec: SettingSpec, row: Optional[AppSetting]) -> dict[str, Any
         try:
             _decrypt(row.encrypted_value)
             source = "db"
-        except (AppSettingsError, InvalidToken):
+        except (AppSettingsError, InvalidToken, UnicodeError):
             source = "db_error"
     elif spec.kind == "bool" or str(original or "").strip():
         source = "env"

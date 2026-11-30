@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from typing import Any, Optional
@@ -13,8 +12,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.connectors.sheets import GOOGLE_APP_CREDENTIALS_ENV, SERVICE_ACCOUNT_FILE_ENV, SERVICE_ACCOUNT_JSON_ENV
+from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR, load_service_account_info
+from app.models.app_setting import AppSetting
 from app.models.staff import KNOWN_DEFAULT_ADMIN_PASSWORD, StaffUser, verify_password
-from app.services.app_settings import AppSettingsError, _facebook_redirect, _fernet
+from app.services.app_settings import AppSettingsError, GOOGLE_SERVICE_ACCOUNT_KEY, SPEC_BY_KEY, _facebook_redirect, _fernet, describe_item
 
 _TIMEOUT = 15.0
 
@@ -67,18 +69,24 @@ def check_facebook(transport: Optional[httpx.BaseTransport] = None) -> dict[str,
 
 
 def _service_account_email() -> Optional[str]:
-    raw = os.environ.get("ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "")
-    if not raw:
-        return None
     try:
-        return str(json.loads(raw, strict=False).get("client_email") or "") or None
+        info = load_service_account_info(
+            os.environ.get(SERVICE_ACCOUNT_FILE_ENV, ""),
+            os.environ.get(SERVICE_ACCOUNT_JSON_ENV, ""),
+            os.environ.get(GOOGLE_APP_CREDENTIALS_ENV, ""),
+        ) or {}
+        return str(info.get("client_email") or "") or None
     except ValueError:
         return None
 
 
-def check_google_sheets() -> dict[str, Any]:
+def check_google_sheets(session: Session | None = None) -> dict[str, Any]:
     from app.connectors.sheets import GoogleSheetsConnector
 
+    if session is not None:
+        stored = session.get(AppSetting, GOOGLE_SERVICE_ACCOUNT_KEY)
+        if stored and describe_item(SPEC_BY_KEY[GOOGLE_SERVICE_ACCOUNT_KEY], stored)["source"] == "db_error":
+            return _result(False, SERVICE_ACCOUNT_DECRYPT_ERROR)
     connector = GoogleSheetsConnector()
     if connector.mode == "mock":
         return _result(False, "Chưa đủ cấu hình: cần cả Service Account JSON và Bảng tính.")
@@ -134,7 +142,7 @@ def run_check(group: str, session: Session, transport: Optional[httpx.BaseTransp
     if group == "facebook":
         return check_facebook(transport)
     if group == "google_sheets":
-        return check_google_sheets()
+        return check_google_sheets(session)
     if group == "tron":
         return check_tron(session, transport)
     if group == "ai":

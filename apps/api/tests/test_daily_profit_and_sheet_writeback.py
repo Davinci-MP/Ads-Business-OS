@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import settings
 from app.main import app
 from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.customer import Customer
@@ -143,7 +144,16 @@ def test_compute_daily_profit_breakdown_tier1(db):
     assert summary["effective_fee_rate_pct"] == "5.00"
 
 
-def test_sheet_writeback_upsert_and_deposits(db):
+@pytest.mark.parametrize(("env", "writes_enabled"), [("local", True), ("staging", True), ("production", False)])
+def test_sheet_writeback_upsert_and_deposits(db, monkeypatch, env, writes_enabled):
+    monkeypatch.setattr(settings, "app_env", env)
+    monkeypatch.setattr(settings, "customer_sheets_writes_enabled", writes_enabled)
+    monkeypatch.setenv("ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "fixture")
+
+    def reject_live_load(*args):
+        pytest.fail("Không đọc credentials ghi khi môi trường hoặc cờ ghi chưa cho phép.")
+
+    monkeypatch.setattr("app.services.sheet_writer.load_service_account_info", reject_live_load)
     """Test smart upsert and deposit preservation in sheet_writer."""
     cust = Customer(name="BOB", fee_rate=Decimal("0.04"), is_active=True)
     db.add(cust)

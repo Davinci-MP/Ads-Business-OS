@@ -1,5 +1,6 @@
 """Kho cấu hình tích hợp nhập trên web: kiểm tra giá trị, mã hóa, áp dụng, phân quyền, không lộ bí mật."""
 
+import base64
 import itertools
 import json
 import os
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR
 from app.core.security import create_access_token, hash_password
 from app.db import get_db
 from app.main import app
@@ -31,7 +33,8 @@ SERVICE_ACCOUNT = {
 @pytest.fixture(autouse=True)
 def master_key(monkeypatch, engine):
     monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
-    for name in ("ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID"):
+    for name in ("ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE", "ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_APPLICATION_CREDENTIALS",
+                 "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID"):
         monkeypatch.delenv(name, raising=False)
     yield
     store.reset_overrides()
@@ -93,6 +96,22 @@ def test_service_account_json_chap_nhan_xuong_dong_that_trong_private_key():
     pasted = json.dumps(SERVICE_ACCOUNT).replace("\\n", "\n")  # như khi dán file có xuống dòng thật
     normalized = store.SPEC_BY_KEY["GOOGLE_SERVICE_ACCOUNT_JSON"].normalize(pasted)
     assert json.loads(normalized)["private_key"].startswith("-----BEGIN PRIVATE KEY-----\nABC")
+
+
+def test_service_account_base64_luu_ma_hoa_va_bao_loi_khi_doi_master_key(db, monkeypatch):
+    key = store.GOOGLE_SERVICE_ACCOUNT_KEY
+    encoded = base64.b64encode(json.dumps(SERVICE_ACCOUNT).encode()).decode()
+    assert store.save_values(db, {key: encoded}, actor="fixture") == [key]
+    row = db.get(AppSetting, key)
+    assert "PRIVATE KEY" not in row.encrypted_value
+    assert json.loads(os.environ["ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON"]) == SERVICE_ACCOUNT
+
+    store.reset_overrides()
+    monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
+    assert key in store.load_overrides(db)["failed"]
+    result = checks.run_check("google_sheets", db)
+    assert not result["ok"] and result["message"] == SERVICE_ACCOUNT_DECRYPT_ERROR
+    assert row.encrypted_value not in str(result)
 
 
 def test_khoa_ngoai_whitelist_bi_tu_choi_va_co_ghi_that_khong_nam_trong_form():
