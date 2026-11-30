@@ -5,19 +5,22 @@ from __future__ import annotations
 import calendar
 import json
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
 from app.models.customer import Customer
+from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
 from app.models.staff import StaffCustomerAssignment, StaffMember
 from app.models.telegram import TelegramBotConfig
 from app.models.via import SyncedAdAccount
+from app.services.sheet_report_store import latest_snapshot
 from app.services.telegram_bot import parse_staff_customer_scope
 
 ACQUISITION_STAFF_BROUGHT = "STAFF_BROUGHT"
@@ -85,13 +88,26 @@ def sync_staff_telegram_scope(session: Session) -> None:
     cfg.allowed_chat_ids = ", ".join(allowed_list)
 
 
+def _to_dec_or_none(raw: Any) -> Optional[Decimal]:
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        dec = Decimal(str(raw).strip())
+        return dec if dec.is_finite() else None
+    except InvalidOperation:
+        return None
+
+
 def _customer_month_metrics(
     session: Session,
     customer_ids: list[int],
     month_start: date,
     month_end: date,
 ) -> dict[int, dict[str, Any]]:
-    """Tổng hợp chi tiêu Meta VERIFIED, phí dịch vụ và số TKQC LIVE/DIE theo từng customer_id trong tháng."""
+    """Tổng hợp chi tiêu & phí dịch vụ theo thứ tự ưu tiên:
+    1. Số đối soát trên Google Sheet kỳ YYYY-MM (SheetReportSnapshot).
+    2. SpendSnapshot trong tháng (theo Campaign / AdAccountAssignment) hoặc SyncedAdAccount.amount_spent.
+    """
     if not customer_ids:
         return {}
 
@@ -99,10 +115,62 @@ def _customer_month_metrics(
         c.id: c
         for c in session.scalars(select(Customer).where(Customer.id.in_(customer_ids))).all()
     }
+    period_key = month_start.strftime("%Y-%m")
+
+    # Ưu tiên 1: Số liệu đối soát từ Google Sheet kỳ YYYY-MM
+    sheet_spend_by_cust: dict[int, Decimal] = {}
+    sheet_fee_by_cust: dict[int, Decimal] = {}
+    source = session.scalar(
+        select(SheetReportSource).where(
+            SheetReportSource.period == period_key,
+            SheetReportSource.active.is_(True),
+        )
+    )
+    if source is not None:
+        snapshot = latest_snapshot(session, source.id)
+        if snapshot and snapshot.report:
+            links = {
+                l.customer_id: l
+                for l in session.scalars(
+                    select(SheetReportCustomerLink).where(
+                        SheetReportCustomerLink.source_id == source.id,
+                        SheetReportCustomerLink.customer_id.in_(customer_ids),
+                        SheetReportCustomerLink.active.is_(True),
+                    )
+                ).all()
+            }
+            tabs_by_sheet_id = {
+                t.get("sheet_id"): t for t in (snapshot.report.get("customers") or [])
+            }
+            for cid, link in links.items():
+                tab = tabs_by_sheet_id.get(link.sheet_id)
+                if not tab:
+                    continue
+                totals = tab.get("tab_source_totals") or {}
+                s_val = _to_dec_or_none((totals.get("spend_vnd") or {}).get("value"))
+                if s_val is not None:
+                    sheet_spend_by_cust[cid] = _round_money(s_val)
+                f_val = _to_dec_or_none((totals.get("fee") or {}).get("value"))
+                if f_val is not None:
+                    sheet_fee_by_cust[cid] = _round_money(f_val)
+
+    # Ưu tiên 2a: Tổng hợp SpendSnapshot trong tháng (Campaign.customer_id hoặc AdAccountAssignment)
+    assigned_ad_account_to_cust: dict[int, int] = {}
+    for asg in session.scalars(
+        select(AdAccountAssignment).where(
+            AdAccountAssignment.customer_id.in_(customer_ids),
+            AdAccountAssignment.valid_to.is_(None),
+        )
+    ).all():
+        assigned_ad_account_to_cust[asg.ad_account_id] = asg.customer_id
+
+    camp_filters = [Campaign.customer_id.in_(customer_ids)]
+    if assigned_ad_account_to_cust:
+        camp_filters.append(Campaign.ad_account_id.in_(list(assigned_ad_account_to_cust.keys())))
 
     campaigns = session.scalars(
         select(Campaign).where(
-            Campaign.customer_id.in_(customer_ids),
+            or_(*camp_filters),
             Campaign.recognition_status == RECOGNITION_CONFIRMED,
             Campaign.report_period_end >= month_start,
             Campaign.report_period_end <= month_end,
@@ -126,18 +194,23 @@ def _customer_month_metrics(
         ).all():
             latest_snap_by_camp[snap.campaign_id] = snap
 
-    spend_by_cust: dict[int, Decimal] = {cid: Decimal("0.00") for cid in customer_ids}
+    snap_spend_by_cust: dict[int, Decimal] = {cid: Decimal("0.00") for cid in customer_ids}
     for camp in campaigns:
         snap = latest_snap_by_camp.get(camp.id)
-        if snap is None or camp.customer_id is None:
+        if snap is None:
             continue
-        spend_by_cust[camp.customer_id] = spend_by_cust.get(camp.customer_id, Decimal("0.00")) + Decimal(
+        owner_cid = camp.customer_id if camp.customer_id in customers else assigned_ad_account_to_cust.get(camp.ad_account_id)
+        if owner_cid is None:
+            continue
+        snap_spend_by_cust[owner_cid] = snap_spend_by_cust.get(owner_cid, Decimal("0.00")) + Decimal(
             str(snap.spend_amount)
         )
 
+    # Ưu tiên 2b & đếm TKQC LIVE/DIE: SyncedAdAccount.amount_spent / total_spend
     acc_counts: dict[int, dict[str, int]] = {
         cid: {"live": 0, "die": 0, "total": 0} for cid in customer_ids
     }
+    synced_spend_by_cust: dict[int, Decimal] = {cid: Decimal("0.00") for cid in customer_ids}
     for acc in session.scalars(
         select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(customer_ids))
     ).all():
@@ -150,13 +223,24 @@ def _customer_month_metrics(
             bucket["live"] += 1
         elif dot == "DIE":
             bucket["die"] += 1
+        raw_spent = acc.amount_spent if acc.amount_spent is not None else acc.total_spend
+        dec_spent = _to_dec_or_none(raw_spent)
+        if dec_spent is not None:
+            synced_spend_by_cust[acc.customer_id] += dec_spent
 
     out: dict[int, dict[str, Any]] = {}
     for cid in customer_ids:
         cust = customers.get(cid)
-        spend = _round_money(spend_by_cust.get(cid, Decimal("0.00")))
-        fee_rate = Decimal(str(cust.fee_rate)) if cust else Decimal("0.0000")
-        service_fee = _round_money(spend * fee_rate)
+        fee_rate = Decimal(str(cust.fee_rate)) if (cust and cust.fee_rate is not None) else Decimal("0.0400")
+
+        if cid in sheet_spend_by_cust:
+            spend = sheet_spend_by_cust[cid]
+            service_fee = sheet_fee_by_cust.get(cid) or _round_money(spend * fee_rate)
+        else:
+            snap_spend = _round_money(snap_spend_by_cust.get(cid, Decimal("0.00")))
+            spend = snap_spend if snap_spend > Decimal("0.00") else _round_money(synced_spend_by_cust.get(cid, Decimal("0.00")))
+            service_fee = _round_money(spend * fee_rate)
+
         out[cid] = {
             "customer": cust,
             "spend": spend,
