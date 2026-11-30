@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
 import { AssetTable } from "../../components/workspace/AssetTable";
-import { ActionDrawer, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
+import { ActionDrawer, adsDrawerActions, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
 import { SettingsModal } from "../../components/workspace/SettingsModal";
-import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
+import { WorkspaceHome } from "../../components/workspace/WorkspaceHome";
+import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
-import { csvCell, moneyText } from "../../lib/admin-utils.mjs";
+import { csvCell } from "../../lib/admin-utils.mjs";
 import { getAdsCheckData, getAdsCheckPixels, getVias, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction, ShareAccountsAction } from "./AdsCheckActions";
@@ -16,13 +17,14 @@ import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, fmtDate, p
   pixelRow, roleNames, scanLabel, viaColumns, viaRow, type Account, type CheckSummary, type ScanRow } from "./assets";
 
 const titles: Record<WorkspaceView, string> = {
-  home: "Tổng quan tài sản", vias: "Hồ sơ VIA", accounts: "Tài khoản quảng cáo", pixels: "Pixel",
+  home: "Tổng quan tài sản", vias: "Hồ sơ VIA", accounts: "Tài khoản quảng cáo", pixels: "Pixel", campaigns: "Quản lý Camp",
   bm: "Business Manager", pages: "Danh sách Fanpage", "page-content": "Bài viết Fanpage",
   groups: "Danh sách nhóm", "group-content": "Bài viết nhóm",
 };
 
 const apiTabs = { home: "accounts", accounts: "accounts", bm: "group", pages: "page" } as const;
-const number = new Intl.NumberFormat("vi-VN");
+const dataTimeOptions = { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false } as const;
+const dataDateOptions = { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric" } as const;
 const errorText = (exception: unknown, fallback: string) => exception instanceof Error ? exception.message : fallback;
 
 function userStorageKey() {
@@ -38,6 +40,13 @@ function savedObject(key: string | null): Record<string, unknown> {
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   }
   catch { return {}; }
+}
+
+function signedInStaff(): WorkspaceIdentity {
+  const user = savedObject("adsos_auth_user");
+  const { full_name, username, email, role } = user;
+  const name = [full_name, username, email].find((value): value is string => typeof value === "string" && !!value.trim());
+  return { name: name || "Nhân sự", detail: typeof role === "string" && role ? `Đã đăng nhập · ${role}` : "Đã đăng nhập" };
 }
 
 function initialSettings(key: string | null): WorkspaceSettings {
@@ -68,6 +77,7 @@ type AssetResponse = { key: string; data?: AdsCheckResponse; pixels?: PixelItem[
 export default function AdsCheckPage() {
   const [view, setView] = useState<WorkspaceView>("accounts");
   const [storageKey] = useState(userStorageKey);
+  const [staff] = useState(signedInStaff);
   const [settings, setSettings] = useState(() => initialSettings(storageKey));
   const [notes, setNotes] = useState(() => initialNotes(storageKey));
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -89,6 +99,7 @@ export default function AdsCheckPage() {
   const [exporting, setExporting] = useState(false);
 
   const hasAccountFilters = view === "accounts";
+  const adsArea = view === "accounts" || view === "pixels" || view === "campaigns";
   const viaItems = viaList?.items || [];
   const authorizedVias = viaItems.filter((via) => via.token_status === "ACTIVE");
   const apiTab = view in apiTabs ? apiTabs[view as keyof typeof apiTabs] : null;
@@ -191,6 +202,15 @@ export default function AdsCheckPage() {
   const summary: CheckSummary | undefined = current?.data?.summary;
   const items = current?.data?.items ?? [];
   const accounts = view === "accounts" ? items as Account[] : [];
+  const activeVia = viaItems.find((via) => String(via.id) === viaId);
+  const profile = activeVia
+    ? { name: activeVia.profile_name || activeVia.meta_user_name || activeVia.uid, detail: `UID ${activeVia.uid}`, active: activeVia.token_status === "ACTIVE" }
+    : { name: viaId ? `VIA #${viaId}` : "Tất cả VIA", detail: viaId ? "UID —" : `${authorizedVias.length} VIA đã kết nối`, active: !viaId && authorizedVias.length > 0 };
+  const selectedVias = activeVia ? [activeVia] : viaId ? [] : viaItems;
+  const bmCount = viaList && (!viaId || activeVia) ? selectedVias.reduce((count, via) => count + via.bm_count, 0) : undefined;
+  const syncTimestamps = [...selectedVias.map((via) => via.last_synced_at), ...accounts.map((account) => account.last_scanned_at || account.updated_at)];
+  const lastSync = syncTimestamps.reduce((latest, value) => Math.max(latest, value ? Date.parse(value) || 0 : 0), 0);
+  const lastUpdated = lastSync > 0 ? new Date(lastSync) : null;
   const selectedAccounts = accounts.filter((item) => selected.has(`account:${item.id}`));
   const scopedVias = viaItems.filter((via) => (!viaId || String(via.id) === viaId) &&
     `${via.profile_name || ""} ${via.uid} ${via.meta_user_name || ""}`.toLocaleLowerCase("vi").includes(debounced.toLocaleLowerCase("vi")),
@@ -314,60 +334,84 @@ export default function AdsCheckPage() {
       </div> },
   ];
 
+  function renderToolbar(drawerButton: ReactNode) {
+    return <>
+      <div className="ws-toolbar rounded-xl">
+        <div className="ws-toolbar-group ws-toolbar-filters">
+          <button type="button" className="ws-button ws-primary bg-[#0754C3] text-white font-bold rounded-xl"
+            disabled={scanning || !scanTargets.length} onClick={() => void runScan()}>
+            <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : "Bắt đầu"}
+          </button>
+          {!unavailable && <>
+            <select value={viaId} onChange={(event) => { setViaId(event.target.value); changePage(1); }} aria-label="Lọc theo VIA">
+              <option value="">Tất cả VIA</option>
+              {viaId && !viaItems.some((via) => String(via.id) === viaId) && <option value={viaId}>VIA #{viaId}</option>}
+              {viaItems.map((via) => <option key={via.id} value={via.id}>{via.profile_name || via.uid}</option>)}
+            </select>
+            {hasAccountFilters && <select value={status} onChange={(event) => { setStatus(event.target.value); changePage(1); }} aria-label="Lọc trạng thái">
+              <option value="">Trạng thái</option><option value="LIVE">Hoạt động</option><option value="DIE">Vô hiệu hóa</option>
+              <option value="UNSETTLED">Nợ / Chưa thanh toán</option><option value="IN_REVIEW">Đang xét duyệt</option>
+            </select>}
+            <label className="ws-search">
+              <MonoIcon name="search" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm kiếm…" aria-label="Tìm tài sản" />
+            </label>
+            {hasAccountFilters && <select value={accountType} onChange={(event) => { setAccountType(event.target.value); changePage(1); }} aria-label="Lọc loại tài khoản">
+              <option value="">Cá nhân &amp; BM</option><option value="PERSONAL">Cá nhân</option><option value="BM">Thuộc BM</option>
+            </select>}
+          </>}
+        </div>
+        <div className="ws-toolbar-group">
+          <label className="ws-run-field" title="Giao diện mẫu. Luồng quét hiện chạy tuần tự theo cấu hình hệ thống.">
+            Luồng <input type="number" value={3} readOnly aria-label="Luồng" />
+          </label>
+          <label className="ws-run-field" title="Giao diện mẫu. Quét tài sản hiện dùng thời gian chờ của hệ thống.">
+            Delay <input type="number" value={0} readOnly aria-label="Delay" />
+          </label>
+          <button type="button" className="ws-button ws-toolbar-icon" onClick={() => void exportCsv(false)} disabled={exporting}
+            aria-label="Xuất CSV" title="Xuất CSV"><MonoIcon name="export" /> <span>{exporting ? "Đang xuất…" : "Xuất CSV"}</span></button>
+          {adsArea && <Link href="/campaigns" className="ws-button ws-toolbar-icon" title="Quản lý Camp" aria-label="Quản lý Camp">
+            <MonoIcon name="campaign" /> <span>Quản lý Camp</span>
+          </Link>}
+          {drawerButton}
+        </div>
+      </div>
+      {!unavailable && <div className="ws-sync-banner bg-sky-50 border-sky-200">
+        <div><MonoIcon name="sync" />
+          <span>{lastUpdated ? <>Dữ liệu <strong>{adsArea ? "ADS" : titles[view]}</strong> cập nhật lúc{" "}
+            <time className="ws-numeric" dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleTimeString("vi-VN", dataTimeOptions)}{" "}
+              {lastUpdated.toLocaleDateString("vi-VN", dataDateOptions)}</time>.</> : "Chưa có thời điểm cập nhật dữ liệu."}{" "}
+            Tải lại để cập nhật dữ liệu mới nhất.</span>
+        </div>
+        <button type="button" className="ws-button ws-primary" onClick={refresh}><MonoIcon name="refresh" /> Tải lại</button>
+      </div>}
+    </>;
+  }
+
   const displayError = current?.error || viaList?.error;
+  const visibleNotice = notice && (!notice.success || settings.notifications) ? notice : null;
   return (
     <WorkspaceShell audience="staff" view={view} onNavigate={navigate} onSettings={() => setSettingsOpen(true)}
-      drawer={<ActionDrawer audience="staff" actions={actions} />}>
-      <div className="ws-title"><div><h1>{titles[view]}</h1>{view === "home" && <p>Tài sản Meta đã đồng bộ và hồ sơ đã cấp quyền.</p>}</div>
-        {!unavailable && <button type="button" className="ws-button" onClick={refresh}><MonoIcon name="refresh" /> Làm mới</button>}
-      </div>
-
-      {!unavailable && <div className="ws-toolbar">
-        <select value={viaId} onChange={(event) => { setViaId(event.target.value); changePage(1); }} aria-label="Lọc theo VIA">
-          <option value="">Tất cả VIA</option>
-          {viaId && !viaItems.some((via) => String(via.id) === viaId) && <option value={viaId}>VIA #{viaId}</option>}
-          {viaItems.map((via) => <option key={via.id} value={via.id}>{via.profile_name || via.uid}</option>)}
-        </select>
-        {hasAccountFilters && <>
-          <select value={status} onChange={(event) => { setStatus(event.target.value); changePage(1); }} aria-label="Lọc trạng thái">
-            <option value="">Mọi trạng thái</option><option value="LIVE">Hoạt động</option><option value="DIE">Vô hiệu hóa</option>
-            <option value="UNSETTLED">Nợ / Chưa thanh toán</option><option value="IN_REVIEW">Đang xét duyệt</option>
-          </select>
-          <select value={accountType} onChange={(event) => { setAccountType(event.target.value); changePage(1); }} aria-label="Lọc loại tài khoản">
-            <option value="">Cá nhân &amp; BM</option><option value="PERSONAL">Cá nhân</option><option value="BM">Thuộc BM</option>
-          </select>
-        </>}
-        {view !== "home" && <label className="ws-search"><MonoIcon name="search" />
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm theo tên hoặc ID…" aria-label="Tìm tài sản" />
-        </label>}
-      </div>}
-
-      {(displayError || (notice && (!notice.success || settings.notifications))) && <div className="ws-banners">
+      staff={staff} profile={profile} notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
+      drawer={<ActionDrawer audience="staff" actions={adsArea ? adsDrawerActions(actions) : actions} />}>
+      {(displayError || visibleNotice) && <div className="ws-banners">
         {displayError && <p className="ws-banner" role="alert">{displayError}</p>}
-        {notice && (!notice.success || settings.notifications) && <p className="ws-banner" role={notice.success ? "status" : "alert"}>{notice.message}</p>}
+        {visibleNotice && <p className="ws-banner" role={visibleNotice.success ? "status" : "alert"}>{visibleNotice.message}</p>}
       </div>}
 
-      {view === "home" ? <div className="ws-home-grid" aria-busy={busy}>
-        <button type="button" className="ws-home-card" onClick={() => navigate("accounts")}><span>Tài khoản quảng cáo</span>
-          <strong className="ws-numeric">{summary ? number.format(summary.total_accounts_count) : "—"}</strong>
-          <small>{summary?.label || "Dữ liệu Meta"}</small>
-        </button>
-        <button type="button" className="ws-home-card" onClick={() => navigate("vias")}><span>VIA đã cấp quyền</span>
-          <strong className="ws-numeric">{number.format(authorizedVias.length)}</strong><small>Hồ sơ kết nối Meta</small></button>
-        <button type="button" className="ws-home-card" onClick={() => navigate("accounts")}><span>Chi tiêu đã đồng bộ</span>
-          <strong className="ws-numeric">{settings.hideCurrency ? "••••" : summary ? moneyText(summary.total_spend, summary.primary_currency) : "—"}</strong>
-          <small>{summary?.primary_currency || "Theo loại tiền của tài khoản"}</small></button>
-        <button type="button" className="ws-home-card" onClick={() => navigate("accounts")}><span>Tổng số dư</span>
-          <strong className="ws-numeric">{settings.hideCurrency ? "••••" : summary ? moneyText(summary.total_balance, summary.primary_currency) : "—"}</strong>
-          <small>{summary?.primary_currency || "Theo loại tiền của tài khoản"}</small></button>
-        <button type="button" className="ws-home-card" onClick={() => navigate("accounts")}><span>Tổng limit/ngày</span>
-          <strong className="ws-numeric">{settings.hideCurrency ? "••••" : summary ? moneyText(summary.total_limit, summary.primary_currency) : "—"}</strong>
-          <small>{summary?.primary_currency || "Theo loại tiền của tài khoản"}</small></button>
-      </div> : unavailable ? (
+      {view === "home" ? (
+        <WorkspaceHome audience="staff" user={staff} accountSummary={summary} bmCount={bmCount} busy={busy}
+          hideCurrency={settings.hideCurrency} onNavigate={navigate} />
+      ) : view === "campaigns" ? (
+        <section className="ws-table-panel"><div className="ws-table-message"><MonoIcon name="campaign" />
+          <strong>Quản lý Camp</strong><span>Xem và quản lý chiến dịch quảng cáo trong CRM.</span>
+          <Link className="ws-button ws-primary" href="/campaigns">Mở Quản lý Camp ↗</Link>
+        </div></section>
+      ) : unavailable ? (
         <section className="ws-table-panel"><div className="ws-table-message"><MonoIcon name="link" /><strong>Chưa có kết nối dữ liệu</strong>
           <span>Mục {titles[view]} chưa có API trong Workspace.</span></div></section>
       ) : (
-        <AssetTable key={view} audience="staff" rows={rows} columns={columns} settings={settings} totals={totals}
+        <AssetTable key={view} audience="staff" rows={rows} columns={columns} settings={settings} totals={totals} accountTable={hasAccountFilters}
           notes={notes} onSaveNote={saveNote} selected={selected} onSelect={setSelected}
           currency={hasAccountFilters ? currency : undefined} onCurrency={(next) => { setCurrency(next); changePage(1); }}
           onHideCurrency={() => updateSettings({ ...settings, hideCurrency: !settings.hideCurrency })}

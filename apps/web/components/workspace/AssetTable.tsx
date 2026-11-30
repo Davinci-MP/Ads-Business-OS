@@ -22,9 +22,11 @@ export type AssetRow = {
 type Column = { id: string; label: string; numeric?: boolean; currency?: boolean; billing?: boolean };
 type TableTotals = { count: number; live: number; die: number; spendByCurrency?: Record<string, number> };
 const countFormat = new Intl.NumberFormat("vi-VN");
+const optionalAccountColumns = new Set(["created", "pixels", "timezone", "role", "cap"]);
+const avatarTones = ["orange", "blue", "purple", "emerald", "rose", "sky"];
 
 export function AssetTable({ audience, rows, columns, settings, totals, selected, onSelect, notes, onSaveNote,
-  currency, onCurrency, onHideCurrency, page, pages, onPage, busy, emptyMessage }: {
+  currency, onCurrency, onHideCurrency, page, pages, onPage, busy, emptyMessage, accountTable = false }: {
   audience: WorkspaceAudience;
   rows: AssetRow[];
   columns: Column[];
@@ -42,16 +44,20 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
   onPage: (page: number) => void;
   busy: boolean;
   emptyMessage: string;
+  accountTable?: boolean;
 }) {
   const allCheckbox = useRef<HTMLInputElement>(null);
   const [copyResult, setCopyResult] = useState<{ key: string; ok: boolean } | null>(null);
   const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [editing, setEditing] = useState<{ key: string; text: string } | null>(null);
   const [logRow, setLogRow] = useState<AssetRow | null>(null);
+  const [shownColumns, setShownColumns] = useState<string[]>([]);
   const picked = rows.filter((row) => selected.has(row.key));
   const allSelected = picked.length > 0 && picked.length === rows.length;
   const showSource = audience === "staff" && settings.showSource;
-  const visibleColumns = columns.filter((column) => !column.billing || (audience === "staff" && !settings.hideBilling));
+  const allowedColumns = columns.filter((column) => !column.billing || (audience === "staff" && !settings.hideBilling));
+  const optionalColumns = accountTable ? allowedColumns.filter(({ id }) => optionalAccountColumns.has(id)) : [];
+  const visibleColumns = allowedColumns.filter(({ id }) => !accountTable || !optionalAccountColumns.has(id) || shownColumns.includes(id));
   const editable = audience === "staff" && !!onSaveNote;
   const pickedSpends = new Map<string, (string | number)[]>();
   for (const row of picked) {
@@ -86,6 +92,17 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
 
   return (
     <section className="ws-table-panel" data-compact={settings.compactRows} data-borders={settings.verticalBorders} aria-busy={busy}>
+      {optionalColumns.length > 0 && <div className="ws-table-tools">
+        <details className="ws-column-menu">
+          <summary className="ws-button"><MonoIcon name="filter" /> Cột hiển thị <MonoIcon name="chevron-down" /></summary>
+          <div>{optionalColumns.map((column) => <label key={column.id}>
+            <input type="checkbox" checked={shownColumns.includes(column.id)} onChange={(event) => {
+              const checked = event.target.checked;
+              setShownColumns((previous) => checked ? [...previous, column.id] : previous.filter((id) => id !== column.id));
+            }} />{column.label}
+          </label>)}</div>
+        </details>
+      </div>}
       <div className="ws-table-scroll" tabIndex={0} aria-label="Cuộn bảng tài sản">
         {busy ? <div className="ws-table-message" role="status">Đang tải dữ liệu…</div> : !rows.length ? (
           <div className="ws-table-message"><MonoIcon name="account" /><strong>Chưa có dữ liệu</strong><span>{emptyMessage}</span></div>
@@ -94,10 +111,11 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
             <thead><tr>
               <th scope="col" className="ws-check-cell"><input type="checkbox" ref={allCheckbox} checked={allSelected}
                 onChange={() => onSelect(allSelected ? new Set() : new Set(rows.map((row) => row.key)))} aria-label="Chọn tất cả hàng trên trang" /></th>
-              <th scope="col">Trạng thái</th><th scope="col">Tài sản / ID</th>
+              <th scope="col">Trạng thái</th><th scope="col">{accountTable ? "Tài khoản" : "Tài sản / ID"}</th>
+              <th scope="col">Ghi chú</th>
               {visibleColumns.map((column) => <th scope="col" key={column.id} className={column.numeric ? "ws-numeric" : undefined}>{column.label}</th>)}
               {showSource && <th scope="col">VIA</th>}
-              <th scope="col">Ghi chú</th><th scope="col">Tiến trình</th>
+              <th scope="col" className={accountTable ? "ws-progress-cell" : undefined}>Tiến trình</th>
             </tr></thead>
             <tbody>{rows.map((row) => {
               const note = notes[row.key] ?? row.note ?? "";
@@ -106,21 +124,20 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
                 setEditing(null);
               };
               const copied = copyResult?.key === row.key ? copyResult.ok : null;
+              const initial = Array.from(row.name.trim())[0]?.toLocaleUpperCase("vi") || "?";
               return (
                 <tr key={row.key} data-selected={selected.has(row.key)}>
                   <td className="ws-check-cell"><input type="checkbox" checked={selected.has(row.key)} onChange={() => toggle(row.key)} aria-label={`Chọn ${row.name} (${row.id})`} /></td>
                   <td><span className="ws-status" data-tone={row.status.tone}>{row.status.label}</span>
                     {row.status.detail && <div className="ws-sub">{row.status.detail}</div>}</td>
-                  <td><strong className="ws-asset-name">{row.name}</strong>
+                  <td><div className="ws-asset-cell">
+                    <span className="ws-asset-avatar" data-tone={avatarTones[(initial.codePointAt(0) ?? 0) % avatarTones.length]} aria-hidden="true">{initial}</span>
+                    <div><strong className="ws-asset-name" title={row.name}>{row.name}</strong>
                     <div className="ws-asset-id"><span>{row.id}</span>
                       <button type="button" className="ws-icon ws-inline-icon" aria-label={`Sao chép ID ${row.id}`} title={copied ? "Đã sao chép" : "Sao chép ID"}
                         onClick={() => void copyId(row)}><MonoIcon name={copied ? "check" : "copy"} /></button>
                       {copied !== null && <span className="ws-sub" role="status">{copied ? "Đã chép" : "Không sao chép được"}</span>}
-                    </div></td>
-                  {visibleColumns.map((column) => <td key={column.id} className={column.numeric ? "ws-numeric" : undefined}>
-                    {column.currency && settings.hideCurrency ? "••••" : row.cells[column.id] ?? "—"}
-                  </td>)}
-                  {showSource && <td>{row.source || "—"}</td>}
+                    </div></div></div></td>
                   <td className="ws-note" onDoubleClick={editable ? () => setEditing({ key: row.key, text: note }) : undefined}>
                     {editing?.key === row.key ? <form className="ws-note-edit" onSubmit={(event) => { event.preventDefault(); save(); }}>
                       <input autoFocus type="text" aria-label={`Ghi chú ${row.name}`} value={editing.text} maxLength={400}
@@ -133,8 +150,16 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
                         onClick={() => setEditing({ key: row.key, text: note })}><MonoIcon name="edit" /></button>}
                     </div>}
                   </td>
-                  <td><button type="button" className="ws-status ws-log-button" data-tone={row.log.tone || "idle"} onClick={() => setLogRow(row)}
-                    aria-label={`Xem Log ${row.name}`}>{row.log.label}<MonoIcon name="chevron-right" /></button></td>
+                  {visibleColumns.map((column) => <td key={column.id} className={column.numeric ? "ws-numeric" : column.id === "type" ? "ws-account-type" : undefined}
+                    title={typeof row.cells[column.id] === "string" && !column.currency ? String(row.cells[column.id]) : undefined}>
+                    {column.currency && settings.hideCurrency ? "••••" : row.cells[column.id] ?? "—"}
+                  </td>)}
+                  {showSource && <td className="ws-account-type" title={row.source || undefined}>{row.source || "—"}</td>}
+                  <td className={accountTable ? "ws-progress-cell" : undefined}><div className="ws-progress">
+                    <span className="ws-status" data-tone={row.log.tone || "idle"}>{accountTable && row.log.tone === "live" ? "READY" : row.log.label}</span>
+                    <button type="button" className="ws-icon ws-inline-icon" onClick={() => setLogRow(row)} title="Xem Log"
+                      aria-label={`Xem Log ${row.name}`}><MonoIcon name="menu" /></button>
+                  </div></td>
                 </tr>
               );
             })}</tbody>
@@ -145,8 +170,12 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
         <div className="ws-totals">
           <span><b>TỔNG</b> {countFormat.format(totals.count)}</span>
           <span><b>CHỌN</b> {countFormat.format(picked.length)}</span>
-          <span className="ws-live">Live {countFormat.format(totals.live)}</span>
-          <span className="ws-die">Die {countFormat.format(totals.die)}</span>
+          {currency && onCurrency && <>
+            <select value={currency} onChange={(event) => onCurrency(event.target.value as CurrencyFilter)} aria-label="Lọc tiền tệ">
+              {(["Mix", "VND", "USD"] as const).map((option) => <option key={option}>{option}</option>)}
+            </select>
+            <button type="button" className="ws-button" aria-pressed={settings.hideCurrency} onClick={onHideCurrency}>{settings.hideCurrency ? "Hiện tiền tệ" : "Ẩn tiền tệ"}</button>
+          </>}
           {!settings.hideCurrency && totals.spendByCurrency && Object.keys(totals.spendByCurrency).length > 0 && (
             <span aria-label="Tổng chi tiêu">Đã tiêu {Object.entries(totals.spendByCurrency).map(([unit, amount]) => moneyText(amount, unit)).join(" · ")}</span>
           )}
@@ -155,17 +184,13 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
           )}
         </div>
         <div className="ws-footer-actions">
-          {currency && onCurrency && <>
-            <div className="ws-segments" role="group" aria-label="Lọc tiền tệ">
-              {(["Mix", "VND", "USD"] as const).map((option) => <button key={option} type="button" aria-pressed={currency === option} onClick={() => onCurrency(option)}>{option}</button>)}
-            </div>
-            <button type="button" className="ws-button" aria-pressed={settings.hideCurrency} onClick={onHideCurrency}>{settings.hideCurrency ? "Hiện tiền tệ" : "Ẩn tiền tệ"}</button>
-          </>}
           {pages > 1 && <nav className="ws-pager" aria-label="Phân trang tài sản">
             <button type="button" className="ws-icon" aria-label="Trang trước" onClick={() => onPage(page - 1)} disabled={page <= 1 || busy}><MonoIcon name="chevron-left" /></button>
             <span>{page}/{pages}</span>
             <button type="button" className="ws-icon" aria-label="Trang sau" onClick={() => onPage(page + 1)} disabled={page >= pages || busy}><MonoIcon name="chevron-right" /></button>
           </nav>}
+          <span className="ws-live bg-emerald-100 text-emerald-700 font-bold rounded-full">Live / Hoạt động: {countFormat.format(totals.live)}</span>
+          <span className="ws-die bg-rose-100 text-rose-700 font-bold rounded-full">Die / Khác: {countFormat.format(accountTable ? Math.max(totals.die, totals.count - totals.live) : totals.die)}</span>
         </div>
       </footer>
       {logRow && <Modal title={`Log · ${logRow.name}`} onClose={() => setLogRow(null)}>

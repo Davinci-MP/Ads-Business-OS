@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Giao diện FBP ADS theo bản mẫu
+
+- Cập nhật giao diện Workspace ADS và HOME theo `fbp-ads-os-workspace.html`. HOME có bốn ô dữ liệu theo tiền tệ, banner Telegram và danh mục 13 ứng dụng. ADS có thanh công cụ một dòng, cột tùy chọn và danh mục 24 tiện ích mở tại chỗ. Đối chiếu mã xác nhận các hàm tải dữ liệu, quét, xuất CSV và form đang kết nối API giữ nguyên.
+- `npm.cmd run build` và 13 bài kiểm thử frontend đạt. Kiểm thử trình duyệt với API mô phỏng xác nhận HOME ẩn ngăn kéo, bộ lọc VIA, tìm ứng dụng, cột Tiến trình ghim khi cuộn ngang, mở Log và giữ `scrollTop` khi bật tiện ích. Bộ backend có 797 bài đạt. Bài cảnh báo số dư trả trước lỗi khi chạy toàn bộ và đạt khi chạy riêng.
+
 ## Cập nhật 2026-11-30 — Workspace ADS CHECK
 
 - `/adscheck` hiển thị full-bleed sau khi xác thực phiên. Workspace dùng Be Vietnam Pro và có điều hướng HOME, CLONE, ADS, BM, PAGE, GROUP. `/ads-check?via_id=…` vẫn chuyển hướng có bộ lọc VIA.
