@@ -13,7 +13,7 @@ Trang được chủ dự án cung cấp: https://developer.pingpongx.com/apiDoc
 | Production gateway | `https://gateway.pingpongx.com` |
 | Sandbox gateway | `https://sandbox-gateway.pingpongx.com` |
 | Credentials | `app_id`, `app_secret` được cấp cho ứng dụng; khác vai trò Merchant/Client ID |
-| Lấy token | `GET /v2/token/get`, tham số query `app_id`, `app_secret` |
+| Lấy token | `GET /v2/token/get`, tham số query `app_id`, `app_secret`. Mẫu Issuing không khai báo body, `Authorization` hay header chữ ký cho bước này. |
 | Số dư | `GET /v2/vcc/open/account/balance/all`, header Authorization với token |
 | Danh sách thẻ | `GET /v2/vcc/open/cards`, có phân trang `start_page`, `row` |
 | Mã nghiệp vụ | `code = 6666` biểu thị thành công; không coi riêng HTTP 200 là thành công |
@@ -36,6 +36,12 @@ Chủ dự án đã xác nhận dùng **Issuing 2.7.1**. Connector được cậ
 Token chỉ được gửi tới gateway chính thức; query lấy token được bỏ khỏi request trước khi httpx ghi log/hiển thị lỗi. Không tự theo redirect. Danh sách thẻ đọc phân trang, chỉ giữ 4 số cuối, không đọc endpoint full PAN/CVV; hạn mức/số dư thẻ không có trong API danh sách giữ trống. Số dư thiếu/lỗi hoặc nhiều budget cùng tiền tệ chưa thể phân biệt trong model hiện tại sẽ báo lỗi và giữ snapshot cũ, không gộp hoặc bỏ âm thầm. UI không tự cộng free + pending thành tổng bằng float.
 
 Để kết nối: nhập App ID/App Secret Issuing vào UI, để Base URL trống hoặc chọn `https://gateway.pingpongx.com` (production); dùng gateway sandbox chỉ với khóa sandbox. Khi sửa Base URL của kết nối cũ có thể giữ trống hai ô khóa để tái sử dụng ciphertext; backend kiểm tra lại trước khi lưu thay đổi. Không tự đổi cấu hình DB thật hoặc sử dụng khóa đã gửi qua chat.
+
+## Chẩn đoán lỗi `Invalid app_id or api_key`
+
+- Form gửi App ID qua `api_key` và App Secret qua `api_secret` đến router `wallets.py`. Backend cắt khoảng trắng ở đầu và cuối, rồi gửi lần lượt dưới tên `app_id` và `app_secret` trong query lấy token. Tên `api_key` trong thông báo lỗi là cách PingPong gọi App Key, còn tên trường query của Issuing là `app_secret`.
+- Ứng dụng đọc khóa từ form khi xác minh hoặc từ bản ghi Fernet `exchange_credentials` khi đồng bộ. `base_url` của kết nối được lưu trong `encrypted_extra`. Base URL trống dùng production. Connector không đọc biến `ADSOS_PINGPONG_*`.
+- Khi lỗi xảy ra ở bước lấy token, thông báo nêu rõ Sandbox hay Production. Đối chiếu App ID và App Key/App Secret thuộc cùng ứng dụng Issuing trong API Dashboard của đúng môi trường. Việc sửa token request theo mẫu Issuing cần được xác minh bằng cặp khóa thực tế trên đúng môi trường.
 
 ## NEEDS_CONFIRMATION — Q-019
 

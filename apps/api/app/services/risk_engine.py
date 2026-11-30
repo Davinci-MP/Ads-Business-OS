@@ -11,11 +11,12 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.pingpong import PingPongConnector
+from app.connectors.pingpong import DEFAULT_PINGPONG_BASE_URL, PingPongConnector
 from app.models.customer import utcnow
 from app.models.exchange import ExchangeConnection, ExchangeCredentials, EXCH_PROVIDER_PINGPONG, EXCH_STATUS_ACTIVE
 from app.models.vcc import VccCard, VccTransaction
 from app.models.via import SyncedAdAccount
+from app.services.exchange_connections import ExchangeMasterKeyMissing, _fernet
 
 logger = logging.getLogger(__name__)
 
@@ -33,22 +34,11 @@ def _fmt_usd(val: Any) -> str:
         return str(val)
 
 
-def _get_fernet():
-    import os
-    from cryptography.fernet import Fernet
-    key = os.environ.get("ADSOS_EXCHANGE_MASTER_KEY")
-    if not key:
-        return None
-    try:
-        return Fernet(key.encode("utf-8") if isinstance(key, str) else key)
-    except Exception:
-        return None
-
-
 def get_pingpong_connector_from_db(session: Session, connection_id: Optional[int] = None) -> Optional[PingPongConnector]:
     """Khởi tạo PingPongConnector từ thông tin xác thực đã mã hóa trong DB (nếu có)."""
-    fernet = _get_fernet()
-    if not fernet:
+    try:
+        fernet = _fernet()
+    except ExchangeMasterKeyMissing:
         return None
 
     query = select(ExchangeConnection).where(
@@ -70,22 +60,19 @@ def get_pingpong_connector_from_db(session: Session, connection_id: Optional[int
     try:
         client_id = fernet.decrypt(cred_row.encrypted_api_key.encode("utf-8")).decode("utf-8")
         client_secret = fernet.decrypt(cred_row.encrypted_api_secret.encode("utf-8")).decode("utf-8")
-        account_id = None
+        config = {}
         if cred_row.encrypted_extra:
-            try:
-                raw_extra = fernet.decrypt(cred_row.encrypted_extra.encode("utf-8")).decode("utf-8")
-                account_id = json.loads(raw_extra).get("account_id")
-            except Exception:
-                pass
+            raw_extra = fernet.decrypt(cred_row.encrypted_extra.encode("utf-8")).decode("utf-8")
+            config = json.loads(raw_extra)
 
         return PingPongConnector(
             client_id=client_id,
             client_secret=client_secret,
-            account_id=account_id,
-            base_url=conn_row.base_url or "https://gateway.pingpongx.com",
+            account_id=config.get("account_id"),
+            base_url=config.get("base_url") or DEFAULT_PINGPONG_BASE_URL,
         )
-    except Exception as exc:
-        logger.warning(f"Không thể khởi tạo PingPongConnector từ DB: {exc}")
+    except Exception:
+        logger.warning("Không thể nạp khóa hoặc gateway PingPong từ cấu hình đã lưu.")
         return None
 
 

@@ -305,23 +305,19 @@ class PingPongConnector:
         if path not in _ALLOWED_PATHS:
             raise PingPongError("Đường dẫn không nằm trong whitelist bảo mật")
 
-        timestamp = str(int(time.time() * 1000))
-        string_to_sign = build_string_to_sign(
-            path=path,
-            timestamp=timestamp,
-            params=params,
-            body=json_data if isinstance(json_data, dict) else None,
-        )
-        signature = generate_signature(self._client_secret, string_to_sign)
-
-        req_headers = {
-            "Content-Type": "application/json",
-            "PingPong-Client-Id": self._client_id,
-            "PingPong-Timestamp": timestamp,
-            "PingPong-Signature": signature,
-        }
-        if headers:
-            req_headers.update(headers)
+        req_headers = dict(headers or {})
+        if path != TOKEN_PATH:
+            timestamp = str(int(time.time() * 1000))
+            string_to_sign = build_string_to_sign(
+                path=path,
+                timestamp=timestamp,
+                params=params,
+                body=json_data if isinstance(json_data, dict) else None,
+            )
+            req_headers.setdefault("Content-Type", "application/json")
+            req_headers.setdefault("PingPong-Client-Id", self._client_id)
+            req_headers.setdefault("PingPong-Timestamp", timestamp)
+            req_headers.setdefault("PingPong-Signature", generate_signature(self._client_secret, string_to_sign))
 
         for attempt in range(self._max_retries + 1):
             try:
@@ -366,6 +362,13 @@ class PingPongConnector:
                 err_code, err_msg = _extract_business_error(payload)
                 full_error = f"PingPong API Error [{err_code}]: {err_msg}"
                 lower_msg = err_msg.lower()
+                if path == TOKEN_PATH and err_code == "400" and "invalid app_id or api_key" in lower_msg:
+                    environment = "Sandbox" if self._base_url == PINGPONG_SANDBOX_BASE_URL else "Production"
+                    raise PingPongAuthError(
+                        f"PingPong từ chối App ID/App Secret khi lấy token (mã {err_code}, {environment}). "
+                        "Kiểm tra cặp khóa Issuing được cấp cho cùng ứng dụng và môi trường.",
+                        code=err_code,
+                    )
                 is_auth_issue = (
                     err_code in {"1004", "1005", "4109", "401", "403"}
                     or any(k in lower_msg for k in ("signature", "whitelist", "ip", "auth", "permission", "unauthorized", "forbidden"))

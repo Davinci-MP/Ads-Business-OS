@@ -4,7 +4,7 @@ import httpx
 import pytest
 from app.connectors.pingpong import (
     PingPongConnector, PingPongError, PingPongAuthError, PingPongRateLimitError,
-    DEFAULT_PINGPONG_BASE_URL, TOKEN_PATH, BALANCE_PATH, CARDS_PATH,
+    DEFAULT_PINGPONG_BASE_URL, PINGPONG_SANDBOX_BASE_URL, TOKEN_PATH, BALANCE_PATH, CARDS_PATH,
     build_string_to_sign, generate_signature,
 )
 
@@ -47,7 +47,7 @@ def connector(transport=None, **kwargs):
 
 def test_official_token_and_balance_contract_cached_token():
     t = MockPingPongTransport()
-    with connector(t) as c:
+    with PingPongConnector(client_id=" fixture-app-id ", client_secret="\nfixture-app-secret\t", transport=t) as c:
         balances = c.funding_balances()
         c.virtual_cards()
         c.funding_balances()
@@ -55,6 +55,8 @@ def test_official_token_and_balance_contract_cached_token():
     assert len(token_calls) == 1
     assert token_calls[0][0] == "GET"
     assert token_calls[0][2] == {"app_id": "fixture-app-id", "app_secret": "fixture-app-secret"}
+    assert not {"authorization", "content-type", "pingpong-client-id", "pingpong-timestamp",
+                "pingpong-signature", "sign"}.intersection(token_calls[0][3])
     assert t.history[1][3]["authorization"] == "Bearer fixture-access-token"
     assert t.history[2][3]["authorization"] == "fixture-access-token"
     assert not any("x-signature" in r[3] or "x-account-id" in r[3] for r in t.history)
@@ -107,6 +109,22 @@ def test_token_failure_stops_before_business_requests():
     with connector(t) as c, pytest.raises(PingPongAuthError):
         c.funding_balances()
     assert len(t.history) == 1
+
+
+@pytest.mark.parametrize(("gateway", "environment"), [
+    (DEFAULT_PINGPONG_BASE_URL, "Production"),
+    (PINGPONG_SANDBOX_BASE_URL, "Sandbox"),
+])
+def test_invalid_app_credentials_identify_token_stage_and_gateway(gateway, environment):
+    response = httpx.Response(200, json={"code": 400, "message": "Invalid app_id or api_key"})
+    transport = MockPingPongTransport({TOKEN_PATH: response})
+    with connector(transport, base_url=gateway) as c, pytest.raises(PingPongAuthError) as error:
+        c.funding_balances()
+    assert error.value.code == "400"
+    message = str(error.value)
+    assert "App ID/App Secret" in message and "token" in message and environment in message
+    assert "fixture-app-secret" not in message
+    assert [request[1] for request in transport.history] == [TOKEN_PATH]
 
 
 def test_token_query_is_not_in_httpx_logs(caplog):
