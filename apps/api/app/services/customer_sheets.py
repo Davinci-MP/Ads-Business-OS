@@ -291,3 +291,364 @@ def auto_link_customer_tabs(
         "unmatched_count": len(unmatched_tabs),
         "unmatched_tabs": unmatched_tabs,
     }
+
+
+def normalize_act_id(raw: Any) -> str | None:
+    """Chuẩn hóa ID TKQC từ cột C4:C: bỏ khoảng trắng, dấu nháy, tiền tố act_; yêu cầu >= 8 chữ số."""
+    import re
+
+    if raw is None:
+        return None
+    text = str(raw).strip().strip("'\"").strip()
+    if not text:
+        return None
+    if text.lower().startswith("act_"):
+        text = text[4:].strip()
+    if not re.fullmatch(r"\d{8,}", text):
+        return None
+    return text
+
+
+def extract_c4_act_ids_from_tab(tab: dict | None) -> list[str]:
+    """Trích xuất danh sách ID TKQC hợp lệ từ cột C (dòng >= 4) của tab khách hàng."""
+    if not tab:
+        return []
+    seen: set[str] = set()
+    result: list[str] = []
+
+    def _add(raw_val: Any) -> None:
+        norm = normalize_act_id(raw_val)
+        if norm and norm not in seen:
+            seen.add(norm)
+            result.append(norm)
+
+    for raw_id in tab.get("c4_act_ids") or []:
+        _add(raw_id)
+    for row in tab.get("account_rows") or []:
+        row_num = row.get("row_number")
+        if row_num is not None and row_num < 4:
+            continue
+        _add(row.get("account_id"))
+    return result
+
+
+def _resolve_active_source(session: Session, source_id: int | None = None) -> SheetReportSource | None:
+    from app.models.sheet_reports import SheetReportSettings
+
+    if source_id is not None:
+        return session.get(SheetReportSource, source_id)
+    settings_row = session.get(SheetReportSettings, 1)
+    if settings_row and settings_row.default_source_id:
+        src = session.get(SheetReportSource, settings_row.default_source_id)
+        if src and src.active:
+            return src
+    return session.scalar(
+        select(SheetReportSource)
+        .where(SheetReportSource.active.is_(True))
+        .order_by(SheetReportSource.period.desc(), SheetReportSource.id.desc())
+        .limit(1)
+    )
+
+
+def _classify_c4_ids(
+    session: Session,
+    customer_id: int,
+    c4_ids: list[str],
+) -> dict:
+    from app.models.via import SyncedAdAccount
+
+    if not c4_ids:
+        return {
+            "suggested_account_ids": [],
+            "unassigned_in_db": [],
+            "already_matched": [],
+            "conflicts": [],
+            "missing_in_system": [],
+            "synced_by_act": {},
+        }
+
+    candidates = list({cid for cid in c4_ids} | {f"act_{cid}" for cid in c4_ids})
+    accounts = session.scalars(
+        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_(candidates))
+    ).all()
+    synced_by_act: dict[str, SyncedAdAccount] = {}
+    other_cids: set[int] = set()
+    for acc in accounts:
+        norm = normalize_act_id(acc.act_id) or str(acc.act_id).replace("act_", "").strip()
+        synced_by_act[norm] = acc
+        if acc.customer_id is not None and acc.customer_id != customer_id:
+            other_cids.add(acc.customer_id)
+
+    cust_names = (
+        {
+            c.id: c.name
+            for c in session.scalars(select(Customer).where(Customer.id.in_(list(other_cids)))).all()
+        }
+        if other_cids
+        else {}
+    )
+
+    suggested_account_ids: list[str] = []
+    unassigned_in_db: list[dict] = []
+    already_matched: list[dict] = []
+    conflicts: list[dict] = []
+    missing_in_system: list[str] = []
+
+    for cid in c4_ids:
+        acc = synced_by_act.get(cid)
+        if acc is None:
+            missing_in_system.append(cid)
+            continue
+        if acc.customer_id is None:
+            suggested_account_ids.append(cid)
+            unassigned_in_db.append({
+                "act_id": cid,
+                "name": acc.name,
+                "status_dot": acc.status_dot,
+            })
+        elif acc.customer_id == customer_id:
+            suggested_account_ids.append(cid)
+            already_matched.append({
+                "act_id": cid,
+                "name": acc.name,
+                "status_dot": acc.status_dot,
+            })
+        else:
+            conflicts.append({
+                "act_id": cid,
+                "name": acc.name,
+                "current_customer_id": acc.customer_id,
+                "current_customer_name": cust_names.get(acc.customer_id, f"#{acc.customer_id}"),
+            })
+
+    return {
+        "suggested_account_ids": suggested_account_ids,
+        "unassigned_in_db": unassigned_in_db,
+        "already_matched": already_matched,
+        "conflicts": conflicts,
+        "missing_in_system": missing_in_system,
+        "synced_by_act": synced_by_act,
+    }
+
+
+def get_customer_c4_suggestions(
+    session: Session,
+    customer_id: int,
+    source_id: int | None = None,
+) -> dict:
+    """Đọc gợi ý TKQC từ cột C4:C của tab khách hàng trên Google Sheet hiện tại (chỉ đọc)."""
+    source = _resolve_active_source(session, source_id)
+    if source is None:
+        return {
+            "source_id": None,
+            "c4_act_ids": [],
+            "suggested_account_ids": [],
+            "already_matched": [],
+            "conflicts": [],
+            "missing_in_system": [],
+        }
+    snapshot = latest_snapshot(session, source.id)
+    link = session.scalar(
+        select(SheetReportCustomerLink).where(
+            SheetReportCustomerLink.source_id == source.id,
+            SheetReportCustomerLink.customer_id == customer_id,
+            SheetReportCustomerLink.active.is_(True),
+        )
+    )
+    tab = None
+    if snapshot and link:
+        for item in snapshot.report.get("customers") or []:
+            if item.get("sheet_id") == link.sheet_id:
+                tab = item
+                break
+    c4_ids = extract_c4_act_ids_from_tab(tab)
+    classified = _classify_c4_ids(session, customer_id, c4_ids)
+    return {
+        "source_id": source.id,
+        "c4_act_ids": c4_ids,
+        "suggested_account_ids": classified["suggested_account_ids"],
+        "already_matched": classified["already_matched"],
+        "conflicts": classified["conflicts"],
+        "missing_in_system": classified["missing_in_system"],
+    }
+
+
+def _assign_synced_account_to_customer(
+    session: Session,
+    acc,
+    customer_id: int,
+    *,
+    actor: str = "sheet_c4_sync",
+) -> None:
+    from app.models.ad_account import ACCOUNT_ACTIVE, AdAccount, AdAccountAssignment
+    from app.models.customer import utcnow
+    from app.models.finance import AuditLog
+
+    now = utcnow()
+    prev_customer_id = acc.customer_id
+    acc.customer_id = customer_id
+
+    meta_id = str(acc.act_id).replace("act_", "").strip()
+    ad_account = session.scalar(
+        select(AdAccount).where(
+            or_(
+                AdAccount.meta_ad_account_id == meta_id,
+                AdAccount.meta_ad_account_id == f"act_{meta_id}",
+            )
+        )
+    )
+    if ad_account is None:
+        ad_account = AdAccount(
+            meta_ad_account_id=f"act_{meta_id}",
+            name=acc.name,
+            business_manager_id=acc.bm_id,
+            timezone_name=acc.timezone_name or "Asia/Ho_Chi_Minh",
+            status=ACCOUNT_ACTIVE,
+        )
+        session.add(ad_account)
+        session.flush()
+
+    open_assignments = session.scalars(
+        select(AdAccountAssignment).where(
+            AdAccountAssignment.ad_account_id == ad_account.id,
+            AdAccountAssignment.valid_to.is_(None),
+        )
+    ).all()
+    for open_asg in open_assignments:
+        if open_asg.customer_id != customer_id:
+            open_asg.valid_to = now
+
+    if not any(a.customer_id == customer_id for a in open_assignments):
+        session.add(
+            AdAccountAssignment(
+                ad_account_id=ad_account.id,
+                customer_id=customer_id,
+                valid_from=now,
+            )
+        )
+
+    session.add(
+        AuditLog(
+            actor=actor,
+            action="customer_synced_account_auto_assigned",
+            entity_type="customer",
+            entity_id=str(customer_id),
+            detail={"act_id": meta_id, "previous_customer_id": prev_customer_id},
+        )
+    )
+
+
+def sync_customer_ad_accounts_from_sheets(
+    session: Session,
+    *,
+    source_id: int | None = None,
+    customer_id: int | None = None,
+    force_act_ids: list[str] | None = None,
+    actor: str = "sheet_c4_sync",
+) -> dict:
+    """Đối chiếu ID TKQC từ cột C4:C và tự động gán TKQC chưa có chủ cho khách hàng."""
+    source = _resolve_active_source(session, source_id)
+    if source is None:
+        if customer_id is not None:
+            return {
+                "source_id": None,
+                "customer_id": customer_id,
+                "auto_assigned": [],
+                "already_matched": [],
+                "conflicts": [],
+                "missing_in_system": [],
+                "suggested_account_ids": [],
+            }
+        return {
+            "source_id": None,
+            "total_customers_processed": 0,
+            "total_auto_assigned": 0,
+            "total_already_matched": 0,
+            "total_conflicts": 0,
+            "total_missing": 0,
+            "results": [],
+        }
+
+    snapshot = latest_snapshot(session, source.id)
+    tabs_by_sheet = {
+        t.get("sheet_id"): t
+        for t in ((snapshot.report.get("customers") or []) if snapshot else [])
+    }
+    links_query = select(SheetReportCustomerLink).where(
+        SheetReportCustomerLink.source_id == source.id,
+        SheetReportCustomerLink.active.is_(True),
+    )
+    if customer_id is not None:
+        links_query = links_query.where(SheetReportCustomerLink.customer_id == customer_id)
+    links = session.scalars(links_query.order_by(SheetReportCustomerLink.customer_id)).all()
+
+    force_set = {norm for raw in (force_act_ids or []) if (norm := normalize_act_id(raw))}
+
+    def _sync_one(target_cid: int, c4_ids: list[str]) -> dict:
+        classified = _classify_c4_ids(session, target_cid, c4_ids)
+        synced_by_act = classified["synced_by_act"]
+        auto_assigned: list[dict] = []
+        remaining_conflicts: list[dict] = []
+
+        for item in classified["unassigned_in_db"]:
+            acc = synced_by_act[item["act_id"]]
+            _assign_synced_account_to_customer(session, acc, target_cid, actor=actor)
+            auto_assigned.append(item)
+
+        for item in classified["conflicts"]:
+            if item["act_id"] in force_set:
+                acc = synced_by_act[item["act_id"]]
+                _assign_synced_account_to_customer(session, acc, target_cid, actor=actor)
+                auto_assigned.append({
+                    "act_id": item["act_id"],
+                    "name": item["name"],
+                    "status_dot": acc.status_dot,
+                })
+            else:
+                remaining_conflicts.append(item)
+
+        return {
+            "source_id": source.id,
+            "customer_id": target_cid,
+            "auto_assigned": auto_assigned,
+            "already_matched": classified["already_matched"],
+            "conflicts": remaining_conflicts,
+            "missing_in_system": classified["missing_in_system"],
+            "suggested_account_ids": classified["suggested_account_ids"],
+        }
+
+    if customer_id is not None:
+        c4_ids: list[str] = []
+        if links:
+            c4_ids = extract_c4_act_ids_from_tab(tabs_by_sheet.get(links[0].sheet_id))
+        res = _sync_one(customer_id, c4_ids)
+        session.flush()
+        return res
+
+    results: list[dict] = []
+    total_auto_assigned = 0
+    total_already_matched = 0
+    total_conflicts = 0
+    total_missing = 0
+
+    for link in links:
+        c4_ids = extract_c4_act_ids_from_tab(tabs_by_sheet.get(link.sheet_id))
+        if not c4_ids:
+            continue
+        res = _sync_one(link.customer_id, c4_ids)
+        results.append(res)
+        total_auto_assigned += len(res["auto_assigned"])
+        total_already_matched += len(res["already_matched"])
+        total_conflicts += len(res["conflicts"])
+        total_missing += len(res["missing_in_system"])
+
+    session.flush()
+    return {
+        "source_id": source.id,
+        "total_customers_processed": len(results),
+        "total_auto_assigned": total_auto_assigned,
+        "total_already_matched": total_already_matched,
+        "total_conflicts": total_conflicts,
+        "total_missing": total_missing,
+        "results": results,
+    }

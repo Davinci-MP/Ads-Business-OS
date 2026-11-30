@@ -22,7 +22,11 @@ from app.models.sheet_reports import (
 from app.services.sheet_report_store import MAPPING_CONFIG, MAPPING_VERSION, SyncBusy, compare_rollover, latest_snapshot, read_source_report, sync_source
 from app.services.sheets_report import enrich_sheets_report
 from app.services.sheet_year_summary import build_customer_year_summary, build_year_summary
-from app.services.customer_sheets import auto_link_customer_tabs, customer_sheets_overview
+from app.services.customer_sheets import (
+    auto_link_customer_tabs,
+    customer_sheets_overview,
+    sync_customer_ad_accounts_from_sheets,
+)
 from app.services.customer_setup import SetupError, apply_setup, setup_proposals
 from app.services.link_review import build_link_review
 
@@ -286,6 +290,15 @@ def auto_link(source_id: int, db: Session = Depends(get_db)) -> dict:
     stats = auto_link_customer_tabs(db, source)
     db.commit()
     return stats
+
+
+@router.post("/{source_id}/sync-customer-ad-accounts")
+def sync_all_customer_ad_accounts(source_id: int, db: Session = Depends(get_db)) -> dict:
+    """Quét cột C4:C và tự động gán TKQC chưa có chủ cho toàn bộ khách hàng trên nguồn Sheet."""
+    _source(db, source_id)
+    res = sync_customer_ad_accounts_from_sheets(db, source_id=source_id)
+    db.commit()
+    return res
 
 
 @router.get("/{source_id}/snapshots")

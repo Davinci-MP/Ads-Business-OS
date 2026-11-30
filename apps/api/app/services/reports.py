@@ -517,6 +517,9 @@ def customer_report(
             db, customer_id=customer_id, business_date=None,
         ),
         "reviews": list_reviews(db, customer_id=customer_id),
+        "sheet_c4_suggestions": __import__(
+            "app.services.customer_sheets", fromlist=["get_customer_c4_suggestions"]
+        ).get_customer_c4_suggestions(db, customer_id),
         "fee_note": (
             f"fee_rate = {customer.fee_rate} theo cấu hình khách (D-021/D-037); "
             "khách khác 4% chưa được duyệt → vẫn hiển thị cấu hình nhưng không tự xác nhận"
