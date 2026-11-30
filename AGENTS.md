@@ -15,7 +15,7 @@
 Không có lệnh lint/typecheck riêng cho backend; `npm.cmd run build` là bước kiểm tra frontend.
 
 ## Môi trường & biến quan trọng
-- `APP_ENV=local|staging|production` — guard mọi ghi thật; staging chỉ đọc; production cần phê duyệt trước khi deploy
+- `APP_ENV=local|staging|production` — guard mọi ghi thật. Staging chỉ đọc. Phê duyệt phát hành production áp dụng theo mục Phát hành tự động.
 - SQLite chỉ local/test. Production dùng **Turso/libSQL** (`sqlite+libsql://...`, driver `sqlalchemy-libsql`) theo **D-066**; Postgres vẫn hỗ trợ. Đều qua `ADSOS_DATABASE_URL`. Migration reversible phải chạy thử trên DB production riêng trước khi áp.
 - Windows + Python 3.14 cần `tzdata` (có trong `requirements.txt`) cho múi giờ `Asia/Ho_Chi_Minh`
 - Secrets chỉ qua env; `.env` trong `.gitignore`; khóa JSON service account Google đặt **ngoài repo**, trỏ qua `ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE`
@@ -44,6 +44,13 @@ Không có lệnh lint/typecheck riêng cho backend; `npm.cmd run build` là bư
 - Thêm/pytest test khi thay đổi hành vi (idempotency, giữ dữ liệu khi lỗi). Chạy test tập trung trước, rồi toàn bộ backend test + `npm.cmd run build` khi ảnh hưởng frontend.
 - Migration phải reversible (upgrade/downgrade); chạy trên DB riêng trước khi áp local.
 - Không test ghi trực tiếp vào Google Sheets thật.
+
+## Phát hành tự động (D-070)
+
+- Chủ dự án duyệt quy trình mặc định cho các phiên triển khai thay đổi mã trong Ads-Business-OS. Sau khi hoàn thành yêu cầu và kiểm thử đạt, commit đúng phạm vi trên nhánh `codex/`, push lên `origin`, mở hoặc cập nhật PR vào `main`. Các chỉ dẫn mới của chủ dự án trong từng phiên được ưu tiên.
+- Trước khi merge, xác nhận đúng commit đã kiểm thử, xử lý các lỗi trong phạm vi và chờ các kiểm tra GitHub/Vercel đạt. Thực hiện pilot staging và kiểm tra bản sao lưu DB ngoài repo trước khi merge thay đổi kích hoạt deploy production. Nếu có migration, thử chiều nâng cấp và hoàn nguyên trên DB riêng theo quy định.
+- Merge qua PR rồi theo dõi Vercel và Railway đến khi xác nhận bản triển khai đúng commit. Kiểm tra health và tuyến bị ảnh hưởng, cập nhật `docs/PROJECT_STATUS.md` và báo kết quả. Khi còn blocker về kiểm thử, quyền, backup hoặc phê duyệt bắt buộc, giữ PR mở và báo rõ blocker.
+- Phê duyệt phát hành bao phủ quy trình Git và deploy của dự án. Bật ghi Meta/Sheets, thao tác tiền thật, thay đổi nghiệp vụ và xử lý dữ liệu production vẫn cần phê duyệt riêng theo quy định hiện hành.
 
 ## Kết thúc phiên
 1. Cập nhật `docs/PROJECT_STATUS.md`.

@@ -233,3 +233,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | # | Quyết định |
 |---|---|
 | D-069 | Admin lưu Chat ID cá nhân và username Telegram hiện tại trong hồ sơ khách hàng. Bot chỉ xác thực khách qua tin nhắn riêng khi ID người gửi và username cùng khớp một hồ sơ đang hoạt động. So khớp username không phân biệt hoa thường và chấp nhận hồ sơ có tiền tố `@`. Mỗi Chat ID liên kết tối đa một khách đang hoạt động. Bot không tự điền các trường liên kết từ tin nhắn. `/tk` chỉ trả TKQC đang gán cho khách đã xác thực. |
+
+## Đã duyệt — 2026-11-30: phát hành mặc định qua PR
+
+| Mã | Quyết định |
+|---|---|
+| D-070 | Chủ dự án duyệt tự động commit, push, merge PR và deploy cho phiên hiện tại và các phiên triển khai mã sau này trong Ads-Business-OS. Quy trình tại `AGENTS.md` giữ các bước kiểm thử, Vercel Preview, pilot staging, sao lưu trước production và xác minh triển khai. Tác vụ ghi Meta/Sheets, giao dịch và thay đổi dữ liệu thật vẫn theo phê duyệt riêng hiện hành. |

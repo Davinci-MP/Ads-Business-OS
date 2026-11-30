@@ -2129,11 +2129,14 @@ def delete_via(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Xóa bỏ 1 hồ sơ VIA khỏi hệ thống."""
+    from app.services.meta_review import remove_review_token
+
     via = db.get(ViaProfile, via_id)
     if not via:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy VIA với ID #{via_id}")
 
     uid = via.uid
+    remove_review_token(db, via_id)
     db.delete(via)
     db.commit()
     return {"success": True, "message": f"Đã xóa thành công VIA #{via_id} ({uid})."}

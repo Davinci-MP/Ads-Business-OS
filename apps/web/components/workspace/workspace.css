@@ -260,6 +260,32 @@
 .ws-app-visit { display: block; width: 100%; border-radius: 12px; color: white; background: #0754c3; padding: 6px 3px; font-size: 12px; font-weight: 600; }
 .ws-app-visit:hover { background: #053e94; }
 
+.ws-review { display: grid; gap: 10px; width: min(100%,1200px); margin-inline: auto; padding: 10px; }
+.ws-review-card { display: grid; gap: 10px; min-width: 0; padding: 14px; background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: 12px; }
+.ws-review-card :is(header,footer),.ws-review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ws-review-card header { justify-content: space-between; }
+.ws-review-card h1 { font-weight: 700; font-size: 17px; }
+.ws-review-card h2 { font-weight: 700; font-size: 14px; }
+.ws-review-card small { display: block; color: var(--ws-muted); }
+.ws-review-card p { margin: 0; }
+.ws-review-table { overflow-x: auto; }
+.ws-review-table table { color: var(--ws-ink); background: var(--ws-panel); min-width: 100%; font-variant-numeric: tabular-nums; }
+.ws-review-table :is(td,th) { padding: 6px 8px; border-bottom: 1px solid var(--ws-line); vertical-align: top; text-align: left; }
+.ws-review-table th { background: var(--ws-soft); color: var(--ws-muted); }
+.ws-review-table tr[data-selected="true"] td { background: var(--ws-accent-soft); }
+.ws-review-select { color: var(--ws-accent); font-weight: 600; text-align: left; text-decoration: underline; }
+.ws-review-post { display: block; width: min(340px,48vw); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws-review :is(dl,fieldset),.ws-review-health dl { display: grid; gap: 5px 12px; margin: 0; }
+.ws-review dl,.ws-review-health dl { grid-template-columns: minmax(85px,42%) minmax(0,1fr); }
+.ws-review dt,.ws-review-health dt { color: var(--ws-muted); }
+.ws-review dd,.ws-review-health dd { margin: 0; overflow-wrap: anywhere; }
+.ws-review-forms { grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); }
+.ws-review-forms form { display: grid; align-content: start; gap: 7px; border: 1px solid var(--ws-line); border-radius: 10px; padding: 10px; }
+.ws-review-forms h3 { font-size: 13px; font-weight: 700; }
+.ws-review-forms fieldset { border: 0; padding: 0; }
+.ws-review-forms label:not(.ws-check-label) { display: grid; gap: 3px; }
+.ws-review-health { display: grid; gap: 12px; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 1350px) {
   .ws-toolbar-icon span { display: none; }
 }
