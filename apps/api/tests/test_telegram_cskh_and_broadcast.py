@@ -45,11 +45,11 @@ def test_cskh_4_commands_callbacks_and_isolation(db):
         SyncedAdAccount(via_profile_id=via.id, act_id="act_20000001", name="TK_C2_LIVE", account_status=1, customer_id=c2.id),
     ])
 
-    now_utc = datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc)
+    now_utc = datetime(2027, 1, 10, 3, 0, tzinfo=timezone.utc)
     src = SheetReportSource(
-        period="2026-12",
+        period="2027-01",
         spreadsheet_id="sheet_cskh_1",
-        name="Tháng 12",
+        name="Tháng 01/2027",
         mapping_version="v1",
         mapping_config={},
         active=True,
@@ -81,7 +81,7 @@ def test_cskh_4_commands_callbacks_and_isolation(db):
                             "spend_vnd": {"value": "5000000"},
                             "current_balance": {"value": "2500000"},
                         },
-                        "daily": [{"business_date": "2026-12-09", "spend_by_currency": {"VND": "500000"}}],
+                        "daily": [{"business_date": "2027-01-09", "spend_by_currency": {"VND": "500000"}}],
                     }
                 ]
             },
@@ -108,7 +108,7 @@ def test_cskh_4_commands_callbacks_and_isolation(db):
     assert cb_bal["status"] == "processed"
     assert "KHACH_MOT" in cb_bal["text"]
     assert "2,500,000 đ" in cb_bal["text"]
-    assert "2026-12-09" in cb_bal["text"]
+    assert "2027-01-09" in cb_bal["text"]
     assert len(tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]) == 2
 
     # 2. Khách 1 bấm /accounts -> chỉ thấy TKQC của Khách 1 (Tổng 2, LIVE 1), không thấy TK_C2_LIVE

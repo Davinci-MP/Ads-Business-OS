@@ -345,6 +345,18 @@ class TelegramBotAgent:
                     continue
 
     @staticmethod
+    def _admin_menu_message() -> str:
+        return (
+            "👑 <b>MENU QUẢN TRỊ VIÊN (ADMIN) — ADS BUSINESS OS</b>\n\n"
+            "Toàn quyền điều hành hệ thống (không giới hạn phạm vi khách hàng):\n"
+            "1. 🚨 <b>Cảnh báo DIE / Rủi ro / Tiền trôi</b> — Toàn bộ hệ thống.\n"
+            "2. 💰 <b>Chi tiêu, Số dư &amp; Sheet</b> — Tất cả khách hàng.\n"
+            "3. 📊 <b>TKQC LIVE theo khách</b> — Toàn bộ TKQC.\n"
+            "4. 🛡️ <b>Lệnh quản trị</b> — <code>/khoatk</code>, <code>/set_bm</code>, <code>/quy</code>, <code>/khach</code>.\n"
+            "5. 📘 <b>Hướng dẫn sử dụng</b>."
+        )
+
+    @staticmethod
     def _staff_menu_message() -> str:
         return (
             "📋 <b>MENU NHÂN VIÊN — ADS BUSINESS OS</b>\n\n"
@@ -650,11 +662,15 @@ class TelegramBotAgent:
                     status_val = "SUCCESS" if res.get("ok") else "ERROR"
                     self.telegram.send_message(cb_chat_id, reply_text)
             else:
-                is_staff, _is_admin, staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
-                if not is_staff:
+                is_staff, is_admin, staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
+                if not is_staff and not is_admin:
                     reply_text = "⛔ Bạn không có quyền sử dụng menu nhân viên."
                     self.telegram.send_message(cb_chat_id, reply_text)
                     status_val = "REJECTED"
+                elif is_admin and cb_data == "staff:menu":
+                    reply_text, markup = self._admin_menu_message(), _STAFF_MENU_MARKUP
+                    self.telegram.send_message(cb_chat_id, reply_text, reply_markup=markup)
+                    status_val = "SUCCESS"
                 else:
                     reply_text, markup = self._handle_staff_callback(session, cb_data, staff_customer_ids)
                     self.telegram.send_message(cb_chat_id, reply_text, reply_markup=markup)
@@ -753,6 +769,7 @@ class TelegramBotAgent:
         # Lưu & chuyển tiếp tin nhắn text thường (không phải lệnh /...) từ khách hàng hoặc user mới
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp:
             self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
+            session.commit()
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."
@@ -955,6 +972,8 @@ class TelegramBotAgent:
                 chat_id=str(chat_id),
                 username=verified_username,
             )
+        elif is_admin and cmd_first in ("/start", "/menu"):
+            reply_text = self._admin_menu_message()
         elif is_staff and cmd_first in ("/start", "/menu"):
             reply_text = self._staff_menu_message()
         elif text.startswith("/"):

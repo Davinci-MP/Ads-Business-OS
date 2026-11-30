@@ -36,7 +36,15 @@ export function RealtimeMonitorConfigPanel() {
 
   useEffect(() => {
     fetchJson<RealtimeConfig>("/telegram/realtime-config")
-      .then((res) => setForm(res))
+      .then((res) => {
+        if (res && typeof res === "object") {
+          setForm({
+            ...EMPTY_CONFIG,
+            ...res,
+            cron_interval_minutes: Number(res.cron_interval_minutes) || 5,
+          });
+        }
+      })
       .catch((e) => setErr(e instanceof Error ? e.message : "Không tải được cấu hình."))
       .finally(() => setLoading(false));
   }, []);

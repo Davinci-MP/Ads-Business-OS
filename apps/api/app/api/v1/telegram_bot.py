@@ -370,6 +370,7 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
             {"command": "myid", "description": "Lấy Chat ID và Username Telegram của bạn"},
             {"command": "balance", "description": "Kiểm tra ngân sách còn lại & ngày cập nhật Sheet"},
             {"command": "accounts", "description": "Số account còn live được gán cho bạn"},
+            {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
