@@ -26,7 +26,7 @@ from app.connectors.telegram import TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.models.customer import Customer, utcnow
 from app.models.via import SyncedAdAccount
-from app.models.telegram import TelegramActivityLog, TelegramBotConfig
+from app.models.telegram import TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import telegram_delivery_paused
 from app.services.remote_commands import enqueue_set_camp
 
@@ -236,11 +236,22 @@ class TelegramBotAgent:
         chat: dict[str, Any],
         from_user: dict[str, Any],
     ) -> tuple[bool, bool, Optional[list[int]]]:
-        """Xác định (is_staff, is_admin, allowed_customer_ids). Bảo mật group: kiểm tra cả from_user.id."""
+        """Xác định (is_staff, is_admin, allowed_customer_ids).
+
+        Ưu tiên số 1 tuyệt đối: admin_chat_id (không bao giờ bị hạ quyền bởi Customer hoặc scope nhân viên).
+        """
         chat_id = chat.get("id")
         is_group = chat.get("type") in ("group", "supergroup")
         sender_id = from_user.get("id")
         actor_id = sender_id if (is_group and sender_id is not None) else chat_id
+
+        admin_cid = str(self.telegram.admin_chat_id or "").strip()
+        is_admin_actor = bool(admin_cid) and (
+            (sender_id is not None and str(sender_id).strip() == admin_cid)
+            or (not is_group and chat_id is not None and str(chat_id).strip() == admin_cid)
+        )
+        if is_admin_actor:
+            return True, True, None
 
         is_staff = self.telegram.is_chat_allowed(chat_id) and (
             not is_group or (sender_id is not None and self.telegram.is_chat_allowed(sender_id))
@@ -256,13 +267,71 @@ class TelegramBotAgent:
                 ).limit(1)
             )
             is_staff = customer_id is None
-        is_admin = is_staff and str(actor_id) == str(self.telegram.admin_chat_id)
         staff_customer_ids = (
-            get_staff_allowed_customer_ids(session, actor_id, is_admin=is_admin)
+            get_staff_allowed_customer_ids(session, actor_id, is_admin=False)
             if is_staff
             else None
         )
-        return is_staff, is_admin, staff_customer_ids
+        return is_staff, False, staff_customer_ids
+
+    def _record_and_forward_inbound_message(
+        self,
+        session: Session,
+        chat_id: Any,
+        from_user: dict[str, Any],
+        customer: Optional[Customer],
+        text: str,
+    ) -> None:
+        """Lưu tin nhắn text thường của khách vào DB và chuyển tiếp ngay cho Admin / Nhân viên phụ trách."""
+        raw_username = (from_user.get("username") or "").strip().lstrip("@") or None
+        display_name = customer.name if customer else (from_user.get("first_name") or raw_username or "Khách mới")
+        session.add(
+            TelegramMessage(
+                chat_id=str(chat_id),
+                username=raw_username,
+                customer_id=customer.id if customer else None,
+                direction="INBOUND",
+                text=text,
+                is_read=False,
+            )
+        )
+        session.flush()
+
+        user_tag = f"@{html.escape(raw_username)}" if raw_username else "Chưa có username"
+        fwd_msg = (
+            f"💬 <b>TIN NHẮN MỚI TỪ KHÁCH HÀNG</b>\n"
+            f"• Khách hàng: <b>{html.escape(display_name)}</b>\n"
+            f"• Username: {user_tag}\n"
+            f"• Chat ID: <code>{html.escape(str(chat_id))}</code>\n"
+            f"• Nội dung:\n{html.escape(text)}"
+        )
+        admin_cid = str(self.telegram.admin_chat_id or "").strip()
+        try:
+            self.telegram.send_admin_message(fwd_msg)
+        except Exception:
+            logger.warning("Không chuyển tiếp được tin nhắn khách tới Admin")
+
+        if customer is not None:
+            from app.models.staff import StaffCustomerAssignment, StaffMember
+            from app.services.staff_crm import STATUS_ACTIVE
+
+            staff_rows = session.scalars(
+                select(StaffMember)
+                .join(StaffCustomerAssignment, StaffCustomerAssignment.staff_id == StaffMember.id)
+                .where(
+                    StaffCustomerAssignment.customer_id == customer.id,
+                    StaffCustomerAssignment.is_active.is_(True),
+                    StaffMember.status == STATUS_ACTIVE,
+                )
+            ).all()
+            for staff in staff_rows:
+                scid = (staff.telegram_chat_id or "").strip()
+                if not scid or scid == admin_cid or scid == str(chat_id):
+                    continue
+                try:
+                    self.telegram.send_message(scid, fwd_msg)
+                except Exception:
+                    continue
 
     @staticmethod
     def _staff_menu_message() -> str:
@@ -618,11 +687,21 @@ class TelegramBotAgent:
         is_setcamp = cmd_first in {"/setcamp", "/set_camp", "/autocamp"} or natural_setcamp is not None
         from app.services.task_dispatcher import get_verified_customer
 
+        is_staff, is_admin, staff_customer_ids = self._staff_actor_context(session, chat, from_user)
         private_sender = chat.get("type") == "private" and from_user.get("id") == chat_id
         linked_customer = (
-            get_verified_customer(session, str(chat_id), from_user.get("username")) if private_sender else None
+            None
+            if is_admin
+            else (
+                get_verified_customer(session, str(chat_id), from_user.get("username"))
+                if private_sender
+                else None
+            )
         )
-        is_staff, is_admin, staff_customer_ids = self._staff_actor_context(session, chat, from_user)
+
+        # Lưu & chuyển tiếp tin nhắn text thường (không phải lệnh /...) từ khách hàng hoặc user mới
+        if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp:
+            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."

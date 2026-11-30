@@ -376,6 +376,26 @@ def operational_dashboard(
     ).order_by(RemoteViaCommand.created_at.desc(), RemoteViaCommand.id.desc()).limit(10)).all()
     meta_mode = build_job_connector(session).mode
 
+    from sqlalchemy import func
+    from app.models.telegram import TelegramMessage
+
+    recent_inbound = session.scalars(
+        select(TelegramMessage)
+        .where(TelegramMessage.direction == "INBOUND")
+        .order_by(TelegramMessage.created_at.desc(), TelegramMessage.id.desc())
+        .limit(10)
+    ).all()
+    unread_count = (
+        session.scalar(
+            select(func.count(TelegramMessage.id)).where(
+                TelegramMessage.direction == "INBOUND",
+                TelegramMessage.is_read.is_(False),
+            )
+        )
+        or 0
+    )
+    cust_name_map = {c.id: c.name for c in session.scalars(select(Customer)).all()}
+
     return {
         "business_date": today.isoformat(),
         "meta_mode": meta_mode,
@@ -419,4 +439,20 @@ def operational_dashboard(
             }
             for command in commands
         ],
+        "recent_telegram_messages": {
+            "unread_count": int(unread_count),
+            "items": [
+                {
+                    "id": m.id,
+                    "chat_id": m.chat_id,
+                    "username": m.username,
+                    "customer_id": m.customer_id,
+                    "customer_name": cust_name_map.get(m.customer_id) if m.customer_id else None,
+                    "text": m.text,
+                    "is_read": m.is_read,
+                    "created_at": _iso(m.created_at),
+                }
+                for m in recent_inbound
+            ],
+        },
     }

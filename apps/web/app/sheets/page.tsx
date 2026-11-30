@@ -908,7 +908,7 @@ export default function SheetsPage() {
               </div>
 
               <form onSubmit={(e) => void handleCreateSource(e)} noValidate className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="text-xs font-medium text-slate-300">
                     Tháng (1..12)
                     <select

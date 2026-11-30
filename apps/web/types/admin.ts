@@ -37,4 +37,17 @@ export type OperationalDashboard = {
   chart: DailyReport;
   top_accounts: Array<{ act_id: string; account_name: string; customer_name: string; currency: string; spend: string }>;
   commands: Array<{ id: number; command: string; target_account: string; status: string; created_at: string | null }>;
+  recent_telegram_messages?: {
+    unread_count: number;
+    items: Array<{
+      id: number;
+      chat_id: string;
+      username: string | null;
+      customer_id: number | null;
+      customer_name: string | null;
+      text: string;
+      is_read: boolean;
+      created_at: string | null;
+    }>;
+  };
 };

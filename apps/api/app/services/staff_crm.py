@@ -62,6 +62,9 @@ def sync_staff_telegram_scope(session: Session) -> None:
         return
 
     scope = parse_staff_customer_scope(cfg.staff_customer_scope)
+    admin_cid = (cfg.admin_chat_id or "").strip()
+    if admin_cid:
+        scope.pop(admin_cid, None)
     allowed_list = [c.strip() for c in (cfg.allowed_chat_ids or "").split(",") if c.strip()]
 
     members = session.scalars(select(StaffMember).order_by(StaffMember.id)).all()
@@ -75,6 +78,11 @@ def sync_staff_telegram_scope(session: Session) -> None:
     for member in members:
         chat_id = (member.telegram_chat_id or "").strip()
         if not chat_id:
+            continue
+        if admin_cid and chat_id == admin_cid:
+            # Không bao giờ hạ quyền hoặc ghi đè admin_chat_id vào phạm vi nhân viên bị giới hạn
+            if chat_id not in allowed_list:
+                allowed_list.append(chat_id)
             continue
         if member.status == STATUS_ACTIVE:
             cust_ids = sorted(set(cids_by_staff.get(member.id, [])))
