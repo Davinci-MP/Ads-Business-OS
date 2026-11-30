@@ -105,16 +105,21 @@ def test_sa_provider_load_missing_file(monkeypatch):
     assert "C:/nonexistent" not in str(excinfo.value)  # không lộ đường dẫn key trong lỗi
 
 
-def test_sa_provider_load_json_env(monkeypatch):
+@pytest.mark.parametrize("source", [SERVICE_ACCOUNT_JSON_ENV, SERVICE_ACCOUNT_FILE_ENV, GOOGLE_APP_CREDENTIALS_ENV])
+def test_sa_provider_loads_normalized_credentials_and_preserves_scope(monkeypatch, tmp_path, source):
     import json
     import types
 
     import app.connectors.sheets as sheets_module
 
     _clear_auth_env(monkeypatch)
-    monkeypatch.setenv(
-        SERVICE_ACCOUNT_JSON_ENV, json.dumps({"type": "service_account", "project_id": "proj", "client_email": "x@proj.iam"})
-    )
+    raw = json.dumps({"type": "service_account", "project_id": "proj", "client_email": "x@proj.iam", "private_key": "fixture\\nend"})
+    if source == SERVICE_ACCOUNT_JSON_ENV:
+        monkeypatch.setenv(source, raw)
+    else:
+        path = tmp_path / "fixture.json"
+        path.write_text(raw, encoding="utf-8-sig")
+        monkeypatch.setenv(source, str(path))
     captured: dict = {}
 
     class FakeSACreds:
@@ -132,7 +137,7 @@ def test_sa_provider_load_json_env(monkeypatch):
         return FakeSACreds()
 
     def fake_from_file(*_args, **_kwargs):
-        raise AssertionError("json env phải dùng from_service_account_info, không phải file")
+        raise AssertionError("Mọi nguồn đều phải được phân tích trước khi khởi tạo Credentials.")
 
     fake_sa_module = types.SimpleNamespace(
         Credentials=types.SimpleNamespace(from_service_account_info=fake_from_info, from_service_account_file=fake_from_file)
@@ -145,7 +150,16 @@ def test_sa_provider_load_json_env(monkeypatch):
     assert provider.bearer_token() == "sa-token"
     assert captured["scopes"] == [sheets_module.SHEETS_READONLY_SCOPE]
     assert captured["info"]["project_id"] == "proj"
+    assert captured["info"]["private_key"] == "fixture\nend"
     assert "x@proj.iam" != "sa-token"  # không dùng email service account làm token
+
+
+def test_sa_provider_reports_undecrypted_fernet(monkeypatch):
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv(SERVICE_ACCOUNT_JSON_ENV, "gAAAAABsynthetic-only")
+    with pytest.raises(SheetsAuthError, match="kiểm tra ADSOS_EXCHANGE_MASTER_KEY") as error:
+        _ServiceAccountTokenProvider().bearer_token()
+    assert "gAAAAAB" not in str(error.value)
 
 
 def test_mode_endpoint_reports_auth(monkeypatch):
