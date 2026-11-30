@@ -43,6 +43,21 @@ Token chỉ được gửi tới gateway chính thức; query lấy token đư�
 - Ứng dụng đọc khóa từ form khi xác minh hoặc từ bản ghi Fernet `exchange_credentials` khi đồng bộ. `base_url` của kết nối được lưu trong `encrypted_extra`. Base URL trống dùng production. Connector không đọc biến `ADSOS_PINGPONG_*`.
 - Khi lỗi xảy ra ở bước lấy token, thông báo nêu rõ Sandbox hay Production. Đối chiếu App ID và App Key/App Secret thuộc cùng ứng dụng Issuing trong API Dashboard của đúng môi trường. Việc sửa token request theo mẫu Issuing cần được xác minh bằng cặp khóa thực tế trên đúng môi trường.
 
+## Webhook Issuing 2.7.1
+
+URL đăng ký trên PingPong Portal là `https://api.vextech.vn/api/v1/webhooks/pingpong`. PingPong gửi POST với header `topic`, header `sign` và body JSON. Theo mục Webhooks của Issuing 2.7.1, chữ ký là RSA PKCS#1 v1.5 với SHA-1, mã Base64, trên nguyên văn body UTF-8. Phản hồi thành công là HTTP 200, `text/plain` với nội dung `success`.
+
+Đặt `ADSOS_PINGPONG_WEBHOOK_PUBLIC_KEY` trên backend Railway bằng public key webhook do PingPong cấp cho đúng môi trường. Hỗ trợ PEM hoặc DER mã Base64. Xin PingPong cấp quyền webhook và public key production cho URL và các topic đăng ký. Backend trả HTTP 503 khi thiếu key. Dùng key sandbox ở môi trường staging riêng.
+
+| Sự kiện | Header `topic` |
+| --- | --- |
+| `transfer` | `vcc-transfer` |
+| `auth_transaction` | `vcc-auth-transaction` |
+| `card_operate` | `vcc-card-operate` |
+| `open_card` | `vcc-open-card` |
+
+Route xác thực bằng chữ ký của PingPong. Với sự kiện hợp lệ, log INFO gồm tên sự kiện và SHA-256 của body để đối chiếu. Callback chỉ ghi nhận sự kiện, không lưu body, dữ liệu thẻ, chữ ký hoặc ghi thay đổi số dư/giao dịch. Retry của PingPong có thể tạo thêm dòng log với cùng mã băm.
+
 ## NEEDS_CONFIRMATION — Q-019
 
 Business/version đã được xác nhận là Issuing 2.7.1; không còn chờ câu hỏi này. Quyền của khóa thật và IP whitelist/khả năng đọc tài khoản vẫn cần xác minh khi người dùng tự kết nối. Không yêu cầu gửi App Secret/API Secret trong chat. Các API thu tiền Currentz/Flowmore và nhà cung cấp khác vẫn ngoài phạm vi triển khai này.
