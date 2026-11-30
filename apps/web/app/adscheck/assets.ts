@@ -1,0 +1,146 @@
+import type { AssetRow } from "../../components/workspace/AssetTable";
+import type { AdsCheckSummary, PixelItem, ScannedAccountFields, ScanResult, SyncedAdAccount, SyncedBM, SyncedPageItem, ViaProfile } from "../../lib/api";
+import { moneyText } from "../../lib/admin-utils.mjs";
+
+export type Account = SyncedAdAccount & ScannedAccountFields;
+export type CheckSummary = AdsCheckSummary & { live_count?: number; die_count?: number };
+export type ScanRow = { via: ViaProfile; state: "wait" | "run" | "done" | "fail"; result?: ScanResult };
+
+const disableReasons: Record<string, string> = {
+  ADS_INTEGRITY_POLICY: "Vi phạm chính sách quảng cáo",
+  ADS_IP_REVIEW: "Xét duyệt sở hữu trí tuệ",
+  RISK_PAYMENT: "Rủi ro thanh toán",
+  GRAY_ACCOUNT_SHUT_DOWN: "Tài khoản xám bị đóng",
+  ADS_AFC_REVIEW: "Xét duyệt AFC",
+  BUSINESS_INTEGRITY_RAR: "Vi phạm toàn vẹn doanh nghiệp",
+  PERMANENT_CLOSE: "Đóng vĩnh viễn",
+  UNUSED_RESELLER_ACCOUNT: "TK đại lý không dùng",
+  UNUSED_ACCOUNT: "TK không hoạt động",
+  UMBRELLA_AD_ACCOUNT: "TK umbrella",
+  BUSINESS_MANAGER_INTEGRITY_POLICY: "BM vi phạm chính sách",
+  MISREPRESENTED_AD_ACCOUNT: "Thông tin TK sai lệch",
+  AOAB_DESHARE_LEGAL_ENTITY: "Gỡ chia sẻ pháp nhân",
+  CTX_THREAD_REVIEW: "Xét duyệt hội thoại",
+  COMPROMISED_AD_ACCOUNT: "TK bị xâm phạm",
+};
+
+export const roleNames: Record<string, string> = { ADMIN: "Quản trị", ADVERTISER: "Nhà quảng cáo", ANALYST: "Nhà phân tích" };
+
+export const accountColumns = [
+  { id: "type", label: "Loại / BM" }, { id: "balance", label: "Số dư", currency: true, numeric: true },
+  { id: "spend", label: "Đã tiêu", currency: true, numeric: true }, { id: "limit", label: "Limit/ngày", currency: true, numeric: true },
+  { id: "threshold", label: "Ngưỡng", currency: true, numeric: true }, { id: "cap", label: "Spend cap", currency: true, numeric: true },
+  { id: "card", label: "Thẻ", billing: true, numeric: true }, { id: "role", label: "Quyền" },
+  { id: "timezone", label: "Múi giờ" }, { id: "created", label: "Ngày tạo", numeric: true }, { id: "pixels", label: "Pixel", numeric: true },
+];
+export const bmColumns = [
+  { id: "year", label: "Năm tạo", numeric: true }, { id: "accounts", label: "Số TKQC", numeric: true }, { id: "pages", label: "Fanpage", numeric: true },
+];
+export const pageColumns = [
+  { id: "category", label: "Danh mục" }, { id: "likes", label: "Lượt thích", numeric: true }, { id: "followers", label: "Người theo dõi", numeric: true },
+];
+export const pixelColumns = [
+  { id: "fired", label: "Lần bắn gần nhất" }, { id: "accounts", label: "TKQC dùng pixel", numeric: true }, { id: "created", label: "Ngày tạo", numeric: true },
+];
+export const viaColumns = [
+  { id: "oauth", label: "OAuth Meta" }, { id: "accounts", label: "Số TKQC", numeric: true },
+  { id: "businesses", label: "Số BM", numeric: true }, { id: "pages", label: "Fanpage", numeric: true },
+];
+
+const count = new Intl.NumberFormat("vi-VN");
+
+export function fmtDate(value?: string | null, withTime = false) {
+  const date = value && new Date(value);
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return withTime ? date.toLocaleString("vi-VN") : date.toLocaleDateString("vi-VN");
+}
+
+export function accountStatus(account: Account): AssetRow["status"] {
+  const code = account.account_status;
+  const reason = account.disable_reason;
+  const detail = reason && reason !== "NONE" ? disableReasons[reason] || reason : null;
+  if (code === 1 || (code == null && account.status_dot === "LIVE")) return { tone: "live", label: "Hoạt động", detail };
+  if (code === 3 || code === 8 || code === 9) return { tone: "warn", label: code === 9 ? "Gia hạn nợ" : "Nợ / Chưa thanh toán", detail };
+  if (code === 7) return { tone: "warn", label: "Đang xét duyệt", detail };
+  if (code === 100) return { tone: "warn", label: "Chờ đóng", detail };
+  if (code === 101) return { tone: "idle", label: "Đã đóng", detail };
+  if (code === 2 || account.status_dot === "DIE") return { tone: "die", label: "Vô hiệu hóa", detail };
+  return { tone: "idle", label: "Không rõ", detail };
+}
+
+function snapshotLog(timestamp: string | null | undefined, detail?: string | null): AssetRow["log"] {
+  if (!timestamp) return { label: "Chưa rõ", lines: ["Chưa có thời điểm đồng bộ.", ...(detail ? [detail] : [])] };
+  return { label: "Đã đồng bộ", tone: "live", lines: [`Lần cập nhật gần nhất ${fmtDate(timestamp, true)}.`, ...(detail ? [detail] : [])] };
+}
+
+export function accountRow(account: Account): AssetRow {
+  const status = accountStatus(account);
+  const amount = account.amount_spent ?? account.total_spend;
+  const currency = account.currency?.toUpperCase();
+  const money = (value?: number | null) => value == null ? "—" : currency ? moneyText(value, currency) : `${value}`;
+  return {
+    key: `account:${account.id}`, id: account.act_id, name: account.name || `act_${account.act_id}`,
+    source: account.via_profile_name || account.via_uid, status,
+    log: snapshotLog(account.last_scanned_at || account.updated_at, status.detail),
+    spend: currency && amount != null ? { currency, amount } : undefined,
+    cells: {
+      type: account.business_name || account.bm_id || (account.account_type === "BM" ? "BM" : "Cá nhân"),
+      balance: money(account.balance), spend: money(amount),
+      limit: account.ad_trust_dsl < 0 ? "Không giới hạn" : money(account.ad_trust_dsl),
+      threshold: money(account.threshold), cap: account.spend_cap ? money(account.spend_cap) : "Không đặt",
+      card: account.funding_source_summary || account.card_display || "—",
+      role: account.user_role ? roleNames[account.user_role] || account.user_role : "—",
+      timezone: account.timezone_name || "—", created: fmtDate(account.created_time), pixels: account.pixel_count ?? 0,
+    },
+  };
+}
+
+export function bmRow(item: SyncedBM): AssetRow {
+  const verified = item.verified_status?.toLowerCase() === "verified";
+  return {
+    key: `bm:${item.id}`, id: item.bm_id, name: item.name || item.bm_id, source: item.via_profile_name || item.via_uid,
+    status: { label: verified ? "Đã xác minh" : item.verified_status ? "Chưa xác minh" : "Không rõ", tone: verified ? "live" : "idle" },
+    log: snapshotLog(item.updated_at), cells: { year: item.created_year || "—", accounts: item.ad_account_count, pages: item.page_count },
+  };
+}
+
+export function pageRow(item: SyncedPageItem): AssetRow {
+  return {
+    key: `page:${item.id}`, id: item.page_id, name: item.name || item.page_id, source: item.via_profile_name || item.via_uid,
+    status: { label: item.is_published ? "Đã đăng" : "Chưa đăng", tone: item.is_published ? "live" : "idle" },
+    log: snapshotLog(item.updated_at), cells: { category: item.category || "—", likes: count.format(item.likes_count ?? 0), followers: count.format(item.followers_count ?? 0) },
+  };
+}
+
+export function pixelRow(item: PixelItem): AssetRow {
+  const fired = item.last_fired_time && new Date(item.last_fired_time).getTime();
+  const recent = typeof fired === "number" && Date.now() - fired <= 7 * 86400000;
+  const status: AssetRow["status"] = item.is_unavailable ? { label: "Không khả dụng", tone: "die" }
+    : recent ? { label: "Đang hoạt động", tone: "live" }
+      : fired ? { label: "Lâu không bắn", tone: "warn" } : { label: "Chưa bắn sự kiện", tone: "idle" };
+  return {
+    key: `pixel:${item.pixel_id}`, id: item.pixel_id, name: item.name || "Pixel", status,
+    log: { label: "Sự kiện", lines: [`Lần bắn gần nhất ${fmtDate(item.last_fired_time, true)}.`, ...item.accounts.map((account) => account.name || `act_${account.act_id}`)] },
+    cells: { fired: fmtDate(item.last_fired_time), accounts: item.accounts.length, created: fmtDate(item.creation_time) },
+  };
+}
+
+export function scanLabel(state: ScanRow["state"]) {
+  return { wait: "Đang chờ", run: "Đang quét", done: "Đã quét", fail: "Quét thất bại" }[state];
+}
+
+export function viaRow(via: ViaProfile, scan?: ScanRow): AssetRow {
+  const status: AssetRow["status"] = via.uid_live_status === "LIVE" ? { label: "Live", tone: "live" }
+    : via.uid_live_status === "DIE" ? { label: "Die", tone: "die" } : { label: "Chưa xác minh", tone: "idle" };
+  const counts = scan?.result?.counts;
+  const log: AssetRow["log"] = scan ? {
+    label: scanLabel(scan.state), tone: scan.state === "fail" ? "die" : scan.state === "done" ? "live" : "idle",
+    lines: [scan.result?.error || (counts ? `${counts.accounts} TKQC · ${counts.bms} BM · ${counts.pages} Page · ${counts.pixels} Pixel` : scanLabel(scan.state)),
+      ...(scan.result?.warnings ?? [])],
+  } : snapshotLog(via.last_synced_at, via.meta_user_name);
+  return {
+    key: `via:${via.id}`, id: via.uid, name: via.profile_name || via.uid, source: via.meta_user_name, note: via.note, status, log,
+    cells: { oauth: via.token_status === "ACTIVE" ? "Đã cấp quyền" : via.token_status === "EXPIRED" ? "Hết hạn" : "Chưa cấp quyền",
+      accounts: via.ad_account_count, businesses: via.bm_count, pages: via.page_count },
+  };
+}

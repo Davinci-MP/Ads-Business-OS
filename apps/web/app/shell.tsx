@@ -14,8 +14,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [connected, setConnected] = useState<boolean | null>(null);
   const [dark, setDark] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [verifiedWorkspacePath, setVerifiedWorkspacePath] = useState<string | null>(null);
 
   useEffect(() => {
+    if (pathname.startsWith("/adscheck")) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -24,7 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("adsos.theme") || "light";
@@ -45,23 +47,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMobileOpen(false), [pathname]);
 
   useEffect(() => {
+    setVerifiedWorkspacePath(null);
     if (pathname === "/login" || pathname.startsWith("/portal/")) return;
     const token = localStorage.getItem("adsos_auth_token");
     if (!token) {
       window.location.replace("/login");
       return;
     }
-    fetch(`${API_BASE}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+    const controller = new AbortController();
+    fetch(`${API_BASE}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
       .then((response) => {
         if (!response.ok) throw new Error("Phiên đăng nhập không hợp lệ");
         return response.json();
       })
-      .then((user) => localStorage.setItem("adsos_auth_user", JSON.stringify(user)))
+      .then((user) => {
+        if (controller.signal.aborted) return;
+        localStorage.setItem("adsos_auth_user", JSON.stringify(user));
+        if (pathname.startsWith("/adscheck")) setVerifiedWorkspacePath(pathname);
+      })
       .catch(() => {
+        if (controller.signal.aborted) return;
         localStorage.removeItem("adsos_auth_token");
         localStorage.removeItem("adsos_auth_user");
         window.location.replace("/login");
       });
+    return () => controller.abort();
   }, [pathname]);
 
   const toggleTheme = () => {
@@ -74,6 +87,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   if (pathname === "/login" || pathname.startsWith("/portal/")) {
+    return <>{children}</>;
+  }
+
+  if (pathname.startsWith("/adscheck")) {
+    if (verifiedWorkspacePath !== pathname) {
+      return <p role="status" style={{ margin: 24 }}>Đang kiểm tra phiên đăng nhập…</p>;
+    }
     return <>{children}</>;
   }
 

@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Workspace ADS CHECK
+
+- `/adscheck` hiển thị full-bleed sau khi xác thực phiên. Workspace dùng Be Vietnam Pro và có điều hướng HOME, CLONE, ADS, BM, PAGE, GROUP. `/ads-check?via_id=…` vẫn chuyển hướng có bộ lọc VIA.
+- Bảng có chọn hàng, sao chép ID, ghi chú theo người dùng trên trình duyệt, Log và tổng kết theo tiền tệ. Sáu tab cài đặt tác động lên hiển thị, tải lại dữ liệu và thông báo. Form tiện ích mở bên dưới đúng công tắc và giữ nguyên vị trí cuộn.
+- Dữ liệu TKQC, BM, Fanpage, Pixel và VIA lấy qua API hiện có. Nhập hồ sơ qua UID, sau đó cấp quyền Meta để quét. Mục bài viết PAGE và các mục GROUP hiển thị trạng thái chưa có API. API backend và client hiện có giữ nguyên, không cần migration.
+- Kiểm thử trên trình duyệt với API mô phỏng xác nhận xác thực, chuyển hướng, lọc USD, chọn hàng loạt, lưu ghi chú qua lần tải lại, Log, cài đặt và các lệnh scan/PATCH/POST. Khi bật tiện ích, `scrollTop` giữ nguyên ở 948,8 px. `npm.cmd run build` và 13 test frontend đạt.
+- Bộ test backend đầy đủ có 796 bài đạt và 2 bài lỗi ở kiểm tra OAuth state và cảnh báo số dư trả trước. Cả hai bài đều đạt khi chạy riêng. Chưa triển khai.
+
 ## Cập nhật 2026-11-29 — Nút tạm ngưng gửi Telegram
 
 - Trang Telegram có nút **Tạm ngưng gửi Telegram** và **Bật lại gửi Telegram** dành cho quản trị. Cờ lưu mã hóa trong `app_settings`, còn hiệu lực sau khi khởi động lại; không cần migration.
