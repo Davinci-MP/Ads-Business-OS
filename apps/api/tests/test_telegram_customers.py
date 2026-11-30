@@ -693,7 +693,7 @@ def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
     assert "/myid" in res.json()["message"]
     assert {"type": "all_group_chats"} in deleted_scopes
     assert {"type": "all_private_chats"} in deleted_scopes
-    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts", "stopads"]
+    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts"]
     assert any(c["command"] == "menu" for _, cmds in chat_cmds for c in cmds)
 
 

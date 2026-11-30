@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DailyBroadcastPanel } from "./daily-broadcast-panel";
 import {
   deleteJson,
   fetchJson,
@@ -1088,6 +1089,8 @@ export default function TelegramManagementPage() {
           </div>
         </div>
       </div>
+
+      <DailyBroadcastPanel />
 
       {/* Grid: Console Runner & Live Activity Logs */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

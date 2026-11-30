@@ -35,18 +35,29 @@ logger = logging.getLogger(__name__)
 # Khách hàng đã liên kết chỉ được dùng các lệnh này.
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
-    "/start", "/help", "/myid", "/balance", "/ai", "/copilot", "/hoi",
-    "/setcamp", "/set_camp", "/autocamp", "/stopads",
-    "/tk", "/accounts", "/taikhoan", "/baocao", "/report",
+    "/start", "/help", "/myid", "/balance", "/accounts",
+    "/stopads", "/tk", "/taikhoan", "/baocao", "/report",
 }
 PUBLIC_COMMANDS = {"/myid"}
-ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan", "/balance"}
+ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan"}
 REPORT_COMMANDS = {"/baocao", "/report"}
 TREASURY_COMMANDS = {"/quy", "/treasury", "/binance", "/pingpong", "/tron"}
 ACCOUNTS_PER_PAGE = 6
 _NO_SCOPE_MSG = "⛔ Bạn chưa được phân công phụ trách khách hàng nào, vui lòng liên hệ Admin."
 _MYID_REPLY_MARKUP = {
     "inline_keyboard": [[{"text": "🆔 Lấy Chat ID & Username", "callback_data": "/myid"}]],
+}
+_CUSTOMER_MENU_MARKUP = {
+    "inline_keyboard": [
+        [
+            {"text": "🆔 Lấy Chat ID & Username", "callback_data": "/myid"},
+            {"text": "💰 Kiểm tra ngân sách", "callback_data": "/balance"},
+        ],
+        [
+            {"text": "📊 Tài khoản còn live", "callback_data": "/accounts"},
+            {"text": "📘 Hướng dẫn kết nối", "callback_data": "/start"},
+        ],
+    ]
 }
 _STAFF_MENU_MARKUP = {
     "inline_keyboard": [
@@ -520,13 +531,14 @@ class TelegramBotAgent:
                 return None
 
             is_public_myid = cb_cmd in ("/myid", "myid")
+            is_customer_menu_cb = cb_cmd in ("/balance", "/accounts", "/start")
             is_staff_cb = cb_data.startswith("staff:")
             is_camp_cb = cb_data.startswith("camp_ok:") or cb_data.startswith("camp_pause:")
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_staff_cb and not is_camp_cb and not is_stopads_cb:
+            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -545,8 +557,47 @@ class TelegramBotAgent:
             cb_username = cb_from.get("username") or cb_from.get("first_name") or str(cb_chat_id)
             if is_public_myid:
                 reply_text = self._format_myid_reply(cb_chat_id, cb_from)
-                self.telegram.send_message(cb_chat_id, reply_text)
+                self.telegram.send_message(
+                    cb_chat_id,
+                    reply_text,
+                    reply_markup=_CUSTOMER_MENU_MARKUP if cb_chat_type == "private" else None,
+                )
                 status_val = "SUCCESS"
+            elif is_customer_menu_cb:
+                from app.services.task_dispatcher import get_verified_customer
+
+                verified_cust = (
+                    get_verified_customer(session, str(cb_chat_id), cb_from.get("username"))
+                    if cb_chat_type == "private"
+                    else None
+                )
+                if cb_cmd == "/start":
+                    if verified_cust is not None:
+                        reply_text = self._cmd_help_customer(verified_cust)
+                        self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
+                    else:
+                        reply_text = (
+                            "👋 <b>Chào mừng bạn đến với Ads Business OS!</b>\n\n"
+                            "Tài khoản Telegram của bạn chưa được liên kết với hồ sơ khách hàng.\n"
+                            "Hãy bấm nút bên dưới hoặc gõ <code>/myid</code> để lấy <b>Chat ID</b> và <b>Username</b> gửi cho nhân viên hỗ trợ."
+                        )
+                        self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_MYID_REPLY_MARKUP)
+                    status_val = "SUCCESS"
+                elif verified_cust is None:
+                    reply_text = (
+                        "ℹ️ Tài khoản Telegram của bạn chưa được liên kết hoặc chưa đúng chat riêng.\n"
+                        "Vui lòng bấm nút <b>🆔 Lấy Chat ID &amp; Username</b> bên dưới gửi CSKH gắn vào hệ thống."
+                    )
+                    self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_MYID_REPLY_MARKUP)
+                    status_val = "REJECTED"
+                elif cb_cmd == "/balance":
+                    reply_text = self._customer_balance_text(session, verified_cust)
+                    self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
+                    status_val = "SUCCESS"
+                else:
+                    reply_text = self._customer_accounts_text(session, verified_cust, 1)
+                    self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
+                    status_val = "SUCCESS"
             elif is_camp_cb:
                 _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_admin:
@@ -969,7 +1020,15 @@ class TelegramBotAgent:
                         reply_text = res["reply_text"]
         if reply_text:
             if account_list_command:
-                return self._send_account_page(session, update_id, chat_id, username, text, reply_text)
+                return self._send_account_page(
+                    session,
+                    update_id,
+                    chat_id,
+                    username,
+                    text,
+                    reply_text,
+                    reply_markup=_CUSTOMER_MENU_MARKUP if (customer_scope is not None and cmd_first == "/accounts") else None,
+                )
             if cmd_first in REPORT_COMMANDS:
                 # Các dòng do formatter sinh đều cân bằng thẻ HTML.
                 chunk = ""
@@ -984,6 +1043,8 @@ class TelegramBotAgent:
                 markup = None
                 if is_staff and cmd_first in ("/start", "/menu"):
                     markup = _STAFF_MENU_MARKUP
+                elif customer_scope is not None and cmd_first in ("/start", "/help", "/balance", "/accounts"):
+                    markup = _CUSTOMER_MENU_MARKUP
                 elif not is_staff and cmd_first == "/start":
                     markup = _MYID_REPLY_MARKUP
                 self.telegram.send_message(chat_id, reply_text, reply_markup=markup)
@@ -1006,7 +1067,8 @@ class TelegramBotAgent:
         return {"status": "ignored", "chat_id": chat_id}
 
     def _send_account_page(self, session: Session, update_id: str | None, chat_id: int, username: str,
-                           command: str, reply: str, *, rejected: bool = False) -> dict[str, Any]:
+                           command: str, reply: str, *, rejected: bool = False,
+                           reply_markup: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if len(reply) > 3800:
             reply = "Danh sách vượt giới hạn tin nhắn Telegram. Bạn có thể xem đầy đủ tại mục Tài khoản quảng cáo trên AdsOS."
         log = TelegramActivityLog(update_id=update_id, chat_id=str(chat_id), username=username,
@@ -1022,7 +1084,10 @@ class TelegramBotAgent:
             raise
 
         try:
-            self.telegram.send_message(chat_id, reply)
+            if reply_markup is not None:
+                self.telegram.send_message(chat_id, reply, reply_markup=reply_markup)
+            else:
+                self.telegram.send_message(chat_id, reply)
         except TelegramDeliveryPaused:
             log.status = "PAUSED"
             result: dict[str, Any] = {"status": "paused", "chat_id": chat_id}
@@ -1083,6 +1148,15 @@ class TelegramBotAgent:
                         username=username,
                     )
                 return "⚠️ Cú pháp: <code>/setcamp &lt;act_id&gt; &lt;tên_chiến_dịch&gt;</code>"
+            elif cmd == "/balance":
+                if customer is not None:
+                    return self._customer_balance_text(session, customer)
+                return self._cmd_accounts(
+                    session,
+                    None,
+                    1,
+                    allowed_customer_ids=allowed_customer_ids,
+                )
             elif cmd in ACCOUNT_LIST_COMMANDS:
                 if args and (len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,5}", args[0])):
                     return "Cú pháp: <code>/tk</code> hoặc <code>/tk 2</code> để xem trang 2."
@@ -1161,12 +1235,13 @@ class TelegramBotAgent:
     def _cmd_help_customer(self, customer: Customer) -> str:
         return (
             f"🤖 <b>Xin chào {html.escape(customer.name or 'quý khách')}!</b>\n\n"
-            "Bạn có thể dùng:\n"
-            "• <code>/tk</code>: Xem các tài khoản quảng cáo của bạn và tình trạng cước.\n"
-            "• <code>/baocao [account_id] [today|yesterday|last_7d|this_month]</code>: Báo cáo hiệu suất.\n"
-            "• <code>/ai &lt;câu hỏi&gt;</code>: Hỏi trợ lý (số dư, chiến dịch, hướng dẫn nạp tiền).\n"
-            "• <code>/setcamp &lt;act_id&gt; &lt;tên_chiến_dịch&gt;</code>: Yêu cầu tạo chiến dịch (luôn ở trạng thái tạm dừng).\n\n"
-            "Hoặc nhắn trực tiếp yêu cầu của bạn (nạp tiền, thêm mail vào BM, xử lý nợ...) — nhân viên sẽ hỗ trợ."
+            "Các lệnh hỗ trợ khách hàng:\n"
+            "• <code>/start</code>: Xem hướng dẫn kết nối &amp; menu nút bấm.\n"
+            "• <code>/myid</code>: Lấy Chat ID và Username Telegram của bạn.\n"
+            "• <code>/balance</code>: Kiểm tra ngân sách còn lại &amp; ngày cập nhật Google Sheet.\n"
+            "• <code>/accounts</code> (hoặc <code>/tk</code>): Xem tài khoản quảng cáo đang LIVE được gán cho bạn.\n"
+            "• <code>/baocao</code>: Báo cáo hiệu suất chiến dịch.\n\n"
+            "Chạm trực tiếp các nút bên dưới để thao tác nhanh!"
         )
 
     def _cmd_status(self) -> str:
@@ -1246,11 +1321,73 @@ class TelegramBotAgent:
                              "spent": None, "debt": None, "as_of": None}
         return list(rows.values())
 
+    def _customer_balance_text(self, session: Session, customer: Customer) -> str:
+        """Đọc số dư còn lại & ngày cập nhật chi tiêu mới nhất trên Google Sheet snapshot của khách."""
+        from zoneinfo import ZoneInfo
+        from app.models.sheet_reports import SheetReportCustomerLink
+        from app.services.daily_customer_report import _fmt_vnd, _resolve_current_source
+        from app.services.sheet_report_store import latest_snapshot
+
+        vn_tz = ZoneInfo("Asia/Ho_Chi_Minh")
+        now_vn = __import__("datetime").datetime.now(vn_tz)
+        source = _resolve_current_source(session, now_vn.strftime("%Y-%m"))
+        if source is None:
+            return "ℹ️ Chưa có nguồn bảng Google Sheet nào được cấu hình cho kỳ hiện tại."
+
+        snapshot = latest_snapshot(session, source.id)
+        link = session.scalar(
+            select(SheetReportCustomerLink).where(
+                SheetReportCustomerLink.source_id == source.id,
+                SheetReportCustomerLink.customer_id == customer.id,
+                SheetReportCustomerLink.active.is_(True),
+            )
+        )
+        if not snapshot or not link:
+            return (
+                f"ℹ️ Khách hàng <b>{html.escape(customer.name)}</b> chưa được liên kết tab trên Google Sheet kỳ này."
+            )
+
+        tabs = snapshot.report.get("customers") or []
+        tab = next((t for t in tabs if t.get("sheet_id") == link.sheet_id), None)
+        totals = (tab or {}).get("tab_source_totals") or {}
+        month_spend = _fmt_vnd((totals.get("spend_vnd") or {}).get("value")) or "Chưa có số liệu"
+        month_balance = _fmt_vnd((totals.get("current_balance") or {}).get("value")) or "Chưa có số liệu"
+
+        daily_rows = (tab or {}).get("daily") or []
+        latest_day = max((d.get("business_date") for d in daily_rows if d.get("business_date")), default=None)
+        read_at = snapshot.read_at
+        if read_at.tzinfo is None:
+            read_at = read_at.replace(tzinfo=__import__("datetime").timezone.utc)
+        read_stamp = read_at.astimezone(vn_tz).strftime("%H:%M %d/%m/%Y")
+
+        lines = [
+            f"💰 <b>NGÂN SÁCH KHÁCH HÀNG: {html.escape(customer.name)}</b>\n",
+            f"• Số dư còn lại: <b>{html.escape(month_balance)}</b>",
+            f"• Chi tiêu tháng này: <b>{html.escape(month_spend)}</b>",
+            f"• Cập nhật Sheet mới nhất: <b>{read_stamp}</b>",
+        ]
+        if latest_day:
+            lines.append(f"• Ngày chi tiêu gần nhất trên Sheet: <b>{html.escape(str(latest_day))}</b>")
+        return "\n".join(lines)
+
     def _customer_accounts_text(self, session: Session, customer: Customer, page: int) -> str:
         rows = self._account_rows(session, customer)
         if not rows:
             return "ℹ️ Chưa có tài khoản quảng cáo nào được gán cho bạn. Vui lòng liên hệ nhân viên."
-        return self._format_saved_accounts(rows, "TÀI KHOẢN QUẢNG CÁO CỦA BẠN", page)
+        if page > 1 or len(rows) > ACCOUNTS_PER_PAGE:
+            return self._format_saved_accounts(rows, "TÀI KHOẢN QUẢNG CÁO CỦA BẠN", page)
+        live_rows = [r for r in rows if r.get("status") == 1]
+        lines = [
+            f"📊 <b>TÀI KHOẢN QUẢNG CÁO CỦA BẠN</b>\n",
+            f"• Tổng tài khoản được gán: <b>{len(rows)}</b>",
+            f"• Số tài khoản đang LIVE: <b>{len(live_rows)}</b>\n",
+        ]
+        if not live_rows:
+            lines.append("⚠️ Hiện chưa có tài khoản nào ở trạng thái LIVE.")
+            return "\n".join(lines)
+        for acc in live_rows:
+            lines.append(f"🟢 <b>{self._account_name(acc.get('name'))}</b> (<code>act_{html.escape(acc['act_id'])}</code>)")
+        return "\n".join(lines)
 
     @staticmethod
     def _account_page(rows: list[dict[str, Any]], page: int) -> tuple[list[dict[str, Any]], str]:

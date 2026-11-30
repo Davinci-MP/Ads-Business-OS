@@ -28,8 +28,10 @@ _tg_optional_bearer = HTTPBearer(auto_error=False)
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import (
     AppSettingsError,
+    get_daily_broadcast_config,
     get_realtime_monitor_config,
     get_telegram_daily_report_config,
+    save_daily_broadcast_config,
     save_realtime_monitor_config,
     save_telegram_daily_report_config,
     save_telegram_delivery_pause,
@@ -364,11 +366,10 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
         connector.delete_my_commands(scope={"type": "default"})
         connector.delete_my_commands(scope={"type": "all_private_chats"})
         connector.set_private_commands([
-            {"command": "start", "description": "Bắt đầu & hướng dẫn kết nối"},
-            {"command": "myid", "description": "Lấy Chat ID và Username Telegram"},
-            {"command": "balance", "description": "Kiểm tra ngân sách & ngày cập nhật Sheet"},
-            {"command": "accounts", "description": "Số tài khoản quảng cáo còn live"},
-            {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy"},
+            {"command": "start", "description": "Bắt đầu / Xem hướng dẫn kết nối tài khoản"},
+            {"command": "myid", "description": "Lấy Chat ID và Username Telegram của bạn"},
+            {"command": "balance", "description": "Kiểm tra ngân sách còn lại & ngày cập nhật Sheet"},
+            {"command": "accounts", "description": "Số account còn live được gán cho bạn"},
         ])
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -399,10 +400,77 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
             continue
     return {
         "message": (
-            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (/start, /myid, /balance, /accounts, /stopads)"
+            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (4 lệnh: /start, /myid, /balance, /accounts)"
             f" và menu đầy đủ cho {staff_synced} nhân viên/admin."
         )
     }
+
+
+class DailyBroadcastConfigUpdate(BaseModel):
+    enabled: bool = False
+    send_time: str = Field("09:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    message_type: str = "Thông báo"
+    message_template: str = Field(..., min_length=1, max_length=2000)
+    recipient_mode: str = "all"
+    customer_ids: list[int] = Field(default_factory=list)
+
+
+class DailyBroadcastTestRequest(BaseModel):
+    dry_run: bool = False
+    customer_id: Optional[int] = None
+
+
+@router.get("/daily-broadcast/config", dependencies=[Depends(require_telegram_admin)])
+def get_daily_broadcast_settings(db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.models.customer import Customer
+
+    cfg = get_daily_broadcast_config(db)
+    customers = db.scalars(
+        select(Customer)
+        .where(Customer.is_active.is_(True), Customer.telegram_chat_id.isnot(None))
+        .order_by(Customer.name, Customer.id)
+    ).all()
+    return {
+        **cfg,
+        "available_customers": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "telegram_chat_id": c.telegram_chat_id,
+                "telegram_username": c.telegram_username,
+            }
+            for c in customers
+            if (c.telegram_chat_id or "").strip()
+        ],
+    }
+
+
+@router.put("/daily-broadcast/config", dependencies=[Depends(require_telegram_admin)])
+def update_daily_broadcast_settings(
+    body: DailyBroadcastConfigUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        saved = save_daily_broadcast_config(db, body.model_dump())
+    except AppSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    db.commit()
+    return saved
+
+
+@router.post("/daily-broadcast/test", dependencies=[Depends(require_telegram_admin)])
+def test_daily_broadcast_send(
+    body: DailyBroadcastTestRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
+
+    return run_daily_customer_broadcast_job(
+        db,
+        force=True,
+        dry_run=body.dry_run,
+        target_customer_id=body.customer_id,
+    )
 
 
 class TelegramMessageReplyRequest(BaseModel):
