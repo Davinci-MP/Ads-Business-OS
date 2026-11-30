@@ -152,6 +152,16 @@ export type SheetSyncHistoryEnvelope = {
   history: SheetSyncAttempt[];
 };
 
+export type SheetAutoLinkStats = {
+  source_id: number;
+  linked_from_previous: number;
+  linked_by_name: number;
+  total_auto_linked: number;
+  dismissed_count: number;
+  unmatched_count: number;
+  unmatched_tabs: Array<{ sheet_id: number; source_sheet: string }>;
+};
+
 export type SavedSheetSource = {
   id: number;
   period: string;
@@ -164,6 +174,7 @@ export type SavedSheetSource = {
   last_attempt: SheetSyncAttempt | null;
   latest_snapshot: SavedSheetSnapshot | null;
   closure: { snapshot_id: number; closed_at: string } | null;
+  auto_link?: SheetAutoLinkStats | null;
 };
 
 export type Overview = {

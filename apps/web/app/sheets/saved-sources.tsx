@@ -9,6 +9,7 @@ import {
   type SavedSheetSnapshot,
   type SavedSheetSnapshotEnvelope,
   type SavedSheetSource,
+  type SheetAutoLinkStats,
   type SheetSyncAttempt,
   type SheetSyncHistoryEnvelope,
 } from "../../lib/api";
@@ -207,6 +208,15 @@ export default function SavedSources() {
       setReplace(false);
       setConflict(false);
       setWorkbook("");
+      if (source.auto_link) {
+        const al = source.auto_link;
+        const unmatchedText = al.unmatched_count > 0
+          ? ` · Còn ${al.unmatched_count} tab chưa nhận diện: ${al.unmatched_tabs.map((t) => t.source_sheet).join(", ")}`
+          : "";
+        setMessage(
+          `Tự động gán ${al.total_auto_linked} tab (${al.linked_from_previous} kế thừa kỳ trước, ${al.linked_by_name} khớp tên khách), bỏ qua ${al.dismissed_count} tab hệ thống${unmatchedText}.`
+        );
+      }
     } catch (err) {
       const text = apiMessage(err);
       if (/thay thế/.test(text)) {
@@ -440,10 +450,28 @@ export default function SavedSources() {
                       const attempt = await postJson<SheetSyncAttempt>(`/sheets/sources/${selected.id}/sync`);
                       await refreshDetail();
                       if (attempt.status === "ERROR") throw new Error(attempt.error ?? "Đọc nguồn thất bại.");
-                    }, "Đã cập nhật bản lưu thành công.")
+                    }, "Đã cập nhật bản lưu và tự động gán tab thành công.")
                   }
                 >
                   Cập nhật ngay
+                </button>
+                <button
+                  className={BTN_ALT}
+                  disabled={busy || !selected.active}
+                  onClick={() =>
+                    void run(async () => {
+                      const stats = await postJson<SheetAutoLinkStats>(`/sheets/sources/${selected.id}/auto-link`);
+                      await refreshDetail();
+                      const unmatchedText = stats.unmatched_count > 0
+                        ? ` · Còn ${stats.unmatched_count} tab chưa nhận diện: ${stats.unmatched_tabs.map((t) => t.source_sheet).join(", ")}`
+                        : "";
+                      setMessage(
+                        `Tự động gán ${stats.total_auto_linked} tab (${stats.linked_from_previous} kế thừa kỳ trước, ${stats.linked_by_name} khớp tên khách), bỏ qua ${stats.dismissed_count} tab hệ thống${unmatchedText}.`
+                      );
+                    }, "Đã chạy tự động gán khách hàng.")
+                  }
+                >
+                  Tự động gán khách hàng
                 </button>
                 <button
                   className={BTN_ALT}
