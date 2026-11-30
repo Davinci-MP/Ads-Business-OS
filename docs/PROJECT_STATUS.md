@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-11-30 — Modal quản lý khách hàng
+
+- Modal thêm và sửa khách hàng hiển thị mã HTTP cùng chi tiết FastAPI phía trên nút Lưu khách hàng. Nếu đã lưu hồ sơ nhưng gắn TKQC thất bại, lần lưu lại dùng hồ sơ vừa tạo.
+- Danh sách TKQC hiển thị trạng thái tải, lỗi và nút Thử lại. Ô tìm kiếm lọc theo tên hoặc mã TKQC, giữ lựa chọn ngoài bộ lọc. Tạm khóa lưu khi chưa tải được danh sách để bảo vệ phân công hiện hành.
+- Build Next.js và 14 bài kiểm thử frontend đạt. Pilot trình duyệt dùng 2.905 TKQC mô phỏng để kiểm tra phục hồi sau HTTP 403, tìm tên và ID, giữ lựa chọn, báo lỗi FastAPI 422 và thử lại khi gắn TKQC trả HTTP 500. Bản sao lưu PostgreSQL trước phát hành đã xác minh 65 bảng và dấu kết thúc.
+
 ## Cập nhật 2026-11-30 — Đọc Google Service Account JSON
 
 - Dùng chung parser cho file, biến môi trường và cấu hình Google trong `app_settings`. Parser xử lý BOM, dấu nháy bọc ngoài, xuống dòng thật hoặc escape trong PEM và Base64. Nếu cấu hình còn là Fernet ciphertext hoặc bản ghi Google không giải mã được, thông báo nêu `ADSOS_EXCHANGE_MASTER_KEY` mà không lộ dữ liệu khóa.

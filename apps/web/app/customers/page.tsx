@@ -1,17 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
-import { useAdminData } from "../../components/admin-data";
-import { Empty, ErrorNotice, Metric, Modal, PageHeading, Pagination, useToast } from "../../components/admin-ui";
-import { deleteJson, patchJson, postJson, putJson } from "../../lib/api";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { AdminDataProvider, useAdminData } from "../../components/admin-data";
+import { Empty, ErrorNotice, Metric, Modal, PageHeading, Pagination, ToastProvider, useToast } from "../../components/admin-ui";
+import { ApiError, FieldErrors, deleteJson, patchJson, postJson, putJson } from "../../lib/api";
 import { sumMoney, moneyText } from "../../lib/admin-utils.mjs";
 import type { Customer } from "../../types/admin";
 
 type SavedCustomer = { customer_id: number };
 
 export default function CustomersPage() {
-  const { data, loading, errors, reload } = useAdminData();
+  return <AdminDataProvider><ToastProvider><CustomersContent/></ToastProvider></AdminDataProvider>;
+}
+
+function CustomersContent() {
+  const { data, loading, errors, reload, accountsLoading, accountsError, reloadAccounts } = useAdminData();
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [view, setView] = useState("table");
@@ -26,7 +30,9 @@ export default function CustomersPage() {
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetTab, setSheetTab] = useState("");
   const [syncTime, setSyncTime] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => setSearch(new URLSearchParams(window.location.search).get("q") || ""), []);
@@ -36,6 +42,14 @@ export default function CustomersPage() {
       .toLowerCase().includes(search.toLowerCase()),
   );
   const accountsFor = (id: number) => data.accounts.filter(account => account.customer_id === id);
+  const selected = selection ?? (editing && editing !== "new" ? accountsFor(editing.id).map(account => account.act_id) : []);
+  const visibleAccounts = useMemo(() => {
+    const query = accountSearch.trim().toLocaleLowerCase("vi");
+    if (!query) return data.accounts;
+    return data.accounts.filter(account =>
+      (account.name || "").toLocaleLowerCase("vi").includes(query) || `act_${account.act_id.replace(/^act_/, "")}`.includes(query),
+    );
+  }, [accountSearch, data.accounts]);
   const spendFor = (id: number) => {
     const groups = new Map<string, (string | number)[]>();
     for (const account of accountsFor(id)) {
@@ -56,12 +70,16 @@ export default function CustomersPage() {
     setSheetUrl(customer === "new" ? "" : customer.sheet_url || "");
     setSheetTab(customer === "new" ? "" : customer.sheet_tab_name || "");
     setSyncTime(customer === "new" ? "" : customer.sync_time || "");
-    setSelected(customer === "new" ? [] : accountsFor(customer.id).map(account => account.act_id));
+    setSelection(null);
+    setAccountSearch("");
+    setFormError(null);
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || saving || accountsLoading || accountsError) return;
+    setFormError(null);
     setSaving(true);
+    let profileSaved = false;
     try {
       const normalizedFee = fee.trim();
       if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalizedFee) || Number(normalizedFee) > 100) {
@@ -80,8 +98,9 @@ export default function CustomersPage() {
         sync_time: syncTime || null,
       };
       const result = editing === "new"
-        ? await postJson<SavedCustomer>("/customers", body)
-        : await patchJson<SavedCustomer>(`/customers/${editing.id}`, body);
+        ? await postJson<SavedCustomer>("/customers", body, { detailedErrors: true })
+        : await patchJson<SavedCustomer>(`/customers/${editing.id}`, body, { detailedErrors: true });
+      profileSaved = true;
       const retained: Customer = {
         ...body,
         id: result.customer_id,
@@ -89,14 +108,18 @@ export default function CustomersPage() {
         is_active: true,
         sheet_sync_approval_status: body.sheet_url && body.sheet_tab_name && body.sync_time ? "PENDING" : null,
       };
+      setSelection(selected);
       setEditing(retained);
-      await putJson(`/customers/${result.customer_id}/ad-accounts`, { act_ids: selected });
+      await putJson(`/customers/${result.customer_id}/ad-accounts`, { act_ids: selected }, { detailedErrors: true });
       toast("Đã lưu khách hàng, lịch đồng bộ và danh sách TKQC.");
       setEditing(null);
       await reload();
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Không thể lưu khách hàng.", "error");
-      await reload();
+      const message = error instanceof FieldErrors ? Object.entries(error.errors).map(([field, detail]) => `${field}: ${detail}`).join(" · ")
+        : error instanceof Error ? error.message : "Không thể lưu khách hàng.";
+      const status = error instanceof ApiError && !message.includes(`HTTP ${error.status}`) ? `HTTP ${error.status} · ` : "";
+      setFormError(`${profileSaved ? "Đã lưu hồ sơ khách hàng. Chưa cập nhật TKQC. " : ""}${status}${message}`);
+      if (profileSaved) void reload();
     } finally {
       setSaving(false);
     }
@@ -136,7 +159,68 @@ export default function CustomersPage() {
       {!rows.length ? <Empty description={loading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.sheet_tab_name || "Chưa cấu hình"}<small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">{customer.telegram_username ? `@${customer.telegram_username}` : "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
       <Pagination total={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
     </section>
-    {editing && <Modal title={editing === "new" ? "Thêm khách hàng" : "Chỉnh sửa khách hàng"} onClose={() => { if (!saving) setEditing(null); }}><form className="admin-form" onSubmit={event => void save(event)}><label>Tên khách hàng<input required maxLength={255} value={name} onChange={event => setName(event.target.value)}/></label><div className="form-grid"><label>Username Telegram<input maxLength={64} placeholder="@khachhang" value={telegram} onChange={event => setTelegram(event.target.value)}/></label><label>Telegram Chat ID<input maxLength={64} value={chat} onChange={event => setChat(event.target.value)}/></label></div><label>Phí dịch vụ đã thỏa thuận (%)<input required type="number" min="0" max="100" step="0.01" value={fee} onChange={event => setFee(event.target.value)}/><small>Phí là khoản riêng, không gộp vào chi tiêu Meta.</small></label><label>URL Google Sheets<input type="url" maxLength={1024} placeholder="https://docs.google.com/spreadsheets/d/…" value={sheetUrl} onChange={event => setSheetUrl(event.target.value)}/></label><div className="form-grid"><label>Tên tab Sheets<input maxLength={255} placeholder="JOKER" value={sheetTab} onChange={event => setSheetTab(event.target.value)}/></label><label>Giờ đồng bộ<input type="time" step="60" value={syncTime} onChange={event => setSyncTime(event.target.value)}/></label></div><label>Gắn / bỏ gắn TKQC<select multiple size={7} value={selected} onChange={event => setSelected([...event.target.selectedOptions].map(option => option.value))}>{data.accounts.map(account => <option key={account.act_id} value={account.act_id}>{account.name} · act_{account.act_id.replace(/^act_/, "")} {account.customer_name ? `· ${account.customer_name}` : "· Chưa gán"}</option>)}</select><small>Danh sách sau khi lưu là phân công hiện hành; lịch sử cũ vẫn được giữ.</small></label><div className="form-footer"><button type="button" className="btn" disabled={saving} onClick={() => setEditing(null)}>Hủy</button><button className="btn primary" disabled={saving}>{saving ? "Đang lưu…" : "Lưu khách hàng"}</button></div></form></Modal>}
+    {editing && <Modal title={editing === "new" ? "Thêm khách hàng" : "Chỉnh sửa khách hàng"} onClose={() => { if (!saving) setEditing(null); }}>
+      <form className="admin-form" onSubmit={event => void save(event)}>
+        <label>Tên khách hàng<input required maxLength={255} value={name} onChange={event => setName(event.target.value)}/></label>
+        <div className="form-grid">
+          <label>Username Telegram<input maxLength={64} placeholder="@khachhang" value={telegram} onChange={event => setTelegram(event.target.value)}/></label>
+          <label>Telegram Chat ID<input maxLength={64} value={chat} onChange={event => setChat(event.target.value)}/></label>
+        </div>
+        <label>Phí dịch vụ đã thỏa thuận (%)<input required type="number" min="0" max="100" step="0.01" value={fee} onChange={event => setFee(event.target.value)}/>
+          <small>Phí là khoản riêng, không gộp vào chi tiêu Meta.</small>
+        </label>
+        <label>URL Google Sheets<input type="url" maxLength={1024} placeholder="https://docs.google.com/spreadsheets/d/…" value={sheetUrl} onChange={event => setSheetUrl(event.target.value)}/></label>
+        <div className="form-grid">
+          <label>Tên tab Sheets<input maxLength={255} placeholder="JOKER" value={sheetTab} onChange={event => setSheetTab(event.target.value)}/></label>
+          <label>Giờ đồng bộ<input type="time" step="60" value={syncTime} onChange={event => setSyncTime(event.target.value)}/></label>
+        </div>
+        <div aria-busy={accountsLoading}>
+          {accountsError ? <>
+            <label>Gắn / bỏ gắn TKQC</label>
+            <div className="error-box">
+              <span role="alert">Không tải được danh sách TKQC: {accountsError}</span>
+              <button type="button" className="btn" disabled={accountsLoading || saving} onClick={() => void reloadAccounts()}>
+                {accountsLoading ? "Đang tải…" : "Thử lại"}
+              </button>
+            </div>
+          </> : accountsLoading ? <>
+            <label>Gắn / bỏ gắn TKQC</label>
+            <p className="muted" role="status">Đang tải danh sách TKQC…</p>
+          </> : <>
+            <label>
+              Tìm TKQC
+              <input type="search" placeholder="Tìm theo tên hoặc ID TKQC…" value={accountSearch}
+                onChange={event => setAccountSearch(event.target.value)}
+                onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}/>
+            </label>
+            <label>
+              Gắn / bỏ gắn TKQC
+              <select multiple size={7} value={selected} disabled={saving} onChange={event => {
+                const visibleIds = new Set(visibleAccounts.map(account => account.act_id));
+                const hiddenSelection = selected.filter(id => !visibleIds.has(id));
+                const visibleSelection = [...event.currentTarget.selectedOptions].map(option => option.value);
+                setSelection([...hiddenSelection, ...visibleSelection]);
+              }}>
+                {visibleAccounts.map(account => (
+                  <option key={account.act_id} value={account.act_id}>
+                    {account.name} · act_{account.act_id.replace(/^act_/, "")} {account.customer_name ? `· ${account.customer_name}` : "· Chưa gán"}
+                  </option>
+                ))}
+              </select>
+              <small>{selected.length} TKQC đã chọn. Danh sách sau khi lưu là phân công hiện hành.</small>
+            </label>
+            {!visibleAccounts.length && <p className="muted" role="status">{accountSearch.trim() ? "Không tìm thấy TKQC phù hợp." : "Chưa có TKQC."}</p>}
+          </>}
+        </div>
+        <ErrorNotice message={formError}/>
+        <div className="form-footer">
+          <button type="button" className="btn" disabled={saving} onClick={() => setEditing(null)}>Hủy</button>
+          <button type="submit" className="btn primary" disabled={saving || accountsLoading || !!accountsError}>
+            {saving ? "Đang lưu…" : "Lưu khách hàng"}
+          </button>
+        </div>
+      </form>
+    </Modal>}
     {deleting && <Modal title="Xác nhận xóa khách hàng" onClose={() => { if (!saving) setDeleting(null); }}><div className="panel-body"><p>Khách hàng <strong>{deleting.name}</strong> sẽ được vô hiệu hóa và bỏ gán khỏi TKQC hiện hành. Lịch sử, chi tiêu và nhật ký không bị xóa.</p><div className="form-footer"><button className="btn" disabled={saving} onClick={() => setDeleting(null)}>Hủy</button><button className="btn danger" disabled={saving} onClick={() => void remove()}>{saving ? "Đang xử lý…" : "Xóa an toàn"}</button></div></div></Modal>}
   </>;
 }
