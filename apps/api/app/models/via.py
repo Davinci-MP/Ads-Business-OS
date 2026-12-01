@@ -423,6 +423,7 @@ class SyncedBM(Base):
         nullable=True,
         index=True,
     )
+    holder_via_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     # Cờ đánh dấu BM Chính Cho Thuê (ưu tiên cấp phát cho khách hàng)
     is_primary_rental: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
@@ -460,6 +461,7 @@ class SyncedAdAccount(Base):
         nullable=False,
         index=True,
     )
+    holder_via_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     customer_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("customers.id", ondelete="SET NULL"),
         nullable=True,
@@ -540,6 +542,7 @@ class SyncedPage(Base):
         nullable=False,
         index=True,
     )
+    holder_via_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     page_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)

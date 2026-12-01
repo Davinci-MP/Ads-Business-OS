@@ -451,40 +451,57 @@ def _classify_c4_ids(
     }
 
 
+def _merge_c4_ids(*lists: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for items in lists:
+        for item in items:
+            if item and item not in seen:
+                seen.add(item)
+                out.append(item)
+    return out
+
+
+def _read_direct_c4_ids_safe(customer: Customer) -> list[str]:
+    if not ((customer.public_sheet_url or "").strip() or (customer.sheet_url or "").strip()):
+        return []
+    try:
+        res = read_customer_direct_sheet_tab(customer)
+        return extract_c4_act_ids_from_tab(res.get("tab"))
+    except Exception:
+        return []
+
+
 def get_customer_c4_suggestions(
     session: Session,
     customer_id: int,
     source_id: int | None = None,
 ) -> dict:
-    """Đọc gợi ý TKQC từ cột C4:C của tab khách hàng trên Google Sheet hiện tại (chỉ đọc)."""
+    """Đọc gợi ý TKQC từ cột C4:C của tab khách hàng trên Google Sheet nội bộ lẫn Sheet Team (public_sheet_url)."""
     source = _resolve_active_source(session, source_id)
-    if source is None:
-        return {
-            "source_id": None,
-            "c4_act_ids": [],
-            "suggested_account_ids": [],
-            "already_matched": [],
-            "conflicts": [],
-            "missing_in_system": [],
-        }
-    snapshot = _latest_non_empty_snapshot(session, source.id)
-    link = session.scalar(
-        select(SheetReportCustomerLink).where(
-            SheetReportCustomerLink.source_id == source.id,
-            SheetReportCustomerLink.customer_id == customer_id,
-            SheetReportCustomerLink.active.is_(True),
-        )
-    )
     tab = None
-    if snapshot and link:
-        for item in snapshot.report.get("customers") or []:
-            if item.get("sheet_id") == link.sheet_id:
-                tab = item
-                break
-    c4_ids = extract_c4_act_ids_from_tab(tab)
+    if source is not None:
+        snapshot = _latest_non_empty_snapshot(session, source.id)
+        link = session.scalar(
+            select(SheetReportCustomerLink).where(
+                SheetReportCustomerLink.source_id == source.id,
+                SheetReportCustomerLink.customer_id == customer_id,
+                SheetReportCustomerLink.active.is_(True),
+            )
+        )
+        if snapshot and link:
+            for item in snapshot.report.get("customers") or []:
+                if item.get("sheet_id") == link.sheet_id:
+                    tab = item
+                    break
+
+    source_c4 = extract_c4_act_ids_from_tab(tab)
+    cust = session.get(Customer, customer_id)
+    direct_c4 = _read_direct_c4_ids_safe(cust) if cust is not None else []
+    c4_ids = _merge_c4_ids(source_c4, direct_c4)
     classified = _classify_c4_ids(session, customer_id, c4_ids)
     return {
-        "source_id": source.id,
+        "source_id": source.id if source is not None else None,
         "c4_act_ids": c4_ids,
         "suggested_account_ids": classified["suggested_account_ids"],
         "already_matched": classified["already_matched"],
@@ -566,41 +583,23 @@ def sync_customer_ad_accounts_from_sheets(
     force_act_ids: list[str] | None = None,
     actor: str = "sheet_c4_sync",
 ) -> dict:
-    """Đối chiếu ID TKQC từ cột C4:C và tự động gán TKQC chưa có chủ cho khách hàng."""
+    """Đối chiếu ID TKQC từ cột C4:C (Sheet nội bộ + Sheet Team public_sheet_url) và tự động gán TKQC chưa có chủ cho khách hàng."""
     source = _resolve_active_source(session, source_id)
-    if source is None:
-        if customer_id is not None:
-            return {
-                "source_id": None,
-                "customer_id": customer_id,
-                "auto_assigned": [],
-                "already_matched": [],
-                "conflicts": [],
-                "missing_in_system": [],
-                "suggested_account_ids": [],
-            }
-        return {
-            "source_id": None,
-            "total_customers_processed": 0,
-            "total_auto_assigned": 0,
-            "total_already_matched": 0,
-            "total_conflicts": 0,
-            "total_missing": 0,
-            "results": [],
-        }
-
-    snapshot = _latest_non_empty_snapshot(session, source.id)
+    snapshot = _latest_non_empty_snapshot(session, source.id) if source is not None else None
     tabs_by_sheet = {
         t.get("sheet_id"): t
         for t in ((snapshot.report.get("customers") or []) if snapshot else [])
     }
-    links_query = select(SheetReportCustomerLink).where(
-        SheetReportCustomerLink.source_id == source.id,
-        SheetReportCustomerLink.active.is_(True),
-    )
-    if customer_id is not None:
-        links_query = links_query.where(SheetReportCustomerLink.customer_id == customer_id)
-    links = session.scalars(links_query.order_by(SheetReportCustomerLink.customer_id)).all()
+    links_by_cid: dict[int, SheetReportCustomerLink] = {}
+    if source is not None:
+        links_query = select(SheetReportCustomerLink).where(
+            SheetReportCustomerLink.source_id == source.id,
+            SheetReportCustomerLink.active.is_(True),
+        )
+        if customer_id is not None:
+            links_query = links_query.where(SheetReportCustomerLink.customer_id == customer_id)
+        for lk in session.scalars(links_query.order_by(SheetReportCustomerLink.customer_id)).all():
+            links_by_cid[lk.customer_id] = lk
 
     force_set = {norm for raw in (force_act_ids or []) if (norm := normalize_act_id(raw))}
 
@@ -628,7 +627,7 @@ def sync_customer_ad_accounts_from_sheets(
                 remaining_conflicts.append(item)
 
         return {
-            "source_id": source.id,
+            "source_id": source.id if source is not None else None,
             "customer_id": target_cid,
             "auto_assigned": auto_assigned,
             "already_matched": classified["already_matched"],
@@ -638,12 +637,28 @@ def sync_customer_ad_accounts_from_sheets(
         }
 
     if customer_id is not None:
-        c4_ids: list[str] = []
-        if links:
-            c4_ids = extract_c4_act_ids_from_tab(tabs_by_sheet.get(links[0].sheet_id))
+        cust = session.get(Customer, customer_id)
+        lk = links_by_cid.get(customer_id)
+        source_c4 = extract_c4_act_ids_from_tab(tabs_by_sheet.get(lk.sheet_id)) if lk else []
+        direct_c4 = _read_direct_c4_ids_safe(cust) if cust is not None else []
+        c4_ids = _merge_c4_ids(source_c4, direct_c4)
         res = _sync_one(customer_id, c4_ids)
         session.flush()
         return res
+
+    # Duyệt toàn bộ khách hàng active có link Sheet nội bộ hoặc có public_sheet_url / sheet_url
+    active_customers = session.scalars(
+        select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.id)
+    ).all()
+    cust_by_id = {c.id: c for c in active_customers}
+    candidate_cids = sorted(
+        set(links_by_cid.keys())
+        | {
+            c.id
+            for c in active_customers
+            if (c.public_sheet_url or "").strip() or (c.sheet_url or "").strip()
+        }
+    )
 
     results: list[dict] = []
     total_auto_assigned = 0
@@ -651,11 +666,15 @@ def sync_customer_ad_accounts_from_sheets(
     total_conflicts = 0
     total_missing = 0
 
-    for link in links:
-        c4_ids = extract_c4_act_ids_from_tab(tabs_by_sheet.get(link.sheet_id))
+    for cid in candidate_cids:
+        lk = links_by_cid.get(cid)
+        source_c4 = extract_c4_act_ids_from_tab(tabs_by_sheet.get(lk.sheet_id)) if lk else []
+        cust_obj = cust_by_id.get(cid)
+        direct_c4 = _read_direct_c4_ids_safe(cust_obj) if cust_obj is not None else []
+        c4_ids = _merge_c4_ids(source_c4, direct_c4)
         if not c4_ids:
             continue
-        res = _sync_one(link.customer_id, c4_ids)
+        res = _sync_one(cid, c4_ids)
         results.append(res)
         total_auto_assigned += len(res["auto_assigned"])
         total_already_matched += len(res["already_matched"])
@@ -664,7 +683,7 @@ def sync_customer_ad_accounts_from_sheets(
 
     session.flush()
     return {
-        "source_id": source.id,
+        "source_id": source.id if source is not None else None,
         "total_customers_processed": len(results),
         "total_auto_assigned": total_auto_assigned,
         "total_already_matched": total_already_matched,

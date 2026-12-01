@@ -739,9 +739,11 @@ def get_adscheck_data_endpoint(
     via_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    from app.services.via_manager import holder_via_sql_filter
+
     q = select(SyncedAdAccount).order_by(SyncedAdAccount.id.desc())
     if via_id is not None:
-        q = q.where(SyncedAdAccount.via_profile_id == via_id)
+        q = q.where(holder_via_sql_filter(SyncedAdAccount, via_id))
     ext_ctx = getattr(request.state, "extension_key_ctx", None) or {}
     if ext_ctx.get("customer_id") is not None:
         q = q.where(SyncedAdAccount.customer_id == ext_ctx["customer_id"])
@@ -791,9 +793,16 @@ def update_ad_account_spend_cap_endpoint(
             except Exception as exc:
                 last_err = str(exc)
 
-        if not updated and acc.via_profile_id:
-            via = db.get(ViaProfile, acc.via_profile_id)
-            if via and via.encrypted_credentials:
+        if not updated:
+            from app.services.via_manager import parse_holder_via_ids
+
+            candidate_via_ids = parse_holder_via_ids(acc.holder_via_ids_json, acc.via_profile_id)
+            for candidate_vid in candidate_via_ids:
+                via = db.get(ViaProfile, candidate_vid)
+                if not via or not via.encrypted_credentials:
+                    continue
+                if candidate_vid != acc.via_profile_id and via.uid_live_status != "LIVE":
+                    continue
                 try:
                     creds = decrypt_via_credentials(via.encrypted_credentials)
                     raw_tok = creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token")
@@ -802,6 +811,7 @@ def update_ad_account_spend_cap_endpoint(
                         via_conn = MetaAdsConnector(access_token=tok, use_mock=False)
                         via_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
                         updated = True
+                        break
                 except Exception as exc:
                     last_err = str(exc)
 
@@ -873,17 +883,42 @@ def bridge_fallback_scan_endpoint(
         if tok:
             conn = MetaAdsConnector(access_token=tok, use_mock=False)
             source = "manual_token"
-        elif body.via_uid:
-            via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
-            if via and via.encrypted_credentials:
+        else:
+            from app.services.via_manager import parse_holder_via_ids
+
+            candidate_vias: list[ViaProfile] = []
+            seen_vids: set[int] = set()
+            if body.via_uid:
+                primary_via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
+                if primary_via:
+                    candidate_vias.append(primary_via)
+                    seen_vids.add(primary_via.id)
+            if body.act_ids:
+                clean_acts = [str(x).replace("act_", "").strip() for x in body.act_ids if str(x).strip()]
+                if clean_acts:
+                    matched_accs = db.scalars(
+                        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_(clean_acts))
+                    ).all()
+                    for m_acc in matched_accs:
+                        for vid in parse_holder_via_ids(m_acc.holder_via_ids_json, m_acc.via_profile_id):
+                            if vid in seen_vids:
+                                continue
+                            backup_via = db.get(ViaProfile, vid)
+                            if backup_via and backup_via.uid_live_status == "LIVE":
+                                candidate_vias.append(backup_via)
+                                seen_vids.add(vid)
+            for cand_via in candidate_vias:
+                if not cand_via.encrypted_credentials:
+                    continue
                 try:
-                    creds = decrypt_via_credentials(via.encrypted_credentials)
+                    creds = decrypt_via_credentials(cand_via.encrypted_credentials)
                     via_tok = str(
                         creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token") or ""
                     ).strip()
                     if via_tok:
                         conn = MetaAdsConnector(access_token=via_tok, use_mock=False)
-                        source = "via_stored_token"
+                        source = "via_stored_token" if cand_via.uid == body.via_uid else "via_backup_token"
+                        break
                 except Exception:
                     pass
         if conn is None and settings.app_env != "production":
@@ -919,11 +954,13 @@ def bridge_fallback_scan_endpoint(
 
     # Fallback trả danh sách SyncedAdAccount đã lưu trong DB cho via_uid nếu đang không có token live
     if body.via_uid:
+        from app.services.via_manager import holder_via_sql_filter
+
         via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
         if via:
             rows = db.scalars(
                 select(SyncedAdAccount)
-                .where(SyncedAdAccount.via_profile_id == via.id)
+                .where(holder_via_sql_filter(SyncedAdAccount, via.id))
                 .order_by(SyncedAdAccount.id.desc())
             ).all()
             if rows:

@@ -129,11 +129,13 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
             </span>
             <span className="ws-sidebar-label"><strong>FBP ADS</strong><small>Phiên bản 2.5</small></span>
           </div>
-          <div className="ws-side-tools">
-            <button type="button" className="ws-side-link ws-all-apps" onClick={() => setOpenPanel("apps")} title="Tất cả ứng dụng" aria-haspopup="dialog" aria-label="Tất cả ứng dụng">
-              <MonoIcon name="dashboard" /><span className="ws-sidebar-label">Tất cả ứng dụng</span>
-            </button>
-          </div>
+          {!extensionMode && (
+            <div className="ws-side-tools">
+              <button type="button" className="ws-side-link ws-all-apps" onClick={() => setOpenPanel("apps")} title="Tất cả ứng dụng" aria-haspopup="dialog" aria-label="Tất cả ứng dụng">
+                <MonoIcon name="dashboard" /><span className="ws-sidebar-label">Tất cả ứng dụng</span>
+              </button>
+            </div>
+          )}
           <nav aria-label={activeTab} className="ws-side-nav">
             <div>
               <div className="ws-side-group">{isHome ? "NỔI BẬT" : activeTab === "CLONE" ? "PROFILE" : activeTab}</div>
@@ -146,7 +148,7 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
                 <MonoIcon name="campaign" data-tone="amber" /><span className="ws-sidebar-label">{content === "page-content" ? "Bài viết Fanpage" : "Bài viết nhóm"}</span>
               </button>
             </div>}
-            {audience === "staff" && !officialReview && <div>
+            {audience === "staff" && !officialReview && !extensionMode && <div>
               <div className="ws-side-group">TÀI KHOẢN</div>
               <Link href="/reports" className="ws-side-link" title="Số dư & Báo cáo"><MonoIcon name="analytics" data-tone="emerald" /><span className="ws-sidebar-label">Số dư &amp; Báo cáo</span></Link>
               <Link href="/balances" className="ws-side-link" title="Lịch sử nạp tiền"><MonoIcon name="account" data-tone="amber" /><span className="ws-sidebar-label">Lịch sử nạp tiền</span></Link>
@@ -154,8 +156,8 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
             </div>}
             {!officialReview && <div>
               <div className="ws-side-group">KHÁC</div>
-              <Link href="/telegram" className="ws-side-link" title="Kênh hỗ trợ"><MonoIcon name="link" data-tone="sky" /><span className="ws-sidebar-label">Kênh hỗ trợ</span></Link>
-              {audience === "staff" && <button type="button" className="ws-side-link" title="Trợ lý AI" onClick={() => setOpenPanel("copilot")}>
+              {!extensionMode && <Link href="/telegram" className="ws-side-link" title="Kênh hỗ trợ"><MonoIcon name="link" data-tone="sky" /><span className="ws-sidebar-label">Kênh hỗ trợ</span></Link>}
+              {audience === "staff" && !extensionMode && <button type="button" className="ws-side-link" title="Trợ lý AI" onClick={() => setOpenPanel("copilot")}>
                 <MonoIcon name="dashboard" data-tone="indigo" /><span className="ws-sidebar-label">Trợ lý AI</span>
               </button>}
               <button type="button" className="ws-side-link" title="Cài đặt" onClick={onSettings}>
