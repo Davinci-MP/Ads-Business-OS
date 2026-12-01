@@ -116,6 +116,26 @@ type CustomerReport = {
     }>;
     missing_in_system: string[];
   };
+  spend_reconciliation?: {
+    period: string;
+    sheet_source: string;
+    sheet_error?: string | null;
+    sheet_spend: string | null;
+    meta_spend: string;
+    spend_discrepancy: string | null;
+    discrepancy_status: string;
+    currency: string;
+    accounts: Array<{
+      act_id: string;
+      name: string;
+      currency: string;
+      status_dot: string;
+      assigned: boolean;
+      in_c4: boolean;
+      meta_spend: string;
+      sheet_row_spend: string | null;
+    }>;
+  };
   fee_note: string;
   error?: string;
 };
@@ -159,6 +179,8 @@ export default function CustomerDetailPage() {
   const [editInternalSheetUrl, setEditInternalSheetUrl] = useState("");
   const [editInternalSheetTab, setEditInternalSheetTab] = useState("");
   const [editPublicSheetUrl, setEditPublicSheetUrl] = useState("");
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+  const [reconcileMsg, setReconcileMsg] = useState<string | null>(null);
 
   // Assign TKQC modal states
   const [assignSelection, setAssignSelection] = useState<string[]>([]);
@@ -581,6 +603,25 @@ export default function CustomerDetailPage() {
         ))}
       </nav>
 
+      {report.spend_reconciliation?.discrepancy_status === "MISMATCH" && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            ⚠️ Lệch chi tiêu tháng {report.spend_reconciliation.period}: Sheet gửi khách{" "}
+            <strong>{moneyText(report.spend_reconciliation.sheet_spend || "0", report.spend_reconciliation.currency)}</strong>{" "}
+            ↔ Meta CRM{" "}
+            <strong>{moneyText(report.spend_reconciliation.meta_spend, report.spend_reconciliation.currency)}</strong>{" "}
+            (Chênh lệch{" "}
+            <strong>
+              {Number(report.spend_reconciliation.spend_discrepancy || 0) >= 0 ? "+" : ""}
+              {moneyText(report.spend_reconciliation.spend_discrepancy || "0", report.spend_reconciliation.currency)}
+            </strong>)
+          </span>
+          <button type="button" className="btn" onClick={() => setActiveTab("finance")}>
+            Xem đối soát &amp; Backup →
+          </button>
+        </div>
+      )}
+
       {/* TAB 1: TKQC đang gán */}
       {activeTab === "accounts" && (
         <div className="space-y-4">
@@ -852,6 +893,110 @@ export default function CustomerDetailPage() {
       {/* TAB 2: Công nợ & Google Sheet */}
       {activeTab === "finance" && (
         <div className="space-y-5">
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2 className="text-lg font-extrabold">Đối soát Sheet Khách ↔ Meta CRM &amp; Backup Nội bộ</h2>
+                <p className="text-xs">
+                  So sánh chi tiêu Sheet gửi khách với Meta CRM theo từng ID TKQC và backup an toàn vào Sheet Nội bộ (giữ nguyên ô công thức =).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={reconcileBusy}
+                onClick={async () => {
+                  if (!id || reconcileBusy) return;
+                  setReconcileBusy(true);
+                  setReconcileMsg(null);
+                  try {
+                    const res = await postJson<{
+                      written_count: number;
+                      skipped_unchanged: number;
+                      item?: { status?: string; reason?: string; preserved_formula_cells?: string[] };
+                    }>(`/customers/${id}/reconcile-and-backup`, { dry_run: false });
+                    const st = res.item?.status || "DONE";
+                    const fCount = res.item?.preserved_formula_cells?.length || 0;
+                    setReconcileMsg(
+                      res.item?.reason ||
+                        `Đã đối soát & backup (${st}${fCount ? `, giữ nguyên ${fCount} ô công thức` : ""}).`
+                    );
+                    await loadAll();
+                  } catch (err) {
+                    setReconcileMsg(err instanceof Error ? err.message : "Không thể đối soát & backup.");
+                  } finally {
+                    setReconcileBusy(false);
+                  }
+                }}
+              >
+                {reconcileBusy ? "Đang đối soát…" : "↻ Đối soát & Backup ngay"}
+              </button>
+            </div>
+            {reconcileMsg && (
+              <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+                {reconcileMsg}
+              </div>
+            )}
+            {report.spend_reconciliation && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <div className="text-xs font-bold uppercase text-slate-500">Sheet gửi khách</div>
+                    <div className="mt-1 text-base font-extrabold tabular-nums">
+                      {report.spend_reconciliation.sheet_spend !== null
+                        ? moneyText(report.spend_reconciliation.sheet_spend, report.spend_reconciliation.currency)
+                        : "Chưa có số"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <div className="text-xs font-bold uppercase text-slate-500">Meta CRM ({report.spend_reconciliation.period})</div>
+                    <div className="mt-1 text-base font-extrabold tabular-nums">
+                      {moneyText(report.spend_reconciliation.meta_spend, report.spend_reconciliation.currency)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <div className="text-xs font-bold uppercase text-slate-500">Trạng thái đối soát</div>
+                    <div className="mt-1 text-base font-extrabold tabular-nums">
+                      {report.spend_reconciliation.discrepancy_status === "MATCHED"
+                        ? "✅ Khớp"
+                        : report.spend_reconciliation.discrepancy_status === "MISMATCH"
+                        ? `⚠️ Lệch ${Number(report.spend_reconciliation.spend_discrepancy || 0) >= 0 ? "+" : ""}${moneyText(report.spend_reconciliation.spend_discrepancy || "0", report.spend_reconciliation.currency)}`
+                        : "— Chưa đủ dữ liệu"}
+                    </div>
+                  </div>
+                </div>
+                {report.spend_reconciliation.accounts.length > 0 && (
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>ID TKQC</th>
+                          <th>Tên tài khoản</th>
+                          <th>Trạng thái</th>
+                          <th className="text-right">Chi tiêu Meta CRM</th>
+                          <th className="text-right">Chi tiêu dòng Sheet</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.spend_reconciliation.accounts.map((acc) => (
+                          <tr key={acc.act_id}>
+                            <td className="mono">act_{acc.act_id}</td>
+                            <td>{acc.name}</td>
+                            <td>{acc.status_dot}</td>
+                            <td className="mono text-right tabular-nums">{moneyText(acc.meta_spend, acc.currency)}</td>
+                            <td className="mono text-right tabular-nums">
+                              {acc.sheet_row_spend !== null ? moneyText(acc.sheet_row_spend, acc.currency) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
           <CustomerSheets customerId={c.id} />
           <CustomerYearSummary customerId={c.id} singleCustomerMode />
 

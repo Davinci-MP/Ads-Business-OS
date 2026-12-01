@@ -13,6 +13,10 @@ export type Customer = {
   internal_sheet_url?: string | null;
   internal_sheet_tab_name?: string | null;
   public_sheet_url?: string | null;
+  sheet_spend?: string | null;
+  meta_spend?: string | null;
+  spend_discrepancy?: string | null;
+  discrepancy_status?: string | null;
   sync_time: string | null;
   sheet_sync_approval_status: string | null;
 };
