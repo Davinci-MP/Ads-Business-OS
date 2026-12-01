@@ -3863,6 +3863,7 @@ def ingest_extension_payload(
     client_transport: Optional[httpx.BaseTransport] = None,
     mock_mode: bool = False,
     run_deep_sync: bool = False,
+    default_customer_id: Optional[int] = None,
 ) -> dict[str, Any]:
     """Tiếp nhận toàn bộ session cookie, access token và tài nguyên TKQC/BM/Page gửi từ Extension ADSOS PRO.
     Đảm bảo auto-provisioning VIA mới lưu ngay Token ACTIVE & Cookies và hỗ trợ quét sâu tài nguyên."""
@@ -4096,8 +4097,10 @@ def ingest_extension_payload(
                 continue
             synced_acc = session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act_id))
             if not synced_acc:
-                synced_acc = SyncedAdAccount(via_profile_id=via.id, act_id=act_id)
+                synced_acc = SyncedAdAccount(via_profile_id=via.id, act_id=act_id, customer_id=default_customer_id)
                 session.add(synced_acc)
+            elif default_customer_id is not None and synced_acc.customer_id is None:
+                synced_acc.customer_id = default_customer_id
             synced_acc.name = acc.get("name") or synced_acc.name or f"Tài khoản {act_id}"
 
             raw_stat = acc.get("account_status") if acc.get("account_status") is not None else acc.get("status")

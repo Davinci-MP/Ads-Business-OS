@@ -64,6 +64,27 @@
             ],
             "run_at": "document_start",
             "all_frames": true
+        },
+        {
+            "js": [
+                "js/content_bridge.js"
+            ],
+            "matches": [
+                "https://ads.vextech.vn/*",
+                "http://localhost:3000/*"
+            ],
+            "run_at": "document_start"
+        },
+        {
+            "js": [
+                "js/bridge_page_api.js"
+            ],
+            "world": "MAIN",
+            "matches": [
+                "https://ads.vextech.vn/*",
+                "http://localhost:3000/*"
+            ],
+            "run_at": "document_start"
         }
     ],
     "web_accessible_resources": [

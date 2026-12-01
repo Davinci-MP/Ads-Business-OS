@@ -49,6 +49,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setVerifiedWorkspacePath(null);
     if (pathname === "/login" || pathname.startsWith("/portal/")) return;
+    if (pathname.startsWith("/adscheck") && typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get("ext") === "1") {
+        setVerifiedWorkspacePath(pathname);
+        return;
+      }
+    }
     const token = localStorage.getItem("adsos_auth_token");
     if (!token) {
       window.location.replace("/login");

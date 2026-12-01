@@ -1469,6 +1469,40 @@ export type ScanResult = {
   error?: string;
 };
 
+export type ExtensionAccessKeyItem = {
+  id: number;
+  label: string;
+  key_value: string;
+  role: string;
+  customer_id: number | null;
+  staff_id: number | null;
+  is_active: boolean;
+  use_count: number;
+  last_used_at: string | null;
+  created_at: string | null;
+};
+
+export async function getExtensionKeys(params: { customer_id?: number; staff_id?: number }): Promise<{ items: ExtensionAccessKeyItem[] }> {
+  const qs = new URLSearchParams();
+  if (params.customer_id !== undefined) qs.set("customer_id", String(params.customer_id));
+  if (params.staff_id !== undefined) qs.set("staff_id", String(params.staff_id));
+  return fetchJson<{ items: ExtensionAccessKeyItem[] }>(`/ext/keys?${qs.toString()}`);
+}
+
+export async function createOrGetExtensionKey(payload: {
+  customer_id?: number;
+  staff_id?: number;
+  role?: string;
+  label?: string;
+  reuse_existing?: boolean;
+}): Promise<{ item: ExtensionAccessKeyItem; created: boolean }> {
+  return postJson<{ item: ExtensionAccessKeyItem; created: boolean }>("/ext/keys", payload);
+}
+
+export async function toggleExtensionKey(keyId: number): Promise<{ item: ExtensionAccessKeyItem }> {
+  return patchJson<{ item: ExtensionAccessKeyItem }>(`/ext/keys/${keyId}/toggle`, {});
+}
+
 export async function getBridgeToken(): Promise<{ bridge_token: string }> {
   return fetchJson<{ bridge_token: string }>("/vias/bridge-token");
 }

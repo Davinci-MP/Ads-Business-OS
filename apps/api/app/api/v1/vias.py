@@ -11,7 +11,7 @@ import secrets
 from typing import Any, Optional
 import zipfile
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
@@ -2214,14 +2214,22 @@ bridge_vias_router = APIRouter(
 @bridge_vias_router.post("/bridge-sync")
 def bridge_sync_endpoint(
     req: ExtensionIngestRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Nhận thông tin VIA hiện tại + mảng dữ liệu TKQC đã quét đầy đủ từ Extension (xác thực qua X-Bridge-Token)."""
+    """Nhận thông tin VIA hiện tại + mảng dữ liệu TKQC đã quét đầy đủ từ Extension (xác thực qua X-Extension-Key / X-Bridge-Token)."""
     raw_uid = (req.fb_uid or "").strip()
     if not raw_uid or raw_uid.lower() in ("0", "undefined", "null", "none"):
         raise HTTPException(400, "Thiếu fb_uid hợp lệ để đồng bộ VIA.")
+    ext_ctx = getattr(request.state, "extension_key_ctx", None) or {}
+    default_customer_id = ext_ctx.get("customer_id")
     try:
-        res = ingest_extension_payload(session=db, payload=req, run_deep_sync=False)
+        res = ingest_extension_payload(
+            session=db,
+            payload=req,
+            run_deep_sync=False,
+            default_customer_id=default_customer_id,
+        )
         return {"ok": bool(res.get("success")), **res}
     except ValueError as exc:
         raise HTTPException(400, detail=str(exc))

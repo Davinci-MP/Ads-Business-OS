@@ -314,7 +314,7 @@ def test_bridge_token_syncs_via_and_ad_accounts_and_rejects_sensitive_routes(db)
         for sensitive_path in (
             "/api/v1/vias",
             "/api/v1/vias/bridge-token",
-            "/api/v1/adscheck/data",
+            "/api/v1/ext/keys",
             "/api/v1/auth/me",
         ):
             resp = remote_client.get(

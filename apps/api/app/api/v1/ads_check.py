@@ -9,14 +9,18 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.meta_proof import with_appsecret_proof
-from app.core.local_admin import require_bridge_token, require_local_admin_or_owner
+from app.core.local_admin import (
+    require_adscheck_read_access,
+    require_bridge_token,
+    require_local_admin_or_owner,
+)
 from app.core.security import get_current_staff, log_staff_action
 from app.db import get_db
 from app.models.customer import Customer
@@ -719,7 +723,7 @@ def create_bulk_campaigns(
 adscheck_router = APIRouter(
     prefix="/adscheck",
     tags=["adscheck"],
-    dependencies=[Depends(require_local_admin_or_owner)],
+    dependencies=[Depends(require_adscheck_read_access)],
 )
 
 
@@ -729,12 +733,16 @@ class SpendCapUpdateRequest(BaseModel):
 
 @adscheck_router.get("/data")
 def get_adscheck_data_endpoint(
+    request: Request,
     via_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     q = select(SyncedAdAccount).order_by(SyncedAdAccount.id.desc())
     if via_id is not None:
         q = q.where(SyncedAdAccount.via_profile_id == via_id)
+    ext_ctx = getattr(request.state, "extension_key_ctx", None) or {}
+    if ext_ctx.get("customer_id") is not None:
+        q = q.where(SyncedAdAccount.customer_id == ext_ctx["customer_id"])
     rows = db.scalars(q).all()
     return {"items": [serialize_synced_ad_account(r) for r in rows]}
 

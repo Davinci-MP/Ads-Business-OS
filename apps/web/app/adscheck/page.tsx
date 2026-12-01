@@ -13,7 +13,7 @@ import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorksp
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
-import { getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
+import { API_BASE, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction, ShareAccountsAction } from "./AdsCheckActions";
 import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, fmtDate, pageColumns, pageRow, pixelColumns,
@@ -105,6 +105,36 @@ type CardQuickFilter = "ALL" | "HAS_CARD" | "NO_CARD";
 type MetricQuickFilter = "ALL" | "HAS_SPEND" | "HAS_BALANCE" | "NOLIMIT";
 
 const FILTER_STORAGE_KEY = "adsos.adscheck.filters.v1";
+const EXT_KEY_STORAGE = "adsos.ext.access_key";
+
+type ExtKeyInfo = {
+  valid: boolean;
+  role: string;
+  owner_name: string;
+  customer_id: number | null;
+  staff_id: number | null;
+};
+
+type AdsosBridgeHandle = {
+  version?: string;
+  getSession: (forceRefresh?: boolean) => Promise<{
+    ok: boolean;
+    uid: string;
+    profile_name: string;
+    cookie: string;
+    eaab_token?: string;
+    eaag_token?: string;
+    access_token?: string;
+    fb_dtsg?: string;
+  }>;
+  scanAccounts: (manualToken?: string) => Promise<{ ok: boolean; session?: any; items: Account[]; error?: string }>;
+  updateSpendCap: (actId: string, spendCap: number, currency?: string, manualToken?: string) => Promise<{ ok: boolean; error?: string }>;
+};
+
+function getBridgeHandle(): AdsosBridgeHandle | null {
+  if (typeof window === "undefined") return null;
+  return ((window as unknown as { AdsosExtensionBridge?: AdsosBridgeHandle }).AdsosExtensionBridge) || null;
+}
 
 function loadSavedFilters() {
   try {
@@ -162,6 +192,30 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [spendCapInput, setSpendCapInput] = useState("");
   const [savingSpendCap, setSavingSpendCap] = useState(false);
 
+  // Chế độ Extension (?ext=1) + Thin Bridge (window.AdsosExtensionBridge)
+  const [extMode] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ext") === "1"
+  );
+  const [hasAdminToken] = useState(() =>
+    typeof window !== "undefined" && Boolean(window.localStorage.getItem("adsos_auth_token"))
+  );
+  const [extKey, setExtKey] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return window.localStorage.getItem(EXT_KEY_STORAGE) || "";
+  });
+  const [extKeyInput, setExtKeyInput] = useState("");
+  const [extKeyInfo, setExtKeyInfo] = useState<ExtKeyInfo | null>(null);
+  const [verifyingKey, setVerifyingKey] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [hasBridge, setHasBridge] = useState(() => Boolean(getBridgeHandle()));
+  const [scanEngine, setScanEngine] = useState<"extension" | "server">(() =>
+    getBridgeHandle() ? "extension" : "server"
+  );
+  const [extScannedAccounts, setExtScannedAccounts] = useState<Account[] | null>(null);
+  const [extSession, setExtSession] = useState<any | null>(null);
+  const [syncingCrm, setSyncingCrm] = useState(false);
+  const [manualFbToken, setManualFbToken] = useState("");
+
   const openSpendCapModal = (acc: Account) => {
     setSpendCapTarget(acc);
     setSpendCapInput(acc.spend_cap && acc.spend_cap > 0 ? String(acc.spend_cap) : "");
@@ -179,6 +233,58 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const busy = view === "vias" ? viaList === null : hasList && current === null;
 
   useEffect(() => {
+    const syncBridge = () => {
+      const present = Boolean(getBridgeHandle());
+      setHasBridge(present);
+      if (present) setScanEngine("extension");
+    };
+    syncBridge();
+    window.addEventListener("adsos-bridge-ready", syncBridge);
+    return () => window.removeEventListener("adsos-bridge-ready", syncBridge);
+  }, []);
+
+  useEffect(() => {
+    if (!extKey) {
+      setExtKeyInfo(null);
+      return;
+    }
+    let alive = true;
+    fetch(`${API_BASE}/api/v1/ext/verify-key`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Extension-Key": extKey },
+      body: JSON.stringify({ key: extKey }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Key Extension không hợp lệ hoặc đã bị thu hồi.");
+        return data as ExtKeyInfo;
+      })
+      .then((info) => {
+        if (alive) {
+          setExtKeyInfo(info);
+          setKeyError(null);
+        }
+      })
+      .catch((err) => {
+        if (alive) {
+          setExtKeyInfo(null);
+          setKeyError(err instanceof Error ? err.message : "Key Extension không hợp lệ.");
+          if (extMode && !hasAdminToken) {
+            window.localStorage.removeItem(EXT_KEY_STORAGE);
+            setExtKey("");
+          }
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [extKey, extMode, hasAdminToken]);
+
+  useEffect(() => {
+    if (extMode && !hasAdminToken) {
+      setViaList({ items: [] });
+      return;
+    }
     let active = true;
     getVias()
       .then((response) => { if (active) setViaList({ items: response.vias || [] }); })
@@ -186,7 +292,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         if (active) setViaList((previous) => ({ items: previous?.items || [], error: errorText(exception, "Không tải được danh sách VIA.") }));
       });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, extMode, hasAdminToken]);
 
   useEffect(() => {
     try {
@@ -219,6 +325,35 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
   useEffect(() => {
     let active = true;
+    if (extMode && !hasAdminToken) {
+      if (!extKey) return;
+      fetch(`${API_BASE}/api/v1/adscheck/data`, {
+        headers: { "X-Extension-Key": extKey },
+      })
+        .then(async (res) => {
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.detail || "Không tải được dữ liệu Extension.");
+          return d as { items: Account[] };
+        })
+        .then((d) => {
+          if (!active) return;
+          const items = d.items || [];
+          setList({
+            key: requestKey,
+            data: {
+              items,
+              total_count: items.length,
+              total_pages: 1,
+              page: 1,
+              page_size: items.length || 50,
+            } as unknown as AdsCheckResponse,
+          });
+        })
+        .catch((exception) => {
+          if (active) setList({ key: requestKey, error: errorText(exception, "Không tải được dữ liệu ADS CHECK.") });
+        });
+      return () => { active = false; };
+    }
     if (view === "pixels") {
       getAdsCheckPixels({ via_id: viaId ? Number(viaId) : undefined, search: debounced || undefined })
         .then((response) => { if (active) setList({ key: requestKey, pixels: response.items }); })
@@ -290,7 +425,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
   const summary: CheckSummary | undefined = current?.data?.summary;
   const items = current?.data?.items ?? [];
-  const accounts = view === "accounts" ? items as Account[] : [];
+  const accounts = view === "accounts" ? (extScannedAccounts ?? (items as Account[])) : [];
   const activeVia = viaItems.find((via) => String(via.id) === viaId);
   const profile = activeVia
     ? { name: activeVia.profile_name || activeVia.meta_user_name || activeVia.uid, detail: `UID ${activeVia.uid}`, active: activeVia.token_status === "ACTIVE" }
@@ -326,8 +461,137 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     ? authorizedVias.filter((via) => view === "vias" && pickedRows.length ? selected.has(`via:${via.id}`) : !viaId || String(via.id) === viaId)
     : authorizedVias.filter((via) => String(via.id) === scanTarget);
 
+  async function handleVerifyExtKey(e: FormEvent) {
+    e.preventDefault();
+    const candidate = extKeyInput.trim();
+    if (!candidate || verifyingKey) return;
+    setVerifyingKey(true);
+    setKeyError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/ext/verify-key`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Extension-Key": candidate },
+        body: JSON.stringify({ key: candidate }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Key Extension không hợp lệ.");
+      window.localStorage.setItem(EXT_KEY_STORAGE, candidate);
+      setExtKey(candidate);
+      setExtKeyInfo(data as ExtKeyInfo);
+      setExtKeyInput("");
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Không xác thực được Key.");
+    } finally {
+      setVerifyingKey(false);
+    }
+  }
+
+  async function syncExtToCrm() {
+    if (syncingCrm) return;
+    const bridge = getBridgeHandle();
+    let sess = extSession;
+    if (!sess && bridge) {
+      sess = await bridge.getSession(false).catch(() => null);
+      if (sess) setExtSession(sess);
+    }
+    if (!sess?.uid) {
+      setNotice({ message: "Chưa nhận diện được UID Facebook đang mở trên trình duyệt.", success: false });
+      return;
+    }
+    const authHeaders: Record<string, string> = { "Content-Type": "application/json" };
+    if (extKey) {
+      authHeaders["X-Extension-Key"] = extKey;
+    } else {
+      const jwt = typeof window !== "undefined" ? window.localStorage.getItem("adsos_auth_token") : null;
+      if (jwt) authHeaders.Authorization = `Bearer ${jwt}`;
+    }
+
+    setSyncingCrm(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          fb_uid: sess.uid,
+          profile_name: sess.profile_name || `VIA ${sess.uid}`,
+          cookie: sess.cookie || "",
+          eaab_token: sess.eaab_token || null,
+          eaag_token: sess.eaag_token || null,
+          access_token: sess.access_token || manualFbToken.trim() || null,
+          fb_dtsg: sess.fb_dtsg || null,
+          ad_accounts: extScannedAccounts || accounts,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.detail || data.message || "Không đồng bộ được lên CRM.");
+      }
+      setNotice({
+        message: `Đã đồng bộ VIA ${sess.uid} (${(extScannedAccounts || accounts).length} TKQC) lên CRM.`,
+        success: true,
+      });
+      refresh();
+    } catch (err) {
+      setNotice({ message: errorText(err, "Lỗi đồng bộ lên CRM."), success: false });
+    } finally {
+      setSyncingCrm(false);
+    }
+  }
+
   async function runScan() {
-    if (!scanTargets.length || scanning) return;
+    if (scanning) return;
+    const bridge = getBridgeHandle();
+    if (scanEngine === "extension" && bridge) {
+      setScanning(true);
+      setNotice(null);
+      try {
+        const res = await bridge.scanAccounts(manualFbToken.trim() || undefined);
+        if (!res.ok) throw new Error(res.error || "Quét bằng Extension thất bại.");
+        if (res.session) setExtSession(res.session);
+        const listItems = Array.isArray(res.items) ? res.items : [];
+        setExtScannedAccounts(listItems);
+        setNotice({
+          message: `Đã quét ${listItems.length} TKQC từ trình duyệt (${res.session?.uid || "FB"}). Bấm "Đồng bộ lên CRM" để lưu.`,
+          success: true,
+        });
+      } catch (err) {
+        setNotice({ message: errorText(err, "Lỗi quét bằng Extension."), success: false });
+      } finally {
+        setScanning(false);
+      }
+      return;
+    }
+
+    if (extMode && !hasAdminToken) {
+      setScanning(true);
+      setNotice(null);
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(extKey ? { "X-Extension-Key": extKey } : {}),
+          },
+          body: JSON.stringify({
+            access_token: manualFbToken.trim() || null,
+            via_uid: extSession?.uid || null,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Không quét được qua API Server.");
+        const listItems = Array.isArray(data.items) ? data.items : [];
+        setExtScannedAccounts(listItems);
+        setNotice({ message: `Đã quét ${listItems.length} TKQC qua Token / API Server.`, success: true });
+      } catch (err) {
+        setNotice({ message: errorText(err, "Lỗi quét API Server."), success: false });
+      } finally {
+        setScanning(false);
+      }
+      return;
+    }
+
+    if (!scanTargets.length) return;
     setScanning(true);
     setNotice(null);
     const results: ScanRow[] = scanTargets.map((via) => ({ via, state: "wait" }));
@@ -428,9 +692,49 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       <div className="ws-toolbar rounded-xl">
         <div className="ws-toolbar-group ws-toolbar-filters">
           <button type="button" className="ws-button ws-primary bg-[#0754C3] text-white font-bold rounded-xl"
-            disabled={scanning || !scanTargets.length} onClick={() => void runScan()}>
-            <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : "Bắt đầu"}
+            disabled={scanning || (scanEngine === "server" && !extMode && !scanTargets.length)} onClick={() => void runScan()}>
+            <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : scanEngine === "extension" ? "Quét Extension" : "Bắt đầu"}
           </button>
+          {(hasBridge || extMode) && (
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setScanEngine("extension")}
+                className={`rounded-md px-2 py-1 ${scanEngine === "extension" ? "bg-[#0754C3] text-white" : "text-slate-600"}`}
+                disabled={!hasBridge}
+                title={hasBridge ? "Đọc Cookie + Token trực tiếp trên Chrome hiện tại" : "Chưa phát hiện Extension Bridge"}
+              >
+                Extension
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanEngine("server")}
+                className={`rounded-md px-2 py-1 ${scanEngine === "server" ? "bg-[#0754C3] text-white" : "text-slate-600"}`}
+              >
+                Token / API Server
+              </button>
+            </div>
+          )}
+          {scanEngine === "server" && (extMode || hasBridge) && (
+            <input
+              type="password"
+              value={manualFbToken}
+              onChange={(e) => setManualFbToken(e.target.value)}
+              placeholder="Token EAAG/EAAB (tùy chọn)..."
+              className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+              style={{ width: 170 }}
+            />
+          )}
+          {(extScannedAccounts !== null || extSession?.uid) && (
+            <button
+              type="button"
+              className="ws-button bg-emerald-600 text-white font-semibold rounded-xl hover:bg-emerald-700"
+              disabled={syncingCrm}
+              onClick={() => void syncExtToCrm()}
+            >
+              {syncingCrm ? "Đang đồng bộ…" : "Đồng bộ lên CRM"}
+            </button>
+          )}
           {!unavailable && <>
             <select value={viaId} onChange={(event) => { setViaId(event.target.value); changePage(1); }} aria-label="Lọc theo VIA">
               <option value="">Tất cả VIA</option>
@@ -457,10 +761,25 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           <label className="ws-run-field" title="Giao diện mẫu. Quét tài sản hiện dùng thời gian chờ của hệ thống.">
             Delay <input type="number" value={0} readOnly aria-label="Delay" />
           </label>
-          <button type="button" className="ws-button ws-toolbar-icon" onClick={() => setBridgeTokenOpen(true)}
-            aria-label="VIA Bridge Token" title="Lấy VIA Bridge Token cho Extension ADS">
-            <MonoIcon name="link" /> <span>Bridge Token</span>
-          </button>
+          {extMode && extKey ? (
+            <button
+              type="button"
+              className="ws-button ws-toolbar-icon"
+              onClick={() => {
+                window.localStorage.removeItem(EXT_KEY_STORAGE);
+                setExtKey("");
+                setExtKeyInfo(null);
+              }}
+              title="Đổi Key Extension cá nhân"
+            >
+              <span>Đổi Key</span>
+            </button>
+          ) : (
+            <button type="button" className="ws-button ws-toolbar-icon" onClick={() => setBridgeTokenOpen(true)}
+              aria-label="VIA Bridge Token" title="Lấy VIA Bridge Token cho Extension ADS">
+              <MonoIcon name="link" /> <span>Bridge Token</span>
+            </button>
+          )}
           <button type="button" className="ws-button ws-toolbar-icon" onClick={() => void exportCsv(false)} disabled={exporting}
             aria-label="Xuất CSV" title="Xuất CSV"><MonoIcon name="export" /> <span>{exporting ? "Đang xuất…" : "Xuất CSV"}</span></button>
           {adsArea && <Link href="/campaigns" className="ws-button ws-toolbar-icon" title="Quản lý Camp" aria-label="Quản lý Camp">
@@ -483,9 +802,51 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
   const displayError = current?.error || viaList?.error;
   const visibleNotice = notice && (!notice.success || settings.notifications) ? notice : null;
+
+  if (extMode && !hasAdminToken && !extKey) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <form onSubmit={handleVerifyExtKey} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-lg space-y-4">
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">ADSOS Extension — Nhập Key cá nhân</h1>
+            <p className="mt-1 text-xs text-slate-500">
+              Dùng 1 Key cá nhân do Admin cấp để quét và đồng bộ TKQC trên nhiều Chrome Profile mà không cần đăng nhập CRM.
+            </p>
+          </div>
+          <label className="block text-xs font-semibold text-slate-700">
+            Key Extension (X-Extension-Key)
+            <input
+              type="password"
+              required
+              autoFocus
+              value={extKeyInput}
+              onChange={(e) => setExtKeyInput(e.target.value)}
+              placeholder="adsos_ext_..."
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+            />
+          </label>
+          {keyError && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{keyError}</p>}
+          <button
+            type="submit"
+            disabled={verifyingKey || !extKeyInput.trim()}
+            className="w-full rounded-xl bg-[#0754C3] py-2.5 text-sm font-bold text-white hover:bg-[#0645a3] disabled:opacity-50"
+          >
+            {verifyingKey ? "Đang xác thực Key…" : "Kích hoạt Extension Workspace"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const effectiveStaff: WorkspaceIdentity = extMode && extKeyInfo
+    ? { name: extKeyInfo.owner_name, detail: extKeyInfo.role }
+    : staff;
+
   return (
     <WorkspaceShell audience="staff" view={view} onNavigate={navigate} onSettings={() => setSettingsOpen(true)} onReview={onReview}
-      staff={staff} profile={profile} notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
+      extensionMode={extMode}
+      staff={effectiveStaff} profile={extSession?.uid ? { name: extSession.profile_name || extSession.uid, detail: `UID ${extSession.uid}`, active: true } : profile}
+      notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
       drawer={<ActionDrawer audience="staff" actions={adsArea ? adsDrawerActions(actions) : actions} />}>
       {(displayError || visibleNotice) && <div className="ws-banners">
         {displayError && <p className="ws-banner" role="alert">{displayError}</p>}
@@ -612,12 +973,54 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               try {
                 const raw = spendCapInput.trim();
                 const val = raw === "" || Number(raw) <= 0 ? 0 : Number(raw);
-                const res = await postJson<{ ok: boolean; message: string }>(
-                  `/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`,
-                  { spend_cap: val }
-                );
+                const bridge = getBridgeHandle();
+                let msg = "Đã cập nhật giới hạn chi tiêu.";
+                if (scanEngine === "extension" && bridge) {
+                  const bRes = await bridge.updateSpendCap(
+                    spendCapTarget.act_id,
+                    val,
+                    spendCapTarget.currency || "USD",
+                    manualFbToken.trim() || undefined
+                  );
+                  if (!bRes.ok) throw new Error(bRes.error || "Không cập nhật được Spend Cap trên Meta.");
+                  if (extScannedAccounts) {
+                    setExtScannedAccounts(
+                      extScannedAccounts.map((a) =>
+                        a.act_id === spendCapTarget.act_id
+                          ? { ...a, spend_cap: val }
+                          : a
+                      )
+                    );
+                  }
+                  const headers: Record<string, string> = { "Content-Type": "application/json" };
+                  if (extKey) headers["X-Extension-Key"] = extKey;
+                  else {
+                    const jwt = window.localStorage.getItem("adsos_auth_token");
+                    if (jwt) headers.Authorization = `Bearer ${jwt}`;
+                  }
+                  await fetch(`${API_BASE}/api/v1/adscheck/bridge-spend-cap`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ act_id: spendCapTarget.act_id, spend_cap: val, update_on_meta: false }),
+                  }).catch(() => {});
+                } else if (extMode && extKey) {
+                  const res = await fetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-Extension-Key": extKey },
+                    body: JSON.stringify({ spend_cap: val }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) throw new Error(data.detail || "Không cập nhật được giới hạn chi tiêu.");
+                  msg = data.message || msg;
+                } else {
+                  const res = await postJson<{ ok: boolean; message: string }>(
+                    `/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`,
+                    { spend_cap: val }
+                  );
+                  msg = res.message || msg;
+                }
                 setSpendCapTarget(null);
-                reportAction(res.message || "Đã cập nhật giới hạn chi tiêu.", true);
+                reportAction(msg, true);
                 refresh();
               } catch (err) {
                 reportAction(err instanceof Error ? err.message : "Không cập nhật được giới hạn chi tiêu.", false);
