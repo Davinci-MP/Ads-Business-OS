@@ -18,6 +18,7 @@ from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
 from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.models.team import StaffTeamAssignment, Team
 from app.models.telegram import TelegramBotConfig
 from app.models.via import SyncedAdAccount
 from app.services.sheet_report_store import latest_snapshot
@@ -71,9 +72,29 @@ def sync_staff_telegram_scope(session: Session) -> None:
     active_assignments = session.scalars(
         select(StaffCustomerAssignment).where(StaffCustomerAssignment.is_active.is_(True))
     ).all()
+    team_assignments = session.scalars(
+        select(StaffTeamAssignment).where(
+            StaffTeamAssignment.is_active.is_(True),
+            StaffTeamAssignment.manage_full_team.is_(True),
+        )
+    ).all()
+    team_ids = sorted({ta.team_id for ta in team_assignments})
+    custs_by_team: dict[int, list[int]] = {}
+    if team_ids:
+        for cid, tid in session.execute(
+            select(Customer.id, Customer.team_id).where(
+                Customer.team_id.in_(team_ids),
+                Customer.is_active.is_(True),
+            )
+        ).all():
+            if tid is not None:
+                custs_by_team.setdefault(tid, []).append(cid)
+
     cids_by_staff: dict[int, list[int]] = {}
     for asg in active_assignments:
         cids_by_staff.setdefault(asg.staff_id, []).append(asg.customer_id)
+    for ta in team_assignments:
+        cids_by_staff.setdefault(ta.staff_id, []).extend(custs_by_team.get(ta.team_id, []))
 
     for member in members:
         chat_id = (member.telegram_chat_id or "").strip()
@@ -290,13 +311,36 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
     active_assignments = session.scalars(
         select(StaffCustomerAssignment).where(StaffCustomerAssignment.is_active.is_(True))
     ).all()
+    full_team_assignments = session.scalars(
+        select(StaffTeamAssignment).where(
+            StaffTeamAssignment.is_active.is_(True),
+            StaffTeamAssignment.manage_full_team.is_(True),
+        )
+    ).all()
+    active_customers_by_team: dict[int, list[Customer]] = {}
+    full_team_ids = sorted({ta.team_id for ta in full_team_assignments})
+    if full_team_ids:
+        for c in session.scalars(
+            select(Customer).where(Customer.team_id.in_(full_team_ids), Customer.is_active.is_(True))
+        ).all():
+            if c.team_id is not None:
+                active_customers_by_team.setdefault(c.team_id, []).append(c)
 
-    all_cust_ids = sorted({a.customer_id for a in active_assignments})
-    cust_metrics = _customer_month_metrics(session, all_cust_ids, month_start, month_end)
-
+    direct_cids_by_staff: dict[int, set[int]] = {}
     asg_by_staff: dict[int, list[StaffCustomerAssignment]] = {}
     for asg in active_assignments:
         asg_by_staff.setdefault(asg.staff_id, []).append(asg)
+        direct_cids_by_staff.setdefault(asg.staff_id, set()).add(asg.customer_id)
+
+    team_asg_by_staff: dict[int, list[StaffTeamAssignment]] = {}
+    all_cust_ids_set: set[int] = {a.customer_id for a in active_assignments}
+    for ta in full_team_assignments:
+        team_asg_by_staff.setdefault(ta.staff_id, []).append(ta)
+        for c in active_customers_by_team.get(ta.team_id, []):
+            all_cust_ids_set.add(c.id)
+
+    all_cust_ids = sorted(all_cust_ids_set)
+    cust_metrics = _customer_month_metrics(session, all_cust_ids, month_start, month_end)
 
     items: list[dict[str, Any]] = []
     total_payroll = Decimal("0.00")
@@ -305,12 +349,16 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
 
     for m in members:
         asgs = asg_by_staff.get(m.id, [])
+        direct_cids = direct_cids_by_staff.get(m.id, set())
+        team_asgs = team_asg_by_staff.get(m.id, [])
         base_salary = _round_money(Decimal(str(m.base_salary or 0)))
         total_commission = Decimal("0.00")
         total_spend = Decimal("0.00")
         new_brought = 0
+        staff_cust_seen: set[int] = set()
 
         for asg in asgs:
+            staff_cust_seen.add(asg.customer_id)
             managed_customer_ids.add(asg.customer_id)
             cm = cust_metrics.get(asg.customer_id, {})
             spend = cm.get("spend", Decimal("0.00"))
@@ -319,6 +367,22 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
             total_commission += compute_assignment_commission(asg, spend, service_fee)
             if _is_new_brought_in_month(asg, month_start, month_end):
                 new_brought += 1
+
+        for ta in team_asgs:
+            t_rate = Decimal(str(ta.commission_rate))
+            for c in active_customers_by_team.get(ta.team_id, []):
+                if c.id in direct_cids or c.id in staff_cust_seen:
+                    continue  # Cấu hình riêng từng khách ghi đè mức mặc định của Team
+                staff_cust_seen.add(c.id)
+                managed_customer_ids.add(c.id)
+                cm = cust_metrics.get(c.id, {})
+                spend = cm.get("spend", Decimal("0.00"))
+                service_fee = cm.get("service_fee", Decimal("0.00"))
+                total_spend += spend
+                if ta.commission_basis == BASIS_ON_SPEND:
+                    total_commission += _round_money(spend * t_rate)
+                else:
+                    total_commission += _round_money(service_fee * t_rate)
 
         total_commission = _round_money(total_commission)
         total_income = _round_money(base_salary + total_commission)
@@ -338,7 +402,7 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
             "status": m.status,
             "note": m.note,
             "user_id": m.user_id,
-            "customers_count": len(asgs),
+            "customers_count": len(staff_cust_seen),
             "new_brought_count": new_brought,
             "customers_spend": str(_round_money(total_spend)),
             "commission_amount": str(total_commission),
@@ -373,7 +437,27 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
         )
         .order_by(StaffCustomerAssignment.id)
     ).all()
-    cust_ids = [a.customer_id for a in assignments]
+    team_assignments = session.scalars(
+        select(StaffTeamAssignment)
+        .where(
+            StaffTeamAssignment.staff_id == member.id,
+            StaffTeamAssignment.is_active.is_(True),
+        )
+        .order_by(StaffTeamAssignment.id)
+    ).all()
+    teams_map = {t.id: t for t in session.scalars(select(Team)).all()}
+    full_team_ids = [ta.team_id for ta in team_assignments if ta.manage_full_team]
+    team_customers: list[Customer] = (
+        session.scalars(
+            select(Customer)
+            .where(Customer.team_id.in_(full_team_ids), Customer.is_active.is_(True))
+            .order_by(Customer.id)
+        ).all()
+        if full_team_ids
+        else []
+    )
+    direct_cid_set = {a.customer_id for a in assignments}
+    cust_ids = sorted(direct_cid_set | {c.id for c in team_customers})
     cust_metrics = _customer_month_metrics(session, cust_ids, month_start, month_end)
 
     customer_rows: list[dict[str, Any]] = []
@@ -396,8 +480,12 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             new_brought += 1
 
         acc = cm.get("accounts", {"live": 0, "die": 0, "total": 0})
+        t_obj = teams_map.get(cust.team_id) if cust.team_id else None
         customer_rows.append({
             "assignment_id": asg.id,
+            "source": "DIRECT",
+            "team_id": cust.team_id,
+            "team_name": t_obj.name if t_obj else None,
             "customer_id": cust.id,
             "customer_name": cust.name,
             "customer_fee_rate": str(cust.fee_rate),
@@ -407,6 +495,44 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             "effective_from": asg.effective_from.isoformat() if asg.effective_from else None,
             "is_new_this_month": is_new,
             "note": asg.note,
+            "spend": str(spend),
+            "service_fee": str(service_fee),
+            "commission_amount": str(commission),
+            "live_accounts": acc["live"],
+            "die_accounts": acc["die"],
+            "total_accounts": acc["total"],
+        })
+
+    seen_team_cids = set(direct_cid_set)
+    ta_by_team = {ta.team_id: ta for ta in team_assignments if ta.manage_full_team}
+    for cust in team_customers:
+        if cust.id in seen_team_cids or cust.team_id not in ta_by_team:
+            continue
+        seen_team_cids.add(cust.id)
+        ta = ta_by_team[cust.team_id]
+        cm = cust_metrics.get(cust.id, {})
+        spend = cm.get("spend", Decimal("0.00"))
+        service_fee = cm.get("service_fee", Decimal("0.00"))
+        t_rate = Decimal(str(ta.commission_rate))
+        commission = _round_money(spend * t_rate) if ta.commission_basis == BASIS_ON_SPEND else _round_money(service_fee * t_rate)
+        total_spend += spend
+        total_commission += commission
+        acc = cm.get("accounts", {"live": 0, "die": 0, "total": 0})
+        t_obj = teams_map.get(cust.team_id)
+        customer_rows.append({
+            "assignment_id": None,
+            "source": "TEAM",
+            "team_id": cust.team_id,
+            "team_name": t_obj.name if t_obj else None,
+            "customer_id": cust.id,
+            "customer_name": cust.name,
+            "customer_fee_rate": str(cust.fee_rate),
+            "acquisition_type": ACQUISITION_COMPANY_ASSIGNED,
+            "commission_basis": ta.commission_basis,
+            "commission_rate": str(ta.commission_rate),
+            "effective_from": None,
+            "is_new_this_month": False,
+            "note": f"Quản lý toàn bộ Team {t_obj.name}" if t_obj else "Quản lý toàn bộ Team",
             "spend": str(spend),
             "service_fee": str(service_fee),
             "commission_amount": str(commission),
@@ -443,4 +569,15 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             "new_brought_count": new_brought,
         },
         "customers": customer_rows,
+        "team_assignments": [
+            {
+                "id": ta.id,
+                "team_id": ta.team_id,
+                "team_name": teams_map[ta.team_id].name if ta.team_id in teams_map else f"Team #{ta.team_id}",
+                "manage_full_team": bool(ta.manage_full_team),
+                "commission_basis": ta.commission_basis,
+                "commission_rate": str(ta.commission_rate),
+            }
+            for ta in team_assignments
+        ],
     }

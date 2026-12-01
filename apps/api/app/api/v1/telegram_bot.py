@@ -540,6 +540,8 @@ def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "name": c.name,
                 "telegram_username": c.telegram_username,
                 "telegram_chat_id": c.telegram_chat_id,
+                "sheet_view_url": (c.public_sheet_url or c.sheet_url or "").strip() or None,
+                "missing_sheet_link": not bool((c.public_sheet_url or c.sheet_url or "").strip()),
             }
             for c in elig
         ],

@@ -51,7 +51,14 @@ export default function TelegramManagementPage() {
   const [dailyEnabled, setDailyEnabled] = useState(false);
   const [dailyTime, setDailyTime] = useState("09:30");
   const [eligibleCustomers, setEligibleCustomers] = useState<
-    Array<{ id: number; name: string; telegram_username: string; telegram_chat_id: string }>
+    Array<{
+      id: number;
+      name: string;
+      telegram_username: string;
+      telegram_chat_id: string;
+      sheet_view_url?: string | null;
+      missing_sheet_link?: boolean;
+    }>
   >([]);
   const [selectedTestCustomerId, setSelectedTestCustomerId] = useState<number>(0);
   const [dailyPreviewHtml, setDailyPreviewHtml] = useState<string | null>(null);
@@ -84,7 +91,14 @@ export default function TelegramManagementPage() {
         fetchJson<{
           enabled: boolean;
           send_time: string;
-          eligible_customers: Array<{ id: number; name: string; telegram_username: string; telegram_chat_id: string }>;
+          eligible_customers: Array<{
+            id: number;
+            name: string;
+            telegram_username: string;
+            telegram_chat_id: string;
+            sheet_view_url?: string | null;
+            missing_sheet_link?: boolean;
+          }>;
         }>("/telegram/daily-report/config").catch(() => null),
       ]);
       setStatus(st);
@@ -1027,6 +1041,11 @@ export default function TelegramManagementPage() {
           <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
               Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
+              {eligibleCustomers.some((c) => c.missing_sheet_link) && (
+                <span style={{ marginLeft: 8, color: "#dc2626", fontWeight: 700 }}>
+                  ⚠️ Có khách thiếu link bảng sheet!
+                </span>
+              )}
             </div>
             {eligibleCustomers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#666666" }}>
@@ -1035,8 +1054,26 @@ export default function TelegramManagementPage() {
             ) : (
               <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
                 {eligibleCustomers.map((c) => (
-                  <div key={c.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, background: "#fff", padding: "6px 8px", borderRadius: 6, border: "1px solid rgba(0,0,0,0.06)" }}>
-                    <strong>#{c.id} {c.name}</strong>
+                  <div
+                    key={c.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 6,
+                      fontSize: 12,
+                      background: c.missing_sheet_link ? "#fef2f2" : "#fff",
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      border: c.missing_sheet_link ? "1px solid #fca5a5" : "1px solid rgba(0,0,0,0.06)",
+                    }}
+                  >
+                    <strong>
+                      #{c.id} {c.name}{" "}
+                      {c.missing_sheet_link && (
+                        <span style={{ color: "#dc2626", fontSize: 11 }}>(⚠️ Thiếu link sheet)</span>
+                      )}
+                    </strong>
                     <span style={{ fontFamily: "monospace", color: "#555" }}>
                       @{c.telegram_username} · {c.telegram_chat_id}
                     </span>

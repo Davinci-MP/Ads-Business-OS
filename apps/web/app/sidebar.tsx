@@ -10,6 +10,7 @@ export const navigation = [
   { href: "/vias", label: "Dàn VIA", icon: "via" },
   { href: "/adscheck", label: "ADS CHECK", icon: "shield" },
   { href: "/customers", label: "Khách hàng", icon: "customer" },
+  { href: "/teams", label: "Công ty & Team", icon: "business" },
   { href: "/staff", label: "Nhân viên", icon: "customer" },
   { href: "/analytics", label: "Phân tích & báo cáo", icon: "analytics" },
   { href: "/auto-set-camp", label: "Thiết lập chiến dịch", icon: "campaign" },

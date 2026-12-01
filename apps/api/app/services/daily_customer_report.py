@@ -186,7 +186,7 @@ def build_customer_daily_report(
     month_balance_text = _fmt_vnd(month_balance_val) or "Chưa có số liệu"
     yesterday_spend_text = _extract_yesterday_spend(tab, yesterday_iso)
 
-    sheet_url = (customer.sheet_url or "").strip()
+    sheet_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
     if not sheet_url and source is not None:
         gid = (tab or {}).get("sheet_id") or (link.sheet_id if link else None)
         if gid is not None:
@@ -204,6 +204,7 @@ def build_customer_daily_report(
         "yesterday_date": yesterday_ddmmyyyy,
         "yesterday_spend": yesterday_spend_text,
         "sheet_url": sheet_url or None,
+        "has_sheet_url": bool(sheet_url),
     }
 
 
@@ -216,9 +217,9 @@ def format_customer_daily_report_html(data: dict[str, Any]) -> str:
     safe_yest_spend = html.escape(str(data["yesterday_spend"]))
     sheet_url = data.get("sheet_url")
     sheet_line = (
-        f'• 🔗 Bảng Sheet chi tiết: <a href="{html.escape(str(sheet_url), quote=True)}">Mở Google Sheet</a>'
+        f'• 🔗 Link bảng sheet: <a href="{html.escape(str(sheet_url), quote=True)}">Mở Google Sheet</a>'
         if sheet_url
-        else "• 🔗 Bảng Sheet chi tiết: Chưa gắn link Sheet"
+        else "• 🔗 Link bảng sheet: ⚠️ Chưa có link view bảng sheet"
     )
     return (
         f"📊 <b>BÁO CÁO NGÂN SÁCH HÀNG NGÀY ({safe_period})</b>\n\n"

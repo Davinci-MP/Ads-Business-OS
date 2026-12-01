@@ -1379,6 +1379,12 @@ class TelegramBotAgent:
             read_at = read_at.replace(tzinfo=__import__("datetime").timezone.utc)
         read_stamp = read_at.astimezone(vn_tz).strftime("%H:%M %d/%m/%Y")
 
+        sheet_view_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
+        if not sheet_view_url and source is not None:
+            gid = (tab or {}).get("sheet_id") or link.sheet_id
+            if gid is not None:
+                sheet_view_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={gid}"
+
         lines = [
             f"💰 <b>NGÂN SÁCH KHÁCH HÀNG: {html.escape(customer.name)}</b>\n",
             f"• Số dư còn lại: <b>{html.escape(month_balance)}</b>",
@@ -1387,6 +1393,10 @@ class TelegramBotAgent:
         ]
         if latest_day:
             lines.append(f"• Ngày chi tiêu gần nhất trên Sheet: <b>{html.escape(str(latest_day))}</b>")
+        if sheet_view_url:
+            lines.append(f'• 🔗 Link bảng sheet: <a href="{html.escape(sheet_view_url, quote=True)}">Mở Google Sheet</a>')
+        else:
+            lines.append("• 🔗 Link bảng sheet: ⚠️ Chưa có link view")
         return "\n".join(lines)
 
     def _customer_accounts_text(self, session: Session, customer: Customer, page: int) -> str:
