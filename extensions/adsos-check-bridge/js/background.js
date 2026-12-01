@@ -3886,6 +3886,60 @@ function _adsosNormalizeAccount(raw) {
   };
 }
 
+async function fetchAllGraphPages(initialUrl, maxPages = 20) {
+  const all = [];
+  let nextUrl = initialUrl;
+  let pageCount = 0;
+  while (nextUrl && pageCount < maxPages) {
+    pageCount += 1;
+    const resp = await fetch(nextUrl);
+    const json = await resp.json();
+    if (!resp.ok || json.error) {
+      if (pageCount === 1) {
+        throw new Error((json.error && json.error.message) || `Meta Graph API HTTP ${resp.status}`);
+      }
+      break;
+    }
+    if (Array.isArray(json.data) && json.data.length > 0) {
+      all.push(...json.data);
+    }
+    nextUrl = json.paging && json.paging.next ? String(json.paging.next) : "";
+  }
+  return all;
+}
+
+function _adsosNormalizeBm(raw) {
+  const id = String(raw.id || raw.bm_id || "").trim();
+  const ownedCnt = raw.owned_ad_accounts && raw.owned_ad_accounts.summary ? Number(raw.owned_ad_accounts.summary.total_count || 0) : 0;
+  const clientCnt = raw.client_ad_accounts && raw.client_ad_accounts.summary ? Number(raw.client_ad_accounts.summary.total_count || 0) : 0;
+  const createdYear = raw.created_time ? String(raw.created_time).slice(0, 4) : null;
+  return {
+    id,
+    bm_id: id,
+    name: raw.name || `BM ${id}`,
+    verification_status: raw.verification_status || "not_verified",
+    created_time: raw.created_time || null,
+    created_year: createdYear,
+    permitted_roles: Array.isArray(raw.permitted_roles) ? raw.permitted_roles : [],
+    ad_account_count: ownedCnt + clientCnt,
+  };
+}
+
+function _adsosNormalizePage(raw) {
+  const id = String(raw.id || raw.page_id || "").trim();
+  const fanCount = Number(raw.fan_count || raw.likes_count || 0);
+  return {
+    id,
+    page_id: id,
+    name: raw.name || `Page ${id}`,
+    category: raw.category || null,
+    fan_count: Number.isFinite(fanCount) ? fanCount : 0,
+    likes_count: Number.isFinite(fanCount) ? fanCount : 0,
+    verification_status: raw.verification_status || null,
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
+  };
+}
+
 async function adsosBridgeScanExtension(manualToken) {
   const session = await adsosBridgeGetSession(false);
   const token = String(manualToken || session.access_token || session.eaag_token || session.eaab_token || "").trim();
@@ -3905,23 +3959,36 @@ async function adsosBridgeScanExtension(manualToken) {
     "adtrust_dsl", "funding_source_details", "created_time", "disable_reason", "timezone_name", "business{id,name}",
   ].join(",");
 
-  let url = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier1Fields)}&access_token=${encodeURIComponent(token)}`;
-  let resp = await fetch(url);
-  let json = await resp.json();
-  if (!resp.ok || json.error) {
-    url = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier2Fields)}&access_token=${encodeURIComponent(token)}`;
-    resp = await fetch(url);
-    json = await resp.json();
-    if (!resp.ok || json.error) {
-      throw new Error((json.error && json.error.message) || `Meta Graph API HTTP ${resp.status}`);
-    }
-  }
+  const accUrlTier1 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier1Fields)}&access_token=${encodeURIComponent(token)}`;
+  const accUrlTier2 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier2Fields)}&access_token=${encodeURIComponent(token)}`;
+  const bmFields = "id,name,verification_status,created_time,permitted_roles,owned_ad_accounts.limit(1).summary(true),client_ad_accounts.limit(1).summary(true)";
+  const bmUrl = `https://graph.facebook.com/v21.0/me/businesses?limit=200&fields=${encodeURIComponent(bmFields)}&access_token=${encodeURIComponent(token)}`;
+  const pageFields = "id,name,category,fan_count,verification_status,tasks";
+  const pageUrl = `https://graph.facebook.com/v21.0/me/accounts?limit=200&fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(token)}`;
 
-  const rows = Array.isArray(json.data) ? json.data : [];
+  const scanAccountsPromise = (async () => {
+    try {
+      return await fetchAllGraphPages(accUrlTier1, 20);
+    } catch (_) {
+      return await fetchAllGraphPages(accUrlTier2, 20);
+    }
+  })();
+
+  const scanBmsPromise = fetchAllGraphPages(bmUrl, 20).catch(() => []);
+  const scanPagesPromise = fetchAllGraphPages(pageUrl, 20).catch(() => []);
+
+  const [accRows, bmRows, pageRows] = await Promise.all([
+    scanAccountsPromise,
+    scanBmsPromise,
+    scanPagesPromise,
+  ]);
+
   return {
     ok: true,
     session,
-    items: rows.map(_adsosNormalizeAccount),
+    items: accRows.map(_adsosNormalizeAccount),
+    businesses: bmRows.map(_adsosNormalizeBm),
+    pages: pageRows.map(_adsosNormalizePage),
   };
 }
 

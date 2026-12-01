@@ -134,3 +134,87 @@ def test_extension_keys_verify_sync_customer_isolation_and_lock(db):
         db.query(StaffMember).filter(StaffMember.id == staff.id).delete()
         db.query(Customer).filter(Customer.id == cust.id).delete()
         db.commit()
+
+
+def test_bridge_sync_saves_bms_pages_and_counts_shared_ad_accounts(db):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.customer import Customer
+    from app.models.via import SyncedAdAccount, SyncedBM, SyncedPage, ViaProfile
+
+    cust_old = Customer(name="OLD_OWNER", is_active=True)
+    db.add(cust_old)
+    db.commit()
+    db.refresh(cust_old)
+
+    via_old = ViaProfile(
+        uid="888000111",
+        profile_name="VIA OLD",
+        profile_dir="profiles/via_old",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="enc_old",
+    )
+    db.add(via_old)
+    db.flush()
+    shared_acc = SyncedAdAccount(
+        via_profile_id=via_old.id,
+        act_id="999111001",
+        name="Shared Account",
+        account_status=1,
+        customer_id=cust_old.id,
+    )
+    db.add(shared_acc)
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        s_res = client.post("/api/v1/ext/keys", json={"label": "Key Full Sync", "role": "STAFF"})
+        assert s_res.status_code == 200
+        ext_key = s_res.json()["item"]["key_value"]
+
+        sync_res = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Extension-Key": ext_key},
+            json={
+                "fb_uid": "888000222",
+                "profile_name": "VIA NEW FULL",
+                "ad_accounts": [
+                    {"act_id": "999111001", "name": "Shared Account", "account_status": 1, "currency": "USD"},
+                    {"act_id": "999111002", "name": "New Account", "account_status": 1, "currency": "USD"},
+                ],
+                "businesses": [
+                    {"id": "777001", "name": "BM One", "verification_status": "verified", "created_time": "2023-05-01", "ad_account_count": 5},
+                    {"id": "777002", "name": "BM Two", "verification_status": "not_verified", "created_time": "2024-01-01", "ad_account_count": 2},
+                ],
+                "pages": [
+                    {"id": "666001", "name": "Page One", "category": "Shopping", "fan_count": 1200},
+                    {"id": "666002", "name": "Page Two", "category": "Media", "fan_count": 300},
+                ],
+            },
+        )
+        assert sync_res.status_code == 200
+
+        via_new = db.query(ViaProfile).filter(ViaProfile.uid == "888000222").one()
+        assert via_new.ad_account_count == 2
+        assert via_new.bm_count == 2
+        assert via_new.page_count == 2
+
+        # Không làm mất customer_id đã gán ở TKQC trùng
+        db.refresh(shared_acc)
+        assert shared_acc.customer_id == cust_old.id
+
+        assert db.query(SyncedBM).filter(SyncedBM.via_profile_id == via_new.id).count() == 2
+        assert db.query(SyncedPage).filter(SyncedPage.via_profile_id == via_new.id).count() == 2
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.query(SyncedPage).filter(SyncedPage.page_id.in_(["666001", "666002"])).delete(synchronize_session=False)
+        db.query(SyncedBM).filter(SyncedBM.bm_id.in_(["777001", "777002"])).delete(synchronize_session=False)
+        db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id.in_(["999111001", "999111002"])).delete(synchronize_session=False)
+        db.query(ViaProfile).filter(ViaProfile.uid.in_(["888000111", "888000222"])).delete(synchronize_session=False)
+        from app.models.extension_auth import ExtensionAccessKey
+        db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key Full Sync").delete(synchronize_session=False)
+        db.query(Customer).filter(Customer.id == cust_old.id).delete()
+        db.commit()

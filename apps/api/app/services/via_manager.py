@@ -4099,8 +4099,11 @@ def ingest_extension_payload(
             if not synced_acc:
                 synced_acc = SyncedAdAccount(via_profile_id=via.id, act_id=act_id, customer_id=default_customer_id)
                 session.add(synced_acc)
-            elif default_customer_id is not None and synced_acc.customer_id is None:
-                synced_acc.customer_id = default_customer_id
+            else:
+                if synced_acc.via_profile_id is None:
+                    synced_acc.via_profile_id = via.id
+                if default_customer_id is not None and synced_acc.customer_id is None:
+                    synced_acc.customer_id = default_customer_id
             synced_acc.name = acc.get("name") or synced_acc.name or f"Tài khoản {act_id}"
 
             raw_stat = acc.get("account_status") if acc.get("account_status") is not None else acc.get("status")
@@ -4311,8 +4314,9 @@ def ingest_extension_payload(
             )
 
     # 4. Upsert SyncedBMs từ payload
-    if bms_list:
-        for bm in _payload_items(bms_list):
+    bm_items = _payload_items(bms_list)
+    if bm_items:
+        for bm in bm_items:
             bm_id = str(bm.get("bm_id") or bm.get("business_id") or bm.get("id") or "").strip()
             if not bm_id:
                 continue
@@ -4326,23 +4330,28 @@ def ingest_extension_payload(
                 synced_bm = SyncedBM(via_profile_id=via.id, bm_id=bm_id)
                 session.add(synced_bm)
             synced_bm.name = bm.get("name") or synced_bm.name or f"BM {bm_id}"
-            synced_bm.verified_status = bm.get("verification_status") or bm.get("verified_status") or "not_verified"
+            synced_bm.verified_status = str(bm.get("verification_status") or bm.get("verified_status") or "not_verified")
+            if bm.get("created_year"):
+                synced_bm.created_year = str(bm["created_year"])[:16]
+            elif bm.get("created_time"):
+                synced_bm.created_year = str(bm["created_time"])[:4]
             if bm.get("ad_account_count") is not None:
                 synced_bm.ad_account_count = max(synced_bm.ad_account_count or 0, int(bm["ad_account_count"]))
-            mapped_count = sum(1 for account in ad_accounts_list if str(account.get("bm_id") or "") == bm_id)
+            mapped_count = sum(1 for account in ad_accounts_list if str(account.get("bm_id") or account.get("owner_bm_id") or account.get("linked_bm_id") or "") == bm_id)
             synced_bm.ad_account_count = max(synced_bm.ad_account_count or 0, mapped_count)
             if bm.get("hidden_admin_count") is not None:
                 try:
                     synced_bm.hidden_admin_count = int(bm["hidden_admin_count"])
                 except (ValueError, TypeError):
                     pass
-            synced_bm.last_synced_at = now
+            synced_bm.updated_at = now
 
     # 5. Upsert SyncedPages từ payload
     pages_list = d.get("fanpages") if d.get("fanpages") is not None else d.get("pages")
-    if pages_list and isinstance(pages_list, list):
-        for p in pages_list:
-            page_id = str(p.get("page_id") or "").strip()
+    page_items = _payload_items(pages_list)
+    if page_items:
+        for p in page_items:
+            page_id = str(p.get("page_id") or p.get("id") or "").strip()
             if not page_id:
                 continue
             synced_page = session.scalar(
@@ -4355,7 +4364,11 @@ def ingest_extension_payload(
                 synced_page = SyncedPage(via_profile_id=via.id, page_id=page_id)
                 session.add(synced_page)
             synced_page.name = p.get("name") or synced_page.name or f"Page {page_id}"
-            synced_page.likes_count = int(p.get("fan_count") or p.get("likes_count") or 0)
+            if p.get("category"):
+                synced_page.category = str(p["category"])[:128]
+            likes = int(p.get("fan_count") or p.get("likes_count") or 0)
+            synced_page.likes_count = likes
+            synced_page.followers_count = int(p.get("followers_count") or likes)
             if p.get("is_published") is not None:
                 synced_page.is_published = bool(p["is_published"])
             if p.get("appeal_status"):
@@ -4382,9 +4395,12 @@ def ingest_extension_payload(
         via.uid_live_status = "LIVE"
 
     session.flush()
-    via.ad_account_count = session.scalar(select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.via_profile_id == via.id)) or 0
-    via.bm_count = session.scalar(select(func.count(SyncedBM.id)).where(SyncedBM.via_profile_id == via.id)) or 0
-    via.page_count = session.scalar(select(func.count(SyncedPage.id)).where(SyncedPage.via_profile_id == via.id)) or 0
+    db_acc_cnt = session.scalar(select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.via_profile_id == via.id)) or 0
+    db_bm_cnt = session.scalar(select(func.count(SyncedBM.id)).where(SyncedBM.via_profile_id == via.id)) or 0
+    db_page_cnt = session.scalar(select(func.count(SyncedPage.id)).where(SyncedPage.via_profile_id == via.id)) or 0
+    via.ad_account_count = max(db_acc_cnt, len(ad_accounts_list))
+    via.bm_count = max(db_bm_cnt, len(bm_items))
+    via.page_count = max(db_page_cnt, len(page_items))
 
     session.commit()
     session.refresh(via)
