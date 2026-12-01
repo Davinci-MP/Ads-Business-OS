@@ -512,3 +512,114 @@ def test_sync_team_sheet_links_variants_and_google_api_error_not_swallowed(db, m
             db.query(Customer).filter(Customer.team_id == team_id).update({"team_id": None, "is_active": False})
             db.query(Team).filter(Team.id == team_id).delete()
         db.commit()
+
+
+def test_sync_team_sheet_links_auto_assigns_unassigned_customers_and_reports_conflicts_and_new_tabs(db, monkeypatch):
+    monkeypatch.setattr(
+        GoogleSheetsConnector,
+        "list_sheets",
+        lambda self: [
+            {"sheet_id": 201, "title": "NIN T11", "hidden": False},
+            {"sheet_id": 202, "title": "JACK T11/2026", "hidden": False},
+            {"sheet_id": 203, "title": "OTHER_TEAM_CUST T11", "hidden": False},
+            {"sheet_id": 204, "title": "BRAND_NEW_TAB T11", "hidden": False},
+        ],
+    )
+
+    tg_cfg = TelegramBotConfig(admin_chat_id="1000", allowed_chat_ids="1000", is_active=True)
+    db.add(tg_cfg)
+    db.flush()
+
+    team_id = None
+    other_team_id = None
+    staff_id = None
+    c_nin = None
+    c_jack = None
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        team_id = client.post(
+            "/api/v1/teams",
+            json={
+                "name": "Team Auto Pull",
+                "sheet_url": "https://docs.google.com/spreadsheets/d/1AutoPullTeamSheetIdAbCdEfGhIjKlMn/edit",
+            },
+        ).json()["id"]
+        other_team_id = client.post(
+            "/api/v1/teams",
+            json={"name": "Team Other Protected"},
+        ).json()["id"]
+
+        c_nin = Customer(name="NIN", team_id=None, is_active=True)
+        c_jack = Customer(name="JACK", team_id=None, is_active=True)
+        c_other = Customer(name="OTHER_TEAM_CUST", team_id=other_team_id, is_active=True)
+        db.add_all([c_nin, c_jack, c_other])
+        db.commit()
+
+        staff_id = client.post(
+            "/api/v1/staff-crm",
+            json={
+                "name": "Leader Auto Pull",
+                "role_title": "Leader",
+                "base_salary": "100.00",
+                "telegram_chat_id": "999003",
+                "telegram_username": "@leader_autopull",
+            },
+        ).json()["id"]
+        client.put(
+            f"/api/v1/staff-crm/{staff_id}/teams",
+            json={
+                "team_assignments": [
+                    {
+                        "team_id": team_id,
+                        "manage_full_team": True,
+                        "commission_basis": "ON_SERVICE_FEE",
+                        "commission_rate": "0.1500",
+                    }
+                ]
+            },
+        )
+
+        res = client.post(f"/api/v1/teams/{team_id}/sync-sheet-links?month=11")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["auto_added_customers"] == 2
+        assert set(body["auto_added_names"]) == {"NIN", "JACK"}
+        assert body["matched"] == 2
+
+        db.refresh(c_nin)
+        db.refresh(c_jack)
+        db.refresh(c_other)
+        db.refresh(tg_cfg)
+        assert c_nin.team_id == team_id
+        assert c_nin.public_sheet_url.endswith("#gid=201")
+        assert c_jack.team_id == team_id
+        assert c_jack.public_sheet_url.endswith("#gid=202")
+        # Khách ở Team khác không bị cướp sang Team mới
+        assert c_other.team_id == other_team_id
+        assert len(body["team_conflicts"]) == 1
+        assert body["team_conflicts"][0]["customer_name"] == "OTHER_TEAM_CUST"
+        assert body["team_conflicts"][0]["current_team_id"] == other_team_id
+        # Tab mới hoàn toàn chưa có trong DB nằm ở unmatched_tabs
+        assert len(body["unmatched_tabs"]) == 1
+        assert body["unmatched_tabs"][0]["parsed_name"] == "BRAND_NEW_TAB"
+        assert body["unmatched_tabs"][0]["gid"] == 204
+        # Telegram scope của nhân viên manage_full_team được tự động cập nhật
+        scopes = json.loads(tg_cfg.staff_customer_scope or "{}")
+        assert set(scopes["999003"]["customer_ids"]) == {c_nin.id, c_jack.id}
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        if staff_id is not None:
+            db.query(StaffTeamAssignment).filter(StaffTeamAssignment.staff_id == staff_id).delete()
+            db.query(StaffMember).filter(StaffMember.id == staff_id).delete()
+        if c_nin is not None and c_jack is not None:
+            db.query(Customer).filter(Customer.id.in_([c_nin.id, c_jack.id])).update({"team_id": None, "is_active": False})
+        if other_team_id is not None:
+            db.query(Customer).filter(Customer.team_id == other_team_id).update({"team_id": None, "is_active": False})
+            db.query(Team).filter(Team.id == other_team_id).delete()
+        if team_id is not None:
+            db.query(Team).filter(Team.id == team_id).delete()
+        db.query(TelegramBotConfig).filter(TelegramBotConfig.id == tg_cfg.id).delete()
+        db.commit()
