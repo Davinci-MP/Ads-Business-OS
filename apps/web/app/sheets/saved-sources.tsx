@@ -480,13 +480,17 @@ export default function SavedSources() {
                     void run(async () => {
                       const res = await postJson<{
                         total_customers_processed: number;
+                        total_c4_ids_found?: number;
                         total_auto_assigned: number;
                         total_already_matched: number;
                         total_conflicts: number;
                         total_missing: number;
+                        errors?: Array<{ error: string }>;
                       }>(`/sheets/sources/${selected.id}/sync-customer-ad-accounts`);
+                      const foundText = typeof res.total_c4_ids_found === "number" ? ` (đọc được ${res.total_c4_ids_found} ID)` : "";
+                      const errText = res.errors?.length ? ` · ${res.errors.length} lỗi đọc Sheet` : "";
                       setMessage(
-                        `Đã quét ${res.total_customers_processed} khách từ cột C4:C: tự gán ${res.total_auto_assigned} TKQC, ${res.total_already_matched} đã khớp, ${res.total_conflicts} xung đột, ${res.total_missing} chưa có trong hệ thống.`
+                        `Đã quét ${res.total_customers_processed} khách từ cột C4:C${foundText}: tự gán ${res.total_auto_assigned} TKQC, ${res.total_already_matched} đã khớp, ${res.total_conflicts} xung đột, ${res.total_missing} chưa có trong hệ thống${errText}.`
                       );
                     }, "Đã đồng bộ TKQC từ cột C4:C.")
                   }

@@ -1008,3 +1008,13 @@ def bridge_spend_cap_endpoint(
     acc.spend_cap = float(body.spend_cap) if body.spend_cap is not None and body.spend_cap > 0 else 0.0
     db.commit()
     return {"ok": True, "account": serialize_synced_ad_account(acc)}
+
+
+@adscheck_router.post("/sync-c4-customers", dependencies=[Depends(require_local_admin_or_owner)])
+def sync_all_c4_customers_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Quét cột C4:C của toàn bộ khách hàng (Sheet nội bộ + Sheet Team) và tự động gán TKQC chưa có chủ."""
+    from app.services.customer_sheets import sync_customer_ad_accounts_from_sheets
+
+    res = sync_customer_ad_accounts_from_sheets(db, actor="adscheck_manual_c4_sync")
+    db.commit()
+    return {"ok": True, **res}

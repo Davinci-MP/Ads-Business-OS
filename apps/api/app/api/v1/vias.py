@@ -1016,6 +1016,7 @@ class ExtensionIngestRequest(BaseModel):
     fanpages: Optional[list[dict[str, Any]]] = Field(default=None, description="Danh sách Fanpage")
     pixels: Optional[list[dict[str, Any]]] = Field(default=None, description="Danh sách Pixels")
     device_name: Optional[str] = Field(None, description="Tên thiết bị / User-Agent")
+    run_c4_sync: bool = Field(True, description="Chạy đối chiếu và tự động gán TKQC theo cột C4:C sau khi ingest")
 
     @model_validator(mode="before")
     @classmethod

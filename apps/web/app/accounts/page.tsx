@@ -8,6 +8,7 @@ import {
   fmtTime,
   getAdsCheckData,
   getVia2FA,
+  postJson,
   SyncedAdAccount,
   ViaProfile,
   maxcareSyncReports,
@@ -490,6 +491,36 @@ export default function AccountsPage() {
               <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
             Chia Sẻ Quyền BM &amp; Gán TKQC
+          </button>
+
+          <button
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const res = await postJson<{
+                  total_c4_ids_found: number;
+                  total_auto_assigned: number;
+                  total_already_matched: number;
+                  total_conflicts: number;
+                  errors?: Array<{ error: string }>;
+                }>("/adscheck/sync-c4-customers", {});
+                await loadData();
+                const errSuffix = res.errors?.length ? ` · ${res.errors.length} lỗi đọc Sheet` : "";
+                showToast(
+                  `Đọc được ${res.total_c4_ids_found} ID từ C4:C · Đã tự gán ${res.total_auto_assigned} TKQC · Đã khớp ${res.total_already_matched} TKQC${errSuffix}`,
+                  res.errors?.length ? "info" : "success",
+                );
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : "Không thể đối chiếu cột C4:C.", "error");
+              } finally {
+                setBusy(false);
+              }
+            }}
+            disabled={busy}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-sm transition disabled:opacity-50"
+            title="Quét toàn bộ TKQC chưa có chủ và tự động gán theo cột C4:C của tất cả khách hàng"
+          >
+            ↻ Tự động gán theo Sheet (C4:C)
           </button>
 
           <button

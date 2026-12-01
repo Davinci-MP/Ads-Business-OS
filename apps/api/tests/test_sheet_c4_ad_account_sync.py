@@ -186,3 +186,123 @@ def test_sync_c4_cho_1_khach_va_toan_bo_khach(db):
     finally:
         client.close()
         app.dependency_overrides.clear()
+
+
+def test_c4_extract_with_blank_rows_multi_ids_and_decimal():
+    from decimal import Decimal
+    from app.services.customer_sheets import _extract_c4_ids_from_values
+
+    values = [
+        ["1111111111"],
+        [],  # ô trống xen kẽ - tuyệt đối không dừng sớm
+        ["act_2222222222, 3333333333\n4444444444 5555555555"],
+        [""],
+        [Decimal("1150000000000001")],  # không bị mất chữ số hay 1.15E+15
+    ]
+    assert _extract_c4_ids_from_values(values) == [
+        "1111111111",
+        "2222222222",
+        "3333333333",
+        "4444444444",
+        "5555555555",
+        "1150000000000001",
+    ]
+
+
+def test_c4_batch_get_old_snapshot_and_multi_customers_hero_messi_tommy(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.ad_account import AdAccount, AdAccountAssignment
+    from app.models.customer import Customer
+    from app.models.sheet_reports import (
+        SheetReportCustomerLink,
+        SheetReportSnapshot,
+        SheetReportSource,
+    )
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    via = ViaProfile(uid="600111222", profile_name="VIA C4 Batch", profile_dir="profiles/600111222", user_agent="Mozilla/5.0", encrypted_credentials="")
+    db.add(via)
+    db.flush()
+
+    hero = Customer(name="HERO_TEST", public_sheet_url="https://docs.google.com/spreadsheets/d/TEAM_SHEET_ID_1234567890/edit#gid=101", is_active=True)
+    messi = Customer(name="MESSI_TEST", public_sheet_url="https://docs.google.com/spreadsheets/d/TEAM_SHEET_ID_1234567890/edit#gid=102", is_active=True)
+    tommy = Customer(name="TOMMY_TEST", is_active=True)
+    db.add_all([hero, messi, tommy])
+    db.flush()
+
+    src = SheetReportSource(
+        name="Old Snapshot Source",
+        spreadsheet_id="OLD_SNAP_ID",
+        period="2027-12",
+        mapping_version="v1",
+        mapping_config={},
+        active=True,
+        sync_enabled=False,
+    )
+    db.add(src)
+    db.flush()
+
+    # Snapshot cũ KHÔNG có c4_act_ids
+    snap = SheetReportSnapshot(
+        source_id=src.id,
+        read_at=datetime.now(timezone.utc),
+        mapping_version="v1",
+        mapping_config={},
+        quality="READY",
+        report={"status": "READY", "customers": [{"sheet_id": 301, "source_sheet": "TOMMY", "account_rows": []}]},
+    )
+    db.add(snap)
+    db.add(SheetReportCustomerLink(source_id=src.id, customer_id=tommy.id, sheet_id=301, source_title="TOMMY", active=True))
+
+    acc_hero = SyncedAdAccount(via_profile_id=via.id, act_id="7100000001", name="Hero TK")
+    acc_messi = SyncedAdAccount(via_profile_id=via.id, act_id="7200000002", name="Messi TK")
+    acc_tommy = SyncedAdAccount(via_profile_id=via.id, act_id="7300000003", name="Tommy TK")
+    db.add_all([acc_hero, acc_messi, acc_tommy])
+    db.commit()
+
+    class FakeConn:
+        def __init__(self, spreadsheet_id, use_mock=False):
+            self.spreadsheet_id = spreadsheet_id
+
+        def list_sheets(self):
+            return [
+                {"sheet_id": 101, "title": "HERO", "hidden": False},
+                {"sheet_id": 102, "title": "MESSI", "hidden": False},
+            ]
+
+        def batch_get_values(self, ranges, value_render_option="UNFORMATTED_VALUE"):
+            if self.spreadsheet_id == "TEAM_SHEET_ID_1234567890":
+                return {
+                    "'HERO'!C4:C": [["act_7100000001"], [], ["9999999999"]],
+                    "'MESSI'!C4:C": [["7200000002"]],
+                }
+            if self.spreadsheet_id == "OLD_SNAP_ID":
+                return {"'TOMMY'!C4:C": [[], ["7300000003"]]}
+            return {}
+
+    monkeypatch.setattr("app.connectors.sheets.GoogleSheetsConnector", FakeConn)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.post("/api/v1/adscheck/sync-c4-customers")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total_c4_ids_found"] >= 4
+        assert body["total_auto_assigned"] >= 3
+        db.refresh(acc_hero)
+        db.refresh(acc_messi)
+        db.refresh(acc_tommy)
+        assert acc_hero.customer_id == hero.id
+        assert acc_messi.customer_id == messi.id
+        assert acc_tommy.customer_id == tommy.id
+
+        # Kiểm tra AdAccountAssignment cũng được tạo
+        ad_hero = db.query(AdAccount).filter(AdAccount.meta_ad_account_id == "act_7100000001").one()
+        asg = db.query(AdAccountAssignment).filter(AdAccountAssignment.ad_account_id == ad_hero.id, AdAccountAssignment.customer_id == hero.id).one()
+        assert asg.valid_to is None
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
