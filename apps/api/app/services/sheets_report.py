@@ -965,6 +965,20 @@ def _build_customer_report(
         ))
         or bool(issues)
     )
+    c4_act_ids: list[str] = []
+    seen_c4: set[str] = set()
+    for row_vals in (detail.get("rows") or [])[3:]:
+        if len(row_vals) > 2 and row_vals[2] not in (None, ""):
+            raw_cell = row_vals[2]
+            if isinstance(raw_cell, Decimal):
+                f_str = format(raw_cell, "f")
+                val_str = f_str.rstrip("0").rstrip(".") if "." in f_str else f_str
+            else:
+                val_str = str(raw_cell).strip()
+            if val_str and val_str not in seen_c4:
+                seen_c4.add(val_str)
+                c4_act_ids.append(val_str)
+
     return {
         "display_name": linked_summary_rows[0].get("customer_label") if linked_summary_rows else meta["title"],
         "source_sheet": meta["title"],
@@ -995,6 +1009,7 @@ def _build_customer_report(
         "closing_balances": summary_balances,
         "deposits": deposits,
         "account_rows": account_rows,
+        "c4_act_ids": c4_act_ids,
         "unclassified_rows": unclassified_rows,
         "daily": [daily[key] for key in dates],
         "source_rows": preview.get("rows") or [],

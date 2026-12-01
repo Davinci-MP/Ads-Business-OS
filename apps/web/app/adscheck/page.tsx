@@ -730,8 +730,11 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     try {
       let syncedCount = 0;
       let totalAutoAssigned = 0;
+      let totalC4Found = 0;
+      let c4ErrorsCount = 0;
       for (let idx = 0; idx < chunks.length; idx += 1) {
         const batch = chunks[idx];
+        const isLastBatch = idx === chunks.length - 1;
         setSyncProgress(`Đang đồng bộ ${Math.min(syncedCount + batch.length, allAccs.length)}/${allAccs.length} TKQC...`);
         const res = await fetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
           method: "POST",
@@ -742,6 +745,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             ad_accounts: batch,
             businesses: idx === 0 ? allBms : [],
             pages: idx === 0 ? allPages : [],
+            run_c4_sync: isLastBatch,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -751,9 +755,21 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         if (typeof data.auto_assigned_to_customers === "number") {
           totalAutoAssigned += data.auto_assigned_to_customers;
         }
+        if (typeof data.total_c4_ids_found === "number") {
+          totalC4Found = Math.max(totalC4Found, data.total_c4_ids_found);
+        }
+        if (Array.isArray(data.c4_sync_errors)) {
+          c4ErrorsCount += data.c4_sync_errors.length;
+        }
         syncedCount += batch.length;
       }
-      const c4Note = totalAutoAssigned > 0 ? ` · Tự động gán ${totalAutoAssigned} TKQC vào Khách hàng (C4:C)` : "";
+      const c4Note = totalAutoAssigned > 0
+        ? ` · Tự động gán ${totalAutoAssigned} TKQC vào Khách hàng (C4:C)`
+        : c4ErrorsCount > 0
+        ? ` · Cảnh báo: ${c4ErrorsCount} lỗi đọc Sheet C4:C`
+        : totalC4Found > 0
+        ? ` · Đã đối chiếu ${totalC4Found} ID từ C4:C`
+        : "";
       setNotice({
         message: `Đã đồng bộ ${allAccs.length} TKQC · ${allBms.length} BM · ${allPages.length} Page lên CRM (VIA ${sess.uid})${c4Note}.`,
         success: true,

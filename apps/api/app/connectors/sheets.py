@@ -372,10 +372,37 @@ class GoogleSheetsConnector:
             result["read_scope"] = "A:L"
         return result
 
+    def batch_get_values(
+        self,
+        ranges: list[str],
+        *,
+        value_render_option: str = "UNFORMATTED_VALUE",
+    ) -> dict[str, list[list[Any]]]:
+        """Đọc hàng loạt các vùng ô (vd: ['Tab1'!C4:C, ...]) trong 1-2 HTTP request."""
+        if not ranges:
+            return {}
+        if self._use_mock:
+            return self._mock.batch_get_values(ranges, value_render_option=value_render_option)
+        out: dict[str, list[list[Any]]] = {}
+        chunk_size = 50
+        for idx in range(0, len(ranges), chunk_size):
+            chunk = ranges[idx : idx + chunk_size]
+            params: list[tuple[str, str]] = [("ranges", r) for r in chunk]
+            params.append(("valueRenderOption", value_render_option))
+            payload = self._api_get(
+                f"/{self._spreadsheet_id}/values:batchGet",
+                params,
+                parse_decimal_numbers=True,
+            )
+            value_ranges = payload.get("valueRanges") or []
+            for req_range, vr in zip(chunk, value_ranges):
+                out[req_range] = vr.get("values") or []
+        return out
+
     def _api_get(
         self,
         path: str,
-        params: dict[str, str],
+        params: dict[str, str] | list[tuple[str, str]],
         *,
         parse_decimal_numbers: bool = False,
     ) -> dict[str, Any]:
@@ -445,6 +472,27 @@ class MockSheetsConnector:
             raise SheetsAPIError("mock: sheet không tồn tại", status_code=400)
         rows = self._workbook[sheet_title]
         return {"title": sheet_title, "rows": [[self._plain(cell) for cell in row] for row in rows]}
+
+    def batch_get_values(
+        self,
+        ranges: list[str],
+        *,
+        value_render_option: str = "UNFORMATTED_VALUE",
+    ) -> dict[str, list[list[Any]]]:
+        self.calls["read_grid"] += 1
+        out: dict[str, list[list[Any]]] = {}
+        for req_range in ranges:
+            sheet_part = req_range.split("!", 1)[0].strip()
+            if sheet_part.startswith("'") and sheet_part.endswith("'"):
+                sheet_part = sheet_part[1:-1].replace("''", "'")
+            if sheet_part not in self._workbook:
+                raise SheetsAPIError(f"mock: sheet '{sheet_part}' không tồn tại", status_code=400)
+            rows = self._workbook[sheet_part]
+            out[req_range] = [
+                [self._plain(row[2])] if len(row) > 2 else []
+                for row in rows[3:]
+            ]
+        return out
 
     def read_sheet_detail(self, sheet_title: str) -> dict[str, Any]:
         self.calls["read_sheet_detail"] += 1

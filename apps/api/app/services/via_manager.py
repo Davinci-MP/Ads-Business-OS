@@ -1438,7 +1438,6 @@ def save_synced_browser_cookie(
     return {
         "success": True,
         "via_id": via.id,
-        "auto_assigned_to_customers": auto_assigned_count,
         "uid": via.uid,
         "token_status": via.token_status,
         "uid_live_status": via.uid_live_status,
@@ -2746,7 +2745,6 @@ def sync_via_all_assets(
     return {
         "success": True,
         "via_id": via.id,
-        "auto_assigned_to_customers": auto_assigned_count,
         "uid": via.uid,
         "status": via.token_status,
         "personal_accounts_count": len(personal_accounts),
@@ -4529,7 +4527,10 @@ def ingest_extension_payload(
     session.commit()
 
     auto_assigned_count = 0
-    if ad_accounts_list:
+    total_c4_ids_found = 0
+    c4_sync_errors: list[dict[str, Any]] = []
+    should_run_c4 = bool(d.get("run_c4_sync", True))
+    if should_run_c4 and ad_accounts_list:
         try:
             from app.services.customer_sheets import sync_customer_ad_accounts_from_sheets
 
@@ -4538,11 +4539,14 @@ def ingest_extension_payload(
                 actor="bridge_sync_c4_auto",
             )
             auto_assigned_count = int(c4_res.get("total_auto_assigned") or 0)
+            total_c4_ids_found = int(c4_res.get("total_c4_ids_found") or 0)
+            c4_sync_errors = list(c4_res.get("errors") or [])
             if auto_assigned_count > 0:
                 session.commit()
         except Exception as c4_err:
             session.rollback()
-            logger.debug("Auto C4:C sync notice after bridge-sync: %s", c4_err)
+            c4_sync_errors.append({"source": "bridge_sync_c4_auto", "error": str(c4_err)})
+            logger.warning("Auto C4:C sync notice after bridge-sync: %s", c4_err)
 
     session.refresh(via)
 
@@ -4633,6 +4637,8 @@ def ingest_extension_payload(
         "success": True,
         "via_id": via.id,
         "auto_assigned_to_customers": auto_assigned_count,
+        "total_c4_ids_found": total_c4_ids_found,
+        "c4_sync_errors": c4_sync_errors,
         "fb_uid": via.uid,
         "profile_name": via.profile_name,
         "token_status": via.token_status,

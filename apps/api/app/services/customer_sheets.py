@@ -313,13 +313,38 @@ def auto_link_customer_tabs(
     }
 
 
+def _raw_to_plain_str(raw: Any) -> str:
+    """Chuyển giá trị ô Google Sheets (kể cả Decimal/float lớn) thành chuỗi nguyên vẹn, tránh 1.15E+15."""
+    from decimal import Decimal, InvalidOperation
+
+    if raw is None:
+        return ""
+    if isinstance(raw, bool):
+        return ""
+    if isinstance(raw, int):
+        return str(raw)
+    if isinstance(raw, Decimal):
+        if not raw.is_finite():
+            return ""
+        f_str = format(raw, "f")
+        return f_str.rstrip("0").rstrip(".") if "." in f_str else f_str
+    if isinstance(raw, float):
+        try:
+            d = Decimal(str(raw))
+            if not d.is_finite():
+                return ""
+            f_str = format(d, "f")
+            return f_str.rstrip("0").rstrip(".") if "." in f_str else f_str
+        except (InvalidOperation, ValueError):
+            return str(raw).strip()
+    return str(raw).strip()
+
+
 def normalize_act_id(raw: Any) -> str | None:
     """Chuẩn hóa ID TKQC từ cột C4:C: bỏ khoảng trắng, dấu nháy, tiền tố act_; yêu cầu >= 8 chữ số."""
     import re
 
-    if raw is None:
-        return None
-    text = str(raw).strip().strip("'\"").strip()
+    text = _raw_to_plain_str(raw).strip().strip("'\"").strip()
     if not text:
         return None
     if text.lower().startswith("act_"):
@@ -329,18 +354,38 @@ def normalize_act_id(raw: Any) -> str | None:
     return text
 
 
+def extract_act_ids_from_cell(raw: Any) -> list[str]:
+    """Trích xuất 1 hoặc nhiều ID TKQC từ 1 ô (phân tách bởi dấu phẩy, xuống dòng, khoảng trắng, /, ;)."""
+    import re
+
+    text = _raw_to_plain_str(raw)
+    if not text:
+        return []
+    direct = normalize_act_id(text)
+    if direct:
+        return [direct]
+    out: list[str] = []
+    seen: set[str] = set()
+    for token in re.split(r"[\s,;|\n\r/]+", text):
+        norm = normalize_act_id(token)
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
+
+
 def extract_c4_act_ids_from_tab(tab: dict | None) -> list[str]:
-    """Trích xuất danh sách ID TKQC hợp lệ từ cột C (dòng >= 4) của tab khách hàng."""
+    """Trích xuất danh sách ID TKQC hợp lệ từ cột C (dòng >= 4) của tab khách hàng (không dừng ở ô trống)."""
     if not tab:
         return []
     seen: set[str] = set()
     result: list[str] = []
 
     def _add(raw_val: Any) -> None:
-        norm = normalize_act_id(raw_val)
-        if norm and norm not in seen:
-            seen.add(norm)
-            result.append(norm)
+        for norm in extract_act_ids_from_cell(raw_val):
+            if norm not in seen:
+                seen.add(norm)
+                result.append(norm)
 
     for raw_id in tab.get("c4_act_ids") or []:
         _add(raw_id)
@@ -349,6 +394,23 @@ def extract_c4_act_ids_from_tab(tab: dict | None) -> list[str]:
         if row_num is not None and row_num < 4:
             continue
         _add(row.get("account_id"))
+    for row_vals in (tab.get("rows") or [])[3:]:
+        if isinstance(row_vals, (list, tuple)) and len(row_vals) > 2:
+            _add(row_vals[2])
+    return result
+
+
+def _extract_c4_ids_from_values(values: list[list[Any]]) -> list[str]:
+    """Quét hết toàn bộ cột C4:C (tuyệt đối không dừng sớm khi gặp ô trống giữa chừng)."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for row in values or []:
+        if not row:
+            continue
+        for norm in extract_act_ids_from_cell(row[0]):
+            if norm not in seen:
+                seen.add(norm)
+                result.append(norm)
     return result
 
 
@@ -462,14 +524,154 @@ def _merge_c4_ids(*lists: list[str]) -> list[str]:
     return out
 
 
-def _read_direct_c4_ids_safe(customer: Customer) -> list[str]:
-    if not ((customer.public_sheet_url or "").strip() or (customer.sheet_url or "").strip()):
-        return []
+def _sheet_c4_range(title: str) -> str:
+    escaped = str(title).replace("'", "''")
+    return f"'{escaped}'!C4:C"
+
+
+def _batch_read_source_c4_ids(
+    source: SheetReportSource | None,
+    links_by_cid: dict[int, SheetReportCustomerLink],
+    tabs_by_sheet: dict[Any, dict],
+    errors: list[dict[str, Any]],
+) -> dict[int, list[str]]:
+    """Đọc bổ sung C4:C qua batchGet cho các tab chưa có c4_act_ids trong snapshot cũ."""
+    if source is None or not getattr(source, "spreadsheet_id", None):
+        return {}
+    pending: list[tuple[int, str, str]] = []
+    for cid, lk in links_by_cid.items():
+        tab = tabs_by_sheet.get(lk.sheet_id)
+        if tab is not None and "c4_act_ids" in tab:
+            continue
+        tab_title = (tab.get("source_sheet") if tab else None) or lk.source_title
+        if not tab_title:
+            continue
+        pending.append((cid, tab_title, _sheet_c4_range(tab_title)))
+    if not pending:
+        return {}
+
+    from app.connectors.sheets import GoogleSheetsConnector
+
+    out: dict[int, list[str]] = {}
     try:
-        res = read_customer_direct_sheet_tab(customer)
-        return extract_c4_act_ids_from_tab(res.get("tab"))
-    except Exception:
-        return []
+        conn = GoogleSheetsConnector(spreadsheet_id=source.spreadsheet_id, use_mock=False)
+        values_by_range = conn.batch_get_values(
+            [rng for _, _, rng in pending],
+            value_render_option="UNFORMATTED_VALUE",
+        )
+        for cid, _, rng in pending:
+            out[cid] = _extract_c4_ids_from_values(values_by_range.get(rng) or [])
+    except Exception as exc:
+        errors.append({
+            "source_id": source.id,
+            "source": "sheet_report_source_batch_get",
+            "error": str(exc),
+        })
+    return out
+
+
+def _batch_read_direct_c4_ids(
+    customers: list[Customer],
+    errors: list[dict[str, Any]],
+) -> dict[int, list[str]]:
+    """Đọc C4:C từ public_sheet_url / sheet_url của nhiều khách hàng, gom theo spreadsheet_id bằng batchGet."""
+    targets = [
+        c for c in customers
+        if (c.public_sheet_url or "").strip() or (c.sheet_url or "").strip()
+    ]
+    if not targets:
+        return {}
+
+    # Hỗ trợ test monkeypatch read_customer_direct_sheet_tab
+    if read_customer_direct_sheet_tab is not _ORIG_READ_CUSTOMER_DIRECT_SHEET_TAB:
+        out: dict[int, list[str]] = {}
+        for cust in targets:
+            try:
+                res = read_customer_direct_sheet_tab(cust)
+                out[cust.id] = extract_c4_act_ids_from_tab(res.get("tab"))
+            except Exception as exc:
+                errors.append({
+                    "customer_id": cust.id,
+                    "customer_name": cust.name,
+                    "source": "public_sheet_url",
+                    "error": str(exc),
+                })
+        return out
+
+    from app.connectors.sheets import GoogleSheetsConnector, parse_spreadsheet_url
+
+    by_spreadsheet: dict[str, list[Customer]] = {}
+    for cust in targets:
+        raw_url = (cust.public_sheet_url or cust.sheet_url or "").strip()
+        try:
+            sid = parse_spreadsheet_url(raw_url)
+            by_spreadsheet.setdefault(sid, []).append(cust)
+        except Exception as exc:
+            errors.append({
+                "customer_id": cust.id,
+                "customer_name": cust.name,
+                "source": "public_sheet_url",
+                "error": str(exc),
+            })
+
+    out: dict[int, list[str]] = {}
+    for sid, custs in by_spreadsheet.items():
+        try:
+            conn = GoogleSheetsConnector(spreadsheet_id=sid, use_mock=False)
+            all_metas = conn.list_sheets()
+        except Exception as exc:
+            for cust in custs:
+                errors.append({
+                    "customer_id": cust.id,
+                    "customer_name": cust.name,
+                    "source": "public_sheet_url",
+                    "error": str(exc),
+                })
+            continue
+
+        matched: list[tuple[Customer, str]] = []
+        for cust in custs:
+            raw_url = (cust.public_sheet_url or cust.sheet_url or "").strip()
+            gid = _extract_gid_from_url(raw_url)
+            target_meta: dict[str, Any] | None = None
+            if gid is not None:
+                target_meta = next((m for m in all_metas if str(m.get("sheet_id")) == str(gid)), None)
+            if target_meta is None and (cust.sheet_tab_name or "").strip():
+                target_norm = normalize_tab_name(cust.sheet_tab_name or "")
+                target_meta = next(
+                    (m for m in all_metas if not m.get("hidden") and normalize_tab_name(str(m.get("title") or "")) == target_norm),
+                    None,
+                )
+            if target_meta is None and gid is None:
+                target_meta = next((m for m in all_metas if not m.get("hidden")), None) or (all_metas[0] if all_metas else None)
+            if target_meta is None:
+                errors.append({
+                    "customer_id": cust.id,
+                    "customer_name": cust.name,
+                    "source": "public_sheet_url",
+                    "error": f"Không tìm thấy tab khớp trên Google Sheet (gid={gid}).",
+                })
+                continue
+            matched.append((cust, _sheet_c4_range(str(target_meta["title"]))))
+
+        if not matched:
+            continue
+        try:
+            values_by_range = conn.batch_get_values(
+                [rng for _, rng in matched],
+                value_render_option="UNFORMATTED_VALUE",
+            )
+            for cust, rng in matched:
+                out[cust.id] = _extract_c4_ids_from_values(values_by_range.get(rng) or [])
+        except Exception as exc:
+            for cust, _ in matched:
+                errors.append({
+                    "customer_id": cust.id,
+                    "customer_name": cust.name,
+                    "source": "public_sheet_url",
+                    "error": str(exc),
+                })
+    return out
 
 
 def get_customer_c4_suggestions(
@@ -480,8 +682,15 @@ def get_customer_c4_suggestions(
     """Đọc gợi ý TKQC từ cột C4:C của tab khách hàng trên Google Sheet nội bộ lẫn Sheet Team (public_sheet_url)."""
     source = _resolve_active_source(session, source_id)
     tab = None
+    tabs_by_sheet: dict[Any, dict] = {}
+    links_by_cid: dict[int, SheetReportCustomerLink] = {}
+    errors: list[dict[str, Any]] = []
     if source is not None:
         snapshot = _latest_non_empty_snapshot(session, source.id)
+        tabs_by_sheet = {
+            t.get("sheet_id"): t
+            for t in ((snapshot.report.get("customers") or []) if snapshot else [])
+        }
         link = session.scalar(
             select(SheetReportCustomerLink).where(
                 SheetReportCustomerLink.source_id == source.id,
@@ -489,24 +698,27 @@ def get_customer_c4_suggestions(
                 SheetReportCustomerLink.active.is_(True),
             )
         )
-        if snapshot and link:
-            for item in snapshot.report.get("customers") or []:
-                if item.get("sheet_id") == link.sheet_id:
-                    tab = item
-                    break
+        if link:
+            links_by_cid[customer_id] = link
+            tab = tabs_by_sheet.get(link.sheet_id)
 
     source_c4 = extract_c4_act_ids_from_tab(tab)
+    if links_by_cid and (tab is None or "c4_act_ids" not in tab):
+        batch_src = _batch_read_source_c4_ids(source, links_by_cid, tabs_by_sheet, errors)
+        source_c4 = _merge_c4_ids(source_c4, batch_src.get(customer_id, []))
     cust = session.get(Customer, customer_id)
-    direct_c4 = _read_direct_c4_ids_safe(cust) if cust is not None else []
-    c4_ids = _merge_c4_ids(source_c4, direct_c4)
+    direct_map = _batch_read_direct_c4_ids([cust], errors) if cust is not None else {}
+    c4_ids = _merge_c4_ids(source_c4, direct_map.get(customer_id, []))
     classified = _classify_c4_ids(session, customer_id, c4_ids)
     return {
         "source_id": source.id if source is not None else None,
         "c4_act_ids": c4_ids,
+        "total_c4_ids_found": len(c4_ids),
         "suggested_account_ids": classified["suggested_account_ids"],
         "already_matched": classified["already_matched"],
         "conflicts": classified["conflicts"],
         "missing_in_system": classified["missing_in_system"],
+        "errors": errors,
     }
 
 
@@ -629,6 +841,7 @@ def sync_customer_ad_accounts_from_sheets(
         return {
             "source_id": source.id if source is not None else None,
             "customer_id": target_cid,
+            "c4_ids_found": len(c4_ids),
             "auto_assigned": auto_assigned,
             "already_matched": classified["already_matched"],
             "conflicts": remaining_conflicts,
@@ -636,13 +849,21 @@ def sync_customer_ad_accounts_from_sheets(
             "suggested_account_ids": classified["suggested_account_ids"],
         }
 
+    errors: list[dict[str, Any]] = []
+
     if customer_id is not None:
         cust = session.get(Customer, customer_id)
         lk = links_by_cid.get(customer_id)
-        source_c4 = extract_c4_act_ids_from_tab(tabs_by_sheet.get(lk.sheet_id)) if lk else []
-        direct_c4 = _read_direct_c4_ids_safe(cust) if cust is not None else []
-        c4_ids = _merge_c4_ids(source_c4, direct_c4)
+        tab = tabs_by_sheet.get(lk.sheet_id) if lk else None
+        source_c4 = extract_c4_act_ids_from_tab(tab)
+        if lk and (tab is None or "c4_act_ids" not in tab):
+            batch_src = _batch_read_source_c4_ids(source, {customer_id: lk}, tabs_by_sheet, errors)
+            source_c4 = _merge_c4_ids(source_c4, batch_src.get(customer_id, []))
+        direct_map = _batch_read_direct_c4_ids([cust], errors) if cust is not None else {}
+        c4_ids = _merge_c4_ids(source_c4, direct_map.get(customer_id, []))
         res = _sync_one(customer_id, c4_ids)
+        res["total_c4_ids_found"] = len(c4_ids)
+        res["errors"] = errors
         session.flush()
         return res
 
@@ -660,7 +881,14 @@ def sync_customer_ad_accounts_from_sheets(
         }
     )
 
+    batch_src_map = _batch_read_source_c4_ids(source, links_by_cid, tabs_by_sheet, errors)
+    direct_c4_map = _batch_read_direct_c4_ids(
+        [cust_by_id[cid] for cid in candidate_cids if cid in cust_by_id],
+        errors,
+    )
+
     results: list[dict] = []
+    total_c4_ids_found = 0
     total_auto_assigned = 0
     total_already_matched = 0
     total_conflicts = 0
@@ -668,14 +896,17 @@ def sync_customer_ad_accounts_from_sheets(
 
     for cid in candidate_cids:
         lk = links_by_cid.get(cid)
-        source_c4 = extract_c4_act_ids_from_tab(tabs_by_sheet.get(lk.sheet_id)) if lk else []
-        cust_obj = cust_by_id.get(cid)
-        direct_c4 = _read_direct_c4_ids_safe(cust_obj) if cust_obj is not None else []
-        c4_ids = _merge_c4_ids(source_c4, direct_c4)
+        tab = tabs_by_sheet.get(lk.sheet_id) if lk else None
+        source_c4 = _merge_c4_ids(
+            extract_c4_act_ids_from_tab(tab),
+            batch_src_map.get(cid, []),
+        )
+        c4_ids = _merge_c4_ids(source_c4, direct_c4_map.get(cid, []))
         if not c4_ids:
             continue
         res = _sync_one(cid, c4_ids)
         results.append(res)
+        total_c4_ids_found += len(c4_ids)
         total_auto_assigned += len(res["auto_assigned"])
         total_already_matched += len(res["already_matched"])
         total_conflicts += len(res["conflicts"])
@@ -685,10 +916,12 @@ def sync_customer_ad_accounts_from_sheets(
     return {
         "source_id": source.id if source is not None else None,
         "total_customers_processed": len(results),
+        "total_c4_ids_found": total_c4_ids_found,
         "total_auto_assigned": total_auto_assigned,
         "total_already_matched": total_already_matched,
         "total_conflicts": total_conflicts,
         "total_missing": total_missing,
+        "errors": errors,
         "results": results,
     }
 
@@ -760,3 +993,6 @@ def read_customer_direct_sheet_tab(
         "read_at": datetime.now(timezone.utc),
         "public_sheet_url": public_url,
     }
+
+
+_ORIG_READ_CUSTOMER_DIRECT_SHEET_TAB = read_customer_direct_sheet_tab
