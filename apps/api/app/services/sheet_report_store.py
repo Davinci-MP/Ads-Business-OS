@@ -183,8 +183,12 @@ def sync_source(session: Session, source_id: int, trigger: str, connector_factor
                 session.flush()
             attempt.snapshot_id = snapshot.id
             attempt.status = report["status"]
-            from app.services.customer_sheets import auto_link_customer_tabs
+            from app.services.customer_sheets import auto_link_customer_tabs, sync_internal_sheet_links
             auto_link_customer_tabs(session, source)
+            try:
+                sync_internal_sheet_links(session, source_id=source.id)
+            except Exception:
+                pass
         except SheetsAPIError as exc:
             session.rollback()
             attempt = session.get(SheetReportSyncAttempt, attempt.id)

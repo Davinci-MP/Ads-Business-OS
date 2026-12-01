@@ -499,6 +499,9 @@ def customer_report(
                 if customer.budget_alert_threshold_vnd is not None
                 else None
             ),
+            "internal_sheet_url": customer.internal_sheet_url,
+            "internal_sheet_tab_name": customer.internal_sheet_tab_name,
+            "public_sheet_url": customer.public_sheet_url,
         },
         "ad_habit_profile": {
             "usual_hours": list(habit.usual_hours_json or []) if habit else [],

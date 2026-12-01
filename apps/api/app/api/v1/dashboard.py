@@ -97,6 +97,9 @@ def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
          "allow_bot_inbox": bool(c.allow_bot_inbox),
          "sheet_url": c.sheet_url, "sheet_tab_name": c.sheet_tab_name, "sync_time": c.sync_time,
+         "internal_sheet_url": c.internal_sheet_url,
+         "internal_sheet_tab_name": c.internal_sheet_tab_name,
+         "public_sheet_url": c.public_sheet_url,
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
         for c in db.execute(select(Customer).order_by(Customer.name)).scalars().all()
     ]
@@ -126,6 +129,9 @@ class CustomerCreate(BaseModel):
     fee_rate: Decimal = Field(Decimal("0.04"), ge=0, le=1, max_digits=6, decimal_places=4)
     sheet_url: Optional[str] = Field(None, max_length=1024)
     sheet_tab_name: Optional[str] = Field(None, max_length=255)
+    internal_sheet_url: Optional[str] = Field(None, max_length=1024)
+    internal_sheet_tab_name: Optional[str] = Field(None, max_length=255)
+    public_sheet_url: Optional[str] = Field(None, max_length=1024)
     sync_time: Optional[str] = Field(None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     allow_bot_inbox: Optional[bool] = None
 
@@ -157,6 +163,16 @@ class BotInboxUpdate(BaseModel):
 
 class BotInboxBulkUpdate(BaseModel):
     enabled_customer_ids: list[int] = Field(default_factory=list, max_length=2000)
+
+
+@router.post("/customers/sync-internal-sheet-links", dependencies=[Depends(require_local_admin_or_owner)])
+def sync_customers_internal_sheet_links(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Tự động khớp các tab đang hiện trên Sheet Nội bộ và gắn Link Sheet Nội bộ (#gid=...) cho toàn bộ khách hàng."""
+    from app.services.customer_sheets import sync_internal_sheet_links
+
+    res = sync_internal_sheet_links(db)
+    db.commit()
+    return res
 
 
 @router.put("/customers/bot-inbox/bulk", dependencies=[Depends(require_local_admin_or_owner)])
@@ -234,6 +250,15 @@ def update_customer(customer_id: int, payload: CustomerCreate, db: Session = Dep
                                                             payload.sheet_url, payload.sheet_tab_name, payload.sync_time)
         if payload.allow_bot_inbox is not None:
             customer.allow_bot_inbox = bool(payload.allow_bot_inbox)
+        if "internal_sheet_url" in payload.model_fields_set:
+            customer.internal_sheet_url = (payload.internal_sheet_url or "").strip() or None
+        if "internal_sheet_tab_name" in payload.model_fields_set:
+            customer.internal_sheet_tab_name = (payload.internal_sheet_tab_name or "").strip() or None
+        if "public_sheet_url" in payload.model_fields_set:
+            clean_pub = (payload.public_sheet_url or "").strip() or None
+            customer.public_sheet_url = clean_pub
+            if clean_pub:
+                customer.public_sheet_url_source = "MANUAL"
         db.commit()
     except account_service.AccountError as exc:
         raise HTTPException(400, detail=str(exc)) from exc

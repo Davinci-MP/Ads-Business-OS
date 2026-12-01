@@ -28,6 +28,9 @@ type CustomerReport = {
     recon_mode: string;
     profit_share_enabled: boolean;
     budget_alert_threshold_vnd?: string | null;
+    internal_sheet_url?: string | null;
+    internal_sheet_tab_name?: string | null;
+    public_sheet_url?: string | null;
   };
   ad_habit_profile?: {
     usual_hours: number[];
@@ -153,6 +156,9 @@ export default function CustomerDetailPage() {
   const [editSheetUrl, setEditSheetUrl] = useState("");
   const [editSheetTab, setEditSheetTab] = useState("");
   const [editSyncTime, setEditSyncTime] = useState("");
+  const [editInternalSheetUrl, setEditInternalSheetUrl] = useState("");
+  const [editInternalSheetTab, setEditInternalSheetTab] = useState("");
+  const [editPublicSheetUrl, setEditPublicSheetUrl] = useState("");
 
   // Assign TKQC modal states
   const [assignSelection, setAssignSelection] = useState<string[]>([]);
@@ -284,6 +290,9 @@ export default function CustomerDetailPage() {
     setEditSheetUrl(profile?.sheet_url || "");
     setEditSheetTab(profile?.sheet_tab_name || "");
     setEditSyncTime(profile?.sync_time || "");
+    setEditInternalSheetUrl(profile?.internal_sheet_url ?? c.internal_sheet_url ?? "");
+    setEditInternalSheetTab(profile?.internal_sheet_tab_name ?? c.internal_sheet_tab_name ?? "");
+    setEditPublicSheetUrl(profile?.public_sheet_url ?? c.public_sheet_url ?? "");
     setModalError(null);
     setShowEditModal(true);
   };
@@ -308,6 +317,9 @@ export default function CustomerDetailPage() {
         fee_rate: rate,
         sheet_url: editSheetUrl.trim() || null,
         sheet_tab_name: editSheetTab.trim() || null,
+        internal_sheet_url: editInternalSheetUrl.trim() || null,
+        internal_sheet_tab_name: editInternalSheetTab.trim() || null,
+        public_sheet_url: editPublicSheetUrl.trim() || null,
         sync_time: editSyncTime || null,
       });
       setShowEditModal(false);
@@ -1007,6 +1019,47 @@ export default function CustomerDetailPage() {
               </div>
             </div>
             <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-3.5 dark:border-sky-800 dark:bg-sky-950/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-sky-700 dark:text-sky-300">Link Sheet Nội bộ (Admin Backup)</span>
+                  {(profile?.internal_sheet_url || report?.customer?.internal_sheet_url) && (
+                    <a
+                      href={(profile?.internal_sheet_url || report?.customer?.internal_sheet_url) ?? "#"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-semibold text-sky-700 hover:underline dark:text-sky-300"
+                    >
+                      Mở Sheet Nội bộ ↗
+                    </a>
+                  )}
+                </div>
+                <div className="mt-1 text-xs font-semibold">
+                  Tab: {profile?.internal_sheet_tab_name || report?.customer?.internal_sheet_tab_name || "Chưa khớp tab"}
+                </div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                  {profile?.internal_sheet_url || report?.customer?.internal_sheet_url || "Chưa gắn link (bấm Tự đồng bộ Link Sheet Nội bộ ở /customers)"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3.5 dark:border-emerald-800 dark:bg-emerald-950/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-emerald-700 dark:text-emerald-300">Link Sheet Khách hàng (Public/Team)</span>
+                  {(profile?.public_sheet_url || report?.customer?.public_sheet_url) && (
+                    <a
+                      href={(profile?.public_sheet_url || report?.customer?.public_sheet_url) ?? "#"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+                    >
+                      Mở Sheet Khách ↗
+                    </a>
+                  )}
+                </div>
+                <div className="mt-1 truncate font-mono text-[11px] text-slate-500">
+                  {profile?.public_sheet_url || report?.customer?.public_sheet_url || "Chưa gắn link Sheet Khách / Team"}
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
                 <div className="text-xs font-bold uppercase text-slate-500">Ngưỡng nhắc nạp tiền (VNĐ)</div>
                 <p className="mt-1 text-xs text-slate-500">
@@ -1158,6 +1211,28 @@ export default function CustomerDetailPage() {
                 <input type="time" step="60" value={editSyncTime} onChange={(e) => setEditSyncTime(e.target.value)} />
               </label>
             </div>
+            <label>
+              <span className="flex items-center justify-between gap-2">
+                <span>Link Sheet Nội bộ (Admin Backup)</span>
+                {editInternalSheetUrl && (
+                  <a href={editInternalSheetUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-sky-600 hover:underline">
+                    Mở ↗
+                  </a>
+                )}
+              </span>
+              <input type="url" maxLength={1024} placeholder="https://docs.google.com/spreadsheets/d/...#gid=..." value={editInternalSheetUrl} onChange={(e) => setEditInternalSheetUrl(e.target.value)} />
+            </label>
+            <label>
+              <span className="flex items-center justify-between gap-2">
+                <span>Link Sheet Khách hàng (Public/Team)</span>
+                {editPublicSheetUrl && (
+                  <a href={editPublicSheetUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-600 hover:underline">
+                    Mở ↗
+                  </a>
+                )}
+              </span>
+              <input type="url" maxLength={1024} placeholder="https://docs.google.com/spreadsheets/d/...#gid=..." value={editPublicSheetUrl} onChange={(e) => setEditPublicSheetUrl(e.target.value)} />
+            </label>
             <ErrorNotice message={modalError} />
             <div className="form-footer">
               <button type="button" className="btn" disabled={saving} onClick={() => setShowEditModal(false)}>
