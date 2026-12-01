@@ -1425,8 +1425,24 @@ export async function getAdsCheckData(params?: {
 /** Trường bổ sung từ quét Graph API chính thức (null khi Meta không trả). */
 export type ScannedAccountFields = {
   amount_spent?: number | null;
+  threshold_amount?: number | null;
   spend_cap?: number | null;
+  spend_cap_remaining?: number | null;
+  threshold_remaining?: number | null;
+  spend_today?: number | null;
   created_time?: string | null;
+  created_time_meta?: string | null;
+  next_bill_date?: string | null;
+  days_to_due?: number | null;
+  business_country_code?: string | null;
+  disable_reason_code?: number | null;
+  disable_reason_label?: string | null;
+  owner_bm_id?: string | null;
+  owner_bm_name?: string | null;
+  linked_bm_id?: string | null;
+  linked_bm_name?: string | null;
+  timezone_offset_hours_utc?: number | null;
+  timezone_display?: string | null;
   business_name?: string | null;
   user_tasks?: string | null;
   is_prepay?: boolean | null;

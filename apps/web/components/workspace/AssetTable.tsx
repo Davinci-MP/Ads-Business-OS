@@ -22,11 +22,13 @@ export type AssetRow = {
 type Column = { id: string; label: string; numeric?: boolean; currency?: boolean; billing?: boolean };
 type TableTotals = { count: number; live: number; die: number; spendByCurrency?: Record<string, number> };
 const countFormat = new Intl.NumberFormat("vi-VN");
-const optionalAccountColumns = new Set(["created", "pixels", "timezone", "role", "cap"]);
 const avatarTones = ["orange", "blue", "purple", "emerald", "rose", "sky"];
 
+type SavedColPrefs = { order: string[]; hidden: string[] };
+
 export function AssetTable({ audience, rows, columns, settings, totals, selected, onSelect, notes, onSaveNote,
-  currency, onCurrency, onHideCurrency, page, pages, onPage, busy, emptyMessage, accountTable = false }: {
+  currency, onCurrency, onHideCurrency, page, pages, onPage, busy, emptyMessage, accountTable = false,
+  columnOrderStorageKey }: {
   audience: WorkspaceAudience;
   rows: AssetRow[];
   columns: Column[];
@@ -45,19 +47,75 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
   busy: boolean;
   emptyMessage: string;
   accountTable?: boolean;
+  columnOrderStorageKey?: string;
 }) {
   const allCheckbox = useRef<HTMLInputElement>(null);
   const [copyResult, setCopyResult] = useState<{ key: string; ok: boolean } | null>(null);
   const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [editing, setEditing] = useState<{ key: string; text: string } | null>(null);
   const [logRow, setLogRow] = useState<AssetRow | null>(null);
-  const [shownColumns, setShownColumns] = useState<string[]>([]);
+  const [dragColId, setDragColId] = useState<string | null>(null);
+  const defaultOrder = columns.map((c) => c.id);
+  const [colPrefs, setColPrefs] = useState<SavedColPrefs>(() => {
+    if (typeof window === "undefined" || !columnOrderStorageKey) {
+      return { order: defaultOrder, hidden: [] };
+    }
+    try {
+      const raw = window.localStorage.getItem(columnOrderStorageKey);
+      if (!raw) return { order: defaultOrder, hidden: [] };
+      const parsed = JSON.parse(raw) as Partial<SavedColPrefs>;
+      const validOrder = Array.isArray(parsed.order) ? parsed.order.filter((id) => defaultOrder.includes(id)) : [];
+      const missing = defaultOrder.filter((id) => !validOrder.includes(id));
+      const hidden = Array.isArray(parsed.hidden) ? parsed.hidden.filter((id) => defaultOrder.includes(id)) : [];
+      return { order: [...validOrder, ...missing], hidden };
+    } catch {
+      return { order: defaultOrder, hidden: [] };
+    }
+  });
+
+  const savePrefs = (next: SavedColPrefs) => {
+    setColPrefs(next);
+    if (columnOrderStorageKey) {
+      try {
+        window.localStorage.setItem(columnOrderStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
   const picked = rows.filter((row) => selected.has(row.key));
   const allSelected = picked.length > 0 && picked.length === rows.length;
   const showSource = audience === "staff" && settings.showSource;
-  const allowedColumns = columns.filter((column) => !column.billing || (audience === "staff" && !settings.hideBilling));
-  const optionalColumns = accountTable ? allowedColumns.filter(({ id }) => optionalAccountColumns.has(id)) : [];
-  const visibleColumns = allowedColumns.filter(({ id }) => !accountTable || !optionalAccountColumns.has(id) || shownColumns.includes(id));
+  const allowedMap = new Map(
+    columns
+      .filter((column) => !column.billing || (audience === "staff" && !settings.hideBilling))
+      .map((c) => [c.id, c])
+  );
+  const orderedAllowedColumns = (columnOrderStorageKey ? colPrefs.order : defaultOrder)
+    .map((id) => allowedMap.get(id))
+    .filter((c): c is Column => Boolean(c));
+  const visibleColumns = orderedAllowedColumns.filter(
+    (c) => !columnOrderStorageKey || !colPrefs.hidden.includes(c.id)
+  );
+  const moveColumn = (colId: string, delta: -1 | 1) => {
+    const order = [...colPrefs.order];
+    const idx = order.indexOf(colId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= order.length) return;
+    [order[idx], order[nextIdx]] = [order[nextIdx], order[idx]];
+    savePrefs({ ...colPrefs, order });
+  };
+  const reorderColumn = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const order = [...colPrefs.order];
+    const fromIdx = order.indexOf(fromId);
+    const toIdx = order.indexOf(toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, fromId);
+    savePrefs({ ...colPrefs, order });
+  };
   const editable = audience === "staff" && !!onSaveNote;
   const pickedSpends = new Map<string, (string | number)[]>();
   for (const row of picked) {
@@ -92,18 +150,54 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
 
   return (
     <section className="ws-table-panel" data-compact={settings.compactRows} data-borders={settings.verticalBorders} aria-busy={busy}>
-      {optionalColumns.length > 0 && <div className="ws-table-tools">
+      {(columnOrderStorageKey || accountTable) && orderedAllowedColumns.length > 0 && <div className="ws-table-tools">
         <details className="ws-column-menu">
-          <summary className="ws-button"><MonoIcon name="filter" /> Cột hiển thị <MonoIcon name="chevron-down" /></summary>
-          <div>{optionalColumns.map((column) => <label key={column.id}>
-            <input type="checkbox" checked={shownColumns.includes(column.id)} onChange={(event) => {
-              const checked = event.target.checked;
-              setShownColumns((previous) => checked ? [...previous, column.id] : previous.filter((id) => id !== column.id));
-            }} />{column.label}
-          </label>)}</div>
+          <summary className="ws-button"><MonoIcon name="filter" /> Cột hiển thị ({visibleColumns.length}/{orderedAllowedColumns.length}) <MonoIcon name="chevron-down" /></summary>
+          <div style={{ minWidth: 260, maxHeight: 320, overflowY: "auto" }}>
+            {columnOrderStorageKey && (
+              <div className="mb-1.5 flex items-center justify-between border-b border-slate-200 pb-1.5 text-[11px]">
+                <span className="text-slate-500">Kéo tiêu đề cột hoặc bấm ◀ ▶</span>
+                <button
+                  type="button"
+                  className="ws-button"
+                  style={{ padding: "1px 6px", fontSize: 11 }}
+                  onClick={() => savePrefs({ order: defaultOrder, hidden: [] })}
+                >
+                  Đặt lại mặc định
+                </button>
+              </div>
+            )}
+            {orderedAllowedColumns.map((column) => {
+              const isVisible = !colPrefs.hidden.includes(column.id);
+              return (
+                <div key={column.id} className="flex items-center justify-between gap-2 py-0.5">
+                  <label className="flex flex-1 cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={isVisible}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        const hidden = checked
+                          ? colPrefs.hidden.filter((id) => id !== column.id)
+                          : [...colPrefs.hidden, column.id];
+                        savePrefs({ ...colPrefs, hidden });
+                      }}
+                    />
+                    <span>{column.label}</span>
+                  </label>
+                  {columnOrderStorageKey && (
+                    <span className="inline-flex gap-0.5">
+                      <button type="button" className="ws-icon" style={{ width: 20, height: 20 }} title="Sang trái" onClick={() => moveColumn(column.id, -1)}>◀</button>
+                      <button type="button" className="ws-icon" style={{ width: 20, height: 20 }} title="Sang phải" onClick={() => moveColumn(column.id, 1)}>▶</button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </details>
       </div>}
-      <div className="ws-table-scroll" tabIndex={0} aria-label="Cuộn bảng tài sản">
+      <div className="ws-table-scroll overflow-x-auto" tabIndex={0} aria-label="Cuộn bảng tài sản">
         {busy ? <div className="ws-table-message" role="status">Đang tải dữ liệu…</div> : !rows.length ? (
           <div className="ws-table-message"><MonoIcon name="account" /><strong>Chưa có dữ liệu</strong><span>{emptyMessage}</span></div>
         ) : (
@@ -113,7 +207,21 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
                 onChange={() => onSelect(allSelected ? new Set() : new Set(rows.map((row) => row.key)))} aria-label="Chọn tất cả hàng trên trang" /></th>
               <th scope="col">Trạng thái</th><th scope="col">{accountTable ? "Tài khoản" : "Tài sản / ID"}</th>
               <th scope="col">Ghi chú</th>
-              {visibleColumns.map((column) => <th scope="col" key={column.id} className={column.numeric ? "ws-numeric" : undefined}>{column.label}</th>)}
+              {visibleColumns.map((column) => (
+                <th
+                  scope="col"
+                  key={column.id}
+                  draggable={Boolean(columnOrderStorageKey)}
+                  onDragStart={columnOrderStorageKey ? () => setDragColId(column.id) : undefined}
+                  onDragOver={columnOrderStorageKey ? (e) => e.preventDefault() : undefined}
+                  onDrop={columnOrderStorageKey ? () => { if (dragColId) reorderColumn(dragColId, column.id); setDragColId(null); } : undefined}
+                  title={columnOrderStorageKey ? "Kéo thả trái/phải để đổi thứ tự cột" : undefined}
+                  className={column.numeric ? "ws-numeric" : undefined}
+                  style={columnOrderStorageKey ? { cursor: "grab" } : undefined}
+                >
+                  {column.label}
+                </th>
+              ))}
               {showSource && <th scope="col">VIA</th>}
               <th scope="col" className={accountTable ? "ws-progress-cell" : undefined}>Tiến trình</th>
             </tr></thead>

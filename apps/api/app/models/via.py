@@ -506,6 +506,16 @@ class SyncedAdAccount(Base):
     pixel_list: Mapped[Optional[list[dict[str, Any]]]] = mapped_column(JSON, nullable=True)
     last_billed_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # 23-12-2022
     next_bill_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # 23-12-2022
+    created_time_meta: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    spend_today: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    days_to_due: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    business_country_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    disable_reason_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    owner_bm_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    owner_bm_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    linked_bm_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    linked_bm_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    timezone_offset_hours_utc: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     last_report_synced_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 

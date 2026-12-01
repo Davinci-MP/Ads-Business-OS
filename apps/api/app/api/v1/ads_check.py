@@ -714,3 +714,90 @@ def create_bulk_campaigns(
         "results": enqueued_list,
         "message": f"Đã xếp lệnh lên camp '{req.campaign_name}' ({campaign_status}) cho {len(enqueued_list)} tài khoản thành công.",
     }
+
+
+adscheck_router = APIRouter(
+    prefix="/adscheck",
+    tags=["adscheck"],
+    dependencies=[Depends(require_local_admin_or_owner)],
+)
+
+
+class SpendCapUpdateRequest(BaseModel):
+    spend_cap: Optional[Decimal] = Field(None, ge=0)
+
+
+@adscheck_router.get("/data")
+def get_adscheck_data_endpoint(
+    via_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    q = select(SyncedAdAccount).order_by(SyncedAdAccount.id.desc())
+    if via_id is not None:
+        q = q.where(SyncedAdAccount.via_profile_id == via_id)
+    rows = db.scalars(q).all()
+    return {"items": [serialize_synced_ad_account(r) for r in rows]}
+
+
+@adscheck_router.post("/accounts/{act_id}/spend-cap")
+def update_ad_account_spend_cap_endpoint(
+    act_id: str,
+    body: SpendCapUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.services.meta_tokens import build_job_connector, mock_blocked
+    from app.services.via_manager import decrypt_via_credentials
+
+    clean_act = str(act_id).replace("act_", "").strip()
+    acc = db.scalar(
+        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([clean_act, f"act_{clean_act}"]))
+    )
+    if acc is None:
+        raise HTTPException(404, f"Không tìm thấy tài khoản {clean_act}")
+
+    currency = (acc.currency or "USD").upper()
+    conn = build_job_connector(db)
+    last_err: Optional[str] = None
+    updated = False
+
+    if not mock_blocked(conn):
+        try:
+            conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
+            updated = True
+        except MetaAPIError as exc:
+            last_err = str(exc)
+
+    # Fallback: dùng Token EAAG / EAAB của VIA gắn với TKQC
+    if not updated and acc.via_profile_id:
+        via = db.get(ViaProfile, acc.via_profile_id)
+        if via and via.encrypted_credentials:
+            try:
+                creds = decrypt_via_credentials(via.encrypted_credentials)
+                raw_tok = creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token")
+                tok = str(raw_tok).strip() if raw_tok else ""
+                if tok:
+                    via_conn = MetaAdsConnector(access_token=tok, use_mock=False)
+                    via_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
+                    updated = True
+            except Exception as exc:
+                last_err = str(exc)
+
+    if not updated and conn.mode == "mock" and settings.app_env != "production":
+        # Local mock mode fallback
+        updated = True
+
+    if not updated:
+        raise HTTPException(400, f"Không cập nhật được giới hạn chi tiêu trên Meta: {last_err or 'Thiếu token hợp lệ'}")
+
+    acc.spend_cap = float(body.spend_cap) if body.spend_cap is not None and body.spend_cap > 0 else 0.0
+    db.commit()
+    return {
+        "ok": True,
+        "account": serialize_synced_ad_account(acc),
+        "message": (
+            f"Đã gỡ giới hạn chi tiêu cho {clean_act}."
+            if not acc.spend_cap
+            else f"Đã đặt giới hạn chi tiêu {acc.spend_cap:,.2f} {currency} cho {clean_act}."
+        ),
+    }

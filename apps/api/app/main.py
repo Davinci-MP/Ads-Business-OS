@@ -33,7 +33,7 @@ from app.api.v1.oauth import router as oauth_router
 from app.api.v1.remote_commands import router as remote_commands_router
 from app.api.v1.vcc_risk import router as vcc_risk_router
 from app.api.v1.control_hub import router as control_hub_router
-from app.api.v1.ads_check import router as ads_check_router
+from app.api.v1.ads_check import adscheck_router, router as ads_check_router
 from app.api.v1.auth_staff import auth_router as auth_staff_router, staff_router
 from app.api.v1.staff import router as staff_crm_router
 from app.api.v1.teams import router as teams_router
@@ -148,6 +148,7 @@ app.include_router(remote_commands_router, prefix="/api/v1")
 app.include_router(vcc_risk_router, prefix="/api/v1/vcc-risk", tags=["VCC Risk"])
 app.include_router(control_hub_router, prefix="/api/v1")
 app.include_router(ads_check_router, prefix="/api/v1")
+app.include_router(adscheck_router, prefix="/api/v1")
 app.include_router(auth_staff_router, prefix="/api/v1")
 app.include_router(staff_router, prefix="/api/v1")
 app.include_router(staff_crm_router, prefix="/api/v1")

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Modal } from "../../components/admin-ui";
 import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
 import { AssetTable } from "../../components/workspace/AssetTable";
 import { ActionDrawer, adsDrawerActions, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
@@ -11,7 +12,7 @@ import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorksp
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
-import { getAdsCheckData, getAdsCheckPixels, getVias, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
+import { getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction, ShareAccountsAction } from "./AdsCheckActions";
 import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, fmtDate, pageColumns, pageRow, pixelColumns,
@@ -155,6 +156,14 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [scanRows, setScanRows] = useState<ScanRow[]>([]);
   const [scanning, setScanning] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [spendCapTarget, setSpendCapTarget] = useState<Account | null>(null);
+  const [spendCapInput, setSpendCapInput] = useState("");
+  const [savingSpendCap, setSavingSpendCap] = useState(false);
+
+  const openSpendCapModal = (acc: Account) => {
+    setSpendCapTarget(acc);
+    setSpendCapInput(acc.spend_cap && acc.spend_cap > 0 ? String(acc.spend_cap) : "");
+  };
 
   const hasAccountFilters = view === "accounts";
   const adsArea = view === "accounts" || view === "pixels" || view === "campaigns";
@@ -295,7 +304,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   );
   const scansByVia = new Map(scanRows.map((row) => [row.via.id, row]));
   const rows = view === "vias" ? scopedVias.map((via) => viaRow(via, scansByVia.get(via.id)))
-    : view === "accounts" ? accounts.map(accountRow)
+    : view === "accounts" ? accounts.map((acc) => accountRow(acc, openSpendCapModal))
       : view === "bm" ? (items as SyncedBM[]).map(bmRow)
         : view === "pages" ? (items as SyncedPageItem[]).map(pageRow) : (current?.pixels || []).map(pixelRow);
   const columns = view === "vias" ? viaColumns : view === "accounts" ? accountColumns
@@ -504,7 +513,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               return true;
             })
           : accounts;
-        const displayedRows = hasAccountFilters ? filteredAccounts.map(accountRow) : rows;
+        const displayedRows = hasAccountFilters ? filteredAccounts.map((acc) => accountRow(acc, openSpendCapModal)) : rows;
         const hasAnyFilter = Boolean(
           viaId || status || accountType || currency !== "Mix" || search ||
           customerFilter !== "ALL" || cardFilter !== "ALL" || metricFilter !== "ALL"
@@ -575,6 +584,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               </div>
             )}
             <AssetTable key={view} audience="staff" rows={displayedRows} columns={columns} settings={settings} totals={totals} accountTable={hasAccountFilters}
+              columnOrderStorageKey={hasAccountFilters ? "adsos.adscheck.columns.v2" : undefined}
               notes={notes} onSaveNote={saveNote} selected={selected} onSelect={setSelected}
               currency={hasAccountFilters ? currency : undefined} onCurrency={(next) => { setCurrency(next); changePage(1); }}
               onHideCurrency={() => updateSettings({ ...settings, hideCurrency: !settings.hideCurrency })}
@@ -584,6 +594,56 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         );
       })()}
       {settingsOpen && <SettingsModal audience="staff" settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
+      {spendCapTarget && (
+        <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
+          <form
+            className="admin-form"
+            onSubmit={async (e: FormEvent) => {
+              e.preventDefault();
+              if (!spendCapTarget || savingSpendCap) return;
+              setSavingSpendCap(true);
+              try {
+                const raw = spendCapInput.trim();
+                const val = raw === "" || Number(raw) <= 0 ? 0 : Number(raw);
+                const res = await postJson<{ ok: boolean; message: string }>(
+                  `/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`,
+                  { spend_cap: val }
+                );
+                setSpendCapTarget(null);
+                reportAction(res.message || "Đã cập nhật giới hạn chi tiêu.", true);
+                refresh();
+              } catch (err) {
+                reportAction(err instanceof Error ? err.message : "Không cập nhật được giới hạn chi tiêu.", false);
+              } finally {
+                setSavingSpendCap(false);
+              }
+            }}
+          >
+            <p className="m-0 text-xs text-slate-600">
+              TKQC: <code>{spendCapTarget.act_id}</code> · Tiền tệ: <strong>{spendCapTarget.currency || "USD"}</strong>
+            </p>
+            <label>
+              Số tiền giới hạn mới (nhập 0 hoặc để trống để gỡ giới hạn)
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={spendCapInput}
+                onChange={(e) => setSpendCapInput(e.target.value)}
+                placeholder={`VD: 1000 (${spendCapTarget.currency || "USD"})`}
+              />
+            </label>
+            <div className="form-footer">
+              <button type="button" className="btn" disabled={savingSpendCap} onClick={() => setSpendCapTarget(null)}>
+                Hủy
+              </button>
+              <button type="submit" className="btn primary" disabled={savingSpendCap}>
+                {savingSpendCap ? "Đang cập nhật…" : "Lưu giới hạn"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </WorkspaceShell>
   );
 }
