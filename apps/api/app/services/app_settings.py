@@ -662,3 +662,269 @@ def describe_groups(session: Session) -> list[dict[str, Any]]:
         items = [describe_item(spec, rows.get(spec.key)) for spec in REGISTRY if spec.group == group["id"]]
         groups.append({**group, "items": items})
     return groups
+
+
+TELEGRAM_ROLE_PERMISSIONS_KEY = "telegram.role_permissions"
+TELEGRAM_COMMAND_MENUS_KEY = "telegram.command_menus"
+
+TELEGRAM_PERMISSION_DEFINITIONS: list[dict[str, Any]] = [
+    {"key": "cmd_start_menu", "label": "Mở hướng dẫn & Menu nút bấm (/start, /menu)", "category": "Lệnh Bot"},
+    {"key": "cmd_myid_private", "label": "Lấy Chat ID & Username ở chat riêng (/myid)", "category": "Lệnh Bot"},
+    {"key": "cmd_balance", "label": "Xem chi tiêu, số dư & ngày cập nhật Sheet (/balance)", "category": "Lệnh Bot"},
+    {"key": "cmd_accounts", "label": "Xem số lượng & danh sách TKQC LIVE (/accounts)", "category": "Lệnh Bot"},
+    {"key": "cmd_stopads", "label": "Tắt khẩn cấp toàn bộ chiến dịch đang chạy (/stopads)", "category": "Lệnh Bot"},
+    {"key": "inbound_inbox", "label": "Gửi tin nhắn text thường lên Hộp thư Dashboard", "category": "Tương tác"},
+    {"key": "daily_budget_report", "label": "Nhận báo cáo ngân sách hàng ngày 5 dòng", "category": "Thông báo"},
+    {"key": "low_balance_reminder", "label": "Nhận nhắc nạp tiền kèm TRC20 & Ngân hàng", "category": "Thông báo"},
+    {"key": "staff_risk_alerts", "label": "Xem cảnh báo TKQC DIE / Rủi ro / Tiền trôi theo phạm vi", "category": "Nội bộ"},
+    {"key": "admin_new_camp_alerts", "label": "Nhận cảnh báo Set Ads mới / Chống set trộm + nút Tạm dừng", "category": "Quản trị"},
+    {"key": "admin_treasury_and_broadcast", "label": "Xem quỹ Binance/PingPong/TRON & Gửi Broadcast", "category": "Quản trị"},
+]
+
+TELEGRAM_ROLES = ("admin", "staff", "customer_linked", "customer_guest")
+
+_DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
+    "admin": {
+        "cmd_start_menu": True,
+        "cmd_myid_private": True,
+        "cmd_balance": True,
+        "cmd_accounts": True,
+        "cmd_stopads": True,
+        "inbound_inbox": False,
+        "daily_budget_report": False,
+        "low_balance_reminder": False,
+        "staff_risk_alerts": True,
+        "admin_new_camp_alerts": True,
+        "admin_treasury_and_broadcast": True,
+    },
+    "staff": {
+        "cmd_start_menu": True,
+        "cmd_myid_private": True,
+        "cmd_balance": True,
+        "cmd_accounts": True,
+        "cmd_stopads": False,
+        "inbound_inbox": False,
+        "daily_budget_report": False,
+        "low_balance_reminder": False,
+        "staff_risk_alerts": True,
+        "admin_new_camp_alerts": False,
+        "admin_treasury_and_broadcast": False,
+    },
+    "customer_linked": {
+        "cmd_start_menu": True,
+        "cmd_myid_private": True,
+        "cmd_balance": True,
+        "cmd_accounts": True,
+        "cmd_stopads": True,
+        "inbound_inbox": True,
+        "daily_budget_report": True,
+        "low_balance_reminder": True,
+        "staff_risk_alerts": False,
+        "admin_new_camp_alerts": False,
+        "admin_treasury_and_broadcast": False,
+    },
+    "customer_guest": {
+        "cmd_start_menu": True,
+        "cmd_myid_private": True,
+        "cmd_balance": False,
+        "cmd_accounts": False,
+        "cmd_stopads": False,
+        "inbound_inbox": True,
+        "daily_budget_report": False,
+        "low_balance_reminder": False,
+        "staff_risk_alerts": False,
+        "admin_new_camp_alerts": False,
+        "admin_treasury_and_broadcast": False,
+    },
+}
+
+_ADMIN_ALWAYS_ON = {
+    "cmd_start_menu",
+    "cmd_myid_private",
+    "cmd_balance",
+    "cmd_accounts",
+    "staff_risk_alerts",
+    "admin_new_camp_alerts",
+    "admin_treasury_and_broadcast",
+}
+_STAFF_FORBIDDEN = {"admin_new_camp_alerts", "admin_treasury_and_broadcast"}
+_CUSTOMER_LINKED_FORBIDDEN = {"staff_risk_alerts", "admin_new_camp_alerts", "admin_treasury_and_broadcast"}
+_CUSTOMER_GUEST_FORBIDDEN = {
+    "cmd_balance",
+    "cmd_accounts",
+    "cmd_stopads",
+    "daily_budget_report",
+    "low_balance_reminder",
+    "staff_risk_alerts",
+    "admin_new_camp_alerts",
+    "admin_treasury_and_broadcast",
+}
+
+
+def _sanitize_role_permissions(raw: Optional[dict[str, Any]]) -> dict[str, dict[str, bool]]:
+    result: dict[str, dict[str, bool]] = {}
+    src = raw if isinstance(raw, dict) else {}
+    for role in TELEGRAM_ROLES:
+        defaults = _DEFAULT_ROLE_PERMISSIONS[role]
+        role_raw = src.get(role) if isinstance(src.get(role), dict) else {}
+        clean_role: dict[str, bool] = {}
+        for item in TELEGRAM_PERMISSION_DEFINITIONS:
+            key = item["key"]
+            val = bool(role_raw.get(key, defaults[key]))
+            if role == "admin" and key in _ADMIN_ALWAYS_ON:
+                val = True
+            elif role == "staff" and key in _STAFF_FORBIDDEN:
+                val = False
+            elif role == "customer_linked" and key in _CUSTOMER_LINKED_FORBIDDEN:
+                val = False
+            elif role == "customer_guest" and key in _CUSTOMER_GUEST_FORBIDDEN:
+                val = False
+            clean_role[key] = val
+        result[role] = clean_role
+    return result
+
+
+def get_telegram_role_permissions(session: Session) -> dict[str, Any]:
+    """Đọc ma trận cấu hình quyền Telegram Bot cho 4 nhóm vai trò."""
+    import json
+
+    token = session.scalar(
+        select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_ROLE_PERMISSIONS_KEY)
+    )
+    parsed: Optional[dict[str, Any]] = None
+    if token is not None:
+        try:
+            loaded = json.loads(_decrypt(token))
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except Exception:
+            parsed = None
+    return {
+        "permissions": _sanitize_role_permissions(parsed),
+        "definitions": TELEGRAM_PERMISSION_DEFINITIONS,
+        "locked_rules": {
+            "admin": sorted(_ADMIN_ALWAYS_ON),
+            "staff_forbidden": sorted(_STAFF_FORBIDDEN),
+            "customer_linked_forbidden": sorted(_CUSTOMER_LINKED_FORBIDDEN),
+            "customer_guest_forbidden": sorted(_CUSTOMER_GUEST_FORBIDDEN),
+        },
+    }
+
+
+def save_telegram_role_permissions(
+    session: Session,
+    permissions: dict[str, Any],
+    updated_by: str = "admin",
+) -> dict[str, Any]:
+    import json
+
+    sanitized = _sanitize_role_permissions(permissions)
+    token = _encrypt(json.dumps(sanitized))
+    row = session.get(AppSetting, TELEGRAM_ROLE_PERMISSIONS_KEY)
+    if row is None:
+        session.add(AppSetting(key=TELEGRAM_ROLE_PERMISSIONS_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.flush()
+    return get_telegram_role_permissions(session)
+
+
+def is_telegram_role_permitted(session: Session, role: str, permission_key: str) -> bool:
+    """Kiểm tra nhanh vai trò Telegram hiện tại có được phép dùng tính năng hay không."""
+    cfg = get_telegram_role_permissions(session)
+    role_map = (cfg.get("permissions") or {}).get(role) or {}
+    return bool(role_map.get(permission_key, False))
+
+
+TELEGRAM_COMMAND_SCOPES = ("private_customer", "group", "staff", "admin")
+
+_DEFAULT_COMMAND_MENUS: dict[str, list[dict[str, Any]]] = {
+    "private_customer": [
+        {"command": "start", "description": "Bắt đầu / Xem hướng dẫn kết nối tài khoản", "enabled": True},
+        {"command": "myid", "description": "Lấy Chat ID và Username Telegram của bạn", "enabled": True},
+        {"command": "balance", "description": "Kiểm tra ngân sách còn lại & ngày cập nhật Sheet", "enabled": True},
+        {"command": "accounts", "description": "Số account còn live được gán cho bạn", "enabled": True},
+        {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy", "enabled": True},
+    ],
+    "group": [],
+    "staff": [
+        {"command": "menu", "description": "Mở bảng nút chức năng nhân viên", "enabled": True},
+        {"command": "myid", "description": "Xem Chat ID và Username Telegram", "enabled": True},
+    ],
+    "admin": [
+        {"command": "menu", "description": "Mở bảng nút chức năng Admin", "enabled": True},
+        {"command": "start", "description": "Bắt đầu & kiểm tra kết nối", "enabled": True},
+        {"command": "myid", "description": "Xem Chat ID và Username Telegram", "enabled": True},
+        {"command": "balance", "description": "Tra cứu ngân sách & Sheet", "enabled": True},
+        {"command": "accounts", "description": "Danh sách TKQC live", "enabled": True},
+        {"command": "stopads", "description": "Tắt khẩn cấp quảng cáo", "enabled": True},
+    ],
+}
+
+
+def _sanitize_command_menus(raw: Optional[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    import re
+
+    src = raw if isinstance(raw, dict) else {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for scope in TELEGRAM_COMMAND_SCOPES:
+        items_raw = src.get(scope)
+        if not isinstance(items_raw, list):
+            out[scope] = [dict(x) for x in _DEFAULT_COMMAND_MENUS[scope]]
+            continue
+        seen: set[str] = set()
+        clean_items: list[dict[str, Any]] = []
+        for entry in items_raw:
+            if not isinstance(entry, dict):
+                continue
+            cmd = str(entry.get("command") or "").strip().lstrip("/").lower()
+            cmd = re.sub(r"[^a-z0-9_]", "", cmd)[:32]
+            if not cmd or cmd in seen:
+                continue
+            desc = str(entry.get("description") or "").strip()[:256] or f"Lệnh /{cmd}"
+            seen.add(cmd)
+            clean_items.append({
+                "command": cmd,
+                "description": desc,
+                "enabled": bool(entry.get("enabled", True)),
+            })
+        out[scope] = clean_items
+    return out
+
+
+def get_telegram_command_menus(session: Session) -> dict[str, list[dict[str, Any]]]:
+    """Đọc cấu hình Menu Lệnh Telegram cho 4 nhóm scope."""
+    import json
+
+    token = session.scalar(
+        select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_COMMAND_MENUS_KEY)
+    )
+    parsed: Optional[dict[str, Any]] = None
+    if token is not None:
+        try:
+            loaded = json.loads(_decrypt(token))
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except Exception:
+            parsed = None
+    return _sanitize_command_menus(parsed)
+
+
+def save_telegram_command_menus(
+    session: Session,
+    menus: dict[str, Any],
+    updated_by: str = "admin",
+) -> dict[str, list[dict[str, Any]]]:
+    import json
+
+    sanitized = _sanitize_command_menus(menus)
+    token = _encrypt(json.dumps(sanitized))
+    row = session.get(AppSetting, TELEGRAM_COMMAND_MENUS_KEY)
+    if row is None:
+        session.add(AppSetting(key=TELEGRAM_COMMAND_MENUS_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.flush()
+    return sanitized

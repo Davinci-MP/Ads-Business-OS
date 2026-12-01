@@ -219,6 +219,15 @@ class TelegramBotAgent:
         return {"status": "paused", "chat_id": chat_id}
 
     @staticmethod
+    def _check_role_permission(session: Session, role: str, perm_key: str) -> Optional[str]:
+        """Kiểm tra quyền vai trò trong Ma trận Quyền Telegram; trả về thông báo từ chối nếu bị tắt."""
+        from app.services.app_settings import is_telegram_role_permitted
+
+        if is_telegram_role_permitted(session, role, perm_key):
+            return None
+        return "⛔ Tính năng này hiện đang được Admin tạm khóa cho nhóm tài khoản của bạn."
+
+    @staticmethod
     def _format_myid_reply(chat_id: Any, from_user: dict[str, Any]) -> str:
         """Tạo phản hồi /myid chỉ từ payload update Telegram, tuyệt đối không truy vấn DB."""
         cid = html.escape(str(chat_id))
@@ -726,6 +735,19 @@ class TelegramBotAgent:
         if cmd_first in PUBLIC_COMMANDS:
             if chat_type in ("group", "supergroup"):
                 return None
+            from app.services.task_dispatcher import get_verified_customer
+
+            pub_staff, pub_admin, _ = self._staff_actor_context(session, chat, from_user)
+            pub_linked = (
+                None
+                if pub_admin
+                else (get_verified_customer(session, str(chat_id), from_user.get("username")) if chat_type == "private" else None)
+            )
+            pub_role = "admin" if pub_admin else ("staff" if pub_staff else ("customer_linked" if pub_linked is not None else "customer_guest"))
+            deny_pub = self._check_role_permission(session, pub_role, "cmd_myid_private")
+            if deny_pub:
+                self.telegram.send_message(chat_id, deny_pub)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_pub}
             reply_text = self._format_myid_reply(chat_id, from_user)
             self.telegram.send_message(chat_id, reply_text)
             try:
@@ -766,10 +788,21 @@ class TelegramBotAgent:
             )
         )
 
+        actor_role = (
+            "admin"
+            if is_admin
+            else ("staff" if is_staff else ("customer_linked" if linked_customer is not None else "customer_guest"))
+        )
+
         # Lưu & chuyển tiếp tin nhắn text thường (không phải lệnh /...) từ khách hàng hoặc user mới
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp:
-            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
-            session.commit()
+            if not self._check_role_permission(session, actor_role, "inbound_inbox"):
+                self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
+                session.commit()
+            elif linked_customer is None:
+                deny_msg = "⛔ Tính năng nhắn tin trực tiếp hiện đang tạm khóa cho tài khoản chưa liên kết."
+                self.telegram.send_message(chat_id, deny_msg)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_msg}
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."
@@ -789,6 +822,10 @@ class TelegramBotAgent:
 
         if not is_setcamp and not is_staff and linked_customer is None:
             if cmd_first == "/start":
+                deny_start = self._check_role_permission(session, actor_role, "cmd_start_menu")
+                if deny_start:
+                    self.telegram.send_message(chat_id, deny_start)
+                    return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_start}
                 welcome_msg = (
                     "👋 <b>Chào mừng bạn đến với Ads Business OS!</b>\n\n"
                     "Tài khoản Telegram của bạn chưa được liên kết với hồ sơ khách hàng.\n"
@@ -881,6 +918,10 @@ class TelegramBotAgent:
 
         # Lệnh khẩn cấp /stopads hoặc nút "🛑 Tắt toàn bộ quảng cáo" (chỉ chat riêng khách hàng)
         if cmd_first == "/stopads" or text.strip() == "🛑 Tắt toàn bộ quảng cáo":
+            deny_stop = self._check_role_permission(session, actor_role, "cmd_stopads")
+            if deny_stop:
+                self.telegram.send_message(chat_id, deny_stop)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_stop}
             if chat_type != "private" or linked_customer is None:
                 reject_msg = "⛔ Vui lòng nhắn riêng (private) từ tài khoản Telegram đã liên kết để dùng lệnh tắt quảng cáo."
                 self.telegram.send_message(chat_id, reject_msg)
@@ -955,6 +996,20 @@ class TelegramBotAgent:
             except Exception:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "admin_only"}
+
+        # Kiểm tra Ma trận Quyền theo vai trò cho các lệnh /start, /menu, /balance, /accounts
+        perm_key_for_cmd: Optional[str] = None
+        if cmd_first in ("/start", "/menu", "/help"):
+            perm_key_for_cmd = "cmd_start_menu"
+        elif cmd_first == "/balance":
+            perm_key_for_cmd = "cmd_balance"
+        elif account_list_command:
+            perm_key_for_cmd = "cmd_accounts"
+        if perm_key_for_cmd is not None:
+            deny_cmd = self._check_role_permission(session, actor_role, perm_key_for_cmd)
+            if deny_cmd:
+                self.telegram.send_message(chat_id, deny_cmd)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_cmd}
 
         # 2. Điều phối lệnh Bot hoặc Tự động phân loại tác vụ khách hàng
         sender_name = from_user.get("first_name") or username

@@ -322,6 +322,48 @@ class TelegramBotConnector:
         if not isinstance(result, dict) or result.get("ok") is not True or result.get("result") is not True:
             raise TelegramAPIError(f"Telegram chưa xác nhận menu lệnh cho chat {cid}.")
 
+    def set_group_commands(self, commands: list[dict[str, str]]) -> None:
+        """Cập nhật menu lệnh cho nhóm chat (scope=all_group_chats)."""
+        if self._use_mock:
+            raise TelegramAPIError("Cần cấu hình Bot Token thật trước khi cập nhật menu lệnh nhóm.")
+        for language_code in ("", "vi", "en"):
+            payload: dict[str, Any] = {"commands": commands, "scope": {"type": "all_group_chats"}}
+            if language_code:
+                payload["language_code"] = language_code
+            try:
+                response = httpx.post(
+                    f"https://api.telegram.org/bot{self._token}/setMyCommands",
+                    json=payload,
+                    timeout=self._timeout,
+                )
+                response.raise_for_status()
+                result = response.json()
+            except (httpx.HTTPError, ValueError):
+                raise TelegramAPIError("Telegram chưa xác nhận cập nhật menu lệnh nhóm.") from None
+            if not isinstance(result, dict) or result.get("ok") is not True or result.get("result") is not True:
+                raise TelegramAPIError("Telegram chưa xác nhận cập nhật menu lệnh nhóm.")
+
+    def get_my_commands(self, scope: Optional[dict[str, Any]] = None) -> list[dict[str, str]]:
+        """Đọc danh sách menu lệnh thực tế đang lưu trên Telegram theo scope."""
+        if self._use_mock:
+            return []
+        payload: dict[str, Any] = {}
+        if scope is not None:
+            payload["scope"] = scope
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{self._token}/getMyCommands",
+                json=payload,
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+            result = response.json()
+        except (httpx.HTTPError, ValueError):
+            return []
+        if isinstance(result, dict) and result.get("ok") is True and isinstance(result.get("result"), list):
+            return result["result"]
+        return []
+
     def delete_webhook(self) -> dict[str, Any]:
         """Xoá cấu hình Webhook (để chuyển sang chế độ Polling)."""
         if self._use_mock:
