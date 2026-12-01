@@ -1,3 +1,4 @@
+import { createElement, type ReactNode } from "react";
 import type { AssetRow } from "../../components/workspace/AssetTable";
 import type { AdsCheckSummary, PixelItem, ScannedAccountFields, ScanResult, SyncedAdAccount, SyncedBM, SyncedPageItem, ViaProfile } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
@@ -27,11 +28,25 @@ const disableReasons: Record<string, string> = {
 export const roleNames: Record<string, string> = { ADMIN: "Quản trị", ADVERTISER: "Nhà quảng cáo", ANALYST: "Nhà phân tích" };
 
 export const accountColumns = [
-  { id: "type", label: "Loại / BM" }, { id: "balance", label: "Số dư", currency: true, numeric: true },
-  { id: "spend", label: "Đã tiêu", currency: true, numeric: true }, { id: "limit", label: "Limit/ngày", currency: true, numeric: true },
-  { id: "threshold", label: "Ngưỡng", currency: true, numeric: true }, { id: "cap", label: "Spend cap", currency: true, numeric: true },
-  { id: "card", label: "Thẻ", billing: true, numeric: true }, { id: "role", label: "Quyền" },
-  { id: "timezone", label: "Múi giờ" }, { id: "created", label: "Ngày tạo", numeric: true }, { id: "pixels", label: "Pixel", numeric: true },
+  { id: "type", label: "Loại TK" },
+  { id: "bm1", label: "BM (Dòng 1)" },
+  { id: "bm2", label: "BM (Dòng 2)" },
+  { id: "balance", label: "Quỹ hiện có", currency: true, numeric: true },
+  { id: "spend", label: "Tổng tiêu", currency: true, numeric: true },
+  { id: "limit", label: "Limit/ngày", currency: true, numeric: true },
+  { id: "threshold", label: "Ngưỡng", currency: true, numeric: true },
+  { id: "threshold_rem", label: "Ngưỡng còn lại", currency: true, numeric: true },
+  { id: "cap", label: "Giới hạn chi tiêu", currency: true, numeric: true },
+  { id: "cap_rem", label: "Giới hạn còn lại", currency: true, numeric: true },
+  { id: "currency", label: "Tiền tệ" },
+  { id: "card", label: "Thẻ", billing: true },
+  { id: "admins", label: "SL Admin", numeric: true },
+  { id: "created", label: "Ngày tạo", numeric: true },
+  { id: "next_bill", label: "Ngày lập hóa đơn", numeric: true },
+  { id: "days_due", label: "Số ngày đến hạn TT", numeric: true },
+  { id: "country", label: "Quốc gia" },
+  { id: "disable_reason", label: "Lý do khóa" },
+  { id: "timezone", label: "Múi giờ" },
 ];
 export const bmColumns = [
   { id: "year", label: "Năm tạo", numeric: true }, { id: "accounts", label: "Số TKQC", numeric: true }, { id: "pages", label: "Fanpage", numeric: true },
@@ -73,24 +88,62 @@ function snapshotLog(timestamp: string | null | undefined, detail?: string | nul
   return { label: "Đã đồng bộ", tone: "live", lines: [`Lần cập nhật gần nhất ${fmtDate(timestamp, true)}.`, ...(detail ? [detail] : [])] };
 }
 
-export function accountRow(account: Account): AssetRow {
+export function accountRow(account: Account, onOpenSpendCap?: (account: Account) => void): AssetRow {
   const status = accountStatus(account);
   const amount = account.amount_spent ?? account.total_spend;
   const currency = account.currency?.toUpperCase();
   const money = (value?: number | null) => value == null ? "—" : currency ? moneyText(value, currency) : `${value}`;
+  const isBm = account.account_type === "BUSINESS" || account.account_type === "BM" || Boolean(account.owner_bm_id || account.bm_id);
+  const bm1 = account.owner_bm_name || account.owner_bm_id || account.business_name || account.bm_id || "—";
+  const bm2 = account.linked_bm_name || account.linked_bm_id || "—";
+  const capVal = account.spend_cap && account.spend_cap > 0 ? money(account.spend_cap) : "Chưa đặt";
+  const capCell: ReactNode = onOpenSpendCap
+    ? createElement(
+        "div",
+        { className: "inline-flex items-center gap-1.5" },
+        createElement("span", null, capVal),
+        createElement(
+          "button",
+          {
+            type: "button",
+            className: "ws-button",
+            style: { padding: "1px 6px", fontSize: 11 },
+            onClick: () => onOpenSpendCap(account),
+          },
+          "+ Đặt giới hạn"
+        )
+      )
+    : capVal;
+  const disableLabel =
+    account.disable_reason_label ||
+    (account.disable_reason && account.disable_reason !== "NONE"
+      ? disableReasons[account.disable_reason] || account.disable_reason
+      : "Bình thường");
   return {
     key: `account:${account.id}`, id: account.act_id, name: account.name || `act_${account.act_id}`,
     source: account.via_profile_name || account.via_uid, status,
     log: snapshotLog(account.last_scanned_at || account.updated_at, status.detail),
     spend: currency && amount != null ? { currency, amount } : undefined,
     cells: {
-      type: account.business_name || account.bm_id || (account.account_type === "BM" ? "BM" : "Cá nhân"),
-      balance: money(account.balance), spend: money(amount),
+      type: isBm ? "Business" : "Cá nhân",
+      bm1,
+      bm2,
+      balance: money(account.balance),
+      spend: money(amount),
       limit: account.ad_trust_dsl < 0 ? "Nolimit" : money(account.ad_trust_dsl),
-      threshold: money(account.threshold), cap: account.spend_cap ? money(account.spend_cap) : "Không đặt",
+      threshold: money(account.threshold_amount ?? account.threshold),
+      threshold_rem: account.threshold_remaining != null ? money(account.threshold_remaining) : "—",
+      cap: capCell,
+      cap_rem: account.spend_cap_remaining != null ? money(account.spend_cap_remaining) : "—",
+      currency: currency || "—",
       card: account.funding_source_summary || account.card_display || "Chưa gắn thẻ",
-      role: account.user_role ? roleNames[account.user_role] || account.user_role : "—",
-      timezone: account.timezone_name || "—", created: fmtDate(account.created_time), pixels: account.pixel_count ?? 0,
+      admins: account.admin_count ?? "—",
+      created: fmtDate(account.created_time_meta || account.created_time),
+      next_bill: account.next_bill_date ? fmtDate(account.next_bill_date) : "—",
+      days_due: account.days_to_due != null ? `${account.days_to_due} ngày` : "—",
+      country: account.business_country_code || account.country_code || "—",
+      disable_reason: disableLabel,
+      timezone: account.timezone_display || account.timezone_name || "—",
     },
   };
 }

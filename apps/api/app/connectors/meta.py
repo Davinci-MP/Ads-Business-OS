@@ -670,7 +670,9 @@ class MetaAdsConnector:
 
         fields = (
             "id,account_id,name,account_status,disable_reason,currency,"
-            "amount_spent,balance,spend_cap,adtrust_dsl,"
+            "amount_spent,balance,spend_cap,adtrust_dsl,created_time,"
+            "business_country_code,timezone_name,timezone_offset_hours_utc,"
+            "owner_business{id,name},business{id,name},"
             "funding_source_details{id,display_string,type}"
         )
         path = meta_ad_account_id.lstrip("/")
@@ -678,22 +680,26 @@ class MetaAdsConnector:
             payload = self._graph_get_object(
                 path,
                 {
-                    "fields": f"{fields},adspaymentcycle{{threshold_amount}},insights.date_preset(today){{spend}}",
+                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},users.summary(true)",
                     "access_token": token,
                 },
             )
         except MetaAPIError as exc:
             if exc.status_code != 400:
                 raise
-            payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
-            if payload.get("account_status") is None or payload.get("balance") is None:
-                raise
+            # Fallback an toàn: bỏ nhóm billing/insights/users nếu 1 sub-field bị từ chối, giữ nguyên các trường lõi
             try:
-                balance_check = Decimal(str(payload["balance"]))
-            except InvalidOperation:
-                raise exc from None
-            if not balance_check.is_finite() or balance_check > 0:
-                raise
+                payload = self._graph_get_object(
+                    path,
+                    {
+                        "fields": f"{fields},adspaymentcycle{{threshold_amount}}",
+                        "access_token": token,
+                    },
+                )
+            except MetaAPIError as exc2:
+                if exc2.status_code != 400:
+                    raise
+                payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
 
         status_code = int(payload.get("account_status", 1))
         disable_reason_code = int(payload.get("disable_reason", 0))
@@ -707,13 +713,63 @@ class MetaAdsConnector:
 
         threshold_data = payload.get("adspaymentcycle") or {}
         threshold_dec: Optional[Decimal] = None
+        next_bill_date: Optional[str] = None
         if isinstance(threshold_data, dict):
+            cycle_item = None
             if "data" in threshold_data and isinstance(threshold_data["data"], list) and threshold_data["data"]:
-                raw_t = threshold_data["data"][0].get("threshold_amount")
+                cycle_item = threshold_data["data"][0]
+            elif threshold_data:
+                cycle_item = threshold_data
+            if isinstance(cycle_item, dict):
+                raw_t = cycle_item.get("threshold_amount")
                 if raw_t is not None:
                     threshold_dec = _parse_meta_minor_amount(raw_t, currency)
-            elif threshold_data.get("threshold_amount") is not None:
-                threshold_dec = _parse_meta_minor_amount(threshold_data.get("threshold_amount"), currency)
+                raw_nbd = cycle_item.get("next_billing_date")
+                if raw_nbd:
+                    next_bill_date = str(raw_nbd).strip()[:32]
+
+        threshold_remaining_dec: Optional[Decimal] = None
+        if threshold_dec is not None:
+            threshold_remaining_dec = max(Decimal("0"), threshold_dec - balance_dec).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
+        spend_cap_remaining_dec: Optional[Decimal] = None
+        if spend_cap_dec is not None and spend_cap_dec > Decimal("0"):
+            spend_cap_remaining_dec = max(Decimal("0"), spend_cap_dec - spent_dec).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
+        days_to_due: Optional[int] = None
+        if next_bill_date:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            try:
+                nb_date = datetime.fromisoformat(next_bill_date.replace("Z", "+00:00")).date()
+                today_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+                days_to_due = (nb_date - today_vn).days
+            except ValueError:
+                days_to_due = None
+
+        users_obj = payload.get("users") or {}
+        admin_count: Optional[int] = None
+        if isinstance(users_obj, dict):
+            summary = users_obj.get("summary")
+            if isinstance(summary, dict) and summary.get("total_count") is not None:
+                admin_count = int(summary["total_count"])
+            elif isinstance(users_obj.get("data"), list):
+                admin_count = len(users_obj["data"])
+
+        owner_biz = payload.get("owner_business") if isinstance(payload.get("owner_business"), dict) else None
+        linked_biz = payload.get("business") if isinstance(payload.get("business"), dict) else None
+        owner_bm_id = str(owner_biz.get("id") or "").strip() or None if owner_biz else None
+        owner_bm_name = str(owner_biz.get("name") or "").strip() or None if owner_biz else None
+        linked_bm_id = str(linked_biz.get("id") or "").strip() or None if linked_biz else None
+        linked_bm_name = str(linked_biz.get("name") or "").strip() or None if linked_biz else None
+        if owner_bm_id and linked_bm_id == owner_bm_id:
+            linked_bm_id = None
+            linked_bm_name = None
+        account_type = "BUSINESS" if owner_bm_id else "PERSONAL"
 
         spend_today_dec = Decimal("0")
         insights_data = payload.get("insights") or {}
@@ -746,10 +802,53 @@ class MetaAdsConnector:
             "balance": float(balance_dec),
             "balance_str": str(balance_dec),
             "spend_cap": float(spend_cap_dec) if spend_cap_dec is not None else None,
+            "spend_cap_remaining": float(spend_cap_remaining_dec) if spend_cap_remaining_dec is not None else None,
             "adtrust_dsl": float(adtrust_dsl_dec) if adtrust_dsl_dec is not None else None,
             "billing_threshold": float(threshold_dec) if threshold_dec is not None else None,
+            "threshold_remaining": float(threshold_remaining_dec) if threshold_remaining_dec is not None else None,
+            "next_bill_date": next_bill_date,
+            "days_to_due": days_to_due,
+            "admin_count": admin_count,
+            "created_time": payload.get("created_time"),
+            "business_country_code": payload.get("business_country_code"),
+            "timezone_name": payload.get("timezone_name"),
+            "timezone_offset_hours_utc": payload.get("timezone_offset_hours_utc"),
+            "account_type": account_type,
+            "owner_bm_id": owner_bm_id,
+            "owner_bm_name": owner_bm_name,
+            "linked_bm_id": linked_bm_id,
+            "linked_bm_name": linked_bm_name,
             "card_display": card_display,
         }
+
+    def update_ad_account_spend_cap(
+        self,
+        meta_ad_account_id: str,
+        spend_cap: Optional[Decimal],
+        currency: str = "USD",
+    ) -> dict[str, Any]:
+        """Cập nhật hoặc xóa giới hạn chi tiêu (spend_cap) trên Meta Marketing API."""
+        act_path = meta_ad_account_id if meta_ad_account_id.startswith("act_") else f"act_{meta_ad_account_id}"
+        if self._use_mock:
+            return {"ok": True, "mode": "mock", "act_id": act_path, "spend_cap": float(spend_cap) if spend_cap else None}
+
+        token = self.token_for_source(act_path)
+        if not token:
+            raise MetaAPIError(f"Không tìm thấy token cho {act_path}")
+
+        if spend_cap is None or spend_cap <= Decimal("0"):
+            form_data = {"spend_cap_action": "DELETE", "access_token": token}
+        else:
+            offset = CURRENCY_OFFSET.get(currency.upper(), 100)
+            minor_val = int((spend_cap * Decimal(offset)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            form_data = {"spend_cap": str(minor_val), "access_token": token}
+
+        url = f"{self._base_url}/{act_path}"
+        with httpx.Client(timeout=self._timeout) as client:
+            resp = client.post(url, data=with_appsecret_proof(form_data))
+        if resp.status_code >= 400:
+            raise MetaAPIError(f"Meta API từ chối cập nhật spend_cap ({resp.status_code}): {resp.text}", status_code=resp.status_code)
+        return {"ok": True, "mode": "live", "act_id": act_path, "spend_cap": float(spend_cap) if spend_cap and spend_cap > 0 else None}
 
     def get_performance_insights(
         self,

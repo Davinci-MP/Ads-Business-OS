@@ -26,7 +26,7 @@ import struct
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -1583,8 +1583,17 @@ def fetch_accounts_for_bm_service(
         if norm and norm.get("url"):
             kwargs["proxy"] = norm["url"]
 
-    tier1_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,adtrust_dsl,timezone_name,business{id,name},adspaymentcycle{threshold_amount},funding_source_details{id,display_string,type}"
-    tier2_fields = "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,adtrust_dsl,timezone_name,funding_source_details{id,display_string,type}"
+    tier1_fields = (
+        "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,"
+        "adtrust_dsl,created_time,business_country_code,timezone_name,timezone_offset_hours_utc,"
+        "owner_business{id,name},business{id,name},adspaymentcycle{threshold_amount,next_billing_date},"
+        "users.summary(true),funding_source_details{id,display_string,type}"
+    )
+    tier2_fields = (
+        "account_id,id,name,account_status,disable_reason,currency,amount_spent,balance,spend_cap,"
+        "adtrust_dsl,created_time,business_country_code,timezone_name,timezone_offset_hours_utc,"
+        "owner_business{id,name},business{id,name},funding_source_details{id,display_string,type}"
+    )
     tier3_fields = "account_id,id,name,account_status,currency,amount_spent,balance,spend_cap"
 
     discovered_accounts_map: dict[str, dict[str, Any]] = {}
@@ -1700,9 +1709,46 @@ def fetch_accounts_for_bm_service(
             else ""
         ) or (f"{card_brand or 'CARD'} - {card_last4}" if card_last4 else None)
         acc = session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act_id))
+        owner_biz = raw_item.get("owner_business") if isinstance(raw_item.get("owner_business"), dict) else None
+        linked_biz = raw_item.get("business") if isinstance(raw_item.get("business"), dict) else None
+        owner_bm_id = str(owner_biz.get("id") or "").strip() or None if owner_biz else None
+        owner_bm_name = str(owner_biz.get("name") or "").strip() or None if owner_biz else None
+        linked_bm_id = str(linked_biz.get("id") or "").strip() or None if linked_biz else None
+        linked_bm_name = str(linked_biz.get("name") or "").strip() or None if linked_biz else None
+        if owner_bm_id and linked_bm_id == owner_bm_id:
+            linked_bm_id = None
+            linked_bm_name = None
+        acc_type = "BUSINESS" if (owner_bm_id or clean_bm) else "PERSONAL"
+
+        raw_cap = raw_item.get("spend_cap")
+        spend_cap_val = normalize_amount(raw_cap, curr) if raw_cap not in (None, "", "0", 0) else 0.0
+        raw_dr = raw_item.get("disable_reason")
+        dr_code = int(raw_dr) if isinstance(raw_dr, (int, float)) or (isinstance(raw_dr, str) and raw_dr.isdigit()) else None
+
+        next_bill: Optional[str] = None
+        days_due: Optional[int] = None
+        cycle = raw_item.get("adspaymentcycle")
+        if isinstance(cycle, dict):
+            c_item = (cycle.get("data") or [None])[0] if isinstance(cycle.get("data"), list) else cycle
+            if isinstance(c_item, dict) and c_item.get("next_billing_date"):
+                next_bill = str(c_item["next_billing_date"]).strip()[:32]
+                try:
+                    nb_date = datetime.fromisoformat(next_bill.replace("Z", "+00:00")).date()
+                    days_due = (nb_date - datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()).days
+                except ValueError:
+                    days_due = None
+
+        users_obj = raw_item.get("users")
+        adm_cnt: Optional[int] = None
+        if isinstance(users_obj, dict):
+            if isinstance(users_obj.get("summary"), dict) and users_obj["summary"].get("total_count") is not None:
+                adm_cnt = int(users_obj["summary"]["total_count"])
+            elif isinstance(users_obj.get("data"), list):
+                adm_cnt = len(users_obj["data"])
+
         if acc:
-            acc.account_type = "BM"
-            acc.bm_id = clean_bm
+            acc.account_type = acc_type
+            acc.bm_id = owner_bm_id or clean_bm
             if via_id and not acc.via_profile_id:
                 acc.via_profile_id = via_id
             acc.name = str(raw_item.get("name") or acc.name or f"TKQC {act_id}")
@@ -1716,6 +1762,32 @@ def fetch_accounts_for_bm_service(
             acc.ad_trust_dsl = ad_trust_dsl
             acc.hidden_limit = ad_trust_dsl
             acc.total_spend = total_spend
+            acc.amount_spent = total_spend
+            acc.spend_cap = spend_cap_val
+            if raw_item.get("created_time"):
+                acc.created_time_meta = str(raw_item["created_time"])[:64]
+            if raw_item.get("business_country_code"):
+                acc.business_country_code = str(raw_item["business_country_code"])[:16]
+                acc.country_code = str(raw_item["business_country_code"])[:16]
+            if dr_code is not None:
+                acc.disable_reason_code = dr_code
+            if owner_bm_id:
+                acc.owner_bm_id = owner_bm_id
+                acc.owner_bm_name = owner_bm_name
+                acc.business_name = owner_bm_name
+            if linked_bm_id:
+                acc.linked_bm_id = linked_bm_id
+                acc.linked_bm_name = linked_bm_name
+            if next_bill:
+                acc.next_bill_date = next_bill
+            if days_due is not None:
+                acc.days_to_due = days_due
+            if adm_cnt is not None:
+                acc.admin_count = adm_cnt
+            if raw_item.get("timezone_name"):
+                acc.timezone_name = str(raw_item["timezone_name"])[:64]
+            if raw_item.get("timezone_offset_hours_utc") is not None:
+                acc.timezone_offset_hours_utc = float(raw_item["timezone_offset_hours_utc"])
             if card_brand:
                 acc.payment_card_brand = card_brand
             if card_last4:
@@ -1727,8 +1799,8 @@ def fetch_accounts_for_bm_service(
         else:
             acc = SyncedAdAccount(
                 via_profile_id=via_id or (via.id if via else None),
-                bm_id=clean_bm,
-                account_type="BM",
+                bm_id=owner_bm_id or clean_bm,
+                account_type=acc_type,
                 act_id=act_id,
                 name=str(raw_item.get("name") or f"TKQC {act_id}"),
                 account_status=stat_num,
@@ -1740,6 +1812,21 @@ def fetch_accounts_for_bm_service(
                 ad_trust_dsl=ad_trust_dsl,
                 hidden_limit=ad_trust_dsl,
                 total_spend=total_spend,
+                amount_spent=total_spend,
+                spend_cap=spend_cap_val,
+                created_time_meta=str(raw_item["created_time"])[:64] if raw_item.get("created_time") else None,
+                business_country_code=str(raw_item["business_country_code"])[:16] if raw_item.get("business_country_code") else None,
+                country_code=str(raw_item.get("business_country_code") or "VN")[:16],
+                disable_reason_code=dr_code,
+                owner_bm_id=owner_bm_id,
+                owner_bm_name=owner_bm_name,
+                business_name=owner_bm_name,
+                linked_bm_id=linked_bm_id,
+                linked_bm_name=linked_bm_name,
+                next_bill_date=next_bill,
+                days_to_due=days_due,
+                admin_count=adm_cnt if adm_cnt is not None else 1,
+                timezone_offset_hours_utc=float(raw_item["timezone_offset_hours_utc"]) if raw_item.get("timezone_offset_hours_utc") is not None else None,
                 payment_card_brand=card_brand,
                 payment_card_last4=card_last4,
                 funding_source_last_four=card_last4,
@@ -2828,6 +2915,45 @@ def serialize_synced_ad_account(acc: SyncedAdAccount) -> dict[str, Any]:
     customer_id = acc.customer_id
     customer_name = acc.customer.name if acc.customer else None
 
+    bal_dec = Decimal(str(acc.balance or 0))
+    thresh_val = getattr(acc, "threshold_amount", 0.0) or acc.threshold or 0.0
+    thresh_dec = Decimal(str(thresh_val))
+    thresh_rem = (
+        float(max(Decimal("0"), thresh_dec - bal_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        if thresh_dec > 0
+        else None
+    )
+
+    spent_val = getattr(acc, "amount_spent", 0.0) or acc.total_spend or 0.0
+    spent_dec = Decimal(str(spent_val))
+    cap_val = getattr(acc, "spend_cap", None)
+    cap_dec = Decimal(str(cap_val)) if cap_val is not None else Decimal("0")
+    cap_rem = (
+        float(max(Decimal("0"), cap_dec - spent_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        if cap_dec > 0
+        else None
+    )
+
+    dr_code = getattr(acc, "disable_reason_code", None)
+    dr_map = {
+        0: "Bình thường",
+        1: "Vi phạm chính sách",
+        2: "IP / Hoạt động bất thường",
+        3: "Rủi ro thanh toán",
+        4: "Khóa xám (Gray Account)",
+        5: "Đang xét duyệt (AFC)",
+        6: "Vi phạm doanh nghiệp",
+        7: "Khóa vĩnh viễn",
+    }
+    dr_label = dr_map.get(dr_code) if dr_code is not None else None
+    tz_name = getattr(acc, "timezone_name", None) or None
+    tz_off = getattr(acc, "timezone_offset_hours_utc", None)
+    tz_display = (
+        f"{tz_name} ({'+' if tz_off >= 0 else ''}{int(tz_off) if float(tz_off).is_integer() else tz_off})"
+        if tz_name and tz_off is not None
+        else tz_name
+    )
+
     return {
         "id": acc.id,
         "via_profile_id": acc.via_profile_id,
@@ -2865,7 +2991,22 @@ def serialize_synced_ad_account(acc: SyncedAdAccount) -> dict[str, Any]:
         "tax_status": getattr(acc, "tax_status", None) or None,
         "admin_count": getattr(acc, "admin_count", None) or None,
         "spend_cap": getattr(acc, "spend_cap", None),
+        "spend_cap_remaining": cap_rem,
+        "threshold_remaining": thresh_rem,
+        "spend_today": getattr(acc, "spend_today", None),
         "created_time": acc.created_time.isoformat() if getattr(acc, "created_time", None) else None,
+        "created_time_meta": getattr(acc, "created_time_meta", None),
+        "next_bill_date": getattr(acc, "next_bill_date", None),
+        "days_to_due": getattr(acc, "days_to_due", None),
+        "business_country_code": getattr(acc, "business_country_code", None) or getattr(acc, "country_code", None),
+        "disable_reason_code": dr_code,
+        "disable_reason_label": dr_label,
+        "owner_bm_id": getattr(acc, "owner_bm_id", None) or acc.bm_id,
+        "owner_bm_name": getattr(acc, "owner_bm_name", None) or getattr(acc, "business_name", None),
+        "linked_bm_id": getattr(acc, "linked_bm_id", None),
+        "linked_bm_name": getattr(acc, "linked_bm_name", None),
+        "timezone_offset_hours_utc": tz_off,
+        "timezone_display": tz_display,
         "business_name": getattr(acc, "business_name", None),
         "is_prepay": getattr(acc, "is_prepay", None),
         "last_scanned_at": acc.last_scanned_at.isoformat() if getattr(acc, "last_scanned_at", None) else None,
