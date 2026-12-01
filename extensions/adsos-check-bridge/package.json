@@ -1,0 +1,14 @@
+{
+  "name": "adsos-check-bridge-builder",
+  "private": true,
+  "version": "2.3.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build_dist.mjs"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.5.16",
+    "esbuild": "^0.25.0",
+    "javascript-obfuscator": "^4.1.1"
+  }
+}

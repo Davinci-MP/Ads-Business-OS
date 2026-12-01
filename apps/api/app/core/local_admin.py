@@ -85,19 +85,28 @@ def require_bridge_token(
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
 ) -> None:
-    """Xác thực VIA Bridge Token (X-Bridge-Token hoặc Bearer) dành riêng cho 2 endpoint Bridge.
+    """Xác thực X-Extension-Key / X-Bridge-Token (hoặc Bearer) dành riêng cho Bridge & /adscheck?ext=1.
     Token này không phải JWT nên không thể truy cập các route quản trị/tài chính khác."""
-    from app.services.app_settings import verify_bridge_sync_token
+    from app.api.v1.extension_auth import resolve_extension_access_key
 
-    bridge_hdr = request.headers.get("x-bridge-token") or request.headers.get("X-Bridge-Token")
-    if bridge_hdr is not None:
-        if verify_bridge_sync_token(db, bridge_hdr):
-            return
-        raise HTTPException(401, "VIA Bridge Token không hợp lệ.")
+    ext_hdr = (
+        request.headers.get("x-extension-key")
+        or request.headers.get("X-Extension-Key")
+        or request.headers.get("x-bridge-token")
+        or request.headers.get("X-Bridge-Token")
+    )
+    if ext_hdr is not None:
+        ctx = resolve_extension_access_key(db, ext_hdr)
+        request.state.extension_key_ctx = ctx
+        return
 
     if credentials is not None and credentials.scheme.lower() == "bearer":
-        if verify_bridge_sync_token(db, credentials.credentials):
+        try:
+            ctx = resolve_extension_access_key(db, credentials.credentials)
+            request.state.extension_key_ctx = ctx
             return
+        except HTTPException:
+            pass
         from app.core.security import get_current_staff
 
         try:
@@ -105,11 +114,35 @@ def require_bridge_token(
         except HTTPException:
             user = None
         if user is not None and getattr(user, "role", None) == "OWNER" and getattr(user, "is_active", False):
+            request.state.extension_key_ctx = None
             return
-        raise HTTPException(401, "VIA Bridge Token hoặc phiên đăng nhập không hợp lệ.")
+        raise HTTPException(401, "Key Extension hoặc phiên đăng nhập không hợp lệ.")
 
     if request.client and request.client.host in {"127.0.0.1", "::1", "localhost", "testclient"}:
-        # Nếu chạy từ máy local không truyền token -> vẫn cho qua để debug local, nhưng nếu có token sai ở trên đã bị chặn 401
+        request.state.extension_key_ctx = None
         return
 
-    raise HTTPException(401, "Thiếu X-Bridge-Token để đồng bộ Bridge.")
+    raise HTTPException(401, "Thiếu X-Extension-Key hoặc X-Bridge-Token.")
+
+
+def require_adscheck_read_access(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+) -> None:
+    """Cho phép Admin (local/OWNER JWT) hoặc người giữ X-Extension-Key hợp lệ đọc dữ liệu /adscheck."""
+    ext_hdr = (
+        request.headers.get("x-extension-key")
+        or request.headers.get("X-Extension-Key")
+        or request.headers.get("x-bridge-token")
+        or request.headers.get("X-Bridge-Token")
+    )
+    if ext_hdr is not None:
+        from app.api.v1.extension_auth import resolve_extension_access_key
+
+        ctx = resolve_extension_access_key(db, ext_hdr)
+        request.state.extension_key_ctx = ctx
+        return
+
+    request.state.extension_key_ctx = None
+    require_local_admin_or_owner(request, credentials, db)

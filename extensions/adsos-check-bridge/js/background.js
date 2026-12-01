@@ -531,8 +531,10 @@ chrome.runtime.onStartup.addListener(() => { runShareSync(); });
 let _clickSynced = false;
 
 chrome.action.onClicked.addListener(async () => {
-  const adsUrl = chrome.runtime.getURL("ads.html");
-  const existing = await chrome.tabs.query({ url: adsUrl });
+  const stored = await chrome.storage.local.get(["adsosTargetOrigin"]);
+  const origin = String(stored.adsosTargetOrigin || "https://ads.vextech.vn").replace(/\/+$/, "");
+  const targetUrl = `${origin}/adscheck?ext=1`;
+  const existing = await chrome.tabs.query({ url: `${origin}/adscheck*` });
   if (existing && existing.length > 0 && existing[0].id != null) {
     await chrome.tabs.update(existing[0].id, { active: true });
     if (existing[0].windowId != null) {
@@ -540,7 +542,7 @@ chrome.action.onClicked.addListener(async () => {
     }
     return;
   }
-  chrome.tabs.create({ url: adsUrl });
+  chrome.tabs.create({ url: targetUrl });
 });
 
 // ========================================

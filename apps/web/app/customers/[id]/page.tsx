@@ -17,6 +17,7 @@ import { moneyText, sumMoney } from "../../../lib/admin-utils.mjs";
 import CustomerSheets from "../../customer-sheets";
 import CustomerYearSummary from "../../customer-year-summary";
 import ClientBMPreferenceModal from "../../../components/client-bm-preference-modal";
+import { ExtensionKeyBox } from "../../../components/ExtensionKeyBox";
 import type { Customer } from "../../../types/admin";
 
 type CustomerReport = {
@@ -435,6 +436,8 @@ export default function CustomerDetailPage() {
                 Phí {feePct}
               </span>
             </div>
+
+            <ExtensionKeyBox customerId={c.id} />
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
               {tgUsername || tgChatId ? (

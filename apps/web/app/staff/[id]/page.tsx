@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ErrorNotice, Modal } from "../../../components/admin-ui";
+import { ExtensionKeyBox } from "../../../components/ExtensionKeyBox";
 import { deleteJson, fetchJson, patchJson, putJson } from "../../../lib/api";
 import type { Customer } from "../../../types/admin";
 
@@ -363,6 +364,7 @@ export default function StaffDetailPage() {
                 {s.role_title}
               </span>
             </div>
+            <ExtensionKeyBox staffId={s.id} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums dark:text-slate-300">
               <span>Ngày vào làm: <strong>{s.joined_at || "Chưa cập nhật"}</strong></span>
               <span>·</span>
