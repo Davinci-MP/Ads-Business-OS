@@ -1398,47 +1398,72 @@ class TelegramBotAgent:
     def _customer_balance_text(self, session: Session, customer: Customer) -> str:
         """Đọc số dư còn lại & ngày cập nhật chi tiêu mới nhất trên Google Sheet snapshot của khách."""
         from zoneinfo import ZoneInfo
+        from app.connectors.sheets import SheetsAPIError, SheetsAuthError
         from app.models.sheet_reports import SheetReportCustomerLink
+        from app.services.customer_sheets import read_customer_direct_sheet_tab
         from app.services.daily_customer_report import _fmt_vnd, _resolve_current_source
         from app.services.sheet_report_store import latest_snapshot
 
         vn_tz = ZoneInfo("Asia/Ho_Chi_Minh")
         now_vn = __import__("datetime").datetime.now(vn_tz)
-        source = _resolve_current_source(session, now_vn.strftime("%Y-%m"))
-        if source is None:
-            return "ℹ️ Chưa có nguồn bảng Google Sheet nào được cấu hình cho kỳ hiện tại."
+        period = now_vn.strftime("%Y-%m")
+        direct_url_raw = (customer.public_sheet_url or customer.sheet_url or "").strip()
 
-        snapshot = latest_snapshot(session, source.id)
-        link = session.scalar(
-            select(SheetReportCustomerLink).where(
-                SheetReportCustomerLink.source_id == source.id,
-                SheetReportCustomerLink.customer_id == customer.id,
-                SheetReportCustomerLink.active.is_(True),
-            )
-        )
-        if not snapshot or not link:
-            return (
-                f"ℹ️ Khách hàng <b>{html.escape(customer.name)}</b> chưa được liên kết tab trên Google Sheet kỳ này."
-            )
+        tab: Optional[dict[str, Any]] = None
+        read_at = None
+        sheet_view_url: Optional[str] = (customer.public_sheet_url or "").strip() or None
 
-        tabs = snapshot.report.get("customers") or []
-        tab = next((t for t in tabs if t.get("sheet_id") == link.sheet_id), None)
+        # Ưu tiên 1: Đọc trực tiếp từ link Sheet Team/Khách (public_sheet_url hoặc sheet_url riêng)
+        if direct_url_raw:
+            try:
+                direct_res = read_customer_direct_sheet_tab(customer, period=period)
+                tab = direct_res.get("tab")
+                read_at = direct_res.get("read_at")
+                sheet_view_url = (customer.public_sheet_url or direct_res.get("public_sheet_url") or "").strip() or None
+            except SheetsAuthError as exc:
+                return (
+                    f"⚠️ Không có quyền đọc Google Sheet của <b>{html.escape(customer.name)}</b> ({html.escape(str(exc))}).\n"
+                    "Vui lòng share quyền <b>Xem</b> file Google Sheet này cho email Service Account trong Cài đặt → Tích hợp."
+                )
+            except (SheetsAPIError, ValueError) as exc:
+                return (
+                    f"⚠️ Không đọc được dữ liệu Google Sheet của <b>{html.escape(customer.name)}</b>: "
+                    f"{html.escape(str(exc))}"
+                )
+        else:
+            # Ưu tiên 2: Đọc từ snapshot SheetReportSource nội bộ (KHÔNG lộ link Sheet Nội bộ cho khách)
+            source = _resolve_current_source(session, period)
+            if source is None:
+                return "ℹ️ Chưa có nguồn bảng Google Sheet nào được cấu hình cho kỳ hiện tại."
+
+            snapshot = latest_snapshot(session, source.id)
+            link = session.scalar(
+                select(SheetReportCustomerLink).where(
+                    SheetReportCustomerLink.source_id == source.id,
+                    SheetReportCustomerLink.customer_id == customer.id,
+                    SheetReportCustomerLink.active.is_(True),
+                )
+            )
+            if not snapshot or not link:
+                return (
+                    f"ℹ️ Khách hàng <b>{html.escape(customer.name)}</b> chưa được liên kết tab trên Google Sheet kỳ này."
+                )
+
+            tabs = snapshot.report.get("customers") or []
+            tab = next((t for t in tabs if t.get("sheet_id") == link.sheet_id), None)
+            read_at = snapshot.read_at
+
         totals = (tab or {}).get("tab_source_totals") or {}
         month_spend = _fmt_vnd((totals.get("spend_vnd") or {}).get("value")) or "Chưa có số liệu"
         month_balance = _fmt_vnd((totals.get("current_balance") or {}).get("value")) or "Chưa có số liệu"
 
         daily_rows = (tab or {}).get("daily") or []
         latest_day = max((d.get("business_date") for d in daily_rows if d.get("business_date")), default=None)
-        read_at = snapshot.read_at
+        if read_at is None:
+            read_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         if read_at.tzinfo is None:
             read_at = read_at.replace(tzinfo=__import__("datetime").timezone.utc)
         read_stamp = read_at.astimezone(vn_tz).strftime("%H:%M %d/%m/%Y")
-
-        sheet_view_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
-        if not sheet_view_url and source is not None:
-            gid = (tab or {}).get("sheet_id") or link.sheet_id
-            if gid is not None:
-                sheet_view_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={gid}"
 
         lines = [
             f"💰 <b>NGÂN SÁCH KHÁCH HÀNG: {html.escape(customer.name)}</b>\n",
@@ -1451,7 +1476,7 @@ class TelegramBotAgent:
         if sheet_view_url:
             lines.append(f'• 🔗 Link bảng sheet: <a href="{html.escape(sheet_view_url, quote=True)}">Mở Google Sheet</a>')
         else:
-            lines.append("• 🔗 Link bảng sheet: ⚠️ Chưa có link view")
+            lines.append("• 🔗 Link bảng sheet: Chưa gắn link bảng công khai")
         return "\n".join(lines)
 
     def _customer_accounts_text(self, session: Session, customer: Customer, page: int) -> str:

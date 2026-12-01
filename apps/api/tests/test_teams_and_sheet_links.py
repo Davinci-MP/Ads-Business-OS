@@ -267,13 +267,34 @@ def test_sync_team_sheet_links_skips_hidden_tabs_and_respects_locked_urls(db, mo
         db.commit()
 
 
-def test_telegram_daily_report_balance_and_missing_sheet_warning(db):
+def test_telegram_daily_report_balance_and_missing_sheet_warning(db, monkeypatch):
     db.query(Customer).update({"is_active": False})
     db.flush()
 
     now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
     now_utc = now_vn.astimezone(timezone.utc)
     period = now_vn.strftime("%Y-%m")
+
+    monkeypatch.setattr(
+        "app.services.customer_sheets.read_customer_direct_sheet_tab",
+        lambda customer, period=None, connector=None: {
+            "tab": {
+                "sheet_id": 456,
+                "title": f"TG_LINK_OK T{now_vn.month}",
+                "tab_source_totals": {
+                    "spend_vnd": {"value": "15000000"},
+                    "current_balance": {"value": "5000000"},
+                },
+                "daily": [{"business_date": now_vn.date().isoformat()}],
+                "account_rows": [],
+            },
+            "spreadsheet_id": "1TeamSheetXyzAbCdEfGhIjKlMnOpQr",
+            "gid": 456,
+            "tab_title": f"TG_LINK_OK T{now_vn.month}",
+            "read_at": now_utc,
+            "public_sheet_url": customer.public_sheet_url,
+        },
+    )
 
     c_with_link = Customer(
         name="TG_LINK_OK",
@@ -622,4 +643,66 @@ def test_sync_team_sheet_links_auto_assigns_unassigned_customers_and_reports_con
         if team_id is not None:
             db.query(Team).filter(Team.id == team_id).delete()
         db.query(TelegramBotConfig).filter(TelegramBotConfig.id == tg_cfg.id).delete()
+        db.commit()
+
+
+def test_balance_and_daily_report_read_direct_from_team_public_sheet_url_without_internal_source(db, monkeypatch):
+    db.query(Customer).update({"is_active": False})
+    db.query(SheetReportSource).delete()
+    db.flush()
+
+    now_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+    now_utc = now_vn.astimezone(timezone.utc)
+    team_url = "https://docs.google.com/spreadsheets/d/1TeamPublicSheetAbCdEfGhIjKlMnOp/edit#gid=999"
+
+    cust = Customer(
+        name="TEST_35",
+        telegram_chat_id="35001",
+        telegram_username="test_35_user",
+        public_sheet_url=team_url,
+        public_sheet_url_source="TEAM_AUTO",
+        is_active=True,
+    )
+    db.add(cust)
+    db.commit()
+
+    def _fake_read_direct(customer, period=None, connector=None):
+        assert customer.id == cust.id
+        return {
+            "tab": {
+                "sheet_id": 999,
+                "title": "TEST T12",
+                "tab_source_totals": {
+                    "spend_vnd": {"value": "25000000"},
+                    "current_balance": {"value": "7500000"},
+                },
+                "daily": [{"business_date": now_vn.date().isoformat()}],
+                "account_rows": [],
+            },
+            "spreadsheet_id": "1TeamPublicSheetAbCdEfGhIjKlMnOp",
+            "gid": 999,
+            "tab_title": "TEST T12",
+            "read_at": now_utc,
+            "public_sheet_url": team_url,
+        }
+
+    monkeypatch.setattr("app.services.customer_sheets.read_customer_direct_sheet_tab", _fake_read_direct)
+
+    try:
+        # 1. /balance đọc trực tiếp từ tab gid=999 dù không có SheetReportSource nội bộ
+        bot = TelegramBotAgent()
+        balance_msg = bot._customer_balance_text(db, cust)
+        assert "25,000,000 đ" in balance_msg
+        assert "7,500,000 đ" in balance_msg
+        assert team_url in balance_msg
+
+        # 2. Báo cáo hàng ngày đọc trực tiếp từ tab gid=999 và trả đúng link #gid=999
+        report = build_customer_daily_report(db, cust, now=now_utc, sync_sheet=False)
+        assert report["month_spend"] == "25,000,000 đ"
+        assert report["month_balance"] == "7,500,000 đ"
+        assert report["sheet_url"] == team_url
+        html_msg = format_customer_daily_report_html(report)
+        assert team_url in html_msg
+    finally:
+        db.query(Customer).filter(Customer.id == cust.id).delete()
         db.commit()
