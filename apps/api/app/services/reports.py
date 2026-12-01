@@ -453,6 +453,7 @@ def customer_report(
     customer_id: int,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    month: Optional[str] = None,
 ) -> dict[str, Any]:
     """Báo cáo chi tiết 1 khách — dữ liệu chỉ lấy từ DB, không suy diễn (Phần 3)."""
     customer = db.get(Customer, customer_id)
@@ -542,7 +543,7 @@ def customer_report(
         ).get_customer_c4_suggestions(db, customer_id),
         "spend_reconciliation": __import__(
             "app.services.spend_reconciliation", fromlist=["reconcile_customer_sheet_vs_meta"]
-        ).reconcile_customer_sheet_vs_meta(db, customer_id, save_cache=True),
+        ).reconcile_customer_sheet_vs_meta(db, customer_id, period=month, save_cache=True),
         "fee_note": (
             f"fee_rate = {customer.fee_rate} theo cấu hình khách (D-021/D-037); "
             "khách khác 4% chưa được duyệt → vẫn hiển thị cấu hình nhưng không tự xác nhận"

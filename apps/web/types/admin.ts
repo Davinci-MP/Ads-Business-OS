@@ -13,10 +13,16 @@ export type Customer = {
   internal_sheet_url?: string | null;
   internal_sheet_tab_name?: string | null;
   public_sheet_url?: string | null;
+  discrepancy_month?: string | null;
   sheet_spend?: string | null;
   meta_spend?: string | null;
   spend_discrepancy?: string | null;
+  abs_discrepancy?: string | null;
   discrepancy_status?: string | null;
+  crm_account_count?: number | null;
+  sheet_account_count?: number | null;
+  mismatched_accounts_count?: number | null;
+  discrepancy_summary?: string | null;
   sync_time: string | null;
   sheet_sync_approval_status: string | null;
 };

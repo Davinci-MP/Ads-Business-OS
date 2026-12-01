@@ -8,7 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -85,16 +85,22 @@ def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.get("/customers")
-def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_customers(
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     from app.services.spend_reconciliation import get_spend_recon_cache
 
+    target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
     approvals: dict[int, str] = {}
     for approval in db.scalars(select(Approval).where(
         Approval.entity_type == "CUSTOMER_SHEET_SCHEDULE",
     ).order_by(Approval.id.desc())).all():
         if approval.entity_id.isdigit():
             approvals.setdefault(int(approval.entity_id), approval.status)
-    recon_cache = get_spend_recon_cache(db)
+    recon_cache = get_spend_recon_cache(db, month=target_month)
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
@@ -103,10 +109,16 @@ def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
          "internal_sheet_url": c.internal_sheet_url,
          "internal_sheet_tab_name": c.internal_sheet_tab_name,
          "public_sheet_url": c.public_sheet_url,
+         "discrepancy_month": (recon_cache.get(c.id) or {}).get("discrepancy_month") or target_month,
          "sheet_spend": (recon_cache.get(c.id) or {}).get("sheet_spend"),
          "meta_spend": (recon_cache.get(c.id) or {}).get("meta_spend"),
          "spend_discrepancy": (recon_cache.get(c.id) or {}).get("spend_discrepancy"),
+         "abs_discrepancy": (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
          "discrepancy_status": (recon_cache.get(c.id) or {}).get("discrepancy_status") or "NO_DATA",
+         "crm_account_count": (recon_cache.get(c.id) or {}).get("crm_account_count"),
+         "sheet_account_count": (recon_cache.get(c.id) or {}).get("sheet_account_count"),
+         "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
+         "discrepancy_summary": (recon_cache.get(c.id) or {}).get("discrepancy_summary"),
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
         for c in db.execute(select(Customer).order_by(Customer.name)).scalars().all()
     ]
@@ -200,6 +212,45 @@ def reconcile_and_backup_customer_endpoint(
     db.commit()
     item = res["results"][0] if res["results"] else None
     return {**res, "item": item}
+
+
+class ReconcileMonthRequest(BaseModel):
+    month: Optional[str] = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+@router.post("/customers/reconcile-month", dependencies=[Depends(require_local_admin_or_owner)])
+def reconcile_all_customers_for_month(
+    payload: Optional[ReconcileMonthRequest] = None,
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Đối soát chi tiêu Sheet khách ↔ Meta CRM cho toàn bộ khách hàng theo tháng YYYY-MM."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.services.spend_reconciliation import reconcile_customer_sheet_vs_meta
+
+    target_month = (payload.month if payload else None) or month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+    customers = db.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.id)).all()
+    mismatch_count = 0
+    matched_count = 0
+    no_data_count = 0
+    for c in customers:
+        res = reconcile_customer_sheet_vs_meta(db, c.id, period=target_month, save_cache=True)
+        st = res.get("discrepancy_status")
+        if st == "MISMATCH":
+            mismatch_count += 1
+        elif st == "MATCHED":
+            matched_count += 1
+        else:
+            no_data_count += 1
+    db.commit()
+    return {
+        "month": target_month,
+        "total_customers": len(customers),
+        "matched_count": matched_count,
+        "mismatch_count": mismatch_count,
+        "no_data_count": no_data_count,
+    }
 
 
 @router.post("/customers/sync-internal-sheet-links", dependencies=[Depends(require_local_admin_or_owner)])
