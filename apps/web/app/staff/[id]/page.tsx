@@ -31,7 +31,10 @@ type StaffDetail = {
     new_brought_count: number;
   };
   customers: Array<{
-    assignment_id: number;
+    assignment_id: number | null;
+    source?: "DIRECT" | "TEAM";
+    team_id?: number | null;
+    team_name?: string | null;
     customer_id: number;
     customer_name: string;
     customer_fee_rate: string;
@@ -47,6 +50,14 @@ type StaffDetail = {
     live_accounts: number;
     die_accounts: number;
     total_accounts: number;
+  }>;
+  team_assignments?: Array<{
+    id: number;
+    team_id: number;
+    team_name: string;
+    manage_full_team: boolean;
+    commission_basis: "ON_SERVICE_FEE" | "ON_SPEND";
+    commission_rate: string;
   }>;
 };
 
@@ -78,6 +89,11 @@ export default function StaffDetailPage() {
   const [month, setMonth] = useState(currentMonthVn);
   const [detail, setDetail] = useState<StaffDetail | null>(null);
   const [allCustomers, setAllCustomers] = useState<Customer[]>([]);
+  const [allTeams, setAllTeams] = useState<Array<{ id: number; name: string }>>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState<number>(0);
+  const [teamManageFull, setTeamManageFull] = useState<boolean>(true);
+  const [teamBasis, setTeamBasis] = useState<"ON_SERVICE_FEE" | "ON_SPEND">("ON_SERVICE_FEE");
+  const [teamRatePct, setTeamRatePct] = useState<string>("20");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -108,9 +124,10 @@ export default function StaffDetailPage() {
     if (!id) return;
     setLoading(true);
     setError(null);
-    const [detRes, custRes] = await Promise.allSettled([
+    const [detRes, custRes, teamRes] = await Promise.allSettled([
       fetchJson<StaffDetail>(`/staff-crm/${id}?month=${encodeURIComponent(month)}`),
       fetchJson<Customer[]>("/customers"),
+      fetchJson<{ items: Array<{ id: number; name: string }> }>("/teams"),
     ]);
     if (detRes.status === "fulfilled") {
       setDetail(detRes.value);
@@ -119,6 +136,13 @@ export default function StaffDetailPage() {
     }
     if (custRes.status === "fulfilled") {
       setAllCustomers(custRes.value.filter((c) => c.is_active));
+    }
+    if (teamRes.status === "fulfilled") {
+      const items = teamRes.value.items || [];
+      setAllTeams(items);
+      if (items.length > 0) {
+        setSelectedTeamId((prev) => (prev > 0 ? prev : items[0].id));
+      }
     }
     setLoading(false);
   }, [id, month]);
@@ -207,7 +231,7 @@ export default function StaffDetailPage() {
       }
       const rateDecimal = (pct / 100).toFixed(4);
       const nextAssignments = detail.customers
-        .filter((c) => c.customer_id !== draft.customer_id)
+        .filter((c) => c.source !== "TEAM" && c.customer_id !== draft.customer_id)
         .map((c) => ({
           customer_id: c.customer_id,
           acquisition_type: c.acquisition_type,
@@ -240,6 +264,63 @@ export default function StaffDetailPage() {
     try {
       await deleteJson(`/staff-crm/${id}/customers/${customerId}`);
       await load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addTeamAssignment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!id || !detail || saving || !selectedTeamId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const pct = Number(teamRatePct);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        throw new Error("Tỷ lệ hoa hồng Team phải từ 0 đến 100%.");
+      }
+      const rateDecimal = Number((pct / 100).toFixed(4));
+      const existing = (detail.team_assignments || []).filter((t) => t.team_id !== selectedTeamId);
+      const nextTeams = [
+        ...existing.map((t) => ({
+          team_id: t.team_id,
+          manage_full_team: t.manage_full_team,
+          commission_basis: t.commission_basis,
+          commission_rate: Number(t.commission_rate),
+        })),
+        {
+          team_id: selectedTeamId,
+          manage_full_team: teamManageFull,
+          commission_basis: teamBasis,
+          commission_rate: rateDecimal,
+        },
+      ];
+      await putJson(`/staff-crm/${id}/teams`, { team_assignments: nextTeams });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể gán Team cho nhân viên.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeTeamAssignment = async (teamId: number) => {
+    if (!id || !detail || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const nextTeams = (detail.team_assignments || [])
+        .filter((t) => t.team_id !== teamId)
+        .map((t) => ({
+          team_id: t.team_id,
+          manage_full_team: t.manage_full_team,
+          commission_basis: t.commission_basis,
+          commission_rate: Number(t.commission_rate),
+        }));
+      await putJson(`/staff-crm/${id}/teams`, { team_assignments: nextTeams });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể gỡ Team.");
     } finally {
       setSaving(false);
     }
@@ -389,7 +470,7 @@ export default function StaffDetailPage() {
               </thead>
               <tbody>
                 {detail.customers.map((row) => (
-                  <tr key={row.assignment_id}>
+                  <tr key={`${row.source || "DIRECT"}-${row.customer_id}`}>
                     <td>
                       <Link href={`/customers/${row.customer_id}`}>
                         <strong>{row.customer_name}</strong>
@@ -399,9 +480,16 @@ export default function StaffDetailPage() {
                       </small>
                     </td>
                     <td>
-                      <span className={`pill ${row.acquisition_type === "STAFF_BROUGHT" ? "good" : "warn"}`}>
-                        {row.acquisition_type === "STAFF_BROUGHT" ? "NV mang về" : "Công ty giao"}
-                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        <span className={`pill ${row.acquisition_type === "STAFF_BROUGHT" ? "good" : "warn"}`}>
+                          {row.acquisition_type === "STAFF_BROUGHT" ? "NV mang về" : "Công ty giao"}
+                        </span>
+                        <span className={`pill ${row.source === "TEAM" ? "good" : ""}`}>
+                          {row.source === "TEAM"
+                            ? `Theo Team${row.team_name ? `: ${row.team_name}` : ""}`
+                            : "Gán trực tiếp"}
+                        </span>
+                      </div>
                       {row.is_new_this_month && (
                         <small className="table-muted text-emerald-600">Mới tháng {month}</small>
                       )}
@@ -424,16 +512,18 @@ export default function StaffDetailPage() {
                     <td>
                       <div className="page-actions">
                         <button type="button" className="btn" onClick={() => openAssignModal(row)}>
-                          Sửa %
+                          {row.source === "TEAM" ? "Ghi đè % riêng" : "Sửa %"}
                         </button>
-                        <button
-                          type="button"
-                          className="btn danger"
-                          disabled={saving}
-                          onClick={() => void unassignCustomer(row.customer_id)}
-                        >
-                          Gỡ
-                        </button>
+                        {row.source !== "TEAM" && (
+                          <button
+                            type="button"
+                            className="btn danger"
+                            disabled={saving}
+                            onClick={() => void unassignCustomer(row.customer_id)}
+                          >
+                            Gỡ
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -442,6 +532,114 @@ export default function StaffDetailPage() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="admin-panel space-y-3">
+        <div className="admin-panel-header">
+          <div>
+            <h2>Quản lý theo Team / Công ty</h2>
+            <p className="table-muted">
+              Bật &ldquo;Quản lý toàn bộ Team&rdquo; để tự động áp dụng cho mọi khách thuộc Team (kể cả khách thêm mới) và cấp quyền Telegram Bot theo Team. Cấu hình riêng từng khách phía trên sẽ tự động ghi đè tỷ lệ Team.
+            </p>
+          </div>
+        </div>
+
+        {(detail.team_assignments || []).length > 0 && (
+          <div className="table-wrap w-full min-w-0 overflow-x-auto">
+            <table className="min-w-[640px]">
+              <thead>
+                <tr>
+                  <th>Team / Công ty</th>
+                  <th>Phạm vi</th>
+                  <th>Cách tính hoa hồng</th>
+                  <th>% Chia sẻ mặc định Team</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detail.team_assignments || []).map((t) => (
+                  <tr key={t.id || t.team_id}>
+                    <td>
+                      <strong>{t.team_name}</strong>
+                      <small className="table-muted">Team #{t.team_id}</small>
+                    </td>
+                    <td>
+                      <span className={`pill ${t.manage_full_team ? "good" : "warn"}`}>
+                        {t.manage_full_team ? "Quản lý toàn bộ Team" : "Chỉ ghi nhận thuộc Team"}
+                      </span>
+                    </td>
+                    <td>
+                      {t.commission_basis === "ON_SPEND" ? "Trên chi tiêu Meta" : "Trên phí dịch vụ"}
+                    </td>
+                    <td className="tabular-nums font-bold">
+                      {(Number(t.commission_rate) * 100).toFixed(2)}%
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn danger"
+                        disabled={saving}
+                        onClick={() => void removeTeamAssignment(t.team_id)}
+                      >
+                        Gỡ Team
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <form className="admin-form grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end" onSubmit={(e) => void addTeamAssignment(e)}>
+          <label>
+            Team / Công ty
+            <select
+              value={selectedTeamId}
+              onChange={(e) => setSelectedTeamId(Number(e.target.value))}
+            >
+              {allTeams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} (#{t.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Cơ sở tính %
+            <select
+              value={teamBasis}
+              onChange={(e) => setTeamBasis(e.target.value as "ON_SERVICE_FEE" | "ON_SPEND")}
+            >
+              <option value="ON_SERVICE_FEE">Trên phí dịch vụ</option>
+              <option value="ON_SPEND">Trên chi tiêu Meta</option>
+            </select>
+          </label>
+          <label>
+            % Chia sẻ mặc định
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              value={teamRatePct}
+              onChange={(e) => setTeamRatePct(e.target.value)}
+            />
+          </label>
+          <label className="flex items-center gap-2 pb-2">
+            <input
+              type="checkbox"
+              checked={teamManageFull}
+              onChange={(e) => setTeamManageFull(e.target.checked)}
+            />
+            <span>Quản lý toàn bộ Team</span>
+          </label>
+          <div>
+            <button type="submit" className="btn primary w-full" disabled={saving || !selectedTeamId}>
+              {saving ? "Đang lưu…" : "Lưu gán Team"}
+            </button>
+          </div>
+        </form>
       </section>
 
       {showEditModal && (

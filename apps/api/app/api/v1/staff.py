@@ -15,6 +15,7 @@ from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer
 from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.models.team import StaffTeamAssignment, Team
 from app.services import staff_crm as service
 
 router = APIRouter(
@@ -61,6 +62,17 @@ class StaffCustomerItem(BaseModel):
 
 class StaffCustomerAssignRequest(BaseModel):
     assignments: list[StaffCustomerItem] = Field(default_factory=list, max_length=500)
+
+
+class StaffTeamItem(BaseModel):
+    team_id: int
+    manage_full_team: bool = False
+    commission_basis: Literal["ON_SERVICE_FEE", "ON_SPEND"] = "ON_SERVICE_FEE"
+    commission_rate: Decimal = Field(Decimal("0.0000"), ge=0, le=1, max_digits=6, decimal_places=4)
+
+
+class StaffTeamAssignRequest(BaseModel):
+    team_assignments: list[StaffTeamItem] = Field(default_factory=list, max_length=100)
 
 
 @router.get("")
@@ -214,3 +226,47 @@ def unassign_staff_customer(
     service.sync_staff_telegram_scope(db)
     db.commit()
     return {"status": "UNASSIGNED", "staff_id": staff_id, "customer_id": customer_id}
+
+
+@router.put("/{staff_id}/teams")
+def set_staff_teams(
+    staff_id: int,
+    payload: StaffTeamAssignRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    member = db.get(StaffMember, staff_id)
+    if member is None:
+        raise HTTPException(404, "Không tìm thấy nhân viên")
+
+    incoming_ids = [item.team_id for item in payload.team_assignments]
+    if incoming_ids:
+        valid_tids = set(db.scalars(select(Team.id).where(Team.id.in_(incoming_ids))).all())
+        missing = [tid for tid in incoming_ids if tid not in valid_tids]
+        if missing:
+            raise HTTPException(404, f"Không tìm thấy Team: {missing}")
+
+    existing = {
+        ta.team_id: ta
+        for ta in db.scalars(
+            select(StaffTeamAssignment).where(StaffTeamAssignment.staff_id == staff_id)
+        ).all()
+    }
+    incoming_set = set(incoming_ids)
+    for tid, ta in existing.items():
+        if tid not in incoming_set:
+            ta.is_active = False
+
+    for item in payload.team_assignments:
+        ta = existing.get(item.team_id)
+        if ta is None:
+            ta = StaffTeamAssignment(staff_id=staff_id, team_id=item.team_id)
+            db.add(ta)
+        ta.manage_full_team = bool(item.manage_full_team)
+        ta.commission_basis = item.commission_basis
+        ta.commission_rate = item.commission_rate
+        ta.is_active = True
+
+    db.flush()
+    service.sync_staff_telegram_scope(db)
+    db.commit()
+    return {"staff_id": staff_id, "team_count": len(incoming_set)}

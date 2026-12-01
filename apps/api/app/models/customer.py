@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, ForeignKey, JSON, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, ForeignKey, JSON, Numeric, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -31,6 +31,10 @@ class Customer(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     sheet_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     sheet_tab_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
+    public_sheet_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    public_sheet_url_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    public_sheet_url_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     sync_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True, index=True)
     budget_alert_threshold_vnd: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2))
     portal_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
