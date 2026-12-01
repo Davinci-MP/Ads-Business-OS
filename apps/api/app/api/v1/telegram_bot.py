@@ -583,6 +583,31 @@ def reply_customer_telegram_message(
     return {"ok": True, "id": outbound.id, "chat_id": target_chat_id}
 
 
+class MarkMessagesReadRequest(BaseModel):
+    customer_id: Optional[int] = None
+    mark_all: bool = False
+
+
+@router.post("/messages/mark-read", dependencies=[Depends(require_telegram_admin)])
+def mark_telegram_messages_read(
+    body: MarkMessagesReadRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if not body.mark_all and body.customer_id is None:
+        raise HTTPException(status_code=400, detail="Cần truyền customer_id hoặc mark_all=true")
+    query = select(TelegramMessage).where(
+        TelegramMessage.direction == "INBOUND",
+        TelegramMessage.is_read.is_(False),
+    )
+    if not body.mark_all and body.customer_id is not None:
+        query = query.where(TelegramMessage.customer_id == body.customer_id)
+    rows = db.scalars(query).all()
+    for row in rows:
+        row.is_read = True
+    db.commit()
+    return {"ok": True, "marked_count": len(rows)}
+
+
 # --- Endpoints: Báo cáo ngân sách hàng ngày cho khách hàng ---
 
 

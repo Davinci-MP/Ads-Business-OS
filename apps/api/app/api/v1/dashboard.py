@@ -95,6 +95,7 @@ def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
+         "allow_bot_inbox": bool(c.allow_bot_inbox),
          "sheet_url": c.sheet_url, "sheet_tab_name": c.sheet_tab_name, "sync_time": c.sync_time,
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
         for c in db.execute(select(Customer).order_by(Customer.name)).scalars().all()
@@ -126,6 +127,7 @@ class CustomerCreate(BaseModel):
     sheet_url: Optional[str] = Field(None, max_length=1024)
     sheet_tab_name: Optional[str] = Field(None, max_length=255)
     sync_time: Optional[str] = Field(None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    allow_bot_inbox: Optional[bool] = None
 
     @field_validator("sheet_url")
     @classmethod
@@ -147,6 +149,24 @@ class SheetSyncApprovalRequest(BaseModel):
 
 class BudgetAlertThresholdUpdate(BaseModel):
     threshold_vnd: Optional[Decimal] = Field(..., ge=0, max_digits=18, decimal_places=2)
+
+
+class BotInboxUpdate(BaseModel):
+    allow_bot_inbox: bool
+
+
+@router.patch("/customers/{customer_id}/bot-inbox", dependencies=[Depends(require_local_admin_or_owner)])
+def update_customer_bot_inbox(
+    customer_id: int,
+    payload: BotInboxUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    cust = db.get(Customer, customer_id)
+    if cust is None:
+        raise HTTPException(404, "Không tìm thấy khách hàng")
+    cust.allow_bot_inbox = bool(payload.allow_bot_inbox)
+    db.commit()
+    return {"customer_id": cust.id, "allow_bot_inbox": bool(cust.allow_bot_inbox)}
 
 
 @router.patch("/customers/{customer_id}/budget-alert")
@@ -190,6 +210,8 @@ def update_customer(customer_id: int, payload: CustomerCreate, db: Session = Dep
         customer = account_service.update_customer_profile(db, customer_id, payload.name, payload.telegram_chat_id,
                                                             payload.telegram_username, payload.fee_rate,
                                                             payload.sheet_url, payload.sheet_tab_name, payload.sync_time)
+        if payload.allow_bot_inbox is not None:
+            customer.allow_bot_inbox = bool(payload.allow_bot_inbox)
         db.commit()
     except account_service.AccountError as exc:
         raise HTTPException(400, detail=str(exc)) from exc

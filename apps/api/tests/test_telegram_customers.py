@@ -121,9 +121,9 @@ def test_chat_la_bi_tu_choi_voi_thong_bao_trung_tinh(db):
     agent, tg, _ = _agent()
     chat = _chat_id()
     res = agent.process_update(db, _update(chat, "xin chào"))
-    assert res["status"] == "rejected" and res["reason"] == "unauthorized"
+    assert res["status"] == "processed" and res["tier"] == "unlinked_info"
     text = _last_text(tg)
-    assert "Từ chối truy cập" in text and chat in text
+    assert chat in text and "Chat ID" in text
     assert "ADSOS_" not in text  # không lộ tên biến môi trường nội bộ cho khách
 
 
@@ -349,7 +349,9 @@ def test_khach_chat_tu_do_di_qua_ai_voi_quyen_khach(db, monkeypatch):
     monkeypatch.setattr(AIOrchestrator, "process_chat", fake_chat)
     agent, tg, _ = _agent()
     chat = _chat_id()
-    _customer(db, "Khach E", chat)
+    cust_e = _customer(db, "Khach E", chat)
+    cust_e.allow_bot_inbox = True
+    db.commit()
     res = agent.process_update(db, _update(chat, "xin chao ban"))
     assert res["status"] == "processed" and _last_text(tg) == "Xin chào từ trợ lý"
     assert captured["role"] == "customer" and captured["telegram_chat_id"] == chat
