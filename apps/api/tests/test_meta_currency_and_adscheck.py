@@ -205,3 +205,131 @@ def test_adscheck_spend_cap_endpoint_sets_and_clears_cap(db):
         db.query(SyncedAdAccount).filter(SyncedAdAccount.id == acc.id).delete()
         db.query(ViaProfile).filter(ViaProfile.id == via.id).delete()
         db.commit()
+
+
+def test_bridge_token_syncs_via_and_ad_accounts_and_rejects_sensitive_routes(db):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+
+        # 1. Admin lấy VIA Bridge Token
+        tok_res = client.get("/api/v1/vias/bridge-token")
+        assert tok_res.status_code == 200
+        bridge_token = tok_res.json()["bridge_token"]
+        assert bridge_token.startswith("adsos_br_")
+
+        # 2. Sai X-Bridge-Token bị từ chối 401
+        bad_res = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Bridge-Token": "wrong_token"},
+            json={"fb_uid": "999888777", "ad_accounts": []},
+        )
+        assert bad_res.status_code == 401
+
+        # 3. Đúng X-Bridge-Token đồng bộ VIA + đầy đủ trường SyncedAdAccount
+        sync_res = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Bridge-Token": bridge_token},
+            json={
+                "fb_uid": "999888777",
+                "profile_name": "VIA Bridge Test",
+                "cookie": "c_user=999888777; xs=test_xs_val",
+                "eaab_token": "EAAB_test_token_1234567890",
+                "ad_accounts": [
+                    {
+                        "act_id": "777666555",
+                        "name": "TKQC Bridge Full",
+                        "account_status": 1,
+                        "currency": "USD",
+                        "ad_trust_dsl": 250.0,
+                        "threshold_amount": 500.0,
+                        "funding_source_summary": "VISA •••• 4242",
+                        "amount_spent": 120.5,
+                        "balance": 80.0,
+                        "spend_cap": 1000.0,
+                        "spend_today": 25.0,
+                        "admin_count": 3,
+                        "created_time_meta": "2025-01-15T10:00:00+0000",
+                        "owner_bm_id": "111222333",
+                        "owner_bm_name": "BM Owner Test",
+                        "linked_bm_id": "444555666",
+                        "linked_bm_name": "BM Linked Test",
+                        "disable_reason_code": 0,
+                        "business_country_code": "VN",
+                        "timezone_name": "Asia/Ho_Chi_Minh",
+                    }
+                ],
+            },
+        )
+        assert sync_res.status_code == 200
+        assert sync_res.json()["ok"] is True
+
+        via = db.query(ViaProfile).filter(ViaProfile.uid == "999888777").one()
+        acc = db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "777666555").one()
+        assert acc.via_profile_id == via.id
+        assert acc.ad_trust_dsl == 250.0
+        assert acc.threshold_amount == 500.0
+        assert acc.funding_source_summary == "VISA •••• 4242"
+        assert acc.amount_spent == 120.5
+        assert acc.balance == 80.0
+        assert acc.spend_cap == 1000.0
+        assert acc.spend_today == 25.0
+        assert acc.admin_count == 3
+        assert acc.owner_bm_id == "111222333"
+        assert acc.linked_bm_id == "444555666"
+        assert acc.business_country_code == "VN"
+
+        # 4. Fallback scan hoạt động với X-Bridge-Token
+        fb_res = client.post(
+            "/api/v1/adscheck/bridge-fallback-scan",
+            headers={"X-Bridge-Token": bridge_token},
+            json={"via_uid": "999888777"},
+        )
+        assert fb_res.status_code == 200
+        assert fb_res.json()["ok"] is True
+        assert fb_res.json()["count"] >= 1
+
+        # 5. Bridge Token bị từ chối 401/403 ở các endpoint JWT & quản trị từ remote IP
+        auth_me = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {bridge_token}", "X-Bridge-Token": bridge_token},
+        )
+        assert auth_me.status_code in (401, 403)
+
+        remote_client = TestClient(app, client=("203.0.113.10", 50000))
+        # Remote IP với X-Bridge-Token vẫn gọi được bridge-sync
+        remote_bridge = remote_client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Bridge-Token": bridge_token},
+            json={"fb_uid": "999888777", "ad_accounts": []},
+        )
+        assert remote_bridge.status_code == 200
+
+        # Remote IP với Bridge Token bị từ chối 401/403 ở các endpoint nhạy cảm khác
+        for sensitive_path in (
+            "/api/v1/vias",
+            "/api/v1/vias/bridge-token",
+            "/api/v1/adscheck/data",
+            "/api/v1/auth/me",
+        ):
+            resp = remote_client.get(
+                sensitive_path,
+                headers={
+                    "Authorization": f"Bearer {bridge_token}",
+                    "X-Bridge-Token": bridge_token,
+                },
+            )
+            assert resp.status_code in (401, 403), f"{sensitive_path} returned {resp.status_code}"
+        remote_client.close()
+
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "777666555").delete()
+        db.query(ViaProfile).filter(ViaProfile.uid == "999888777").delete()
+        db.commit()

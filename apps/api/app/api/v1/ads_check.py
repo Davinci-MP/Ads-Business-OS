@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.meta_proof import with_appsecret_proof
-from app.core.local_admin import require_local_admin_or_owner
+from app.core.local_admin import require_bridge_token, require_local_admin_or_owner
 from app.core.security import get_current_staff, log_staff_action
 from app.db import get_db
 from app.models.customer import Customer
@@ -801,3 +801,136 @@ def update_ad_account_spend_cap_endpoint(
             else f"Đã đặt giới hạn chi tiêu {acc.spend_cap:,.2f} {currency} cho {clean_act}."
         ),
     }
+
+
+class BridgeFallbackScanRequest(BaseModel):
+    access_token: Optional[str] = Field(None, description="Token EAAG/EAAB nhập tay hoặc từ trình duyệt")
+    via_uid: Optional[str] = Field(None, description="UID của VIA đang mở")
+    act_ids: Optional[list[str]] = Field(None, description="Danh sách ID tài khoản cần quét chi tiết")
+
+
+class BridgeSpendCapSyncRequest(BaseModel):
+    act_id: str
+    spend_cap: Optional[Decimal] = Field(None, ge=0)
+    update_on_meta: bool = False
+
+
+bridge_adscheck_router = APIRouter(
+    prefix="/adscheck",
+    tags=["adscheck-bridge"],
+    dependencies=[Depends(require_bridge_token)],
+)
+
+
+@bridge_adscheck_router.post("/bridge-fallback-scan")
+def bridge_fallback_scan_endpoint(
+    body: BridgeFallbackScanRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Quét TKQC bằng Token/API trên Server làm fallback khi Extension bị chặn/lỗi."""
+    from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.services.meta_tokens import build_job_connector, mock_blocked
+    from app.services.via_manager import decrypt_via_credentials
+
+    tok = str(body.access_token or "").strip()
+    conn: Optional[MetaAdsConnector] = None
+    source = "server_api"
+
+    if tok:
+        conn = MetaAdsConnector(access_token=tok, use_mock=False)
+        source = "manual_token"
+    elif body.via_uid:
+        via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
+        if via and via.encrypted_credentials:
+            try:
+                creds = decrypt_via_credentials(via.encrypted_credentials)
+                via_tok = str(
+                    creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token") or ""
+                ).strip()
+                if via_tok:
+                    conn = MetaAdsConnector(access_token=via_tok, use_mock=False)
+                    source = "via_stored_token"
+            except Exception:
+                pass
+
+    if conn is None:
+        sys_conn = build_job_connector(db)
+        if not mock_blocked(sys_conn):
+            conn = sys_conn
+            source = "server_system_token" if sys_conn.mode != "mock" else "mock"
+
+    items: list[dict[str, Any]] = []
+    api_error: Optional[str] = None
+    if conn is not None and conn.mode != "mock":
+        try:
+            raw_list = (
+                [{"id": f"act_{str(x).replace('act_', '').strip()}"} for x in (body.act_ids or [])]
+                if body.act_ids
+                else conn.get_ad_accounts()
+            )
+            for row in raw_list[:100]:
+                aid = str(row.get("id") or row.get("account_id") or "").replace("act_", "").strip()
+                if not aid:
+                    continue
+                try:
+                    health = conn.get_ad_account_billing_health(aid)
+                    items.append(health)
+                except MetaAPIError:
+                    if row.get("name"):
+                        items.append({**row, "act_id": aid, "account_id": aid})
+            return {"ok": True, "source": source, "count": len(items), "items": items}
+        except MetaAPIError as exc:
+            api_error = str(exc)
+            if tok:
+                raise HTTPException(400, f"Lỗi quét Meta API từ Server: {exc}")
+
+    # Fallback trả danh sách SyncedAdAccount đã lưu trong DB cho via_uid nếu đang không có token live
+    if body.via_uid:
+        via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
+        if via:
+            rows = db.scalars(
+                select(SyncedAdAccount)
+                .where(SyncedAdAccount.via_profile_id == via.id)
+                .order_by(SyncedAdAccount.id.desc())
+            ).all()
+            if rows:
+                return {
+                    "ok": True,
+                    "source": "db_cache",
+                    "count": len(rows),
+                    "items": [serialize_synced_ad_account(r) for r in rows],
+                }
+
+    if conn is not None and conn.mode == "mock" and settings.app_env != "production":
+        mock_rows = conn.get_ad_accounts()
+        return {"ok": True, "source": "mock", "count": len(mock_rows), "items": mock_rows}
+
+    raise HTTPException(
+        400,
+        api_error or "Chưa có Token hợp lệ trên Server. Hãy nhập tay Token EAAG/EAAB hoặc chuyển sang chế độ Extension.",
+    )
+
+
+@bridge_adscheck_router.post("/bridge-spend-cap")
+def bridge_spend_cap_endpoint(
+    body: BridgeSpendCapSyncRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Đồng bộ (hoặc cập nhật qua server) Spend Cap từ Extension qua X-Bridge-Token."""
+    clean_act = str(body.act_id).replace("act_", "").strip()
+    acc = db.scalar(
+        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([clean_act, f"act_{clean_act}"]))
+    )
+    if acc is None:
+        raise HTTPException(404, f"Không tìm thấy tài khoản {clean_act} trên CRM. Hãy Đồng bộ lên CRM trước.")
+
+    if body.update_on_meta:
+        return update_ad_account_spend_cap_endpoint(
+            act_id=clean_act,
+            body=SpendCapUpdateRequest(spend_cap=body.spend_cap),
+            db=db,
+        )
+
+    acc.spend_cap = float(body.spend_cap) if body.spend_cap is not None and body.spend_cap > 0 else 0.0
+    db.commit()
+    return {"ok": True, "account": serialize_synced_ad_account(acc)}

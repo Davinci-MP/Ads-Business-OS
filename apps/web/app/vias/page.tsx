@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { BridgeTokenModal } from "@/components/BridgeTokenModal";
 import {
   checkViaLive,
   checkViasLiveBulk,
@@ -83,6 +84,7 @@ export default function ViasFarmPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showExtensionModal, setShowExtensionModal] = useState(false);
+  const [showBridgeTokenModal, setShowBridgeTokenModal] = useState(false);
   const [showSetCampModal, setShowSetCampModal] = useState(false);
   const [targetSetCampViaId, setTargetSetCampViaId] = useState<number | undefined>(undefined);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -473,6 +475,10 @@ export default function ViasFarmPage() {
               </div>
             )}
           </div>
+          <button type="button" className="btn" onClick={() => setShowBridgeTokenModal(true)}>
+            <MonoIcon name="link" />
+            Bridge Token
+          </button>
           <button type="button" className="btn" onClick={() => setShowImportModal(true)}>
             <MonoIcon name="upload" />
             Nhập hàng loạt
@@ -522,7 +528,11 @@ export default function ViasFarmPage() {
               <MonoIcon name="plus" />
               Tạo VIA đầu tiên
             </button>
-            <button type="button" className="btn" onClick={() => setShowImportModal(true)}>
+            <button type="button" className="btn" onClick={() => setShowBridgeTokenModal(true)}>
+            <MonoIcon name="link" />
+            Bridge Token
+          </button>
+          <button type="button" className="btn" onClick={() => setShowImportModal(true)}>
               <MonoIcon name="upload" />
               Nhập hàng loạt
             </button>
@@ -928,6 +938,7 @@ export default function ViasFarmPage() {
       )}
 
       <ExtensionManagerModal isOpen={showExtensionModal} onClose={() => setShowExtensionModal(false)} />
+      <BridgeTokenModal open={showBridgeTokenModal} onClose={() => setShowBridgeTokenModal(false)} />
       <AutoSetCampModal isOpen={showSetCampModal} onClose={() => setShowSetCampModal(false)} vias={vias} defaultViaId={targetSetCampViaId} />
     </div>
   );

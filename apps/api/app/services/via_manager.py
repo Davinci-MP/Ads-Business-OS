@@ -4173,12 +4173,86 @@ def ingest_extension_payload(
                 except (ValueError, TypeError):
                     pass
 
-            raw_cap = acc.get("spend_cap") if acc.get("spend_cap") is not None else acc.get("daily_budget")
-            if raw_cap is not None and str(raw_cap) != "0":
+            raw_cap = acc.get("spend_cap")
+            if raw_cap is not None:
                 try:
                     c_val = float(raw_cap)
-                    synced_acc.daily_budget = c_val
-                    synced_acc.ad_trust_dsl = c_val
+                    synced_acc.spend_cap = c_val if c_val > 0 else 0.0
+                except (ValueError, TypeError):
+                    pass
+
+            raw_dsl = acc.get("ad_trust_dsl") if acc.get("ad_trust_dsl") is not None else acc.get("adtrust_dsl")
+            if raw_dsl is not None:
+                try:
+                    dsl_val = float(raw_dsl)
+                    synced_acc.ad_trust_dsl = dsl_val
+                    synced_acc.daily_budget = dsl_val
+                except (ValueError, TypeError):
+                    pass
+            elif acc.get("daily_budget") is not None:
+                try:
+                    db_val = float(acc["daily_budget"])
+                    synced_acc.daily_budget = db_val
+                    if not synced_acc.ad_trust_dsl:
+                        synced_acc.ad_trust_dsl = db_val
+                except (ValueError, TypeError):
+                    pass
+
+            if acc.get("spend_today") is not None:
+                try:
+                    synced_acc.spend_today = float(acc["spend_today"])
+                except (ValueError, TypeError):
+                    pass
+
+            if acc.get("admin_count") is not None:
+                try:
+                    synced_acc.admin_count = int(acc["admin_count"])
+                except (ValueError, TypeError):
+                    pass
+            elif isinstance(acc.get("users"), dict) and isinstance(acc["users"].get("summary"), dict):
+                tc = acc["users"]["summary"].get("total_count")
+                if tc is not None:
+                    try:
+                        synced_acc.admin_count = int(tc)
+                    except (ValueError, TypeError):
+                        pass
+
+            raw_created = acc.get("created_time_meta") or acc.get("created_time")
+            if raw_created:
+                synced_acc.created_time_meta = str(raw_created).strip()
+
+            owner_bm = acc.get("owner_business") if isinstance(acc.get("owner_business"), dict) else {}
+            linked_bm = acc.get("business") if isinstance(acc.get("business"), dict) else {}
+            if acc.get("owner_bm_id") or owner_bm.get("id"):
+                synced_acc.owner_bm_id = str(acc.get("owner_bm_id") or owner_bm.get("id")).strip()
+            if acc.get("owner_bm_name") or owner_bm.get("name"):
+                synced_acc.owner_bm_name = str(acc.get("owner_bm_name") or owner_bm.get("name")).strip()
+            if acc.get("linked_bm_id") or linked_bm.get("id"):
+                synced_acc.linked_bm_id = str(acc.get("linked_bm_id") or linked_bm.get("id")).strip()
+            if acc.get("linked_bm_name") or linked_bm.get("name"):
+                synced_acc.linked_bm_name = str(acc.get("linked_bm_name") or linked_bm.get("name")).strip()
+
+            raw_disable = acc.get("disable_reason_code") if acc.get("disable_reason_code") is not None else acc.get("disable_reason")
+            if raw_disable is not None:
+                try:
+                    synced_acc.disable_reason_code = int(raw_disable)
+                except (ValueError, TypeError):
+                    pass
+
+            if acc.get("business_country_code"):
+                synced_acc.business_country_code = str(acc["business_country_code"]).strip().upper()
+
+            if acc.get("timezone_offset_hours_utc") is not None:
+                try:
+                    synced_acc.timezone_offset_hours_utc = float(acc["timezone_offset_hours_utc"])
+                except (ValueError, TypeError):
+                    pass
+
+            if acc.get("next_billing_date"):
+                synced_acc.next_billing_date = str(acc["next_billing_date"]).strip()
+            if acc.get("days_to_due") is not None:
+                try:
+                    synced_acc.days_to_due = int(acc["days_to_due"])
                 except (ValueError, TypeError):
                     pass
 

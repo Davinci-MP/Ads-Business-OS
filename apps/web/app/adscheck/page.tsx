@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "../../components/admin-ui";
+import { BridgeTokenModal } from "../../components/BridgeTokenModal";
 import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
 import { AssetTable } from "../../components/workspace/AssetTable";
 import { ActionDrawer, adsDrawerActions, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
@@ -131,6 +132,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [settings, setSettings] = useState(() => initialSettings(storageKey));
   const [notes, setNotes] = useState(() => initialNotes(storageKey));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bridgeTokenOpen, setBridgeTokenOpen] = useState(false);
   const [list, setList] = useState<AssetResponse | null>(null);
   const [viaList, setViaList] = useState<{ items: ViaProfile[]; error?: string } | null>(null);
   const [viaId, setViaId] = useState(() => incomingVia() || loadSavedFilters()?.viaId || "");
@@ -455,6 +457,10 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           <label className="ws-run-field" title="Giao diện mẫu. Quét tài sản hiện dùng thời gian chờ của hệ thống.">
             Delay <input type="number" value={0} readOnly aria-label="Delay" />
           </label>
+          <button type="button" className="ws-button ws-toolbar-icon" onClick={() => setBridgeTokenOpen(true)}
+            aria-label="VIA Bridge Token" title="Lấy VIA Bridge Token cho Extension ADS">
+            <MonoIcon name="link" /> <span>Bridge Token</span>
+          </button>
           <button type="button" className="ws-button ws-toolbar-icon" onClick={() => void exportCsv(false)} disabled={exporting}
             aria-label="Xuất CSV" title="Xuất CSV"><MonoIcon name="export" /> <span>{exporting ? "Đang xuất…" : "Xuất CSV"}</span></button>
           {adsArea && <Link href="/campaigns" className="ws-button ws-toolbar-icon" title="Quản lý Camp" aria-label="Quản lý Camp">
@@ -594,6 +600,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         );
       })()}
       {settingsOpen && <SettingsModal audience="staff" settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
+      <BridgeTokenModal open={bridgeTokenOpen} onClose={() => setBridgeTokenOpen(false)} />
       {spendCapTarget && (
         <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
           <form
