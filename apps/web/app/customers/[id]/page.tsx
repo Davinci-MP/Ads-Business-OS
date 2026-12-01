@@ -13,7 +13,9 @@ import {
 } from "../../../lib/api";
 import { loadAllAccounts } from "../../../components/admin-data";
 import { ErrorNotice, Modal } from "../../../components/admin-ui";
+import { useUiPreferences } from "../../../components/ui-preferences";
 import { moneyText, sumMoney } from "../../../lib/admin-utils.mjs";
+import { convertAmount, formatMoney, plainAccountId } from "../../../lib/currency";
 import CustomerSheets from "../../customer-sheets";
 import CustomerYearSummary from "../../customer-year-summary";
 import ClientBMPreferenceModal from "../../../components/client-bm-preference-modal";
@@ -126,6 +128,10 @@ type CustomerReport = {
     meta_spend: string;
     spend_discrepancy: string | null;
     abs_discrepancy?: string | null;
+    sheet_spend_vnd?: string | null;
+    meta_spend_vnd?: string | null;
+    net_discrepancy_vnd?: string | null;
+    abs_discrepancy_vnd?: string | null;
     discrepancy_status: string;
     crm_account_count?: number;
     sheet_account_count?: number;
@@ -140,9 +146,14 @@ type CustomerReport = {
       assigned: boolean;
       in_c4: boolean;
       meta_spend: string;
+      meta_spend_native?: string;
+      meta_spend_vnd?: string;
       sheet_row_spend: string | null;
+      sheet_row_spend_vnd?: string | null;
       diff?: string;
+      diff_vnd?: string;
       abs_diff?: string;
+      abs_diff_vnd?: string;
       reason?: string;
     }>;
   };
@@ -156,12 +167,21 @@ type AccountStatusFilter = "ALL" | "LIVE" | "WARNING" | "DIE";
 export default function CustomerDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const { displayCurrency, fxRates, customerReportCache, setCustomerReportCache } = useUiPreferences();
 
-  const [report, setReport] = useState<CustomerReport | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    if (typeof window !== "undefined") {
+      const m = new URLSearchParams(window.location.search).get("month");
+      if (m && /^\d{4}-\d{2}$/.test(m)) return m;
+    }
+    return new Date().toISOString().slice(0, 7);
+  });
+  const cacheKey = `${id || ""}:${selectedMonth}`;
+  const [report, setReport] = useState<CustomerReport | null>(() => (customerReportCache[cacheKey] as CustomerReport) || null);
   const [profile, setProfile] = useState<Customer | null>(null);
   const [bmPref, setBmPref] = useState<ClientBMPreference | null>(null);
   const [allAccounts, setAllAccounts] = useState<SyncedAdAccount[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !customerReportCache[cacheKey]);
   const [error, setError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<DetailTab>("accounts");
@@ -192,13 +212,6 @@ export default function CustomerDetailPage() {
   const [editPublicSheetUrl, setEditPublicSheetUrl] = useState("");
   const [reconcileBusy, setReconcileBusy] = useState(false);
   const [reconcileMsg, setReconcileMsg] = useState<string | null>(null);
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    if (typeof window !== "undefined") {
-      const m = new URLSearchParams(window.location.search).get("month");
-      if (m && /^\d{4}-\d{2}$/.test(m)) return m;
-    }
-    return new Date().toISOString().slice(0, 7);
-  });
 
   // Assign TKQC modal states
   const [assignSelection, setAssignSelection] = useState<string[]>([]);
@@ -208,7 +221,13 @@ export default function CustomerDetailPage() {
 
   const loadAll = useCallback(async () => {
     if (!id) return;
-    setLoading(true);
+    const cached = customerReportCache[cacheKey] as CustomerReport | undefined;
+    if (cached) {
+      setReport(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     const [repRes, bmRes, custRes, accRes] = await Promise.allSettled([
       fetchJson<CustomerReport>(`/reports/customers/${id}?month=${encodeURIComponent(selectedMonth)}`),
@@ -222,9 +241,10 @@ export default function CustomerDetailPage() {
         setError(repRes.value.error);
       } else {
         setReport(repRes.value);
+        setCustomerReportCache(cacheKey, repRes.value);
         setThresholdInput(repRes.value.customer?.budget_alert_threshold_vnd ?? "");
       }
-    } else {
+    } else if (!cached) {
       setError(repRes.reason instanceof Error ? repRes.reason.message : "Không thể tải hồ sơ khách hàng.");
     }
 
@@ -265,8 +285,9 @@ export default function CustomerDetailPage() {
       const dot = (acc.status_dot || "").toUpperCase();
       if (statusFilter !== "ALL" && dot !== statusFilter) return false;
       if (q) {
-        const hay = `${acc.act_id} ${acc.name || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const plainQ = plainAccountId(q);
+        const hay = `${plainAccountId(acc.act_id)} act_${plainAccountId(acc.act_id)} ${acc.name || ""}`.toLowerCase();
+        if (!hay.includes(q) && !hay.includes(plainQ)) return false;
       }
       return true;
     });
@@ -281,9 +302,10 @@ export default function CustomerDetailPage() {
     const q = assignSearch.trim().toLowerCase();
     const filtered = !q
       ? allAccounts
-      : allAccounts.filter((acc) =>
-          `${acc.name || ""} act_${acc.act_id.replace(/^act_/, "")}`.toLowerCase().includes(q)
-        );
+      : allAccounts.filter((acc) => {
+          const clean = plainAccountId(acc.act_id).toLowerCase();
+          return `${acc.name || ""} ${clean} act_${clean}`.toLowerCase().includes(q);
+        });
     return [...filtered].sort((a, b) => {
       const aClean = a.act_id.replace(/^act_/, "");
       const bClean = b.act_id.replace(/^act_/, "");
@@ -674,7 +696,7 @@ export default function CustomerDetailPage() {
                     <div className="flex flex-wrap gap-1.5 font-mono">
                       {missing.map((actId) => (
                         <span key={actId} className="rounded bg-white px-2 py-0.5 font-bold text-amber-900 shadow-sm dark:bg-slate-900 dark:text-amber-200">
-                          act_{actId}
+                          {plainAccountId(actId)}
                         </span>
                       ))}
                     </div>
@@ -704,7 +726,7 @@ export default function CustomerDetailPage() {
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 dark:bg-slate-900"
                       >
                         <div>
-                          <code className="font-bold">act_{item.act_id}</code> ({item.name}) · Đang gán cho:{" "}
+                          <code className="font-bold">{plainAccountId(item.act_id)}</code> ({item.name}) · Đang gán cho:{" "}
                           <strong>{item.current_customer_name}</strong>
                         </div>
                         <div className="flex gap-2">
@@ -756,7 +778,7 @@ export default function CustomerDetailPage() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <input
                 type="search"
-                placeholder="Tìm theo act_... hoặc tên TKQC..."
+                placeholder="Tìm theo ID TKQC hoặc tên TKQC..."
                 value={accountQuery}
                 onChange={(e) => setAccountQuery(e.target.value)}
                 className="w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
@@ -811,7 +833,7 @@ export default function CustomerDetailPage() {
                       const pillClass = dot === "LIVE" ? "good" : dot === "DIE" ? "bad" : "warn";
                       return (
                         <tr key={acc.act_id}>
-                          <td className="mono tabular-nums">act_{acc.act_id.replace(/^act_/, "")}</td>
+                          <td className="mono tabular-nums">{plainAccountId(acc.act_id)}</td>
                           <td>
                             <strong>{acc.name}</strong>
                           </td>
@@ -978,12 +1000,12 @@ export default function CustomerDetailPage() {
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                    <div className="text-xs font-bold uppercase text-slate-500">Chi tiêu Meta vs Sheet</div>
+                    <div className="text-xs font-bold uppercase text-slate-500">Trên Meta vs Trên Sheet</div>
                     <div className="mt-1 text-sm font-extrabold tabular-nums">
-                      {moneyText(report.spend_reconciliation.meta_spend, report.spend_reconciliation.currency)}
+                      {formatMoney(convertAmount(report.spend_reconciliation.meta_spend_vnd ?? report.spend_reconciliation.meta_spend, "VND", displayCurrency, fxRates), displayCurrency)}
                       {" / "}
-                      {report.spend_reconciliation.sheet_spend !== null
-                        ? moneyText(report.spend_reconciliation.sheet_spend, report.spend_reconciliation.currency)
+                      {(report.spend_reconciliation.sheet_spend_vnd ?? report.spend_reconciliation.sheet_spend) !== null
+                        ? formatMoney(convertAmount(report.spend_reconciliation.sheet_spend_vnd ?? report.spend_reconciliation.sheet_spend, "VND", displayCurrency, fxRates), displayCurrency)
                         : "Chưa có số"}
                     </div>
                   </div>
@@ -995,8 +1017,8 @@ export default function CustomerDetailPage() {
                   </div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
                     <div className="text-xs font-bold uppercase text-slate-500">Tổng lệch tuyệt đối</div>
-                    <div className={`mt-1 text-base font-extrabold tabular-nums ${Number(report.spend_reconciliation.abs_discrepancy || 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
-                      {moneyText(report.spend_reconciliation.abs_discrepancy || "0", report.spend_reconciliation.currency)}
+                    <div className={`mt-1 text-base font-extrabold tabular-nums ${Number(report.spend_reconciliation.abs_discrepancy_vnd ?? report.spend_reconciliation.abs_discrepancy ?? 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                      {formatMoney(convertAmount(report.spend_reconciliation.abs_discrepancy_vnd ?? report.spend_reconciliation.abs_discrepancy ?? 0, "VND", displayCurrency, fxRates), displayCurrency)}
                     </div>
                   </div>
                 </div>
@@ -1007,8 +1029,8 @@ export default function CustomerDetailPage() {
                         <tr>
                           <th>ID TKQC &amp; Tên</th>
                           <th>Có trên C4:C</th>
-                          <th className="text-right">Chi tiêu Meta</th>
-                          <th className="text-right">Chi tiêu Sheet</th>
+                          <th className="text-right">Trên Meta ({displayCurrency})</th>
+                          <th className="text-right">Trên Sheet ({displayCurrency})</th>
                           <th className="text-right">Chênh lệch (+/-)</th>
                           <th>Kết luận</th>
                         </tr>
@@ -1016,7 +1038,9 @@ export default function CustomerDetailPage() {
                       <tbody>
                         {report.spend_reconciliation.accounts.map((acc) => {
                           const reason = acc.reason || "MATCHED";
-                          const diffNum = Number(acc.diff || 0);
+                          const metaVnd = acc.meta_spend_vnd ?? acc.meta_spend;
+                          const sheetVnd = acc.sheet_row_spend_vnd ?? acc.sheet_row_spend;
+                          const diffVnd = Number(acc.diff_vnd ?? acc.diff ?? 0);
                           const reasonLabel =
                             reason === "MISSING_ON_SHEET" ? "Thiếu ID trên Sheet" :
                             reason === "SHEET_UNDER" ? "Sheet nhập thiếu" :
@@ -1026,16 +1050,23 @@ export default function CustomerDetailPage() {
                           return (
                             <tr key={acc.act_id}>
                               <td>
-                                <div className="mono font-semibold">act_{acc.act_id}</div>
+                                <div className="mono font-semibold">{plainAccountId(acc.act_id)}</div>
                                 <small className="table-muted">{acc.name}</small>
                               </td>
                               <td>{acc.in_c4 ? "✓ Có" : "✕ Thiếu"}</td>
-                              <td className="mono text-right tabular-nums">{moneyText(acc.meta_spend, acc.currency)}</td>
                               <td className="mono text-right tabular-nums">
-                                {acc.sheet_row_spend !== null ? moneyText(acc.sheet_row_spend, acc.currency) : "—"}
+                                {formatMoney(convertAmount(metaVnd, "VND", displayCurrency, fxRates), displayCurrency)}
+                                {acc.meta_spend_native && acc.currency && acc.currency.toUpperCase() !== "VND" ? (
+                                  <div className="text-[11px] font-normal text-slate-400">
+                                    ({moneyText(acc.meta_spend_native, acc.currency)})
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="mono text-right tabular-nums">
+                                {sheetVnd !== null ? formatMoney(convertAmount(sheetVnd, "VND", displayCurrency, fxRates), displayCurrency) : "—"}
                               </td>
                               <td className={`mono text-right font-bold tabular-nums ${reason !== "MATCHED" ? "text-rose-600" : ""}`}>
-                                {diffNum > 0 ? "+" : ""}{moneyText(acc.diff || "0", acc.currency)}
+                                {diffVnd > 0 ? "+" : ""}{formatMoney(convertAmount(diffVnd, "VND", displayCurrency, fxRates), displayCurrency)}
                               </td>
                               <td>
                                 <span className={`pill ${reason === "MATCHED" ? "good" : "warn"}`}>
@@ -1489,7 +1520,7 @@ export default function CustomerDetailPage() {
               Tìm TKQC
               <input
                 type="search"
-                placeholder="Tìm theo tên hoặc ID act_..."
+                placeholder="Tìm theo tên hoặc ID TKQC..."
                 value={assignSearch}
                 onChange={(e) => setAssignSearch(e.target.value)}
               />
@@ -1514,7 +1545,7 @@ export default function CustomerDetailPage() {
                   return (
                     <option key={acc.act_id} value={acc.act_id}>
                       {isSuggested ? "✨ Có trên Sheet (C4:C) · " : ""}
-                      {acc.name} · act_{cleanId}{" "}
+                      {acc.name} · {cleanId}{" "}
                       {acc.customer_name ? `· ${acc.customer_name}` : "· Chưa gán"}
                     </option>
                   );

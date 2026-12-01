@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 — Tối ưu hiển thị Dashboard, Tiền tệ VND/USD, Đối soát đa ngoại tệ & Lưu trạng thái UI
+
+- `/dashboard`: Thêm bộ chọn ngày cụ thể (`YYYY-MM-DD`, mặc định hôm nay VN) cho 3 thẻ KPI (`Chi tiêu`, `Phí dịch vụ`, `Ngưỡng dư nợ TKQC`), lọc chỉ tổng hợp từ `SyncedAdAccount` đã gán cho khách hàng hoạt động và đang hoạt động trong tháng của ngày chọn (`LIVE` / có chi tiêu phát sinh).
+- `/customers` & `/customers/[id]`: Tách cột `Chi tiêu Meta (T{tháng})` và `Chi tiêu báo cáo (T{tháng})` cạnh `Đối soát (T{tháng})`, hiển thị rõ số tiền lệch VND bên cạnh badge; trên `/customers/[id]` hiển thị rõ `Trên Meta` vs `Trên Sheet` theo từng ID TKQC.
+- Bỏ toàn bộ tiền tố `act_` ở phần hiển thị (Web UI, `discrepancy_summary`, Cell Note backup, Telegram Bot, realtime monitor), chỉ giữ `act_` khi gọi Meta Graph API và hỗ trợ tìm kiếm có hoặc không có `act_`.
+- Thêm nút chuyển đổi tiền tệ toàn cục `VND | USD` trên header (`AppShell`), cấu hình tỷ giá quy đổi (`USD`, `GBP`, `EUR`, `THB` → `VND`) tại `/config` (tab Hệ thống), quy đổi đa ngoại tệ về VND bằng `Decimal` (`ROUND_HALF_UP`) trong `spend_reconciliation.py`.
+- Lưu trạng thái UI bền vững (`localStorage` + `GET/PUT /api/v1/preferences/ui`) và cache RAM 0ms cho danh sách khách theo tháng & báo cáo chi tiết khách khi điều hướng qua lại.
+- Kiểm thử: `npx.cmd tsc --noEmit`, `npm.cmd run build` (36 trang static + dynamic routes) và toàn bộ các suite pytest trọng tâm đều đạt.
+
 ## Cập nhật 2026-11-30 — Webhook PingPong Issuing
 
 - Thêm `POST /api/v1/webhooks/pingpong` nhận bốn topic Issuing. Xác minh chữ ký RSA trên body gốc, callback hợp lệ trả HTTP 200 với chuỗi `success` và ghi log tên sự kiện cùng SHA-256.

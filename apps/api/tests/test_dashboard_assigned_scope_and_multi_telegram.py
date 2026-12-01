@@ -172,3 +172,105 @@ def test_multi_telegram_customer_auth_daily_report_and_die_alert(db):
         db.delete(cust)
         db.delete(via)
         db.commit()
+
+
+def test_operational_dashboard_selected_date_and_ui_preferences(db):
+    from datetime import date, datetime, timezone
+    from decimal import Decimal
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models import AdAccount, Campaign, SpendSnapshot
+    from app.models.campaign import RECOGNITION_CONFIRMED
+    from app.models.spend import DATA_VERIFIED, SOURCE_META_API
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    via = ViaProfile(
+        uid="via_hist_01",
+        profile_name="VIA Hist",
+        profile_dir="profiles/via_hist_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust Hist", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    ad_acc = AdAccount(
+        meta_ad_account_id="act_9300000001",
+        name="TK Hist",
+        timezone_name="Asia/Ho_Chi_Minh",
+    )
+    db.add(ad_acc)
+    db.flush()
+
+    acc = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9300000001",
+        name="TK Hist",
+        account_status=1,
+        status_dot="LIVE",
+        currency="USD",
+        spend_today=Decimal("99.00"),
+        threshold_amount=Decimal("200.00"),
+    )
+    camp = Campaign(
+        meta_campaign_id="camp_hist_9300000001",
+        name="Camp Hist",
+        ad_account_id=ad_acc.id,
+        customer_id=cust.id,
+        recognition_status=RECOGNITION_CONFIRMED,
+        report_period_start=date(2026, 11, 28),
+        report_period_end=date(2026, 11, 28),
+    )
+    db.add_all([acc, camp])
+    db.flush()
+
+    snap = SpendSnapshot(
+        campaign_id=camp.id,
+        snapshot_at=datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc),
+        currency="USD",
+        spend_amount=Decimal("15.00"),
+        source=SOURCE_META_API,
+        data_status=DATA_VERIFIED,
+    )
+    db.add(snap)
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.get("/api/v1/dashboard/operational?date=2026-11-28")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["selected_date"] == "2026-11-28"
+        assert Decimal(body["metrics"]["today_spend_by_currency"]["USD"]) == Decimal("15.00")
+
+        put_res = client.put(
+            "/api/v1/preferences/ui",
+            json={
+                "display_currency": "USD",
+                "dashboard_date": "2026-11-28",
+                "customers_month": "2026-11",
+                "fx_rates": {"USD": 25500},
+            },
+        )
+        assert put_res.status_code == 200
+        get_res = client.get("/api/v1/preferences/ui")
+        assert get_res.status_code == 200
+        prefs = get_res.json()
+        assert prefs["display_currency"] == "USD"
+        assert prefs["dashboard_date"] == "2026-11-28"
+        assert prefs["customers_month"] == "2026-11"
+        assert prefs["fx_rates"]["USD"] == 25500
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.delete(snap)
+        db.delete(camp)
+        db.delete(acc)
+        db.delete(ad_acc)
+        db.delete(cust)
+        db.delete(via)
+        db.commit()

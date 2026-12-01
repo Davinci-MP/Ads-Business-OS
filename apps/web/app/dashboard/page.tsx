@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Empty, ErrorNotice, PageHeading } from "../../components/admin-ui";
 import { SpendChart } from "../../components/spend-chart";
+import { useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
+import { convertAmount, formatMoney, plainAccountId, sumConvertedAmounts } from "../../lib/currency";
 import type { OperationalDashboard } from "../../types/admin";
 
 type FilterKey =
@@ -133,10 +135,22 @@ function KpiCard({
 }
 
 export default function DashboardPage() {
+  const { prefs, displayCurrency, fxRates, updatePreferences } = useUiPreferences();
+  const [selectedDate, setSelectedDate] = useState<string>(() => prefs.dashboard_date || todayInVietnam());
   const [filter, setFilter] = useState<FilterKey>("last30");
   const [customFrom, setCustomFrom] = useState(todayInVietnam());
   const [customTo, setCustomTo] = useState(todayInVietnam());
   const [currency, setCurrency] = useState("USD");
+
+  useEffect(() => {
+    if (prefs.dashboard_date && prefs.dashboard_date !== selectedDate) {
+      setSelectedDate(prefs.dashboard_date);
+    }
+  }, [prefs.dashboard_date]);
+
+  useEffect(() => {
+    setCurrency(displayCurrency);
+  }, [displayCurrency]);
   const [accountTab, setAccountTab] = useState<AccountTab>("currency");
   const [commandTab, setCommandTab] = useState<CommandTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -169,6 +183,7 @@ export default function DashboardPage() {
     const controller = new AbortController();
     activeController.current = controller;
     const query = new URLSearchParams();
+    if (selectedDate) query.set("date", selectedDate);
     if (range.date_from) query.set("date_from", range.date_from);
     if (range.date_to) query.set("date_to", range.date_to);
     setLoading(true);
@@ -208,7 +223,7 @@ export default function DashboardPage() {
       .then((bills) => setPendingBills(bills || []))
       .catch(() => undefined);
     return controller;
-  }, [range.date_from, range.date_to]);
+  }, [range.date_from, range.date_to, selectedDate]);
 
   useEffect(() => {
     const controller = reload();
@@ -260,8 +275,9 @@ export default function DashboardPage() {
         if (accountTab === "currency" && account.currency !== currency) return false;
         if (accountTab === "active_spend" && Number(account.spend || 0) <= 0) return false;
         if (q) {
-          const hay = `${account.act_id} ${account.account_name} ${account.customer_name}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+          const plainQ = plainAccountId(q);
+          const hay = `${plainAccountId(account.act_id)} act_${plainAccountId(account.act_id)} ${account.account_name} ${account.customer_name}`.toLowerCase();
+          if (!hay.includes(q) && !hay.includes(plainQ)) return false;
         }
         return true;
       })
@@ -302,6 +318,21 @@ export default function DashboardPage() {
         description="Số liệu DB-first theo TKQC đang gán cho khách hàng; giữ riêng từng tiền tệ."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              <span>Ngày KPI:</span>
+              <input
+                type="date"
+                aria-label="Chọn ngày xem KPI"
+                value={selectedDate}
+                max={todayInVietnam()}
+                onChange={(e) => {
+                  const next = e.target.value || todayInVietnam();
+                  setSelectedDate(next);
+                  void updatePreferences({ dashboard_date: next });
+                }}
+                className="bg-transparent text-xs font-bold outline-none"
+              />
+            </label>
             {lastUpdatedAt && (
               <span className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 Cập nhật: {lastUpdatedAt}
@@ -336,32 +367,36 @@ export default function DashboardPage() {
       {/* Tầng 2: Hàng KPI lõi (5 thẻ gọn, tabular-nums) */}
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <KpiCard
-          label="Chi tiêu hôm nay"
+          label={selectedDate === todayInVietnam() ? "Chi tiêu hôm nay" : `Chi tiêu ngày ${selectedDate}`}
           value={
             initialLoading
               ? "—"
               : verified
-              ? moneyText(metrics?.today_spend_by_currency[currency], currency)
+              ? formatMoney(sumConvertedAmounts(metrics?.today_spend_by_currency, displayCurrency, fxRates), displayCurrency)
               : "Chưa xác minh"
           }
-          note={`${data?.business_date || "—"} · ${currency} · ${verified ? "Meta Verified" : "Mock/Chưa live"}`}
+          note={`${selectedDate || data?.business_date || "—"} · ${displayCurrency} · ${verified ? "Meta Verified" : "Mock/Chưa live"}`}
           tone={verified ? "emerald" : "amber"}
         />
         <KpiCard
-          label="Phí dịch vụ hôm nay"
+          label={selectedDate === todayInVietnam() ? "Phí dịch vụ hôm nay" : `Phí dịch vụ ${selectedDate}`}
           value={
             initialLoading
               ? "—"
               : verified
-              ? moneyText(metrics?.fee_by_currency[currency], currency)
+              ? formatMoney(sumConvertedAmounts(metrics?.fee_by_currency, displayCurrency, fxRates), displayCurrency)
               : "Chưa xác minh"
           }
-          note="Theo tỷ lệ phí từng khách"
+          note={`Theo tỷ lệ phí từng khách · ${displayCurrency}`}
         />
         <KpiCard
           label="Ngưỡng dư nợ TKQC"
-          value={initialLoading ? "—" : moneyText(metrics?.debt_threshold_by_currency[currency], currency)}
-          note={`${metrics?.assigned_accounts || 0} TKQC đang gán`}
+          value={
+            initialLoading
+              ? "—"
+              : formatMoney(sumConvertedAmounts(metrics?.debt_threshold_by_currency, displayCurrency, fxRates), displayCurrency)
+          }
+          note={`${metrics?.assigned_accounts || 0} TKQC hoạt động · ${displayCurrency}`}
           tone="amber"
         />
         <KpiCard
@@ -781,7 +816,7 @@ export default function DashboardPage() {
         <input
           type="search"
           aria-label="Tìm nhanh theo tên khách, ID TKQC hoặc lệnh"
-          placeholder="Tìm nhanh theo tên khách, ID TKQC (act_...) hoặc lệnh..."
+          placeholder="Tìm nhanh theo tên khách, ID TKQC hoặc lệnh..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="w-full max-w-md rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm focus:border-[#0070f3] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
@@ -840,13 +875,18 @@ export default function DashboardPage() {
                 <tbody>
                   {filteredAccounts.map((account) => (
                     <tr key={`${account.act_id}-${account.currency}`}>
-                      <td className="mono tabular-nums">act_{account.act_id}</td>
+                      <td className="mono tabular-nums">{plainAccountId(account.act_id)}</td>
                       <td>
                         <strong>{account.account_name}</strong>
                       </td>
                       <td>{account.customer_name}</td>
                       <td className="mono text-right text-base font-extrabold text-[#0070f3] tabular-nums">
-                        {moneyText(account.spend, account.currency)}
+                        {formatMoney(convertAmount(account.spend, account.currency, displayCurrency, fxRates), displayCurrency)}
+                        {account.currency && account.currency.toUpperCase() !== displayCurrency ? (
+                          <div className="text-[11px] font-medium text-slate-400">
+                            ({moneyText(account.spend, account.currency)})
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

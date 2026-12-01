@@ -463,6 +463,14 @@ def sync_internal_sheet_links(
     }
 
 
+def format_plain_account_id(raw: Any) -> str:
+    """Bỏ tiền tố act_ khi hiển thị ID TKQC cho người dùng."""
+    text = str(raw or "").strip()
+    if text.lower().startswith("act_"):
+        text = text[4:].strip()
+    return text
+
+
 def _raw_to_plain_str(raw: Any) -> str:
     """Chuyển giá trị ô Google Sheets (kể cả Decimal/float lớn) thành chuỗi nguyên vẹn, tránh 1.15E+15."""
     from decimal import Decimal, InvalidOperation

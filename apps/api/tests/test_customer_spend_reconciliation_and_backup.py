@@ -124,7 +124,8 @@ def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypa
     dry_item = dry_res["results"][0]
     assert dry_item["preserved_formula_cells"] == ["'RECON_TEST_CUST T12'!K2"]
     assert [c["range"] for c in dry_item["cells_to_write"]] == ["'RECON_TEST_CUST T12'!L2"]
-    assert "act_8800112233" in dry_item["cell_note"]
+    assert "8800112233" in dry_item["cell_note"]
+    assert "act_" not in dry_item["cell_note"]
 
     # 2. Ghi thật
     real_res = backup_customer_spend_to_internal_sheet(
@@ -140,7 +141,8 @@ def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypa
     assert written_calls[0]["spreadsheet_id"] == "INTERNAL_ADMIN_SHEET_12345678"
     assert written_calls[0]["sheet_id"] == 888
     assert [c["range"] for c in written_calls[0]["cells_to_write"]] == ["'RECON_TEST_CUST T12'!L2"]
-    assert "act_8800112233" in written_calls[0]["note_cell"]["note"]
+    assert "8800112233" in written_calls[0]["note_cell"]["note"]
+    assert "act_" not in written_calls[0]["note_cell"]["note"]
 
     # 3. Chạy lại lần 2 với số liệu không đổi -> phải skip an toàn (chống spam API)
     second_res = backup_customer_spend_to_internal_sheet(
@@ -318,4 +320,59 @@ def test_reconcile_non_canceling_plus_10m_and_minus_10m_and_month_cache(db, monk
         client.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_fx_conversion_and_no_act_prefix_in_reconciliation(db, monkeypatch):
+    from decimal import Decimal
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    via = ViaProfile(
+        uid="via_fx_01",
+        profile_name="VIA FX",
+        profile_dir="profiles/via_fx_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust FX",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/fx_sheet/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+
+    db.add_all([
+        SyncedAdAccount(
+            via_profile_id=via.id, customer_id=cust.id, act_id="9400000001",
+            name="TK USD", status_dot="LIVE", currency="USD", amount_spent=100.0, total_spend=100.0,
+        ),
+        SyncedAdAccount(
+            via_profile_id=via.id, customer_id=cust.id, act_id="9400000002",
+            name="TK GBP", status_dot="LIVE", currency="GBP", amount_spent=10.0, total_spend=10.0,
+        ),
+    ])
+    db.commit()
+
+    def fake_tab(c, period=None, **kw):
+        return {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "2545000"}},
+                "c4_act_ids": ["9400000001", "9400000002"],
+                "account_rows": [
+                    {"account_id": "9400000001", "spend_vnd": "2545000"},
+                    {"account_id": "9400000002", "spend_vnd": "300000"},
+                ],
+            }
+        }
+
+    monkeypatch.setattr("app.services.spend_reconciliation.read_customer_direct_sheet_tab", fake_tab)
+
+    recon = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=False)
+    # 100 USD * 25450 + 10 GBP * 32100 = 2545000 + 321000 = 2866000 VND
+    assert recon["meta_spend_vnd"] == "2866000"
+    assert recon["abs_discrepancy_vnd"] == "21000"
+    assert recon["discrepancy_status"] == "MISMATCH"
+    assert "act_" not in (recon.get("discrepancy_summary") or "")
+    assert "000002" in (recon.get("discrepancy_summary") or "")
 

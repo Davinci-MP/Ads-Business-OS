@@ -1238,7 +1238,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm tên / act_id..."
+            placeholder="Tìm tên / ID TKQC..."
             className="h-8 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
           />
           <select
@@ -1271,7 +1271,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="truncate font-bold text-slate-900">{acc.name || acc.act_id}</div>
-                    <div className="font-mono text-[11px] text-slate-500">act_{acc.act_id} · {ccy}</div>
+                    <div className="font-mono text-[11px] text-slate-500">{String(acc.act_id || "").replace(/^act_/, "")} · {ccy}</div>
                   </div>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${st.tone === "live" ? "bg-emerald-50 text-emerald-700" : st.tone === "die" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
                     {st.label}

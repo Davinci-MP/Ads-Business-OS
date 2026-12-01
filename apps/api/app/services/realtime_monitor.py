@@ -647,7 +647,7 @@ def notify_customer_ad_account_changes(
             int(acc.account_status) if acc.account_status is not None else -1,
             f"DIE / Vô hiệu hóa (Mã {acc.account_status})" if acc.account_status is not None else "DIE / Vô hiệu hóa",
         )
-        act_display = f"act_{act_clean}"
+        act_display = act_clean
 
         if event_type == "DIE":
             text = (

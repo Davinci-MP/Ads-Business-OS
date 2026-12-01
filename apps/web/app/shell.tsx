@@ -6,9 +6,19 @@ import { API_BASE } from "../lib/api";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
+import { UiPreferencesProvider, useUiPreferences } from "../components/ui-preferences";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <UiPreferencesProvider>
+      <AppShellInner>{children}</AppShellInner>
+    </UiPreferencesProvider>
+  );
+}
+
+function AppShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { displayCurrency, setDisplayCurrency } = useUiPreferences();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -127,6 +137,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <kbd>F</kbd>
           </label>
           <div className="header-actions">
+            <div
+              role="group"
+              aria-label="Chọn đơn vị tiền tệ hiển thị"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                borderRadius: "8px",
+                border: "1px solid var(--line)",
+                background: "var(--surface)",
+                padding: "2px",
+                gap: "2px",
+              }}
+            >
+              {(["VND", "USD"] as const).map((curr) => {
+                const active = displayCurrency === curr;
+                return (
+                  <button
+                    key={curr}
+                    type="button"
+                    onClick={() => setDisplayCurrency(curr)}
+                    style={{
+                      padding: "4px 9px",
+                      borderRadius: "6px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      border: "none",
+                      cursor: "pointer",
+                      background: active ? "var(--text)" : "transparent",
+                      color: active ? "var(--surface)" : "var(--muted)",
+                    }}
+                  >
+                    {curr}
+                  </button>
+                );
+              })}
+            </div>
             <button
               className="btn"
               style={{

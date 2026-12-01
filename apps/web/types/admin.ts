@@ -19,6 +19,10 @@ export type Customer = {
   meta_spend?: string | null;
   spend_discrepancy?: string | null;
   abs_discrepancy?: string | null;
+  sheet_spend_vnd?: string | null;
+  meta_spend_vnd?: string | null;
+  net_discrepancy_vnd?: string | null;
+  abs_discrepancy_vnd?: string | null;
   discrepancy_status?: string | null;
   crm_account_count?: number | null;
   sheet_account_count?: number | null;
@@ -35,6 +39,7 @@ export type CampaignDraft = { id: number; draft_code: string; draft_name: string
 export type RemoteCommand = { id: number; via_uid: string; act_id: string | null; command_type?: string; status: string; created_at: string | null; draft_info?: { draft_name: string } | null };
 export type OperationalDashboard = {
   business_date: string;
+  selected_date?: string;
   meta_mode: string;
   metrics: {
     today_spend_by_currency: Record<string, string>;

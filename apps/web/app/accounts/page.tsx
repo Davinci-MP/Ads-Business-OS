@@ -206,8 +206,8 @@ export default function AccountsPage() {
         );
         showToast(
           custId
-            ? ` Đã gắn TKQC act_${actId} cho khách hàng [${targetCustomer?.name || custId}]`
-            : `ℹ Đã hủy gắn khách cho TKQC act_${actId}`,
+            ? ` Đã gắn TKQC ${String(actId).replace(/^act_/, "")} cho khách hàng [${targetCustomer?.name || custId}]`
+            : `ℹ Đã hủy gắn khách cho TKQC ${String(actId).replace(/^act_/, "")}`,
           "success"
         );
       }
@@ -229,7 +229,7 @@ export default function AccountsPage() {
       setBusy(true);
       const res = await updateAdsCheckAccount(account.act_id, { service_fee_percent: nextValue });
       setAccounts((current) => current.map((row) => row.act_id === account.act_id ? res.account : row));
-      showToast(`Đã lưu phí dịch vụ cho act_${account.act_id}.`);
+      showToast(`Đã lưu phí dịch vụ cho ${String(account.act_id).replace(/^act_/, "")}.`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Không lưu được phí dịch vụ.", "error");
     } finally {
@@ -314,7 +314,7 @@ export default function AccountsPage() {
 
     const csvRows = [headers.map(csvCell).join(",")];
     targets.forEach((acc, idx) => csvRows.push([
-      idx + 1, `act_${acc.act_id.replace(/^act_/, "")}`, acc.name, acc.status_dot,
+      idx + 1, acc.act_id.replace(/^act_/, ""), acc.name, acc.status_dot,
       acc.customer_name, acc.via_profile_name || acc.via_uid, acc.account_type,
       acc.balance, acc.threshold, acc.ad_trust_dsl, acc.total_spend, acc.currency,
       acc.card_display, acc.timezone_name, acc.updated_at,
@@ -617,7 +617,7 @@ export default function AccountsPage() {
               <input
                 value={createActId}
                 onChange={(e) => setCreateActId(e.target.value)}
-                placeholder="Act ID (VD: act_12345)"
+                placeholder="ID TKQC (VD: 12345)"
                 className="bg-[#1E293B] border border-slate-700 text-slate-100 placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs focus:border-indigo-500 focus:outline-none"
               />
               <input
@@ -1031,10 +1031,10 @@ export default function AccountsPage() {
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span className="font-mono font-bold text-indigo-300">
-                            act_{acc.act_id}
+                            {String(acc.act_id).replace(/^act_/, "")}
                           </span>
                           <button
-                            onClick={() => copyToClipboard(`act_${acc.act_id}`, "Mã Act ID")}
+                            onClick={() => copyToClipboard(String(acc.act_id).replace(/^act_/, ""), "Mã ID TKQC")}
                             title="Sao chép ID"
                             className="text-slate-400 hover:text-white p-0.5 rounded transition"
                           >
@@ -1079,7 +1079,7 @@ export default function AccountsPage() {
                           defaultValue={acc.service_fee_percent ?? (acc.customer_id ? Number(customers.find((customer) => customer.id === acc.customer_id)?.fee_rate || 0) * 100 : "")}
                           onBlur={(event) => void handleInlineFee(acc, event.target.value)}
                           className="w-24 rounded-lg border border-[#333333] bg-[#1f1f1f] px-2 py-1 text-right font-mono text-xs text-white"
-                          aria-label={`Phí dịch vụ act_${acc.act_id}`}
+                          aria-label={`Phí dịch vụ ${String(acc.act_id).replace(/^act_/, "")}`}
                         />
                       </td>
 

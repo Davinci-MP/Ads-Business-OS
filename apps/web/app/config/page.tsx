@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeading } from "../../components/admin-ui";
+import { useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
+import { DEFAULT_FX_RATES } from "../../lib/currency";
 import {
   EMPTY_REALTIME_CONFIG,
   RealtimeMonitorConfigPanel,
@@ -108,6 +110,40 @@ function normalizeMetaCheckResponse(raw: unknown): MetaCheck {
 }
 
 export default function ConfigPage() {
+  const { fxRates, updatePreferences } = useUiPreferences();
+  const [fxDraft, setFxDraft] = useState<Record<string, string>>({
+    USD: String(fxRates.USD ?? DEFAULT_FX_RATES.USD),
+    GBP: String(fxRates.GBP ?? DEFAULT_FX_RATES.GBP),
+    EUR: String(fxRates.EUR ?? DEFAULT_FX_RATES.EUR),
+    THB: String(fxRates.THB ?? DEFAULT_FX_RATES.THB),
+  });
+  const [fxSaving, setFxSaving] = useState(false);
+  const [fxSavedMsg, setFxSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFxDraft({
+      USD: String(fxRates.USD ?? DEFAULT_FX_RATES.USD),
+      GBP: String(fxRates.GBP ?? DEFAULT_FX_RATES.GBP),
+      EUR: String(fxRates.EUR ?? DEFAULT_FX_RATES.EUR),
+      THB: String(fxRates.THB ?? DEFAULT_FX_RATES.THB),
+    });
+  }, [fxRates]);
+
+  async function saveFxRates() {
+    setFxSaving(true);
+    setFxSavedMsg(null);
+    try {
+      const nextRates: Record<string, number> = { VND: 1 };
+      for (const code of ["USD", "GBP", "EUR", "THB"] as const) {
+        const parsed = Number(fxDraft[code]);
+        nextRates[code] = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_FX_RATES[code];
+      }
+      await updatePreferences({ fx_rates: nextRates });
+      setFxSavedMsg("Đã lưu tỷ giá quy đổi.");
+    } finally {
+      setFxSaving(false);
+    }
+  }
   const [activeTab, setActiveTab] = useState<ConfigTab>("meta_sheets");
   const [check, setCheck] = useState<MetaCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -567,6 +603,34 @@ export default function ConfigPage() {
               <Link className="btn" href="/settings">
                 Cài đặt chung ↗
               </Link>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="m-0 text-base font-bold">Tỷ giá quy đổi tiền tệ (→ VND)</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Áp dụng khi chuyển đổi hiển thị VND ↔ USD trên toàn hệ thống và khi đối soát TKQC ngoại tệ (USD, GBP, EUR, THB).
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {(["USD", "GBP", "EUR", "THB"] as const).map((code) => (
+                <label key={code} className="block text-xs">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">1 {code} = (VND)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step="1"
+                    className="input mt-1 w-full"
+                    value={fxDraft[code] ?? ""}
+                    onChange={(e) => setFxDraft((prev) => ({ ...prev, [code]: e.target.value }))}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="mt-3 flex items-center gap-3">
+              <button type="button" className="btn primary" disabled={fxSaving} onClick={() => void saveFxRates()}>
+                {fxSaving ? "Đang lưu..." : "Lưu tỷ giá"}
+              </button>
+              {fxSavedMsg ? <span className="text-xs font-medium text-emerald-600">{fxSavedMsg}</span> : null}
             </div>
           </section>
 

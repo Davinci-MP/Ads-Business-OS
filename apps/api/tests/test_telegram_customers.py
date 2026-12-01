@@ -199,12 +199,14 @@ def test_tk_long_list_sends_only_requested_page_and_deduplicates_in_flight(db, m
     assert len(tg.sent_messages) == 1
     assert len(_last_text(tg)) <= 3800
     assert "Trang 1/5" in _last_text(tg) and "/tk 2" in _last_text(tg)
-    assert f"act_{accounts[0].act_id}" in _last_text(tg)
-    assert f"act_{accounts[6].act_id}" not in _last_text(tg)
+    assert accounts[0].act_id in _last_text(tg)
+    assert f"act_{accounts[0].act_id}" not in _last_text(tg)
+    assert accounts[6].act_id not in _last_text(tg)
 
     assert agent.process_update(db, _update(chat, "/tk 2"))["status"] == "processed"
     assert len(tg.sent_messages) == 2 and "Trang 2/5" in _last_text(tg)
-    assert f"act_{accounts[6].act_id}" in _last_text(tg)
+    assert accounts[6].act_id in _last_text(tg)
+    assert f"act_{accounts[6].act_id}" not in _last_text(tg)
     assert f"act_{accounts[0].act_id}" not in _last_text(tg)
     assert f"act_{hidden.act_id}" not in _last_text(tg)
 
