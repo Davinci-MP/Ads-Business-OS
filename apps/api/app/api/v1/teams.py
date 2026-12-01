@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.connectors.sheets import SheetsAPIError, SheetsAuthError
 from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer
@@ -136,6 +137,25 @@ def set_team_customers(
     return {"team_id": team_id, "customers_count": len(target_set), "sync": sync_res}
 
 
+@router.delete("/{team_id}/customers/{customer_id}")
+def remove_team_customer(
+    team_id: int,
+    customer_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    team = db.get(Team, team_id)
+    if team is None:
+        raise HTTPException(404, "Không tìm thấy Team")
+    cust = db.get(Customer, customer_id)
+    if cust is None or cust.team_id != team_id:
+        raise HTTPException(404, "Khách hàng không thuộc Team này")
+    cust.team_id = None
+    db.flush()
+    staff_crm.sync_staff_telegram_scope(db)
+    db.commit()
+    return {"status": "REMOVED", "team_id": team_id, "customer_id": customer_id}
+
+
 @router.post("/{team_id}/sync-sheet-links")
 def sync_team_sheets(
     team_id: int,
@@ -146,8 +166,18 @@ def sync_team_sheets(
         res = team_service.sync_team_sheet_links(db, team_id, month=month)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(400, f"Không đồng bộ được Sheet Team: {exc}") from None
+    except SheetsAuthError as exc:
+        raise HTTPException(
+            403,
+            f"Chưa có quyền đọc Google Sheet Team ({exc}). Vui lòng share file Google Sheet cho email Service Account (quyền Xem hoặc Chỉnh sửa).",
+        ) from None
+    except SheetsAPIError as exc:
+        raise HTTPException(
+            400,
+            f"Không đọc được Google Sheet Team ({exc}). Hãy kiểm tra lại link Sheet Team và quyền share cho email Service Account.",
+        ) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     db.commit()
     return res
 
