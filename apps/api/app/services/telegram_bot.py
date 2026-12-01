@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
     "/start", "/help", "/myid", "/balance", "/accounts",
-    "/nap", "/stopads", "/tk", "/taikhoan", "/baocao", "/report",
+    "/nap", "/stopads", "/ext", "/tk", "/taikhoan", "/baocao", "/report",
 }
 PUBLIC_COMMANDS = {"/myid"}
 ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan"}
@@ -58,6 +58,7 @@ _CUSTOMER_MENU_MARKUP = {
             {"text": "💳 Nạp tiền ngay", "callback_data": "/nap"},
         ],
         [
+            {"text": "🧩 Tải Extension & Lấy Key", "callback_data": "/ext"},
             {"text": "📘 Hướng dẫn kết nối", "callback_data": "/start"},
         ],
     ]
@@ -67,6 +68,7 @@ _STAFF_MENU_MARKUP = {
         [{"text": "🚨 Cảnh báo DIE / Rủi ro / Tiền trôi", "callback_data": "staff:alerts"}],
         [{"text": "💰 Chi tiêu, Số dư & Sheet", "callback_data": "staff:spend"}],
         [{"text": "📊 TKQC LIVE theo khách", "callback_data": "staff:live"}],
+        [{"text": "🧩 Tải Extension & Lấy Key", "callback_data": "/ext"}],
         [{"text": "📘 Hướng dẫn sử dụng", "callback_data": "staff:help"}],
     ]
 }
@@ -664,7 +666,7 @@ class TelegramBotAgent:
             "1. 🚨 <b>Cảnh báo DIE / Rủi ro / Tiền trôi</b> — Toàn bộ hệ thống.\n"
             "2. 💰 <b>Chi tiêu, Số dư &amp; Sheet</b> — Tất cả khách hàng.\n"
             "3. 📊 <b>TKQC LIVE theo khách</b> — Toàn bộ TKQC.\n"
-            "4. 🛡️ <b>Lệnh quản trị</b> — <code>/khoatk</code>, <code>/set_bm</code>, <code>/quy</code>, <code>/khach</code>.\n"
+            "4. 🛡️ <b>Lệnh quản trị</b> — <code>/khoatk</code>, <code>/set_bm</code>, <code>/quy</code>, <code>/khach</code>, <code>/ext</code>.\n"
             "5. 📘 <b>Hướng dẫn sử dụng</b>."
         )
 
@@ -676,8 +678,200 @@ class TelegramBotAgent:
             "1. 🚨 <b>Cảnh báo DIE / Rủi ro / Tiền trôi</b> — Xem TKQC mới DIE, cảnh báo hoặc có tiền trôi bất thường hôm nay (chỉ trong phạm vi được giao).\n"
             "2. 💰 <b>Chi tiêu, Số dư &amp; Sheet</b> — Tra cứu chi tiêu, số dư và ngày cập nhật Google Sheet của khách hàng được giao.\n"
             "3. 📊 <b>TKQC LIVE theo khách</b> — Xem danh sách TKQC đang LIVE và khách hàng sở hữu trong phạm vi được giao.\n"
-            "4. 📘 <b>Hướng dẫn sử dụng</b> — Xem cú pháp lệnh nhanh và cách thao tác."
+            "4. 🧩 <b>Tải Extension &amp; Lấy Key</b> — Tải file cài đặt Extension ADS và lấy Key cá nhân (<code>/ext</code>).\n"
+            "5. 📘 <b>Hướng dẫn sử dụng</b> — Xem cú pháp lệnh nhanh và cách thao tác."
         )
+
+    @staticmethod
+    def _resolve_extension_zip_path() -> Optional[Path]:
+        from pathlib import Path
+
+        for candidate in (
+            Path(__file__).resolve().parents[4] / "extensions" / "dist" / "adsos-ads-extension.zip",
+            Path.cwd() / "extensions" / "dist" / "adsos-ads-extension.zip",
+            Path.cwd().parent.parent / "extensions" / "dist" / "adsos-ads-extension.zip",
+        ):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    @staticmethod
+    def _get_or_create_extension_key_for_telegram(
+        session: Session,
+        *,
+        role: str,
+        owner_name: str,
+        customer_id: Optional[int] = None,
+        staff_id: Optional[int] = None,
+    ):
+        from app.api.v1.extension_auth import generate_extension_key_value
+        from app.models.extension_auth import ExtensionAccessKey
+
+        q = select(ExtensionAccessKey).where(ExtensionAccessKey.is_active.is_(True))
+        if customer_id is not None:
+            q = q.where(ExtensionAccessKey.customer_id == customer_id)
+        elif staff_id is not None:
+            q = q.where(ExtensionAccessKey.staff_id == staff_id)
+        else:
+            q = q.where(
+                ExtensionAccessKey.role == role,
+                ExtensionAccessKey.customer_id.is_(None),
+                ExtensionAccessKey.staff_id.is_(None),
+            )
+        existing = session.scalar(q.order_by(ExtensionAccessKey.id.desc()))
+        if existing is not None:
+            return existing
+
+        new_key = ExtensionAccessKey(
+            label=f"Key - {owner_name}",
+            key_value=generate_extension_key_value(),
+            role=role,
+            customer_id=customer_id,
+            staff_id=staff_id,
+            is_active=True,
+        )
+        session.add(new_key)
+        session.commit()
+        session.refresh(new_key)
+        return new_key
+
+    def _send_extension_package_and_key(
+        self,
+        session: Session,
+        chat_id: Any,
+        *,
+        role: str,
+        owner_name: str,
+        customer_id: Optional[int] = None,
+        staff_id: Optional[int] = None,
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> str:
+        import hashlib
+        from app.services.app_settings import (
+            get_extension_distribution_config,
+            save_extension_distribution_config,
+        )
+
+        key_obj = self._get_or_create_extension_key_for_telegram(
+            session,
+            role=role,
+            owner_name=owner_name,
+            customer_id=customer_id,
+            staff_id=staff_id,
+        )
+        dist_cfg = get_extension_distribution_config(session)
+        version = dist_cfg.get("latest_bridge_version") or "2.3.1"
+
+        key_msg = (
+            f"🧩 <b>EXTENSION ADSOS CHECK (v{html.escape(str(version))})</b>\n\n"
+            f"• Chủ sở hữu: <b>{html.escape(owner_name)}</b> ({role})\n"
+            f"• Key cá nhân (chạm để copy):\n<code>{html.escape(key_obj.key_value)}</code>\n\n"
+            f"<b>Hướng dẫn cài đặt nhanh (3 bước):</b>\n"
+            f"1️⃣ Giải nén file <code>adsos-ads-extension.zip</code> bên dưới.\n"
+            f"2️⃣ Mở Chrome → <code>chrome://extensions</code> → Bật <b>Chế độ nhà phát triển (Developer mode)</b> → <b>Load unpacked</b> chọn thư mục vừa giải nén.\n"
+            f"3️⃣ Bấm icon Extension trên trình duyệt (hoặc mở <code>https://ads.vextech.vn/adscheck?ext=1</code>) và dán Key trên (1 Key dùng cho mọi Chrome Profile)."
+        )
+        self.telegram.send_message(chat_id, key_msg, reply_markup=reply_markup)
+
+        zip_path = self._resolve_extension_zip_path()
+        if zip_path is not None and zip_path.is_file():
+            file_hash = hashlib.sha256(zip_path.read_bytes()).hexdigest()[:16]
+            cached_id = dist_cfg.get("cached_telegram_file_id")
+            cached_hash = dist_cfg.get("cached_file_hash")
+            doc_arg: Any = cached_id if (cached_id and cached_hash == file_hash and self.telegram.mode == "live") else zip_path
+            res = self.telegram.send_document(
+                chat_id,
+                doc_arg,
+                caption=f"📦 Extension ADSOS Check v{version} (adsos-ads-extension.zip)",
+            )
+            new_fid = res.get("file_id")
+            if new_fid and self.telegram.mode == "live" and new_fid != cached_id:
+                try:
+                    save_extension_distribution_config(
+                        session,
+                        {"cached_telegram_file_id": new_fid, "cached_file_hash": file_hash},
+                    )
+                except Exception:
+                    pass
+        else:
+            self.telegram.send_message(
+                chat_id,
+                "⚠️ Hiện chưa tìm thấy file <code>adsos-ads-extension.zip</code> trên máy chủ. Vui lòng liên hệ Admin.",
+            )
+        return key_msg
+
+    def _handle_ext_command(
+        self,
+        session: Session,
+        chat_id: Any,
+        chat: dict[str, Any],
+        from_user: dict[str, Any],
+        is_private: bool,
+    ) -> tuple[str, str]:
+        from app.models.staff import StaffMember
+        from app.services.task_dispatcher import get_verified_customer
+
+        is_staff, is_admin, _ = self._staff_actor_context(session, chat, from_user)
+        if is_admin:
+            msg = self._send_extension_package_and_key(
+                session,
+                chat_id,
+                role="ADMIN",
+                owner_name="ADMIN",
+                reply_markup=_STAFF_MENU_MARKUP if is_private else None,
+            )
+            return "SUCCESS", msg
+
+        if is_staff:
+            deny_staff = self._check_role_permission(session, "staff", "cmd_extension_download")
+            if deny_staff:
+                self.telegram.send_message(chat_id, deny_staff)
+                return "REJECTED", deny_staff
+            sender_id = str(from_user.get("id") or chat_id).strip()
+            staff_obj = session.scalar(
+                select(StaffMember).where(
+                    StaffMember.telegram_chat_id == sender_id,
+                    StaffMember.status == "ACTIVE",
+                )
+            )
+            owner_name = staff_obj.name if staff_obj else f"Nhân viên {sender_id}"
+            msg = self._send_extension_package_and_key(
+                session,
+                chat_id,
+                role="STAFF",
+                owner_name=owner_name,
+                staff_id=staff_obj.id if staff_obj else None,
+                reply_markup=_STAFF_MENU_MARKUP if is_private else None,
+            )
+            return "SUCCESS", msg
+
+        verified_cust = (
+            get_verified_customer(session, str(chat_id), from_user.get("username"))
+            if is_private
+            else None
+        )
+        if verified_cust is None:
+            reject_msg = (
+                "⛔ Tài khoản Telegram của bạn chưa được liên kết với hồ sơ khách hàng.\n"
+                "Hãy bấm nút <b>🆔 Lấy Chat ID &amp; Username</b> bên dưới gửi Admin gắn vào hệ thống trước khi tải Extension."
+            )
+            self.telegram.send_message(chat_id, reject_msg, reply_markup=_MYID_REPLY_MARKUP)
+            return "REJECTED", reject_msg
+
+        deny_cust = self._check_role_permission(session, "customer_linked", "cmd_extension_download")
+        if deny_cust:
+            self.telegram.send_message(chat_id, deny_cust)
+            return "REJECTED", deny_cust
+
+        msg = self._send_extension_package_and_key(
+            session,
+            chat_id,
+            role="CUSTOMER",
+            owner_name=verified_cust.name,
+            customer_id=verified_cust.id,
+            reply_markup=_CUSTOMER_MENU_MARKUP,
+        )
+        return "SUCCESS", msg
 
     def _handle_staff_callback(
         self,
@@ -855,6 +1049,7 @@ class TelegramBotAgent:
                 return None
 
             is_public_myid = cb_cmd in ("/myid", "myid")
+            is_ext_cb = cb_cmd == "/ext"
             is_customer_menu_cb = cb_cmd in ("/balance", "/accounts", "/start", "/nap")
             is_staff_cb = cb_data.startswith("staff:")
             is_camp_cb = cb_data.startswith("camp_ok:") or cb_data.startswith("camp_pause:")
@@ -864,7 +1059,7 @@ class TelegramBotAgent:
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb:
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -889,6 +1084,14 @@ class TelegramBotAgent:
                     reply_markup=_CUSTOMER_MENU_MARKUP if cb_chat_type == "private" else None,
                 )
                 status_val = "SUCCESS"
+            elif is_ext_cb:
+                status_val, reply_text = self._handle_ext_command(
+                    session,
+                    cb_chat_id,
+                    cb_chat,
+                    cb_from,
+                    is_private=(cb_chat_type == "private"),
+                )
             elif is_customer_menu_cb:
                 from app.services.task_dispatcher import get_verified_customer
 
@@ -1218,7 +1421,7 @@ class TelegramBotAgent:
             session.commit()
             return {"status": "rejected", "chat_id": chat_id, "reason": "customer_not_linked", "text": reject_msg}
 
-        if not is_setcamp and not is_staff and linked_customer is None:
+        if not is_setcamp and cmd_first != "/ext" and not is_staff and linked_customer is None:
             if cmd_first == "/start":
                 deny_start = self._check_role_permission(session, actor_role, "cmd_start_menu")
                 if deny_start:
@@ -1313,6 +1516,21 @@ class TelegramBotAgent:
             except Exception:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "staff_only"}
+
+        # Lệnh /ext -> Tải Extension & Lấy Key cá nhân
+        if cmd_first == "/ext":
+            ext_status, ext_text = self._handle_ext_command(
+                session,
+                chat_id,
+                chat,
+                from_user,
+                is_private=(chat_type == "private"),
+            )
+            return {
+                "status": "processed" if ext_status == "SUCCESS" else "rejected",
+                "chat_id": chat_id,
+                "text": ext_text,
+            }
 
         # Lệnh /nap ở chat riêng -> gửi thông tin chuyển khoản + VietQR
         if cmd_first == "/nap" and chat_type == "private":

@@ -695,7 +695,7 @@ def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
     assert "/myid" in res.json()["message"]
     assert {"type": "all_group_chats"} in deleted_scopes
     assert {"type": "all_private_chats"} in deleted_scopes
-    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts", "nap", "stopads"]
+    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts", "nap", "stopads", "ext"]
     assert any(c["command"] == "menu" for _, cmds in chat_cmds for c in cmds)
 
 
@@ -793,7 +793,7 @@ def test_staff_menu_va_callback_query_kem_huong_dan_buoc_tiep_theo(db):
     assert res_start["status"] == "processed"
     menu_msg = tg.sent_messages[-1]
     assert "MENU NHÂN VIÊN" in menu_msg["text"]
-    assert len(menu_msg["reply_markup"]["inline_keyboard"]) == 4
+    assert len(menu_msg["reply_markup"]["inline_keyboard"]) == 5
 
     # Bấm nút staff:live -> chỉ thấy acc1 + hướng dẫn bước tiếp theo + nút Quay lại Menu
     cb_live = {

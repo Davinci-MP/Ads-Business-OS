@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import secrets
 from typing import Any, Optional
 
@@ -134,6 +135,23 @@ def verify_extension_key_endpoint(
         "can_api_fallback": True,
         "can_spend_cap": True,
         "can_export_csv": True,
+    }
+
+
+@ext_public_router.get("/version")
+def get_extension_version_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Trả về phiên bản vỏ Extension (.zip) mới nhất & web_build_id."""
+    from app.services.app_settings import get_extension_distribution_config
+
+    cfg = get_extension_distribution_config(db)
+    web_build_id = (
+        os.environ.get("RAILWAY_GIT_COMMIT_SHA")
+        or os.environ.get("VERCEL_GIT_COMMIT_SHA")
+        or "2026.12.01"
+    )[:12]
+    return {
+        "latest_bridge_version": cfg["latest_bridge_version"],
+        "web_build_id": web_build_id,
     }
 
 
