@@ -1438,6 +1438,7 @@ def save_synced_browser_cookie(
     return {
         "success": True,
         "via_id": via.id,
+        "auto_assigned_to_customers": auto_assigned_count,
         "uid": via.uid,
         "token_status": via.token_status,
         "uid_live_status": via.uid_live_status,
@@ -1751,6 +1752,8 @@ def fetch_accounts_for_bm_service(
             acc.bm_id = owner_bm_id or clean_bm
             if via_id and not acc.via_profile_id:
                 acc.via_profile_id = via_id
+            if via_id:
+                append_holder_via_id(acc, via_id)
             acc.name = str(raw_item.get("name") or acc.name or f"TKQC {act_id}")
             acc.account_status = stat_num
             acc.status_dot = stat_dot
@@ -1833,6 +1836,8 @@ def fetch_accounts_for_bm_service(
                 funding_source_summary=funding_summary,
                 timezone_name=str(raw_item.get("timezone_name") or "Asia/Ho_Chi_Minh | GMT+7"),
             )
+            if via_id or via:
+                append_holder_via_id(acc, int(via_id or via.id))
             session.add(acc)
         saved_accounts.append({
             "act_id": act_id,
@@ -1849,14 +1854,19 @@ def fetch_accounts_for_bm_service(
 
     bm_row = session.scalar(select(SyncedBM).where(SyncedBM.bm_id == clean_bm))
     if not bm_row:
-        session.add(SyncedBM(
+        bm_row = SyncedBM(
             bm_id=clean_bm,
             via_profile_id=via_id or (via.id if via else None),
             name=f"BM {clean_bm}",
             ad_account_count=len(saved_accounts),
             status="ACTIVE",
-        ))
+        )
+        if via_id or via:
+            append_holder_via_id(bm_row, int(via_id or via.id))
+        session.add(bm_row)
     else:
+        if via_id or via:
+            append_holder_via_id(bm_row, int(via_id or via.id))
         bm_row.ad_account_count = max(bm_row.ad_account_count or 0, len(saved_accounts))
         bm_row.updated_at = now
 
@@ -2736,6 +2746,7 @@ def sync_via_all_assets(
     return {
         "success": True,
         "via_id": via.id,
+        "auto_assigned_to_customers": auto_assigned_count,
         "uid": via.uid,
         "status": via.token_status,
         "personal_accounts_count": len(personal_accounts),
@@ -3154,6 +3165,51 @@ def bulk_assign_ad_accounts_customer(
     }
 
 
+def parse_holder_via_ids(raw_json: Optional[str], primary_via_id: Optional[int] = None) -> list[int]:
+    """Đọc danh sách via_profile_id đang cùng cầm tài sản từ holder_via_ids_json."""
+    out: list[int] = []
+    if primary_via_id is not None:
+        out.append(int(primary_via_id))
+    if raw_json:
+        try:
+            loaded = json.loads(raw_json)
+            if isinstance(loaded, list):
+                for item in loaded:
+                    try:
+                        vid = int(item)
+                        if vid not in out:
+                            out.append(vid)
+                    except (ValueError, TypeError):
+                        pass
+        except Exception:
+            pass
+    return out
+
+
+def append_holder_via_id(obj: Any, via_id: int) -> None:
+    """Bổ sung via_id vào holder_via_ids_json mà không trùng lặp và không xóa VIA chính."""
+    primary = getattr(obj, "via_profile_id", None)
+    ids = parse_holder_via_ids(getattr(obj, "holder_via_ids_json", None), primary)
+    if int(via_id) not in ids:
+        ids.append(int(via_id))
+    obj.holder_via_ids_json = json.dumps(ids)
+
+
+def holder_via_sql_filter(model_cls: Any, via_id: int):
+    """Tạo điều kiện SQLAlchemy khớp via_profile_id == via_id HOẶC via_id trong holder_via_ids_json."""
+    vid = int(via_id)
+    col = model_cls.holder_via_ids_json
+    return or_(
+        model_cls.via_profile_id == vid,
+        col.contains(f"[{vid},"),
+        col.contains(f"[{vid}]"),
+        col.contains(f" {vid},"),
+        col.contains(f" {vid}]"),
+        col.contains(f",{vid},"),
+        col.contains(f",{vid}]"),
+    )
+
+
 def get_ads_check_explorer_data(
     session: Session,
     tab: str = "personal",
@@ -3182,7 +3238,7 @@ def get_ads_check_explorer_data(
     if tab_lower in ("group", "bm_list", "bms"):
         query = select(SyncedBM)
         if via_id:
-            query = query.where(SyncedBM.via_profile_id == via_id)
+            query = query.where(holder_via_sql_filter(SyncedBM, via_id))
         if bm_id and bm_id.strip():
             query = query.where(SyncedBM.bm_id == bm_id.strip())
         if search and search.strip():
@@ -3219,7 +3275,7 @@ def get_ads_check_explorer_data(
     if tab_lower in ("page", "pages"):
         query = select(SyncedPage)
         if via_id:
-            query = query.where(SyncedPage.via_profile_id == via_id)
+            query = query.where(holder_via_sql_filter(SyncedPage, via_id))
         if search and search.strip():
             s = f"%{search.strip()}%"
             query = query.where((SyncedPage.name.ilike(s)) | (SyncedPage.page_id.ilike(s)))
@@ -3266,9 +3322,9 @@ def get_ads_check_explorer_data(
         if not (bm_id and bm_id.strip()) and mode != "LOAD_BY_BM_ID":
             query = query.where(SyncedAdAccount.account_type == "PERSONAL")
 
-    # 2. Lọc VIA Nguồn
+    # 2. Lọc VIA Nguồn (bao gồm VIA chính và VIA backup trong holder_via_ids_json)
     if via_id:
-        query = query.where(SyncedAdAccount.via_profile_id == via_id)
+        query = query.where(holder_via_sql_filter(SyncedAdAccount, via_id))
 
     # 3. Lọc BM Nguồn
     if bm_id and bm_id.strip():
@@ -3749,7 +3805,7 @@ def export_adsos_check_data(
     if tab_lower in ("group", "bm_list", "bms"):
         query = select(SyncedBM)
         if via_id:
-            query = query.where(SyncedBM.via_profile_id == via_id)
+            query = query.where(holder_via_sql_filter(SyncedBM, via_id))
         items = session.scalars(query.order_by(SyncedBM.is_primary_rental.desc(), SyncedBM.id.asc())).all()
 
         headers = ["ID BM", "Tên BM", "VIA Sở Hữu", "Limit BM", "Xác Minh", "Số TKQC", "Số Page", "Chính Cho Thuê", "Trạng Thái"]
@@ -3772,7 +3828,7 @@ def export_adsos_check_data(
     elif tab_lower in ("page", "pages"):
         query = select(SyncedPage)
         if via_id:
-            query = query.where(SyncedPage.via_profile_id == via_id)
+            query = query.where(holder_via_sql_filter(SyncedPage, via_id))
         items = session.scalars(query.order_by(SyncedPage.id.asc())).all()
 
         headers = ["Page ID", "Tên Fanpage", "VIA Sở Hữu", "Danh Mục", "Lượt Thích", "Lượt Theo Dõi", "Đã Xuất Bản"]
@@ -4110,13 +4166,15 @@ def ingest_extension_payload(
                 for row in session.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_(chunk_ids))).all():
                     existing_accs_by_act_id[row.act_id] = row
 
+        via_is_live_acc = has_live_session or (via.uid_live_status == "LIVE")
         new_snapshots: list[AdAccountSnapshot] = []
         for acc in ad_accounts_list:
             act_id = str(acc.get("act_id") or acc.get("id") or acc.get("account_id") or "").replace("act_", "").strip()[:64]
             if not act_id:
                 continue
             synced_acc = existing_accs_by_act_id.get(act_id)
-            if not synced_acc:
+            is_new_acc = synced_acc is None
+            if is_new_acc:
                 synced_acc = SyncedAdAccount(via_profile_id=via.id, act_id=act_id, customer_id=default_customer_id)
                 session.add(synced_acc)
                 existing_accs_by_act_id[act_id] = synced_acc
@@ -4125,6 +4183,9 @@ def ingest_extension_payload(
                     synced_acc.via_profile_id = via.id
                 if default_customer_id is not None and synced_acc.customer_id is None:
                     synced_acc.customer_id = default_customer_id
+            append_holder_via_id(synced_acc, via.id)
+            if not is_new_acc and not via_is_live_acc and synced_acc.via_profile_id != via.id:
+                continue
             synced_acc.name = _clip_str(acc.get("name"), 255) or synced_acc.name or f"Tài khoản {act_id}"
 
             raw_stat = acc.get("account_status") if acc.get("account_status") is not None else acc.get("status")
@@ -4349,19 +4410,27 @@ def ingest_extension_payload(
         existing_bms_by_id: dict[str, SyncedBM] = {}
         if all_bm_ids:
             for row in session.scalars(
-                select(SyncedBM).where(SyncedBM.via_profile_id == via.id, SyncedBM.bm_id.in_(all_bm_ids))
+                select(SyncedBM).where(SyncedBM.bm_id.in_(all_bm_ids)).order_by(SyncedBM.id.asc())
             ).all():
-                existing_bms_by_id[row.bm_id] = row
+                if row.bm_id not in existing_bms_by_id:
+                    existing_bms_by_id[row.bm_id] = row
 
+        via_is_live_bm = has_live_session or (via.uid_live_status == "LIVE")
         for bm in bm_items:
             bm_id = str(bm.get("bm_id") or bm.get("business_id") or bm.get("id") or "").strip()[:64]
             if not bm_id:
                 continue
             synced_bm = existing_bms_by_id.get(bm_id)
-            if not synced_bm:
+            is_new_bm = synced_bm is None
+            if is_new_bm:
                 synced_bm = SyncedBM(via_profile_id=via.id, bm_id=bm_id)
                 session.add(synced_bm)
                 existing_bms_by_id[bm_id] = synced_bm
+            elif synced_bm.via_profile_id is None:
+                synced_bm.via_profile_id = via.id
+            append_holder_via_id(synced_bm, via.id)
+            if not is_new_bm and not via_is_live_bm and synced_bm.via_profile_id != via.id:
+                continue
             synced_bm.name = _clip_str(bm.get("name"), 255) or synced_bm.name or f"BM {bm_id}"
             synced_bm.verified_status = str(bm.get("verification_status") or bm.get("verified_status") or "not_verified")[:32]
             if bm.get("created_year"):
@@ -4391,19 +4460,27 @@ def ingest_extension_payload(
         existing_pages_by_id: dict[str, SyncedPage] = {}
         if all_page_ids:
             for row in session.scalars(
-                select(SyncedPage).where(SyncedPage.via_profile_id == via.id, SyncedPage.page_id.in_(all_page_ids))
+                select(SyncedPage).where(SyncedPage.page_id.in_(all_page_ids)).order_by(SyncedPage.id.asc())
             ).all():
-                existing_pages_by_id[row.page_id] = row
+                if row.page_id not in existing_pages_by_id:
+                    existing_pages_by_id[row.page_id] = row
 
+        via_is_live_page = has_live_session or (via.uid_live_status == "LIVE")
         for p in page_items:
             page_id = str(p.get("page_id") or p.get("id") or "").strip()[:64]
             if not page_id:
                 continue
             synced_page = existing_pages_by_id.get(page_id)
-            if not synced_page:
+            is_new_page = synced_page is None
+            if is_new_page:
                 synced_page = SyncedPage(via_profile_id=via.id, page_id=page_id)
                 session.add(synced_page)
                 existing_pages_by_id[page_id] = synced_page
+            elif synced_page.via_profile_id is None:
+                synced_page.via_profile_id = via.id
+            append_holder_via_id(synced_page, via.id)
+            if not is_new_page and not via_is_live_page and synced_page.via_profile_id != via.id:
+                continue
             synced_page.name = _clip_str(p.get("name"), 255) or synced_page.name or f"Page {page_id}"
             if p.get("category"):
                 synced_page.category = str(p["category"])[:128]
@@ -4442,14 +4519,31 @@ def ingest_extension_payload(
         via.uid_live_status = "LIVE"
 
     session.flush()
-    db_acc_cnt = session.scalar(select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.via_profile_id == via.id)) or 0
-    db_bm_cnt = session.scalar(select(func.count(SyncedBM.id)).where(SyncedBM.via_profile_id == via.id)) or 0
-    db_page_cnt = session.scalar(select(func.count(SyncedPage.id)).where(SyncedPage.via_profile_id == via.id)) or 0
+    db_acc_cnt = session.scalar(select(func.count(SyncedAdAccount.id)).where(holder_via_sql_filter(SyncedAdAccount, via.id))) or 0
+    db_bm_cnt = session.scalar(select(func.count(SyncedBM.id)).where(holder_via_sql_filter(SyncedBM, via.id))) or 0
+    db_page_cnt = session.scalar(select(func.count(SyncedPage.id)).where(holder_via_sql_filter(SyncedPage, via.id))) or 0
     via.ad_account_count = max(via.ad_account_count or 0, db_acc_cnt, len(ad_accounts_list)) if ad_accounts_list else max(via.ad_account_count or 0, db_acc_cnt)
     via.bm_count = max(via.bm_count or 0, db_bm_cnt, len(bm_items)) if bm_items else max(via.bm_count or 0, db_bm_cnt)
     via.page_count = max(via.page_count or 0, db_page_cnt, len(page_items)) if page_items else max(via.page_count or 0, db_page_cnt)
 
     session.commit()
+
+    auto_assigned_count = 0
+    if ad_accounts_list:
+        try:
+            from app.services.customer_sheets import sync_customer_ad_accounts_from_sheets
+
+            c4_res = sync_customer_ad_accounts_from_sheets(
+                session,
+                actor="bridge_sync_c4_auto",
+            )
+            auto_assigned_count = int(c4_res.get("total_auto_assigned") or 0)
+            if auto_assigned_count > 0:
+                session.commit()
+        except Exception as c4_err:
+            session.rollback()
+            logger.debug("Auto C4:C sync notice after bridge-sync: %s", c4_err)
+
     session.refresh(via)
 
     synced_accounts = session.scalars(
@@ -4538,6 +4632,7 @@ def ingest_extension_payload(
     return {
         "success": True,
         "via_id": via.id,
+        "auto_assigned_to_customers": auto_assigned_count,
         "fb_uid": via.uid,
         "profile_name": via.profile_name,
         "token_status": via.token_status,

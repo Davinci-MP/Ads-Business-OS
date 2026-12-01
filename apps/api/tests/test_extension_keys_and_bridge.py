@@ -285,3 +285,119 @@ def test_bridge_sync_batch_250_accounts_20_bms_20_pages(db):
         db.query(ViaProfile).filter(ViaProfile.uid == "888999000").delete(synchronize_session=False)
         db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key Batch 250").delete(synchronize_session=False)
         db.commit()
+
+
+def test_holder_via_ids_shared_account_no_duplicate_and_filter_both(db):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.extension_auth import ExtensionAccessKey
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        k_res = client.post("/api/v1/ext/keys", json={"label": "Key Holder Test", "role": "STAFF"})
+        assert k_res.status_code == 200
+        ext_key = k_res.json()["item"]["key_value"]
+
+        # VIA A sync act_123000
+        r1 = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Extension-Key": ext_key},
+            json={
+                "fb_uid": "700001",
+                "profile_name": "VIA A",
+                "ad_accounts": [{"act_id": "123000", "name": "Shared TK", "account_status": 1, "currency": "USD", "amount_spent": 100.0}],
+            },
+        )
+        assert r1.status_code == 200
+        via_a_id = r1.json()["via_id"]
+
+        # VIA B sync cùng act_123000
+        r2 = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Extension-Key": ext_key},
+            json={
+                "fb_uid": "700002",
+                "profile_name": "VIA B",
+                "ad_accounts": [{"act_id": "123000", "name": "Shared TK", "account_status": 1, "currency": "USD", "amount_spent": 150.0}],
+            },
+        )
+        assert r2.status_code == 200
+        via_b_id = r2.json()["via_id"]
+
+        # Chỉ có 1 dòng act_123000 trong DB (không nhân đôi chi tiêu)
+        rows = db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "123000").all()
+        assert len(rows) == 1
+        assert rows[0].amount_spent == 150.0
+
+        # Lọc theo via_id của VIA A hay VIA B đều trả về 123000
+        res_a = client.get(f"/api/v1/adscheck/data?via_id={via_a_id}")
+        res_b = client.get(f"/api/v1/adscheck/data?via_id={via_b_id}")
+        assert "123000" in {x["act_id"] for x in res_a.json()["items"]}
+        assert "123000" in {x["act_id"] for x in res_b.json()["items"]}
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "123000").delete(synchronize_session=False)
+        db.query(ViaProfile).filter(ViaProfile.uid.in_(["700001", "700002"])).delete(synchronize_session=False)
+        db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key Holder Test").delete(synchronize_session=False)
+        db.commit()
+
+
+def test_bridge_sync_auto_assigns_c4_from_public_sheet_url(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.customer import Customer
+    from app.models.extension_auth import ExtensionAccessKey
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    cust = Customer(
+        name="HUNTER_C4_TEAM",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/TEAM_SHEET_C4/edit#gid=555",
+        is_active=True,
+    )
+    db.add(cust)
+    db.commit()
+    db.refresh(cust)
+
+    def fake_direct_tab(customer, **kwargs):
+        if customer.id == cust.id:
+            return {"tab": {"c4_act_ids": ["999000111"]}}
+        return {"tab": {"c4_act_ids": []}}
+
+    monkeypatch.setattr("app.services.customer_sheets.read_customer_direct_sheet_tab", fake_direct_tab)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        k_res = client.post("/api/v1/ext/keys", json={"label": "Key C4 Auto", "role": "STAFF"})
+        assert k_res.status_code == 200
+        ext_key = k_res.json()["item"]["key_value"]
+
+        sync_res = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Extension-Key": ext_key},
+            json={
+                "fb_uid": "700009",
+                "profile_name": "VIA C4",
+                "ad_accounts": [
+                    {"act_id": "999000111", "name": "TKQC C4 Auto", "account_status": 1, "currency": "USD"}
+                ],
+            },
+        )
+        assert sync_res.status_code == 200
+        assert sync_res.json()["auto_assigned_to_customers"] >= 1
+
+        acc = db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "999000111").one()
+        assert acc.customer_id == cust.id
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "999000111").delete(synchronize_session=False)
+        db.query(ViaProfile).filter(ViaProfile.uid == "700009").delete(synchronize_session=False)
+        db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key C4 Auto").delete(synchronize_session=False)
+        db.query(Customer).filter(Customer.id == cust.id).delete()
+        db.commit()
