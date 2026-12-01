@@ -32,8 +32,9 @@
   }
 
   window.AdsosExtensionBridge = {
-    version: "2.3.0",
+    version: "2.3.1",
     getSession: (forceRefresh = false) => callBridge("getSession", { forceRefresh }),
+    getSecurityTokens: (forceRefresh = true) => callBridge("getSecurityTokens", { forceRefresh }),
     scanAccounts: (manualToken = "") => callBridge("scanAccounts", { manualToken }),
     updateSpendCap: (actId, spendCap, currency = "USD", manualToken = "") =>
       callBridge("updateSpendCap", { actId, spendCap, currency, manualToken }),
