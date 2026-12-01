@@ -920,7 +920,7 @@ class TelegramBotAgent:
                     dot = (acc.status_dot or "WARNING").upper()
                     icon = "🔴" if dot == "DIE" else "🟡"
                     lines.append(
-                        f"{icon} <b>{self._account_name(acc.name)}</b> (<code>act_{html.escape(acc.act_id)}</code>) · <b>{dot}</b>\n"
+                        f"{icon} <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>) · <b>{dot}</b>\n"
                         f"   • Khách: {html.escape(cust.name if cust else '—')} · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
                     )
             lines.append(
@@ -945,7 +945,7 @@ class TelegramBotAgent:
                 for acc in live_accs:
                     cust = cust_map.get(acc.customer_id)
                     lines.append(
-                        f"🟢 <b>{self._account_name(acc.name)}</b> (<code>act_{html.escape(acc.act_id)}</code>)\n"
+                        f"🟢 <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>)\n"
                         f"   • Khách: {html.escape(cust.name if cust else '—')} · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
                     )
             lines.append(
@@ -1005,7 +1005,7 @@ class TelegramBotAgent:
         for acc in accs[:8]:
             dot = (acc.status_dot or "—").upper()
             lines.append(
-                f"  - <code>act_{html.escape(acc.act_id)}</code> ({dot}): {self._fmt_money(acc.total_spend, acc.currency)}"
+                f"  - <code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code> ({dot}): {self._fmt_money(acc.total_spend, acc.currency)}"
             )
         lines.append(
             "\n🧭 <b>Hướng dẫn bước tiếp theo:</b> Gõ <code>/baocao &lt;act_id&gt; today</code> hoặc bấm <b>Quay lại Menu</b>."
@@ -2129,7 +2129,7 @@ class TelegramBotAgent:
             lines.append("⚠️ Hiện chưa có tài khoản nào ở trạng thái LIVE.")
             return "\n".join(lines)
         for acc in live_rows:
-            lines.append(f"🟢 <b>{self._account_name(acc.get('name'))}</b> (<code>act_{html.escape(acc['act_id'])}</code>)")
+            lines.append(f"🟢 <b>{self._account_name(acc.get('name'))}</b> (<code>{html.escape(str(acc['act_id']).removeprefix('act_'))}</code>)")
         return "\n".join(lines)
 
     @staticmethod
@@ -2163,7 +2163,7 @@ class TelegramBotAgent:
         for row in rows:
             emoji, label = _ACCOUNT_STATUS_VI.get(row["status"], ("⚪", "Chưa rõ"))
             lines.append(
-                f"{emoji} <b>{self._account_name(row['name'])}</b> (<code>act_{html.escape(row['act_id'])}</code>)\n"
+                f"{emoji} <b>{self._account_name(row['name'])}</b> (<code>{html.escape(str(row['act_id']).removeprefix('act_'))}</code>)\n"
                 f"   • Trạng thái: {label}\n"
                 f"   • Đã chi tiêu: {self._fmt_money(row['spent'], row['currency'])} | "
                 f"Dư nợ cước: {self._fmt_money(row['debt'], row['currency'])}\n"
@@ -2217,14 +2217,15 @@ class TelegramBotAgent:
         lines = ["📊 <b>DANH SÁCH TÀI KHOẢN QUẢNG CÁO</b>\n"]
         for acc in accounts:
             act_id = acc["meta_ad_account_id"]
-            name = acc.get("name") or act_id
+            plain_id = str(act_id).removeprefix("act_")
+            name = acc.get("name") or plain_id
             curr = acc.get("currency", "USD")
 
             try:
                 health = self.meta.get_ad_account_billing_health(act_id)
             except MetaAPIError as exc:
                 self._log_meta_read_error("thông tin TKQC", act_id, exc)
-                lines.append(f"• <b>{self._account_name(name)}</b> (<code>{html.escape(act_id)}</code>): Chưa đọc được trạng thái và số liệu.")
+                lines.append(f"• <b>{self._account_name(name)}</b> (<code>{html.escape(plain_id)}</code>): Chưa đọc được trạng thái và số liệu.")
                 continue
             status_label = health.get("account_status_label", "Hoạt động")
             status_emoji = "🟢" if health.get("account_status") == 1 else "🔴"
@@ -2232,7 +2233,7 @@ class TelegramBotAgent:
             balance = self._fmt_money(health.get("balance"), curr)
 
             lines.append(
-                f"{status_emoji} <b>{self._account_name(name)}</b> (<code>{html.escape(act_id)}</code>)\n"
+                f"{status_emoji} <b>{self._account_name(name)}</b> (<code>{html.escape(plain_id)}</code>)\n"
                 f"   • Trạng thái: {status_label}\n"
                 f"   • Đã chi tiêu: {spent} | Nợ cước: {balance}\n"
             )
@@ -2309,7 +2310,7 @@ class TelegramBotAgent:
         from app.services.meta_account_policy import validate_account_policy
 
         for act_id in target_accounts:
-            safe_id = html.escape(act_id)
+            safe_id = html.escape(str(act_id).removeprefix("act_"))
             try:
                 health = validate_account_policy(session, self.meta, act_id) if session is not None else {}
                 insights = self.meta.get_performance_insights(act_id, date_preset=preset)

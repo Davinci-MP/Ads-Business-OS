@@ -106,7 +106,8 @@ def test_telegram_agent_commands(db):
     # 3. /tk
     tk_out = agent.dispatch_command(db, "/tk")
     assert "DANH SÁCH TÀI KHOẢN" in tk_out
-    assert "act_mock_1" in tk_out
+    assert "mock_1" in tk_out
+    assert "act_mock_1" not in tk_out
 
     # 4. /baocao
     report_out = agent.dispatch_command(db, "/baocao act_mock_1 today")

@@ -263,24 +263,83 @@ def operational_dashboard(
     session: Session,
     date_from: date | None = None,
     date_to: date | None = None,
+    target_date: date | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động."""
+    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và hoạt động trong tháng của ngày chọn."""
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     vn_tz = ZoneInfo("Asia/Ho_Chi_Minh")
     current_vn = current.astimezone(vn_tz)
     today = current_vn.date()
+    selected_date = target_date or date_to or today
+    is_today = selected_date == today
+    is_today_month = (selected_date.year == today.year and selected_date.month == today.month)
     start = date_from
-    end = date_to or today
+    end = date_to or selected_date
 
-    assigned_pairs = session.execute(
+    month_start_date = date(selected_date.year, selected_date.month, 1)
+    if selected_date.month == 12:
+        month_end_date = date(selected_date.year + 1, 1, 1)
+    else:
+        month_end_date = date(selected_date.year, selected_date.month + 1, 1)
+    month_start_utc = datetime.combine(month_start_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
+    month_end_utc = datetime.combine(month_end_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
+
+    all_assigned_pairs = session.execute(
         select(SyncedAdAccount, Customer)
         .join(Customer, SyncedAdAccount.customer_id == Customer.id)
         .where(Customer.is_active.is_(True))
         .order_by(SyncedAdAccount.act_id)
     ).all()
+
+    account_map = {account.id: account for account in session.scalars(select(AdAccount)).all()}
+    act_to_ad_account_id = {
+        account.meta_ad_account_id.replace("act_", "").strip(): account.id
+        for account in account_map.values()
+    }
+
+    # Xác định tập TKQC có phát sinh chi tiêu (SpendSnapshot > 0) trong tháng của selected_date
+    month_active_ad_account_ids: set[int] = set()
+    month_campaigns = session.scalars(
+        select(Campaign).where(Campaign.recognition_status == RECOGNITION_CONFIRMED)
+    ).all()
+    camp_to_ad_acc = {c.id: c.ad_account_id for c in month_campaigns}
+    for c in month_campaigns:
+        if c.report_period_end and month_start_date <= c.report_period_end < month_end_date:
+            snap = session.scalar(
+                select(SpendSnapshot).where(
+                    SpendSnapshot.campaign_id == c.id,
+                    SpendSnapshot.data_status == DATA_VERIFIED,
+                    SpendSnapshot.spend_amount > 0,
+                ).limit(1)
+            )
+            if snap is not None:
+                month_active_ad_account_ids.add(c.ad_account_id)
+
+    for snap in session.scalars(
+        select(SpendSnapshot).where(
+            SpendSnapshot.data_status == DATA_VERIFIED,
+            SpendSnapshot.spend_amount > 0,
+            SpendSnapshot.snapshot_at >= month_start_utc,
+            SpendSnapshot.snapshot_at < month_end_utc,
+        )
+    ).all():
+        ad_acc_id = camp_to_ad_acc.get(snap.campaign_id)
+        if ad_acc_id is not None:
+            month_active_ad_account_ids.add(ad_acc_id)
+
+    assigned_pairs: list[tuple[SyncedAdAccount, Customer]] = []
+    for account, customer in all_assigned_pairs:
+        clean_act = account.act_id.replace("act_", "").strip()
+        ad_acc_id = act_to_ad_account_id.get(clean_act)
+        is_live = (account.account_status == 1) or (str(account.status_dot or "").upper() == "LIVE")
+        has_today_spend = is_today_month and Decimal(str(account.spend_today or 0)) > 0
+        has_month_snap = ad_acc_id is not None and ad_acc_id in month_active_ad_account_ids
+        if is_live or has_today_spend or has_month_snap:
+            assigned_pairs.append((account, customer))
+
     synced_by_act = {
         account.act_id.replace("act_", "").strip(): (account, customer)
         for account, customer in assigned_pairs
@@ -300,7 +359,6 @@ def operational_dashboard(
         t_limit = Decimal(str(account.threshold_amount or account.threshold or 0))
         add_money(threshold_limit_by_currency, currency, t_limit)
 
-    account_map = {account.id: account for account in session.scalars(select(AdAccount)).all()}
     campaigns_query = select(Campaign).where(
         Campaign.recognition_status == RECOGNITION_CONFIRMED,
         Campaign.report_period_end.isnot(None),
@@ -341,7 +399,7 @@ def operational_dashboard(
         day = chart.setdefault(business_date, {"spend": {}, "fee": {}})
         add_money(day["spend"], currency, spend)
         add_money(day["fee"], currency, fee)
-        if campaign.report_period_end == today:
+        if campaign.report_period_end == selected_date:
             acts_with_snapshot_today.add(clean_act)
             add_money(today_spend, currency, spend)
             add_money(today_fee, currency, fee)
@@ -355,36 +413,37 @@ def operational_dashboard(
             })
             row["spend"] += spend
 
-    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today nếu chưa có SpendSnapshot ngày hôm nay
-    for synced, customer in assigned_pairs:
-        clean_act = synced.act_id.replace("act_", "").strip()
-        if clean_act in acts_with_snapshot_today:
-            continue
-        spend_today_dec = Decimal(str(synced.spend_today or 0))
-        if spend_today_dec <= 0:
-            continue
-        currency = (synced.currency or "VND").upper()
-        fee_rate = (
-            Decimal(str(synced.service_fee_rate))
-            if synced.service_fee_rate is not None
-            else Decimal(str(customer.fee_rate if customer.fee_rate is not None else "0.04"))
-        )
-        fee_dec = spend_today_dec * fee_rate
-        add_money(today_spend, currency, spend_today_dec)
-        add_money(today_fee, currency, fee_dec)
-        today_iso = today.isoformat()
-        day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
-        add_money(day["spend"], currency, spend_today_dec)
-        add_money(day["fee"], currency, fee_dec)
-        key = (clean_act, currency)
-        row = top_accounts.setdefault(key, {
-            "act_id": clean_act,
-            "account_name": synced.name,
-            "customer_name": customer.name,
-            "currency": currency,
-            "spend": Decimal("0"),
-        })
-        row["spend"] += spend_today_dec
+    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today (chỉ áp dụng khi selected_date == today)
+    if is_today:
+        for synced, customer in assigned_pairs:
+            clean_act = synced.act_id.replace("act_", "").strip()
+            if clean_act in acts_with_snapshot_today:
+                continue
+            spend_today_dec = Decimal(str(synced.spend_today or 0))
+            if spend_today_dec <= 0:
+                continue
+            currency = (synced.currency or "VND").upper()
+            fee_rate = (
+                Decimal(str(synced.service_fee_rate))
+                if synced.service_fee_rate is not None
+                else Decimal(str(customer.fee_rate if customer.fee_rate is not None else "0.04"))
+            )
+            fee_dec = spend_today_dec * fee_rate
+            add_money(today_spend, currency, spend_today_dec)
+            add_money(today_fee, currency, fee_dec)
+            today_iso = selected_date.isoformat()
+            day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
+            add_money(day["spend"], currency, spend_today_dec)
+            add_money(day["fee"], currency, fee_dec)
+            key = (clean_act, currency)
+            row = top_accounts.setdefault(key, {
+                "act_id": clean_act,
+                "account_name": synced.name,
+                "customer_name": customer.name,
+                "currency": currency,
+                "spend": Decimal("0"),
+            })
+            row["spend"] += spend_today_dec
 
     day_start_vn = datetime.combine(today, time.min, tzinfo=vn_tz)
     day_end_vn = datetime.combine(today, time.max, tzinfo=vn_tz)
@@ -475,7 +534,8 @@ def operational_dashboard(
     unread_count = sum(unread_by_cust.values())
 
     return {
-        "business_date": today.isoformat(),
+        "business_date": selected_date.isoformat(),
+        "selected_date": selected_date.isoformat(),
         "meta_mode": meta_mode,
         "metrics": {
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},

@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AdminDataProvider, useAdminData } from "../../components/admin-data";
 import { Empty, ErrorNotice, Metric, Modal, PageHeading, Pagination, ToastProvider, useToast } from "../../components/admin-ui";
+import { usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import { ApiError, FieldErrors, deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
-import { sumMoney, moneyText } from "../../lib/admin-utils.mjs";
+import { convertAmount, formatMoney, plainAccountId } from "../../lib/currency";
 import type { Customer } from "../../types/admin";
 
 type SavedCustomer = { customer_id: number };
@@ -16,9 +17,10 @@ export default function CustomersPage() {
 
 function CustomersContent() {
   const { data, customersLoading, errors, reload, reloadCustomers, accountsLoading, accountsError, reloadAccounts } = useAdminData();
+  const { prefs, displayCurrency, fxRates, updatePreferences, customersCacheByMonth, setCustomersCacheForMonth } = useUiPreferences();
   const toast = useToast();
-  const [search, setSearch] = useState("");
-  const [view, setView] = useState("table");
+  const [search, setSearch] = usePersistentState("adsos.customers.search", "");
+  const [view, setView] = usePersistentState("adsos.customers.view", "table");
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const [editing, setEditing] = useState<Customer | "new" | null>(null);
@@ -36,20 +38,34 @@ function CustomersContent() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncingInternal, setSyncingInternal] = useState(false);
-  const [mismatchOnly, setMismatchOnly] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [monthCustomers, setMonthCustomers] = useState<Customer[] | null>(null);
+  const [mismatchOnly, setMismatchOnly] = usePersistentState("adsos.customers.mismatch_only", false);
+  const [selectedMonth, setSelectedMonth] = useState(() => prefs.customers_month || new Date().toISOString().slice(0, 7));
+  const [monthCustomers, setMonthCustomers] = useState<Customer[] | null>(() => customersCacheByMonth[prefs.customers_month || new Date().toISOString().slice(0, 7)] || null);
   const [reconcilingMonth, setReconcilingMonth] = useState(false);
 
-  useEffect(() => setSearch(new URLSearchParams(window.location.search).get("q") || ""), []);
+  useEffect(() => {
+    const qParam = new URLSearchParams(window.location.search).get("q");
+    if (qParam) setSearch(qParam);
+  }, []);
+  useEffect(() => {
+    if (prefs.customers_month && prefs.customers_month !== selectedMonth) {
+      setSelectedMonth(prefs.customers_month);
+    }
+  }, [prefs.customers_month]);
   useEffect(() => setPage(1), [search, size, mismatchOnly, selectedMonth]);
   useEffect(() => {
+    const cached = customersCacheByMonth[selectedMonth];
+    if (cached) setMonthCustomers(cached);
     let active = true;
     fetchJson<Customer[]>(`/customers?month=${encodeURIComponent(selectedMonth)}`)
-      .then((list) => { if (active) setMonthCustomers(list); })
+      .then((list) => {
+        if (!active) return;
+        setMonthCustomers(list);
+        setCustomersCacheForMonth(selectedMonth, list);
+      })
       .catch(() => { /* keep fallback data.customers */ });
     return () => { active = false; };
-  }, [selectedMonth, data.customers]);
+  }, [selectedMonth, data.customers, setCustomersCacheForMonth]);
 
   const effectiveCustomers = monthCustomers ?? data.customers;
   const rows = effectiveCustomers.filter(customer =>
@@ -62,18 +78,26 @@ function CustomersContent() {
   const visibleAccounts = useMemo(() => {
     const query = accountSearch.trim().toLocaleLowerCase("vi");
     if (!query) return data.accounts;
+    const plainQuery = plainAccountId(query);
     return data.accounts.filter(account =>
-      (account.name || "").toLocaleLowerCase("vi").includes(query) || `act_${account.act_id.replace(/^act_/, "")}`.includes(query),
+      (account.name || "").toLocaleLowerCase("vi").includes(query) ||
+      plainAccountId(account.act_id).toLowerCase().includes(plainQuery),
     );
   }, [accountSearch, data.accounts]);
-  const spendFor = (id: number) => {
-    const groups = new Map<string, (string | number)[]>();
+  const formatVndInDisplay = (vndVal: string | number | null | undefined) => {
+    if (vndVal === null || vndVal === undefined || vndVal === "") return "—";
+    const num = Number(vndVal);
+    if (!Number.isFinite(num)) return "—";
+    return formatMoney(convertAmount(num, "VND", displayCurrency, fxRates), displayCurrency);
+  };
+  const fallbackMetaVnd = (id: number) => {
+    let total = 0;
+    let hasAny = false;
     for (const account of accountsFor(id)) {
-      const values = groups.get(account.currency) || [];
-      values.push(account.total_spend);
-      groups.set(account.currency, values);
+      total += convertAmount(account.total_spend, account.currency, "VND", fxRates);
+      hasAny = true;
     }
-    return [...groups].map(([currency, values]) => moneyText(sumMoney(values), currency)).join(" · ") || "Chưa có dữ liệu";
+    return hasAny ? total : null;
   };
   const open = (customer: Customer | "new") => {
     setEditing(customer);
@@ -244,8 +268,15 @@ function CustomersContent() {
     />
     <ErrorNotice message={errors.join(" · ") || null}/>
     <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={data.accounts.filter(account => account.customer_id != null).length} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
-    <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><input type="month" aria-label="Tháng đối soát" value={selectedMonth} onChange={event => { if (event.target.value) setSelectedMonth(event.target.value); }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold" /><button type="button" className="btn" disabled={reconcilingMonth} onClick={() => void reconcileSelectedMonth()}>{reconcilingMonth ? "Đang đối soát…" : "↻ Đối soát tháng đang chọn"}</button><button type="button" className={`btn ${mismatchOnly ? "primary" : ""}`} onClick={() => setMismatchOnly(v => !v)}>⚠️ Lệch chi tiêu</button><Link href="/clients" className="btn">Định tuyến BM</Link></div>
-      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>{monthHeaderLabel}</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · {customer.mismatched_accounts_count || 1} TK lệch</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
+    <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><input type="month" aria-label="Tháng đối soát" value={selectedMonth} onChange={event => { if (event.target.value) { setSelectedMonth(event.target.value); void updatePreferences({ customers_month: event.target.value }); } }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold" /><button type="button" className="btn" disabled={reconcilingMonth} onClick={() => void reconcileSelectedMonth()}>{reconcilingMonth ? "Đang đối soát…" : "↻ Đối soát tháng đang chọn"}</button><button type="button" className={`btn ${mismatchOnly ? "primary" : ""}`} onClick={() => setMismatchOnly(v => !v)}>⚠️ Lệch chi tiêu</button><Link href="/clients" className="btn">Định tuyến BM</Link></div>
+      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu Meta ({monthShortLabel})</th><th>Chi tiêu báo cáo ({monthShortLabel})</th><th>{monthHeaderLabel}</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => {
+        const metaVnd = customer.meta_spend_vnd ?? customer.meta_spend ?? fallbackMetaVnd(customer.id);
+        const sheetVnd = customer.sheet_spend_vnd ?? customer.sheet_spend;
+        const diffVnd = Number(customer.net_discrepancy_vnd ?? customer.spend_discrepancy ?? 0);
+        const absDiffVnd = Number(customer.abs_discrepancy_vnd ?? customer.abs_discrepancy ?? Math.abs(diffVnd));
+        const diffSign = diffVnd > 0 ? "+" : diffVnd < 0 ? "-" : "";
+        return <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountsFor(customer.id).length}</td><td className="mono tabular-nums">{formatVndInDisplay(metaVnd)}</td><td className="mono tabular-nums">{formatVndInDisplay(sheetVnd)}</td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · Lệch {diffSign}{formatMoney(convertAmount(absDiffVnd, "VND", displayCurrency, fxRates), displayCurrency)}</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>;
+      })}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
       <Pagination total={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
     </section>
     {editing && <Modal title={editing === "new" ? "Thêm khách hàng" : "Chỉnh sửa khách hàng"} onClose={() => { if (!saving) setEditing(null); }}>
@@ -326,7 +357,7 @@ function CustomersContent() {
               }}>
                 {visibleAccounts.map(account => (
                   <option key={account.act_id} value={account.act_id}>
-                    {account.name} · act_{account.act_id.replace(/^act_/, "")} {account.customer_name ? `· ${account.customer_name}` : "· Chưa gán"}
+                    {account.name} · {plainAccountId(account.act_id)} {account.customer_name ? `· ${account.customer_name}` : "· Chưa gán"}
                   </option>
                 ))}
               </select>

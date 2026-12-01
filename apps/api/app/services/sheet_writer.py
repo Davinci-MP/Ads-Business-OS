@@ -172,7 +172,7 @@ def calculate_via_daily_reporting_rows(
             clean_id = ad_acc.meta_ad_account_id.replace("act_", "").strip()
             synced = synced_by_act_id.get(clean_id)
             assigned_acts.append({
-                "act_id": f"act_{clean_id}",
+                "act_id": clean_id,
                 "name": synced.name if synced else ad_acc.name,
                 "synced_account": synced,
                 "meta_account": ad_acc,

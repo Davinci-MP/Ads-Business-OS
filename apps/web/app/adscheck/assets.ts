@@ -120,7 +120,7 @@ export function accountRow(account: Account, onOpenSpendCap?: (account: Account)
       ? disableReasons[account.disable_reason] || account.disable_reason
       : "Bình thường");
   return {
-    key: `account:${account.id}`, id: account.act_id, name: account.name || `act_${account.act_id}`,
+    key: `account:${account.id}`, id: account.act_id, name: account.name || String(account.act_id).replace(/^act_/, ""),
     source: account.via_profile_name || account.via_uid, status,
     log: snapshotLog(account.last_scanned_at || account.updated_at, status.detail),
     spend: currency && amount != null ? { currency, amount } : undefined,
@@ -173,7 +173,7 @@ export function pixelRow(item: PixelItem): AssetRow {
       : fired ? { label: "Lâu không bắn", tone: "warn" } : { label: "Chưa bắn sự kiện", tone: "idle" };
   return {
     key: `pixel:${item.pixel_id}`, id: item.pixel_id, name: item.name || "Pixel", status,
-    log: { label: "Sự kiện", lines: [`Lần bắn gần nhất ${fmtDate(item.last_fired_time, true)}.`, ...item.accounts.map((account) => account.name || `act_${account.act_id}`)] },
+    log: { label: "Sự kiện", lines: [`Lần bắn gần nhất ${fmtDate(item.last_fired_time, true)}.`, ...item.accounts.map((account) => account.name || String(account.act_id).replace(/^act_/, ""))] },
     cells: { fired: fmtDate(item.last_fired_time), accounts: item.accounts.length, created: fmtDate(item.creation_time) },
   };
 }

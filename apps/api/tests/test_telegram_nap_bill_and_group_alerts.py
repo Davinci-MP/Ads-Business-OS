@@ -249,7 +249,8 @@ def test_customer_ad_account_die_alert_once_and_no_daily_report_in_group(db):
         assert res1["alerts"] == 1
         assert len(tg.sent_messages) == 1
         assert str(tg.sent_messages[0]["chat_id"]) == "66009"
-        assert "act_999888777" in tg.sent_messages[0]["text"]
+        assert "999888777" in tg.sent_messages[0]["text"]
+        assert "act_999888777" not in tg.sent_messages[0]["text"]
         assert "Vô hiệu hóa (Disabled)" in tg.sent_messages[0]["text"]
         assert "giờ VN" in tg.sent_messages[0]["text"]
         assert "CSKH" in tg.sent_messages[0]["text"]

@@ -40,11 +40,50 @@ def dashboard_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.get("/dashboard/operational")
-def dashboard_operational(date_from: Optional[date] = None, date_to: Optional[date] = None,
-                          db: Session = Depends(get_db)) -> dict[str, Any]:
+def dashboard_operational(
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    target_date: Optional[date] = Query(None, alias="date"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status_code=400, detail="Ngày bắt đầu phải trước hoặc bằng ngày kết thúc")
-    return dashboard_service.operational_dashboard(db, date_from=date_from, date_to=date_to)
+    return dashboard_service.operational_dashboard(
+        db,
+        date_from=date_from,
+        date_to=date_to,
+        target_date=target_date,
+    )
+
+
+class UiPreferencesUpdate(BaseModel):
+    display_currency: Optional[str] = Field(None, pattern=r"^(VND|USD)$")
+    fx_rates: Optional[dict[str, float]] = None
+    dashboard_date: Optional[str] = Field(None, max_length=16)
+    customers_month: Optional[str] = Field(None, max_length=16)
+    staff_month: Optional[str] = Field(None, max_length=16)
+    filters: Optional[dict[str, Any]] = None
+
+
+@router.get("/preferences/ui")
+def get_ui_preferences_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.services.app_settings import get_ui_preferences
+
+    return get_ui_preferences(db)
+
+
+@router.put("/preferences/ui")
+def update_ui_preferences_endpoint(
+    payload: UiPreferencesUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.app_settings import update_ui_preferences
+
+    return update_ui_preferences(
+        db,
+        payload.model_dump(exclude_unset=True),
+        updated_by="ui",
+    )
 
 
 @router.get("/dashboard/operations-overview")
@@ -113,9 +152,13 @@ def list_customers(
          "public_sheet_url": c.public_sheet_url,
          "discrepancy_month": (recon_cache.get(c.id) or {}).get("discrepancy_month") or target_month,
          "sheet_spend": (recon_cache.get(c.id) or {}).get("sheet_spend"),
+         "sheet_spend_vnd": (recon_cache.get(c.id) or {}).get("sheet_spend_vnd") or (recon_cache.get(c.id) or {}).get("sheet_spend"),
          "meta_spend": (recon_cache.get(c.id) or {}).get("meta_spend"),
+         "meta_spend_vnd": (recon_cache.get(c.id) or {}).get("meta_spend_vnd") or (recon_cache.get(c.id) or {}).get("meta_spend"),
          "spend_discrepancy": (recon_cache.get(c.id) or {}).get("spend_discrepancy"),
+         "net_discrepancy_vnd": (recon_cache.get(c.id) or {}).get("net_discrepancy_vnd") or (recon_cache.get(c.id) or {}).get("spend_discrepancy"),
          "abs_discrepancy": (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
+         "abs_discrepancy_vnd": (recon_cache.get(c.id) or {}).get("abs_discrepancy_vnd") or (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
          "discrepancy_status": (recon_cache.get(c.id) or {}).get("discrepancy_status") or "NO_DATA",
          "crm_account_count": (recon_cache.get(c.id) or {}).get("crm_account_count"),
          "sheet_account_count": (recon_cache.get(c.id) or {}).get("sheet_account_count"),

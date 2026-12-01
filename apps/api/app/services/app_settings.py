@@ -1092,3 +1092,122 @@ def save_extension_distribution_config(
         row.updated_by = updated_by
     session.commit()
     return merged
+
+
+DEFAULT_FX_RATES: dict[str, float] = {
+    "USD": 25450,
+    "EUR": 27200,
+    "GBP": 32100,
+    "THB": 740,
+}
+UI_PREFERENCES_KEY_PREFIX = "UI_PREFERENCES:"
+GLOBAL_FX_RATES_KEY = "UI_GLOBAL_FX_RATES"
+
+
+def get_fx_rates(session: Session) -> dict[str, float]:
+    """Đọc tỷ giá quy đổi ngoại tệ -> VND (mặc định USD=25450, EUR=27200, GBP=32100, THB=740)."""
+    rates = dict(DEFAULT_FX_RATES)
+    row = session.get(AppSetting, GLOBAL_FX_RATES_KEY)
+    if row is not None and row.encrypted_value:
+        try:
+            loaded = json.loads(_decrypt(row.encrypted_value))
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    code = str(k or "").strip().upper()
+                    if not code or code == "VND":
+                        continue
+                    try:
+                        num = float(v)
+                        if num > 0:
+                            rates[code] = num
+                    except (ValueError, TypeError):
+                        pass
+        except Exception:
+            pass
+    return rates
+
+
+def get_ui_preferences(session: Session, user_key: str = "default") -> dict[str, Any]:
+    """Đọc tùy chọn UI bền vững của người dùng (tiền tệ, ngày/tháng, bộ lọc, tỷ giá)."""
+    out: dict[str, Any] = {
+        "display_currency": "VND",
+        "fx_rates": get_fx_rates(session),
+        "dashboard_date": "",
+        "customers_month": "",
+        "staff_month": "",
+        "filters": {},
+    }
+    row = session.get(AppSetting, f"{UI_PREFERENCES_KEY_PREFIX}{user_key}")
+    if row is not None and row.encrypted_value:
+        try:
+            loaded = json.loads(_decrypt(row.encrypted_value))
+            if isinstance(loaded, dict):
+                if loaded.get("display_currency") in ("VND", "USD"):
+                    out["display_currency"] = loaded["display_currency"]
+                for field in ("dashboard_date", "customers_month", "staff_month"):
+                    if isinstance(loaded.get(field), str):
+                        out[field] = loaded[field].strip()
+                if isinstance(loaded.get("filters"), dict):
+                    out["filters"] = loaded["filters"]
+        except Exception:
+            pass
+    return out
+
+
+def update_ui_preferences(
+    session: Session,
+    patch: dict[str, Any],
+    *,
+    user_key: str = "default",
+    updated_by: str = "admin",
+) -> dict[str, Any]:
+    """Cập nhật tùy chọn UI bền vững (tiền tệ, ngày/tháng, bộ lọc, tỷ giá)."""
+    current = get_ui_preferences(session, user_key=user_key)
+    if patch.get("display_currency") in ("VND", "USD"):
+        current["display_currency"] = patch["display_currency"]
+    for field in ("dashboard_date", "customers_month", "staff_month"):
+        if field in patch and patch[field] is not None:
+            current[field] = str(patch[field]).strip()
+    if isinstance(patch.get("filters"), dict):
+        merged_filters = dict(current.get("filters") or {})
+        merged_filters.update(patch["filters"])
+        current["filters"] = merged_filters
+
+    if isinstance(patch.get("fx_rates"), dict):
+        new_rates = get_fx_rates(session)
+        for k, v in patch["fx_rates"].items():
+            code = str(k or "").strip().upper()
+            if not code or code == "VND":
+                continue
+            try:
+                num = float(v)
+                if num > 0:
+                    new_rates[code] = num
+            except (ValueError, TypeError):
+                pass
+        fx_token = _encrypt(json.dumps(new_rates))
+        fx_row = session.get(AppSetting, GLOBAL_FX_RATES_KEY)
+        if fx_row is None:
+            session.add(AppSetting(key=GLOBAL_FX_RATES_KEY, encrypted_value=fx_token, updated_by=updated_by))
+        else:
+            fx_row.encrypted_value = fx_token
+            fx_row.updated_by = updated_by
+        current["fx_rates"] = new_rates
+
+    pref_payload = {
+        "display_currency": current["display_currency"],
+        "dashboard_date": current["dashboard_date"],
+        "customers_month": current["customers_month"],
+        "staff_month": current["staff_month"],
+        "filters": current["filters"],
+    }
+    pref_key = f"{UI_PREFERENCES_KEY_PREFIX}{user_key}"
+    token = _encrypt(json.dumps(pref_payload))
+    row = session.get(AppSetting, pref_key)
+    if row is None:
+        session.add(AppSetting(key=pref_key, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.commit()
+    return current

@@ -40,11 +40,13 @@ from app.models.finance import AuditLog
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.spend import SpendSnapshot
 from app.models.via import SyncedAdAccount
+from app.services.app_settings import get_fx_rates
 from app.services.customer_sheets import (
     _extract_gid_from_url,
     _resolve_active_source,
     extract_act_ids_from_cell,
     extract_c4_act_ids_from_tab,
+    format_plain_account_id,
     read_customer_direct_sheet_tab,
 )
 from app.services.sheet_report_store import latest_snapshot
@@ -209,12 +211,21 @@ def _extract_sheet_spend_from_tab(
     return None, per_row_spend, sheet_act_ids
 
 
+def _convert_to_vnd(amount: Decimal, currency: str, fx_rates: dict[str, float]) -> Decimal:
+    curr = (currency or "VND").strip().upper()
+    if curr == "VND":
+        return _round_money(amount)
+    rate = Decimal(str(fx_rates.get(curr, 1)))
+    return _round_money(amount * rate)
+
+
 def _meta_spend_for_accounts(
     session: Session,
     synced_accounts: list[SyncedAdAccount],
     period: str,
-) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal]]:
-    """Tổng hợp chi tiêu Meta CRM theo từng act_id và theo tiền tệ."""
+    fx_rates: dict[str, float],
+) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], dict[str, Decimal]]:
+    """Tổng hợp chi tiêu Meta CRM quy đổi sang VND theo từng act_id và theo tiền tệ gốc."""
     year, month = (int(p) for p in period.split("-", 1))
     period_start = datetime(year, month, 1, 0, 0, 0, tzinfo=VN_TZ).astimezone(timezone.utc)
     if month == 12:
@@ -222,14 +233,15 @@ def _meta_spend_for_accounts(
     else:
         period_end = datetime(year, month + 1, 1, 0, 0, 0, tzinfo=VN_TZ).astimezone(timezone.utc)
 
-    act_spend: dict[str, Decimal] = {}
+    act_spend_native: dict[str, Decimal] = {}
+    act_spend_vnd: dict[str, Decimal] = {}
     by_currency: dict[str, Decimal] = {}
-    total_dec = Decimal("0")
+    total_vnd = Decimal("0")
 
     act_candidates = list({
         item
         for a in synced_accounts
-        for clean in (a.act_id.replace("act_", "").strip(),)
+        for clean in (format_plain_account_id(a.act_id),)
         for item in (clean, f"act_{clean}")
     })
     ad_acc_by_meta: dict[str, AdAccount] = {}
@@ -237,10 +249,10 @@ def _meta_spend_for_accounts(
         for ad_acc in session.scalars(
             select(AdAccount).where(AdAccount.meta_ad_account_id.in_(act_candidates))
         ).all():
-            ad_acc_by_meta[ad_acc.meta_ad_account_id.replace("act_", "").strip()] = ad_acc
+            ad_acc_by_meta[format_plain_account_id(ad_acc.meta_ad_account_id)] = ad_acc
 
     for acc in synced_accounts:
-        clean_act = acc.act_id.replace("act_", "").strip()
+        clean_act = format_plain_account_id(acc.act_id)
         curr = (acc.currency or "VND").upper()
         val_dec: Optional[Decimal] = None
 
@@ -271,12 +283,14 @@ def _meta_spend_for_accounts(
             parsed = _to_decimal(raw_amt)
             val_dec = parsed if parsed is not None else Decimal("0")
 
-        val_dec = _round_money(val_dec)
-        act_spend[clean_act] = val_dec
-        by_currency[curr] = by_currency.get(curr, Decimal("0")) + val_dec
-        total_dec += val_dec
+        native_dec = val_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if curr != "VND" else _round_money(val_dec)
+        vnd_dec = _convert_to_vnd(val_dec, curr, fx_rates)
+        act_spend_native[clean_act] = native_dec
+        act_spend_vnd[clean_act] = vnd_dec
+        by_currency[curr] = by_currency.get(curr, Decimal("0")) + native_dec
+        total_vnd += vnd_dec
 
-    return _round_money(total_dec), act_spend, by_currency
+    return _round_money(total_vnd), act_spend_vnd, act_spend_native, by_currency
 
 
 def reconcile_customer_sheet_vs_meta(
@@ -343,7 +357,10 @@ def reconcile_customer_sheet_vs_meta(
     )
     extra_by_act = {a.act_id.replace("act_", "").strip(): a for a in extra_accs}
 
-    meta_total, act_spend_map, by_currency = _meta_spend_for_accounts(session, assigned_accs, target_period)
+    fx_rates = get_fx_rates(session)
+    meta_total_vnd, act_spend_vnd_map, act_spend_native_map, by_currency = _meta_spend_for_accounts(
+        session, assigned_accs, target_period, fx_rates
+    )
 
     all_act_ids = list(dict.fromkeys(list(assigned_by_act.keys()) + sorted(sheet_act_ids)))
     account_details: list[dict[str, Any]] = []
@@ -354,9 +371,10 @@ def reconcile_customer_sheet_vs_meta(
         in_crm = clean_act in assigned_by_act
         in_sheet = clean_act in sheet_act_ids
 
-        meta_val = act_spend_map.get(clean_act, Decimal("0")) if in_crm else Decimal("0")
-        sheet_val = per_row_sheet.get(clean_act, Decimal("0")) if in_sheet else Decimal("0")
-        diff = _round_money(meta_val - sheet_val)
+        meta_val_vnd = act_spend_vnd_map.get(clean_act, Decimal("0")) if in_crm else Decimal("0")
+        meta_val_native = act_spend_native_map.get(clean_act, Decimal("0")) if in_crm else Decimal("0")
+        sheet_val_vnd = per_row_sheet.get(clean_act, Decimal("0")) if in_sheet else Decimal("0")
+        diff = _round_money(meta_val_vnd - sheet_val_vnd)
 
         if not in_crm and in_sheet:
             reason = "MISSING_IN_CRM"
@@ -370,7 +388,6 @@ def reconcile_customer_sheet_vs_meta(
             else:
                 reason = "SHEET_OVER"
         else:
-            # Sheet chỉ ghi tổng tháng (không ghi chi tiết dòng từng act_id)
             reason = "MATCHED"
 
         account_details.append({
@@ -380,8 +397,11 @@ def reconcile_customer_sheet_vs_meta(
             "status_dot": acc.status_dot if acc else "UNKNOWN",
             "assigned": in_crm,
             "in_c4": in_sheet,
-            "meta_spend": str(meta_val),
-            "sheet_row_spend": str(sheet_val) if (in_sheet and has_per_row_sheet) else ("0" if not in_sheet else None),
+            "meta_spend": str(meta_val_vnd),
+            "meta_spend_vnd": str(meta_val_vnd),
+            "meta_spend_native": str(meta_val_native),
+            "sheet_row_spend": str(sheet_val_vnd) if (in_sheet and has_per_row_sheet) else ("0" if not in_sheet else None),
+            "sheet_spend_vnd": str(sheet_val_vnd) if (in_sheet and has_per_row_sheet) else ("0" if not in_sheet else None),
             "diff": str(diff),
             "abs_diff": str(abs(diff)),
             "reason": reason,
@@ -398,7 +418,7 @@ def reconcile_customer_sheet_vs_meta(
     if has_per_row_sheet or mismatched_accounts:
         abs_total_discrepancy = sum((Decimal(a["abs_diff"]) for a in mismatched_accounts), Decimal("0"))
     elif sheet_spend is not None:
-        abs_total_discrepancy = abs(_round_money(meta_total - sheet_spend))
+        abs_total_discrepancy = abs(_round_money(meta_total_vnd - sheet_spend))
     else:
         abs_total_discrepancy = Decimal("0")
 
@@ -408,9 +428,9 @@ def reconcile_customer_sheet_vs_meta(
         net_discrepancy: Optional[Decimal] = None
     elif sheet_spend is None and not has_per_row_sheet and sheet_account_count == 0:
         discrepancy_status = "NO_DATA"
-        net_discrepancy = meta_total
+        net_discrepancy = meta_total_vnd
     else:
-        net_discrepancy = _round_money(meta_total - (sheet_spend or Decimal("0")))
+        net_discrepancy = _round_money(meta_total_vnd - (sheet_spend or Decimal("0")))
         abs_net = abs(net_discrepancy)
         total_pct_ok = sheet_spend is not None and sheet_spend > 0 and (abs_net / sheet_spend) <= Decimal("0.001")
         total_mismatch = sheet_spend is not None and abs_net > Decimal("1000") and not total_pct_ok
@@ -420,7 +440,7 @@ def reconcile_customer_sheet_vs_meta(
         else:
             discrepancy_status = "MATCHED"
 
-    primary_currency = next(iter(by_currency.keys()), "VND") if len(by_currency) == 1 else "VND"
+    primary_currency = "VND"
 
     if discrepancy_status == "NO_DATA":
         discrepancy_summary = "Chưa có dữ liệu"
@@ -430,7 +450,8 @@ def reconcile_customer_sheet_vs_meta(
         parts: list[str] = []
         for a in mismatched_accounts[:3]:
             d_val = Decimal(a["diff"])
-            short_id = f"act_{a['act_id'][-6:]}" if len(a["act_id"]) > 6 else f"act_{a['act_id']}"
+            plain_id = format_plain_account_id(a["act_id"])
+            short_id = plain_id[-6:] if len(plain_id) > 6 else plain_id
             if a["reason"] == "MISSING_ON_SHEET":
                 parts.append(f"{short_id}: thiếu trên Sheet ({_fmt_vnd_compact(d_val)})")
             elif a["reason"] == "MISSING_IN_CRM":
@@ -452,9 +473,13 @@ def reconcile_customer_sheet_vs_meta(
         "sheet_source": sheet_source,
         "sheet_error": sheet_error,
         "sheet_spend": str(sheet_spend) if sheet_spend is not None else None,
-        "meta_spend": str(meta_total),
+        "sheet_spend_vnd": str(sheet_spend) if sheet_spend is not None else None,
+        "meta_spend": str(meta_total_vnd),
+        "meta_spend_vnd": str(meta_total_vnd),
         "spend_discrepancy": str(net_discrepancy) if net_discrepancy is not None else None,
+        "net_discrepancy_vnd": str(net_discrepancy) if net_discrepancy is not None else None,
         "abs_discrepancy": str(_round_money(abs_total_discrepancy)),
+        "abs_discrepancy_vnd": str(_round_money(abs_total_discrepancy)),
         "discrepancy_status": discrepancy_status,
         "crm_account_count": crm_account_count,
         "sheet_account_count": sheet_account_count,
@@ -473,9 +498,13 @@ def reconcile_customer_sheet_vs_meta(
             cache = {}
         cache[str(cust.id)] = {
             "sheet_spend": result["sheet_spend"],
+            "sheet_spend_vnd": result["sheet_spend_vnd"],
             "meta_spend": result["meta_spend"],
+            "meta_spend_vnd": result["meta_spend_vnd"],
             "spend_discrepancy": result["spend_discrepancy"],
+            "net_discrepancy_vnd": result["net_discrepancy_vnd"],
             "abs_discrepancy": result["abs_discrepancy"],
+            "abs_discrepancy_vnd": result["abs_discrepancy_vnd"],
             "discrepancy_status": discrepancy_status,
             "discrepancy_month": target_period,
             "crm_account_count": crm_account_count,
@@ -527,7 +556,7 @@ def _build_backup_note(recon: dict[str, Any]) -> str:
     ]
     for acc in recon.get("accounts") or []:
         lines.append(
-            f"- act_{acc['act_id']}: Meta {acc['meta_spend']} / Sheet {acc['sheet_row_spend'] or '0'} "
+            f"- {format_plain_account_id(acc['act_id'])}: Meta {acc['meta_spend']} / Sheet {acc['sheet_row_spend'] or '0'} "
             f"(Lệch {acc['diff']} · {acc['reason']})"
         )
     return "\n".join(lines)
