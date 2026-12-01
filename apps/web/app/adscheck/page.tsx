@@ -127,7 +127,14 @@ type AdsosBridgeHandle = {
     access_token?: string;
     fb_dtsg?: string;
   }>;
-  scanAccounts: (manualToken?: string) => Promise<{ ok: boolean; session?: any; items: Account[]; error?: string }>;
+  scanAccounts: (manualToken?: string) => Promise<{
+    ok: boolean;
+    session?: any;
+    items: Account[];
+    businesses?: any[];
+    pages?: any[];
+    error?: string;
+  }>;
   updateSpendCap: (actId: string, spendCap: number, currency?: string, manualToken?: string) => Promise<{ ok: boolean; error?: string }>;
 };
 
@@ -220,6 +227,8 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [showManualTokenInput, setShowManualTokenInput] = useState(false);
   const [suggestTokenFallback, setSuggestTokenFallback] = useState(false);
   const [extScannedAccounts, setExtScannedAccounts] = useState<Account[] | null>(null);
+  const [extScannedBms, setExtScannedBms] = useState<any[] | null>(null);
+  const [extScannedPages, setExtScannedPages] = useState<any[] | null>(null);
   const [extSession, setExtSession] = useState<any | null>(null);
   const [syncingCrm, setSyncingCrm] = useState(false);
   const [manualFbToken, setManualFbToken] = useState("");
@@ -540,14 +549,19 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           access_token: sess.access_token || manualFbToken.trim() || null,
           fb_dtsg: sess.fb_dtsg || null,
           ad_accounts: extScannedAccounts || accounts,
+          businesses: extScannedBms || [],
+          pages: extScannedPages || [],
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) {
         throw new Error(data.detail || data.message || "Không đồng bộ được lên CRM.");
       }
+      const syncedAccs = (extScannedAccounts || accounts).length;
+      const syncedBms = (extScannedBms || []).length;
+      const syncedPages = (extScannedPages || []).length;
       setNotice({
-        message: `Đã đồng bộ VIA ${sess.uid} (${(extScannedAccounts || accounts).length} TKQC) lên CRM.`,
+        message: `Đã đồng bộ ${syncedAccs} TKQC · ${syncedBms} BM · ${syncedPages} Page lên CRM (VIA ${sess.uid}).`,
         success: true,
       });
       refresh();
@@ -573,9 +587,13 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           if (!res.ok) throw new Error(res.error || "Quét bằng Extension thất bại.");
           if (res.session) setExtSession(res.session);
           const listItems = Array.isArray(res.items) ? res.items : [];
+          const bmItems = Array.isArray(res.businesses) ? res.businesses : [];
+          const pageItems = Array.isArray(res.pages) ? res.pages : [];
           setExtScannedAccounts(listItems);
+          setExtScannedBms(bmItems);
+          setExtScannedPages(pageItems);
           setNotice({
-            message: `Đã quét ${listItems.length} TKQC qua Extension (Cookie trình duyệt). Bấm "Đồng bộ lên CRM" để lưu.`,
+            message: `Đã quét ${listItems.length} TKQC · ${bmItems.length} BM · ${pageItems.length} Page qua Extension. Bấm "Đồng bộ lên CRM" để lưu.`,
             success: true,
           });
         } catch (err) {
@@ -594,9 +612,13 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           if (!res.ok) throw new Error(res.error || "Quét bằng Token qua Extension thất bại.");
           if (res.session) setExtSession(res.session);
           const listItems = Array.isArray(res.items) ? res.items : [];
+          const bmItems = Array.isArray(res.businesses) ? res.businesses : [];
+          const pageItems = Array.isArray(res.pages) ? res.pages : [];
           setExtScannedAccounts(listItems);
+          setExtScannedBms(bmItems);
+          setExtScannedPages(pageItems);
           setNotice({
-            message: `Đã quét ${listItems.length} TKQC bằng Token nhập tay qua Extension.`,
+            message: `Đã quét ${listItems.length} TKQC · ${bmItems.length} BM · ${pageItems.length} Page bằng Token nhập tay qua Extension.`,
             success: true,
           });
         } catch (err) {
