@@ -146,6 +146,18 @@ export default function DashboardPage() {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyBusyId, setReplyBusyId] = useState<number | null>(null);
+  const [pendingBills, setPendingBills] = useState<
+    Array<{
+      id: number;
+      team_name: string | null;
+      customer_name: string | null;
+      sender_username: string | null;
+      caption: string | null;
+      txid: string | null;
+      created_at: string | null;
+    }>
+  >([]);
+  const [billBusyId, setBillBusyId] = useState<number | null>(null);
   const activeController = useRef<AbortController | null>(null);
 
   const range = useMemo(() => rangeFor(filter, customFrom, customTo), [filter, customFrom, customTo]);
@@ -180,6 +192,19 @@ export default function DashboardPage() {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
+    void fetchJson<
+      Array<{
+        id: number;
+        team_name: string | null;
+        customer_name: string | null;
+        sender_username: string | null;
+        caption: string | null;
+        txid: string | null;
+        created_at: string | null;
+      }>
+    >("/telegram/topup-submissions?status=PENDING&limit=10", { signal: controller.signal })
+      .then((bills) => setPendingBills(bills || []))
+      .catch(() => undefined);
     return controller;
   }, [range.date_from, range.date_to]);
 
@@ -449,6 +474,78 @@ export default function DashboardPage() {
           </div>
         )}
       </section>
+
+      {/* Bill chuyển khoản chờ duyệt từ Leader Group */}
+      {pendingBills.length > 0 && (
+        <section className="mb-5 rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm dark:border-amber-800 dark:bg-amber-950/30">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
+                Bill chuyển khoản chờ duyệt
+              </h2>
+              <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-xs font-bold text-white tabular-nums">
+                {pendingBills.length} chờ duyệt
+              </span>
+            </div>
+            <Link href="/teams" className="text-xs font-bold text-[#0070f3] hover:underline">
+              Cấu hình Leader Team →
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {pendingBills.map((bill) => (
+              <div
+                key={bill.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs dark:border-amber-800 dark:bg-slate-900"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold">#{bill.id}</span>
+                    <strong>{bill.customer_name || "Chưa nhận diện khách"}</strong>
+                    {bill.team_name && <span className="pill">{bill.team_name}</span>}
+                    {bill.sender_username && <span className="text-slate-500">Leader: @{bill.sender_username}</span>}
+                  </div>
+                  {bill.caption && <div className="text-slate-700 dark:text-slate-300">{bill.caption}</div>}
+                  {bill.txid && <div className="font-mono text-[11px] text-slate-500 break-all">TXID: {bill.txid}</div>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={billBusyId === bill.id}
+                    onClick={async () => {
+                      setBillBusyId(bill.id);
+                      try {
+                        await postJson(`/telegram/topup-submissions/${bill.id}/review`, { approve: true });
+                        reload();
+                      } finally {
+                        setBillBusyId(null);
+                      }
+                    }}
+                  >
+                    ✅ Xác nhận đã nhận
+                  </button>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    disabled={billBusyId === bill.id}
+                    onClick={async () => {
+                      setBillBusyId(bill.id);
+                      try {
+                        await postJson(`/telegram/topup-submissions/${bill.id}/review`, { approve: false });
+                        reload();
+                      } finally {
+                        setBillBusyId(null);
+                      }
+                    }}
+                  >
+                    ❌ Từ chối
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Hộp thư tin nhắn mới từ Khách hàng (Telegram) */}
       <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">

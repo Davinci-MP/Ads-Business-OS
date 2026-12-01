@@ -77,3 +77,23 @@ class TelegramMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class TopupSubmission(Base):
+    """Lưu yêu cầu duyệt bill chuyển khoản / TXID TRC20 từ Leader Team đối tác trong Group."""
+
+    __tablename__ = "topup_submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
+    customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id", ondelete="SET NULL"), nullable=True, index=True)
+    group_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    sender_user_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    sender_username: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    telegram_file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    txid: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="PENDING", nullable=False, index=True)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)

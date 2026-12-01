@@ -26,6 +26,8 @@ class Team(Base):
     sheet_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     spreadsheet_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     last_sheet_sync_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    group_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    partner_leader_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)

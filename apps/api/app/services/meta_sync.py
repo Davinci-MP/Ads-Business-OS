@@ -498,12 +498,14 @@ def run_meta_sync(
         from app.services.realtime_monitor import (
             check_customer_budget_alerts,
             detect_new_campaigns_and_anomalies,
+            notify_customer_ad_account_changes,
         )
 
         detect_new_campaigns_and_anomalies(
             session, new_campaigns_collector, now=now, daily_budget_map=daily_budget_map
         )
         check_customer_budget_alerts(session, now=now)
+        notify_customer_ad_account_changes(session, now=now)
         session.flush()
         LAST_SYNC_COMPLETED_AT = now
         return summary.as_dict()
@@ -550,6 +552,7 @@ def run_realtime_campaign_monitor(
         from app.services.realtime_monitor import (
             check_customer_budget_alerts,
             detect_new_campaigns_and_anomalies,
+            notify_customer_ad_account_changes,
         )
 
         camp_res = detect_new_campaigns_and_anomalies(
@@ -560,6 +563,7 @@ def run_realtime_campaign_monitor(
             daily_budget_map=daily_budget_map,
         )
         budget_res = check_customer_budget_alerts(session, notifier=notifier, now=now)
+        notify_customer_ad_account_changes(session, notifier=notifier, now=now)
         session.flush()
         return {
             "status": "OK",

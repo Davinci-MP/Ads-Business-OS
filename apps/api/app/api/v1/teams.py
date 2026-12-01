@@ -28,6 +28,8 @@ class TeamCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     company_name: Optional[str] = Field(None, max_length=200)
     sheet_url: Optional[str] = Field(None, max_length=1024)
+    group_chat_id: Optional[str] = Field(None, max_length=64)
+    partner_leader_ids: Optional[Any] = None
     note: Optional[str] = None
     is_active: bool = True
 
@@ -36,6 +38,8 @@ class TeamUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=200)
     company_name: Optional[str] = Field(None, max_length=200)
     sheet_url: Optional[str] = Field(None, max_length=1024)
+    group_chat_id: Optional[str] = Field(None, max_length=64)
+    partner_leader_ids: Optional[Any] = None
     note: Optional[str] = None
     is_active: Optional[bool] = None
 
@@ -65,6 +69,8 @@ def create_team(payload: TeamCreate, db: Session = Depends(get_db)) -> dict[str,
         company_name=(payload.company_name or "").strip() or None,
         sheet_url=clean_url,
         spreadsheet_id=team_service._extract_spreadsheet_id_safe(clean_url),
+        group_chat_id=(payload.group_chat_id or "").strip() or None,
+        partner_leader_ids_json=team_service.serialize_partner_leader_ids(payload.partner_leader_ids),
         note=(payload.note or "").strip() or None,
         is_active=payload.is_active,
     )
@@ -99,6 +105,10 @@ def update_team(team_id: int, payload: TeamUpdate, db: Session = Depends(get_db)
         sheet_changed = clean_url != team.sheet_url
         team.sheet_url = clean_url
         team.spreadsheet_id = team_service._extract_spreadsheet_id_safe(clean_url)
+    if payload.group_chat_id is not None:
+        team.group_chat_id = payload.group_chat_id.strip() or None
+    if payload.partner_leader_ids is not None:
+        team.partner_leader_ids_json = team_service.serialize_partner_leader_ids(payload.partner_leader_ids)
     if payload.note is not None:
         team.note = payload.note.strip() or None
     if payload.is_active is not None:
