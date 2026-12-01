@@ -110,7 +110,31 @@ def build_scheduler() -> BackgroundScheduler:
         max_instances=1,
         coalesce=True,
     )
+    scheduler.add_job(
+        run_internal_sheet_daily_backup_job,
+        CronTrigger(hour=23, minute=50, timezone=VN_TZ),
+        id="internal_sheet_daily_backup",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     return scheduler
+
+
+def run_internal_sheet_daily_backup_job() -> None:
+    """Chạy tự động backup chi tiêu Meta lên Sheet Nội bộ cuối ngày nếu đã bật công tắc."""
+    from app.db import SessionLocal
+    from app.services.spend_reconciliation import (
+        backup_customer_spend_to_internal_sheet,
+        get_internal_backup_settings,
+    )
+
+    with SessionLocal() as db:
+        cfg = get_internal_backup_settings(db)
+        if not cfg.get("enabled"):
+            return
+        backup_customer_spend_to_internal_sheet(db, dry_run=False, actor="scheduler_daily_backup")
+        db.commit()
 
 
 def reschedule_realtime_monitor_job(interval_minutes: int) -> bool:

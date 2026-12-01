@@ -86,12 +86,15 @@ def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.get("/customers")
 def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    from app.services.spend_reconciliation import get_spend_recon_cache
+
     approvals: dict[int, str] = {}
     for approval in db.scalars(select(Approval).where(
         Approval.entity_type == "CUSTOMER_SHEET_SCHEDULE",
     ).order_by(Approval.id.desc())).all():
         if approval.entity_id.isdigit():
             approvals.setdefault(int(approval.entity_id), approval.status)
+    recon_cache = get_spend_recon_cache(db)
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
@@ -100,6 +103,10 @@ def list_customers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
          "internal_sheet_url": c.internal_sheet_url,
          "internal_sheet_tab_name": c.internal_sheet_tab_name,
          "public_sheet_url": c.public_sheet_url,
+         "sheet_spend": (recon_cache.get(c.id) or {}).get("sheet_spend"),
+         "meta_spend": (recon_cache.get(c.id) or {}).get("meta_spend"),
+         "spend_discrepancy": (recon_cache.get(c.id) or {}).get("spend_discrepancy"),
+         "discrepancy_status": (recon_cache.get(c.id) or {}).get("discrepancy_status") or "NO_DATA",
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
         for c in db.execute(select(Customer).order_by(Customer.name)).scalars().all()
     ]
@@ -163,6 +170,36 @@ class BotInboxUpdate(BaseModel):
 
 class BotInboxBulkUpdate(BaseModel):
     enabled_customer_ids: list[int] = Field(default_factory=list, max_length=2000)
+
+
+class ReconcileBackupRequest(BaseModel):
+    dry_run: bool = False
+    period: Optional[str] = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+@router.post("/customers/{customer_id}/reconcile-and-backup", dependencies=[Depends(require_local_admin_or_owner)])
+def reconcile_and_backup_customer_endpoint(
+    customer_id: int,
+    payload: Optional[ReconcileBackupRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Đối soát chi tiêu Sheet khách ↔ Meta CRM và backup sang Sheet Nội bộ (giữ nguyên ô công thức '=')."""
+    from app.services.spend_reconciliation import backup_customer_spend_to_internal_sheet
+
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng")
+    req = payload or ReconcileBackupRequest()
+    res = backup_customer_spend_to_internal_sheet(
+        db,
+        customer_ids=[customer_id],
+        period=req.period,
+        dry_run=req.dry_run,
+        actor="customer_detail_reconcile",
+    )
+    db.commit()
+    item = res["results"][0] if res["results"] else None
+    return {**res, "item": item}
 
 
 @router.post("/customers/sync-internal-sheet-links", dependencies=[Depends(require_local_admin_or_owner)])

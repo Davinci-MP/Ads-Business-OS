@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.connectors.sheets import SheetsAPIError, parse_spreadsheet_url
 from app.core.config import settings
+from app.core.local_admin import require_local_admin_or_owner
 from app.jobs.sheet_reports import scheduler_status
 from app.db import get_db
 from app.models.customer import Customer
@@ -454,4 +455,50 @@ def writeback_from_vias_sources(
         )
     except Exception as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+class ReconcileAllBackupRequest(BaseModel):
+    dry_run: bool = True
+    period: Optional[str] = Field(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class AutoBackupSettingsUpdate(BaseModel):
+    enabled: bool
+
+
+@router.post("/reconcile-and-backup", dependencies=[Depends(require_local_admin_or_owner)])
+def reconcile_and_backup_all_sources(
+    body: ReconcileAllBackupRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Đối soát chi tiêu Sheet khách ↔ Meta CRM cho toàn bộ khách và backup lên Sheet Nội bộ."""
+    from app.services.spend_reconciliation import backup_customer_spend_to_internal_sheet
+
+    res = backup_customer_spend_to_internal_sheet(
+        db,
+        period=body.period,
+        dry_run=body.dry_run,
+        actor="sheets_manual_backup",
+    )
+    db.commit()
+    return res
+
+
+@router.get("/auto-backup-settings")
+def get_auto_backup_settings_endpoint(db: Session = Depends(get_db)) -> dict:
+    from app.services.spend_reconciliation import get_internal_backup_settings
+
+    return get_internal_backup_settings(db)
+
+
+@router.put("/auto-backup-settings", dependencies=[Depends(require_local_admin_or_owner)])
+def update_auto_backup_settings_endpoint(
+    body: AutoBackupSettingsUpdate,
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.spend_reconciliation import set_internal_backup_settings
+
+    res = set_internal_backup_settings(db, enabled=body.enabled, actor="admin")
+    db.commit()
+    return res
 

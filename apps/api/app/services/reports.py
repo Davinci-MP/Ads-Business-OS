@@ -540,6 +540,9 @@ def customer_report(
         "sheet_c4_suggestions": __import__(
             "app.services.customer_sheets", fromlist=["get_customer_c4_suggestions"]
         ).get_customer_c4_suggestions(db, customer_id),
+        "spend_reconciliation": __import__(
+            "app.services.spend_reconciliation", fromlist=["reconcile_customer_sheet_vs_meta"]
+        ).reconcile_customer_sheet_vs_meta(db, customer_id, save_cache=True),
         "fee_note": (
             f"fee_rate = {customer.fee_rate} theo cấu hình khách (D-021/D-037); "
             "khách khác 4% chưa được duyệt → vẫn hiển thị cấu hình nhưng không tự xác nhận"

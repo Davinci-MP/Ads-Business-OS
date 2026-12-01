@@ -5,6 +5,7 @@ import {
   fetchJson,
   patchJson,
   postJson,
+  putJson,
   SHEETS_REPORT_WORKBOOK_KEY,
   type SavedMapping,
   type SavedSheetSnapshot,
@@ -284,6 +285,15 @@ export default function SheetsPage() {
 
   // Modals & Feedback
   const [showWritebackModal, setShowWritebackModal] = useState(false);
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [backupPreview, setBackupPreview] = useState<{
+    dry_run: boolean;
+    total_customers: number;
+    written_count: number;
+    skipped_unchanged: number;
+    skipped_no_internal: number;
+    mismatch_count: number;
+  } | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -300,7 +310,11 @@ export default function SheetsPage() {
   // Initial load
   const refreshSources = useCallback(async () => {
     try {
-      const data = await fetchJson<{ sources: SavedSheetSource[] }>("/sheets/sources");
+      const [data, autoCfg] = await Promise.all([
+        fetchJson<{ sources: SavedSheetSource[] }>("/sheets/sources"),
+        fetchJson<{ enabled: boolean }>("/sheets/sources/auto-backup-settings").catch(() => ({ enabled: false })),
+      ]);
+      setAutoBackupEnabled(Boolean(autoCfg?.enabled));
       setSources(data.sources);
       setSelectedId((current) => {
         if (current && data.sources.some((s) => String(s.id) === current)) return current;
@@ -745,6 +759,55 @@ export default function SheetsPage() {
               <span></span>
               <span>Kẻ &amp; Ghi Báo Cáo Từ VIA Lên Sheet</span>
             </button>
+
+            {/* Primary Action 3b: Reconcile & Backup to Internal Sheet */}
+            <button
+              type="button"
+              disabled={actionLoading === "backup-dry"}
+              onClick={async () => {
+                setActionLoading("backup-dry");
+                setError(null);
+                try {
+                  const res = await postJson<{
+                    dry_run: boolean;
+                    total_customers: number;
+                    written_count: number;
+                    skipped_unchanged: number;
+                    skipped_no_internal: number;
+                    mismatch_count: number;
+                  }>("/sheets/sources/reconcile-and-backup", { dry_run: true });
+                  setBackupPreview(res);
+                  setNotice(
+                    `Xem trước Đối soát & Backup: ${res.total_customers} khách · ${res.mismatch_count} khách lệch · ${res.skipped_no_internal} chưa có Sheet Nội bộ.`
+                  );
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : "Không thể chạy đối soát & backup.");
+                } finally {
+                  setActionLoading(null);
+                }
+              }}
+              className="rounded-xl bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 text-xs sm:text-sm font-semibold transition shadow-lg flex items-center gap-2 disabled:opacity-40"
+            >
+              <span>{actionLoading === "backup-dry" ? "Đang quét…" : "↻ Đối soát & Backup lên Sheet Nội bộ"}</span>
+            </button>
+
+            <label className="inline-flex items-center gap-2 rounded-xl border border-[#333333] bg-slate-800/80 px-3 py-2 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoBackupEnabled}
+                onChange={async (e) => {
+                  const next = e.target.checked;
+                  setAutoBackupEnabled(next);
+                  try {
+                    await putJson("/sheets/sources/auto-backup-settings", { enabled: next });
+                    setNotice(next ? "Đã bật tự động backup chi tiêu lên Sheet Nội bộ cuối ngày (23:50)." : "Đã tắt tự động backup cuối ngày.");
+                  } catch {
+                    setAutoBackupEnabled(!next);
+                  }
+                }}
+              />
+              <span>Tự backup 23:50</span>
+            </label>
 
             {/* Primary Action 4: Open Original Google Sheet */}
             {selected?.spreadsheet_id && (
@@ -2345,6 +2408,70 @@ export default function SheetsPage() {
           void refreshDetail();
         }}
       />
+
+      {backupPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-lg rounded-2xl border border-[#333333] bg-[#181818] p-5 text-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Đối soát &amp; Backup lên Sheet Nội bộ</h3>
+              <button type="button" onClick={() => setBackupPreview(null)} className="text-slate-400 hover:text-white">✕</button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+                <div className="text-slate-400">Tổng khách kiểm tra</div>
+                <div className="mt-1 text-lg font-bold">{backupPreview.total_customers}</div>
+              </div>
+              <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 p-3">
+                <div className="text-amber-300">Khách lệch chi tiêu</div>
+                <div className="mt-1 text-lg font-bold text-amber-200">{backupPreview.mismatch_count}</div>
+              </div>
+              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+                <div className="text-slate-400">Bỏ qua (không đổi)</div>
+                <div className="mt-1 text-lg font-bold">{backupPreview.skipped_unchanged}</div>
+              </div>
+              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+                <div className="text-slate-400">Chưa có Sheet Nội bộ</div>
+                <div className="mt-1 text-lg font-bold">{backupPreview.skipped_no_internal}</div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => setBackupPreview(null)} className="rounded-lg border border-[#333333] px-3.5 py-2 text-xs font-semibold">
+                Đóng
+              </button>
+              {backupPreview.dry_run && (
+                <button
+                  type="button"
+                  disabled={actionLoading === "backup-commit"}
+                  onClick={async () => {
+                    setActionLoading("backup-commit");
+                    try {
+                      const res = await postJson<{
+                        dry_run: boolean;
+                        total_customers: number;
+                        written_count: number;
+                        skipped_unchanged: number;
+                        skipped_no_internal: number;
+                        mismatch_count: number;
+                      }>("/sheets/sources/reconcile-and-backup", { dry_run: false });
+                      setBackupPreview(res);
+                      setNotice(
+                        `Đã ghi Backup thật cho ${res.written_count} khách (bỏ qua ${res.skipped_unchanged} không đổi, ${res.mismatch_count} khách lệch).`
+                      );
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Lỗi ghi backup.");
+                    } finally {
+                      setActionLoading(null);
+                    }
+                  }}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white"
+                >
+                  {actionLoading === "backup-commit" ? "Đang ghi…" : "Ghi Backup thật"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
