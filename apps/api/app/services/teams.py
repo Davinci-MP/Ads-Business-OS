@@ -68,6 +68,27 @@ def _extract_month_match(tab_title: str, customer_name: str) -> Optional[tuple[i
     return None
 
 
+def _parse_customer_name_from_tab(tab_title: str) -> str:
+    """Tách tên khách hàng dự kiến từ tên tab (VD: 'NIN T11' -> 'NIN', 'T11 - JACK' -> 'JACK')."""
+    raw = re.sub(r"\s+", " ", (tab_title or "").strip())
+    if not raw:
+        return ""
+    sep = r"[\s\-–|_]+"
+    month_expr = r"[Tt]0?\d{1,2}(?:/\d{2,4})?"
+
+    # Bỏ tiền tố tháng: T11 JOKER / T11 - JOKER / T11/2026 JOKER
+    m_prefix = re.match(rf"^{month_expr}{sep}(.+)$", raw)
+    if m_prefix:
+        return m_prefix.group(1).strip(" -–|_")
+
+    # Bỏ hậu tố tháng: NIN T11 / NIN - T11 / NIN_T11 / NIN T11/2026
+    m_suffix = re.match(rf"^(.+?){sep}{month_expr}(?:[\s\-–|_/].*)?$", raw)
+    if m_suffix:
+        return m_suffix.group(1).strip(" -–|_")
+
+    return raw
+
+
 def _pick_best_tab_for_customer(
     visible_tabs: list[dict[str, Any]],
     customer_name: str,
@@ -197,25 +218,44 @@ def sync_team_sheet_links(
     visible_tabs = [t for t in tabs if not bool(t.get("hidden", False)) and t.get("sheet_id") is not None]
     visible_tab_titles = [str(t.get("title") or "") for t in visible_tabs]
 
-    customers = session.scalars(
+    all_active_customers = session.scalars(
         select(Customer)
-        .where(Customer.team_id == team.id, Customer.is_active.is_(True))
+        .where(Customer.is_active.is_(True))
         .order_by(Customer.id)
     ).all()
+    team_names = {
+        t.id: t.name
+        for t in session.scalars(select(Team)).all()
+    }
 
     matched_items: list[dict[str, Any]] = []
     updated_count = 0
     skipped_locked = 0
+    auto_added_customers = 0
+    auto_added_names: list[str] = []
+    team_conflicts: list[dict[str, Any]] = []
     unmatched: list[str] = []
+    matched_tab_gids: set[Any] = set()
 
-    for cust in customers:
+    # 1 & 2. Khớp các tab đang hiện với khách trong Team hoặc khách chưa thuộc Team nào (team_id is None)
+    for cust in all_active_customers:
+        if cust.team_id not in (None, team.id):
+            continue
         matched_tab = _pick_best_tab_for_customer(visible_tabs, cust.name, target_month)
         if matched_tab is None:
-            unmatched.append(cust.name)
+            if cust.team_id == team.id:
+                unmatched.append(cust.name)
             continue
 
         gid = matched_tab["sheet_id"]
+        matched_tab_gids.add(gid)
         direct_url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit#gid={gid}"
+
+        if cust.team_id is None:
+            cust.team_id = team.id
+            auto_added_customers += 1
+            auto_added_names.append(cust.name)
+
         matched_items.append({
             "customer_id": cust.id,
             "customer_name": cust.name,
@@ -239,8 +279,49 @@ def sync_team_sheet_links(
             cust.public_sheet_url_source = "TEAM_AUTO"
             updated_count += 1
 
+    # 3. Kiểm tra xung đột với khách đang thuộc Team khác (không tự ý ghi đè)
+    for cust in all_active_customers:
+        if cust.team_id is None or cust.team_id == team.id:
+            continue
+        conflict_tab = _pick_best_tab_for_customer(visible_tabs, cust.name, target_month)
+        if conflict_tab is None:
+            continue
+        gid = conflict_tab["sheet_id"]
+        matched_tab_gids.add(gid)
+        team_conflicts.append({
+            "customer_id": cust.id,
+            "customer_name": cust.name,
+            "current_team_id": cust.team_id,
+            "current_team_name": team_names.get(cust.team_id, f"Team #{cust.team_id}"),
+            "tab_title": conflict_tab.get("title"),
+            "gid": gid,
+            "url": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit#gid={gid}",
+        })
+
+    # 4. Các tab đang hiện trên Sheet chưa có hồ sơ Customer nào trong DB
+    unmatched_tabs: list[dict[str, Any]] = []
+    for tab in visible_tabs:
+        gid = tab.get("sheet_id")
+        if gid in matched_tab_gids:
+            continue
+        title = str(tab.get("title") or "").strip()
+        parsed_name = _parse_customer_name_from_tab(title)
+        if not parsed_name:
+            continue
+        unmatched_tabs.append({
+            "title": title,
+            "parsed_name": parsed_name,
+            "gid": gid,
+            "url": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit#gid={gid}",
+        })
+
     team.last_sheet_sync_at = datetime.now(timezone.utc)
     session.flush()
+    if auto_added_customers > 0:
+        from app.services.staff_crm import sync_staff_telegram_scope
+        sync_staff_telegram_scope(session)
+        session.flush()
+
     return {
         "team_id": team.id,
         "spreadsheet_id": spreadsheet_id,
@@ -249,6 +330,10 @@ def sync_team_sheet_links(
         "visible_tabs_count": len(visible_tabs),
         "hidden_tabs_skipped": hidden_tabs_skipped,
         "visible_tab_titles": visible_tab_titles,
+        "auto_added_customers": auto_added_customers,
+        "auto_added_names": auto_added_names,
+        "team_conflicts": team_conflicts,
+        "unmatched_tabs": unmatched_tabs,
         "matched": len(matched_items),
         "updated": updated_count,
         "skipped_locked": skipped_locked,

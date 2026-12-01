@@ -79,7 +79,21 @@ export default function TeamsPage() {
     visible_tab_titles: string[];
     hidden_tabs_skipped: number;
     unmatched_customers: string[];
+    team_conflicts: Array<{
+      customer_id: number;
+      customer_name: string;
+      current_team_id: number;
+      current_team_name: string;
+      tab_title: string;
+    }>;
+    unmatched_tabs: Array<{
+      title: string;
+      parsed_name: string;
+      gid: number;
+      url: string;
+    }>;
   } | null>(null);
+  const [quickCreatingTabGid, setQuickCreatingTabGid] = useState<number | null>(null);
 
   // Inline edit customer sheet link
   const [editingLinkCust, setEditingLinkCust] = useState<TeamCustomerRow | null>(null);
@@ -167,23 +181,43 @@ export default function TeamsPage() {
     try {
       const res = await postJson<{
         status: string;
+        auto_added_customers?: number;
+        auto_added_names?: string[];
         matched: number;
         updated: number;
         skipped_locked: number;
         hidden_tabs_skipped?: number;
         visible_tab_titles?: string[];
+        team_conflicts?: Array<{
+          customer_id: number;
+          customer_name: string;
+          current_team_id: number;
+          current_team_name: string;
+          tab_title: string;
+        }>;
+        unmatched_tabs?: Array<{
+          title: string;
+          parsed_name: string;
+          gid: number;
+          url: string;
+        }>;
         unmatched_customers: string[];
       }>(`/teams/${selectedId}/sync-sheet-links`, {});
+      const added = res.auto_added_customers || 0;
       setNotice(
-        `Đã đồng bộ Link Tab (#gid): khớp ${res.matched} khách, cập nhật ${res.updated} link` +
+        `Đã tự thêm ${added} khách vào Team, khớp ${res.matched} link (cập nhật ${res.updated} link` +
           (res.skipped_locked ? `, giữ nguyên ${res.skipped_locked} link đã khóa` : "") +
-          (res.unmatched_customers?.length ? `. Chưa khớp: ${res.unmatched_customers.join(", ")}` : ".")
+          ")" +
+          (res.auto_added_names?.length ? ` · Khách mới vào Team: ${res.auto_added_names.join(", ")}` : "")
       );
       setSyncDiagnostic({
         visible_tab_titles: res.visible_tab_titles || [],
         hidden_tabs_skipped: res.hidden_tabs_skipped || 0,
         unmatched_customers: res.unmatched_customers || [],
+        team_conflicts: res.team_conflicts || [],
+        unmatched_tabs: res.unmatched_tabs || [],
       });
+      await loadTeams();
       await loadDetail(selectedId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không đồng bộ được Sheet Team.");
@@ -223,6 +257,41 @@ export default function TeamsPage() {
       await loadDetail(selectedId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không gỡ được khách hàng khỏi Team.");
+    }
+  }
+
+  async function handleQuickCreateCustomerFromTab(tab: {
+    title: string;
+    parsed_name: string;
+    gid: number;
+    url: string;
+  }) {
+    if (!selectedId || !detail) return;
+    setQuickCreatingTabGid(tab.gid);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await postJson<{ customer_id: number }>("/customers", {
+        name: tab.parsed_name,
+        fee_rate: "0.0400",
+      });
+      const nextIds = Array.from(new Set([...detail.customers.map((c) => c.id), created.customer_id]));
+      await putJson(`/teams/${selectedId}/customers`, { customer_ids: nextIds });
+      setNotice(`Đã tạo nhanh khách "${tab.parsed_name}" (#${created.customer_id}), gán vào Team & đồng bộ link tab.`);
+      setSyncDiagnostic((prev) =>
+        prev
+          ? {
+              ...prev,
+              unmatched_tabs: prev.unmatched_tabs.filter((t) => t.gid !== tab.gid),
+            }
+          : null
+      );
+      await loadTeams();
+      await loadDetail(selectedId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `Không tạo được khách "${tab.parsed_name}".`);
+    } finally {
+      setQuickCreatingTabGid(null);
     }
   }
 
@@ -368,17 +437,56 @@ export default function TeamsPage() {
                 </div>
               </div>
 
-              {syncDiagnostic && syncDiagnostic.visible_tab_titles.length > 0 && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-                  <div>
-                    <strong>Tab đang hiện đọc được từ Sheet ({syncDiagnostic.visible_tab_titles.length}):</strong>{" "}
-                    {syncDiagnostic.visible_tab_titles.join(" · ")}
-                    {syncDiagnostic.hidden_tabs_skipped > 0 && (
-                      <span className="ml-2 text-slate-500">
-                        (Đã bỏ qua {syncDiagnostic.hidden_tabs_skipped} tab ẩn)
-                      </span>
-                    )}
-                  </div>
+              {syncDiagnostic && (
+                <div className="space-y-2">
+                  {syncDiagnostic.visible_tab_titles.length > 0 && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                      <strong>Tab đang hiện đọc được từ Sheet ({syncDiagnostic.visible_tab_titles.length}):</strong>{" "}
+                      {syncDiagnostic.visible_tab_titles.join(" · ")}
+                      {syncDiagnostic.hidden_tabs_skipped > 0 && (
+                        <span className="ml-2 text-slate-500">
+                          (Đã bỏ qua {syncDiagnostic.hidden_tabs_skipped} tab ẩn)
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {syncDiagnostic.team_conflicts.length > 0 && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                      <strong>Khách trùng tên đang thuộc Team khác (không tự ghi đè):</strong>{" "}
+                      {syncDiagnostic.team_conflicts
+                        .map((c) => `${c.customer_name} (đang ở ${c.current_team_name})`)
+                        .join(", ")}
+                    </div>
+                  )}
+                  {syncDiagnostic.unmatched_tabs.length > 0 && (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-slate-800 dark:border-blue-800 dark:bg-blue-950/30 dark:text-slate-200">
+                      <div className="mb-1.5 font-semibold">
+                        Tab mới chưa có hồ sơ khách hàng trong hệ thống ({syncDiagnostic.unmatched_tabs.length}):
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {syncDiagnostic.unmatched_tabs.map((tab) => (
+                          <div
+                            key={tab.gid}
+                            className="flex items-center gap-2 rounded-md border border-blue-200 bg-white px-2.5 py-1 dark:border-blue-800 dark:bg-slate-900"
+                          >
+                            <span>
+                              <strong>{tab.parsed_name}</strong>{" "}
+                              <span className="text-slate-500">(tab {tab.title})</span>
+                            </span>
+                            <button
+                              type="button"
+                              className="btn primary"
+                              style={{ padding: "2px 8px", fontSize: "11px" }}
+                              disabled={quickCreatingTabGid === tab.gid}
+                              onClick={() => void handleQuickCreateCustomerFromTab(tab)}
+                            >
+                              {quickCreatingTabGid === tab.gid ? "Đang tạo…" : "+ Tạo & gán nhanh khách mới"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
