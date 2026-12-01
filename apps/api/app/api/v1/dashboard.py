@@ -155,6 +155,28 @@ class BotInboxUpdate(BaseModel):
     allow_bot_inbox: bool
 
 
+class BotInboxBulkUpdate(BaseModel):
+    enabled_customer_ids: list[int] = Field(default_factory=list, max_length=2000)
+
+
+@router.put("/customers/bot-inbox/bulk", dependencies=[Depends(require_local_admin_or_owner)])
+def update_customers_bot_inbox_bulk(
+    payload: BotInboxBulkUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    enabled_set = set(payload.enabled_customer_ids)
+    active_customers = db.scalars(select(Customer).where(Customer.is_active.is_(True))).all()
+    for cust in active_customers:
+        cust.allow_bot_inbox = cust.id in enabled_set
+    db.commit()
+    return {
+        "ok": True,
+        "enabled_count": sum(1 for c in active_customers if c.allow_bot_inbox),
+        "total_active": len(active_customers),
+        "enabled_customer_ids": [c.id for c in active_customers if c.allow_bot_inbox],
+    }
+
+
 @router.patch("/customers/{customer_id}/bot-inbox", dependencies=[Depends(require_local_admin_or_owner)])
 def update_customer_bot_inbox(
     customer_id: int,
