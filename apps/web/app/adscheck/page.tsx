@@ -208,13 +208,29 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [verifyingKey, setVerifyingKey] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [hasBridge, setHasBridge] = useState(() => Boolean(getBridgeHandle()));
-  const [scanEngine, setScanEngine] = useState<"extension" | "server">(() =>
-    getBridgeHandle() ? "extension" : "server"
-  );
+  const [engineMode, setEngineMode] = useState<"api" | "token">(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem("adsos.adscheck.engine_mode");
+      if (saved === "api" || saved === "token") return saved;
+    }
+    return getBridgeHandle() || (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ext") === "1")
+      ? "token"
+      : "api";
+  });
+  const [showManualTokenInput, setShowManualTokenInput] = useState(false);
+  const [suggestTokenFallback, setSuggestTokenFallback] = useState(false);
   const [extScannedAccounts, setExtScannedAccounts] = useState<Account[] | null>(null);
   const [extSession, setExtSession] = useState<any | null>(null);
   const [syncingCrm, setSyncingCrm] = useState(false);
   const [manualFbToken, setManualFbToken] = useState("");
+
+  function switchEngineMode(next: "api" | "token") {
+    setEngineMode(next);
+    setSuggestTokenFallback(false);
+    try {
+      window.localStorage.setItem("adsos.adscheck.engine_mode", next);
+    } catch { /* ignore */ }
+  }
 
   const openSpendCapModal = (acc: Account) => {
     setSpendCapTarget(acc);
@@ -236,7 +252,10 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     const syncBridge = () => {
       const present = Boolean(getBridgeHandle());
       setHasBridge(present);
-      if (present) setScanEngine("extension");
+      if (present) {
+        const saved = window.localStorage.getItem("adsos.adscheck.engine_mode");
+        if (!saved) setEngineMode("token");
+      }
     };
     syncBridge();
     window.addEventListener("adsos-bridge-ready", syncBridge);
@@ -541,28 +560,85 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
   async function runScan() {
     if (scanning) return;
+    setSuggestTokenFallback(false);
     const bridge = getBridgeHandle();
-    if (scanEngine === "extension" && bridge) {
+
+    // Luồng 2: TOKEN (Cookie · EAAG · EAAB) -> ưu tiên Extension Bridge, fallback Server/Token nhập tay
+    if (engineMode === "token") {
+      if (bridge && !manualFbToken.trim()) {
+        setScanning(true);
+        setNotice(null);
+        try {
+          const res = await bridge.scanAccounts();
+          if (!res.ok) throw new Error(res.error || "Quét bằng Extension thất bại.");
+          if (res.session) setExtSession(res.session);
+          const listItems = Array.isArray(res.items) ? res.items : [];
+          setExtScannedAccounts(listItems);
+          setNotice({
+            message: `Đã quét ${listItems.length} TKQC qua Extension (Cookie trình duyệt). Bấm "Đồng bộ lên CRM" để lưu.`,
+            success: true,
+          });
+        } catch (err) {
+          setNotice({ message: errorText(err, "Lỗi quét bằng Extension."), success: false });
+        } finally {
+          setScanning(false);
+        }
+        return;
+      }
+
+      if (bridge && manualFbToken.trim()) {
+        setScanning(true);
+        setNotice(null);
+        try {
+          const res = await bridge.scanAccounts(manualFbToken.trim());
+          if (!res.ok) throw new Error(res.error || "Quét bằng Token qua Extension thất bại.");
+          if (res.session) setExtSession(res.session);
+          const listItems = Array.isArray(res.items) ? res.items : [];
+          setExtScannedAccounts(listItems);
+          setNotice({
+            message: `Đã quét ${listItems.length} TKQC bằng Token nhập tay qua Extension.`,
+            success: true,
+          });
+        } catch (err) {
+          setNotice({ message: errorText(err, "Lỗi quét bằng Token."), success: false });
+        } finally {
+          setScanning(false);
+        }
+        return;
+      }
+
       setScanning(true);
       setNotice(null);
       try {
-        const res = await bridge.scanAccounts(manualFbToken.trim() || undefined);
-        if (!res.ok) throw new Error(res.error || "Quét bằng Extension thất bại.");
-        if (res.session) setExtSession(res.session);
-        const listItems = Array.isArray(res.items) ? res.items : [];
-        setExtScannedAccounts(listItems);
-        setNotice({
-          message: `Đã quét ${listItems.length} TKQC từ trình duyệt (${res.session?.uid || "FB"}). Bấm "Đồng bộ lên CRM" để lưu.`,
-          success: true,
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (extKey) headers["X-Extension-Key"] = extKey;
+        else {
+          const jwt = window.localStorage.getItem("adsos_auth_token");
+          if (jwt) headers.Authorization = `Bearer ${jwt}`;
+        }
+        const res = await fetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            source_mode: "token",
+            access_token: manualFbToken.trim() || null,
+            via_uid: extSession?.uid || activeVia?.uid || null,
+          }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Không quét được bằng luồng TOKEN.");
+        const listItems = Array.isArray(data.items) ? data.items : [];
+        setExtScannedAccounts(listItems);
+        setNotice({ message: `Đã quét ${listItems.length} TKQC qua luồng TOKEN (${data.source || "token"}).`, success: true });
       } catch (err) {
-        setNotice({ message: errorText(err, "Lỗi quét bằng Extension."), success: false });
+        setNotice({ message: errorText(err, "Lỗi quét luồng TOKEN."), success: false });
       } finally {
         setScanning(false);
       }
       return;
     }
 
+    // Luồng 1: API (Meta Chính thức)
     if (extMode && !hasAdminToken) {
       setScanning(true);
       setNotice(null);
@@ -574,24 +650,29 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             ...(extKey ? { "X-Extension-Key": extKey } : {}),
           },
           body: JSON.stringify({
-            access_token: manualFbToken.trim() || null,
+            source_mode: "api",
             via_uid: extSession?.uid || null,
           }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || "Không quét được qua API Server.");
+        if (!res.ok) throw new Error(data.detail || "Không quét được qua Meta API Chính thức.");
         const listItems = Array.isArray(data.items) ? data.items : [];
         setExtScannedAccounts(listItems);
-        setNotice({ message: `Đã quét ${listItems.length} TKQC qua Token / API Server.`, success: true });
+        setNotice({ message: `Đã quét ${listItems.length} TKQC qua Meta API Chính thức.`, success: true });
       } catch (err) {
-        setNotice({ message: errorText(err, "Lỗi quét API Server."), success: false });
+        setSuggestTokenFallback(true);
+        setNotice({ message: errorText(err, "Lỗi quét Meta API Chính thức."), success: false });
       } finally {
         setScanning(false);
       }
       return;
     }
 
-    if (!scanTargets.length) return;
+    if (!scanTargets.length) {
+      setSuggestTokenFallback(true);
+      setNotice({ message: "Chưa có VIA nào cấp quyền Official API. Bạn có thể chuyển sang luồng TOKEN.", success: false });
+      return;
+    }
     setScanning(true);
     setNotice(null);
     const results: ScanRow[] = scanTargets.map((via) => ({ via, state: "wait" }));
@@ -611,7 +692,8 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     }
     setScanning(false);
     const failed = results.filter((result) => result.state === "fail").length;
-    setNotice({ message: `Đã quét ${results.length - failed}/${results.length} VIA${failed ? `. Có ${failed} VIA lỗi. Xem tiến trình trong Tiện ích.` : "."}`, success: failed === 0 });
+    if (failed > 0) setSuggestTokenFallback(true);
+    setNotice({ message: `Đã quét ${results.length - failed}/${results.length} VIA qua Meta API${failed ? `. Có ${failed} VIA lỗi.` : "."}`, success: failed === 0 });
     refresh();
   }
 
@@ -692,38 +774,60 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       <div className="ws-toolbar rounded-xl">
         <div className="ws-toolbar-group ws-toolbar-filters">
           <button type="button" className="ws-button ws-primary bg-[#0754C3] text-white font-bold rounded-xl"
-            disabled={scanning || (scanEngine === "server" && !extMode && !scanTargets.length)} onClick={() => void runScan()}>
-            <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : scanEngine === "extension" ? "Quét Extension" : "Bắt đầu"}
+            disabled={scanning} onClick={() => void runScan()}>
+            <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : engineMode === "token" ? "Quét TOKEN" : "Quét API"}
           </button>
-          {(hasBridge || extMode) && (
-            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setScanEngine("extension")}
-                className={`rounded-md px-2 py-1 ${scanEngine === "extension" ? "bg-[#0754C3] text-white" : "text-slate-600"}`}
-                disabled={!hasBridge}
-                title={hasBridge ? "Đọc Cookie + Token trực tiếp trên Chrome hiện tại" : "Chưa phát hiện Extension Bridge"}
-              >
-                Extension
-              </button>
-              <button
-                type="button"
-                onClick={() => setScanEngine("server")}
-                className={`rounded-md px-2 py-1 ${scanEngine === "server" ? "bg-[#0754C3] text-white" : "text-slate-600"}`}
-              >
-                Token / API Server
-              </button>
+          <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-semibold" role="group" aria-label="Nguồn dữ liệu">
+            <button
+              type="button"
+              onClick={() => switchEngineMode("api")}
+              className={`rounded-md px-2.5 py-1 transition ${engineMode === "api" ? "bg-[#0754C3] text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+              title="Đọc và thao tác qua Meta Marketing API Chính thức"
+            >
+              API (Meta Chính thức)
+            </button>
+            <button
+              type="button"
+              onClick={() => switchEngineMode("token")}
+              className={`rounded-md px-2.5 py-1 transition ${engineMode === "token" ? "bg-[#0754C3] text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+              title="Dùng Cookie, Token EAAG, Token EAAB (ưu tiên Extension Bridge nếu có)"
+            >
+              TOKEN (Cookie · EAAG · EAAB)
+            </button>
+          </div>
+          {engineMode === "token" && (
+            <div className="inline-flex items-center gap-1.5">
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${hasBridge ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
+                {hasBridge ? "Extension (Cookie trình duyệt)" : "Token VIA / Nhập tay"}
+              </span>
+              {showManualTokenInput ? (
+                <div className="inline-flex items-center gap-1">
+                  <input
+                    type="password"
+                    value={manualFbToken}
+                    onChange={(e) => setManualFbToken(e.target.value)}
+                    placeholder="Dán Token EAAG/EAAB..."
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
+                    style={{ width: 170 }}
+                  />
+                  <button
+                    type="button"
+                    className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                    onClick={() => setShowManualTokenInput(false)}
+                  >
+                    Thu gọn
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={() => setShowManualTokenInput(true)}
+                >
+                  {manualFbToken.trim() ? "Đã nhập Token ✓" : "+ Dán Token"}
+                </button>
+              )}
             </div>
-          )}
-          {scanEngine === "server" && (extMode || hasBridge) && (
-            <input
-              type="password"
-              value={manualFbToken}
-              onChange={(e) => setManualFbToken(e.target.value)}
-              placeholder="Token EAAG/EAAB (tùy chọn)..."
-              className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
-              style={{ width: 170 }}
-            />
           )}
           {(extScannedAccounts !== null || extSession?.uid) && (
             <button
@@ -848,9 +952,22 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       staff={effectiveStaff} profile={extSession?.uid ? { name: extSession.profile_name || extSession.uid, detail: `UID ${extSession.uid}`, active: true } : profile}
       notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
       drawer={<ActionDrawer audience="staff" actions={adsArea ? adsDrawerActions(actions) : actions} />}>
-      {(displayError || visibleNotice) && <div className="ws-banners">
+      {(displayError || visibleNotice || suggestTokenFallback) && <div className="ws-banners">
         {displayError && <p className="ws-banner" role="alert">{displayError}</p>}
-        {visibleNotice && <p className="ws-banner" role={visibleNotice.success ? "status" : "alert"}>{visibleNotice.message}</p>}
+        {visibleNotice && (
+          <div className="ws-banner flex flex-wrap items-center justify-between gap-2" role={visibleNotice.success ? "status" : "alert"}>
+            <span>{visibleNotice.message}</span>
+            {suggestTokenFallback && engineMode === "api" && (
+              <button
+                type="button"
+                onClick={() => switchEngineMode("token")}
+                className="rounded-lg bg-[#0754C3] px-3 py-1 text-xs font-bold text-white hover:bg-[#0645a3]"
+              >
+                Chuyển sang luồng TOKEN →
+              </button>
+            )}
+          </div>
+        )}
       </div>}
 
       {view === "home" ? (
@@ -975,7 +1092,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                 const val = raw === "" || Number(raw) <= 0 ? 0 : Number(raw);
                 const bridge = getBridgeHandle();
                 let msg = "Đã cập nhật giới hạn chi tiêu.";
-                if (scanEngine === "extension" && bridge) {
+                if (engineMode === "token" && bridge) {
                   const bRes = await bridge.updateSpendCap(
                     spendCapTarget.act_id,
                     val,
@@ -1001,13 +1118,22 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   await fetch(`${API_BASE}/api/v1/adscheck/bridge-spend-cap`, {
                     method: "POST",
                     headers,
-                    body: JSON.stringify({ act_id: spendCapTarget.act_id, spend_cap: val, update_on_meta: false }),
+                    body: JSON.stringify({
+                      act_id: spendCapTarget.act_id,
+                      spend_cap: val,
+                      update_on_meta: false,
+                      source_mode: "token",
+                    }),
                   }).catch(() => {});
                 } else if (extMode && extKey) {
                   const res = await fetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json", "X-Extension-Key": extKey },
-                    body: JSON.stringify({ spend_cap: val }),
+                    body: JSON.stringify({
+                      spend_cap: val,
+                      source_mode: engineMode,
+                      access_token: engineMode === "token" ? manualFbToken.trim() || null : null,
+                    }),
                   });
                   const data = await res.json().catch(() => ({}));
                   if (!res.ok) throw new Error(data.detail || "Không cập nhật được giới hạn chi tiêu.");
@@ -1015,7 +1141,11 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                 } else {
                   const res = await postJson<{ ok: boolean; message: string }>(
                     `/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`,
-                    { spend_cap: val }
+                    {
+                      spend_cap: val,
+                      source_mode: engineMode,
+                      access_token: engineMode === "token" ? manualFbToken.trim() || null : null,
+                    }
                   );
                   msg = res.message || msg;
                 }
