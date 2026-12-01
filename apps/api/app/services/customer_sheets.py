@@ -277,6 +277,11 @@ def auto_link_customer_tabs(
                     active=True,
                 )
             )
+            if source.spreadsheet_id:
+                cust_row = session.get(Customer, prev_cid)
+                if cust_row is not None:
+                    cust_row.internal_sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={sheet_id}"
+                    cust_row.internal_sheet_tab_name = title[:255]
             used_customer_ids.add(prev_cid)
             existing_links[sheet_id] = True  # type: ignore[assignment]
             linked_from_previous += 1
@@ -294,6 +299,11 @@ def auto_link_customer_tabs(
                     active=True,
                 )
             )
+            if source.spreadsheet_id:
+                cust_row = session.get(Customer, matched_ids[0])
+                if cust_row is not None:
+                    cust_row.internal_sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={sheet_id}"
+                    cust_row.internal_sheet_tab_name = title[:255]
             used_customer_ids.add(matched_ids[0])
             existing_links[sheet_id] = True  # type: ignore[assignment]
             linked_by_name += 1
@@ -310,6 +320,146 @@ def auto_link_customer_tabs(
         "dismissed_count": dismissed_count,
         "unmatched_count": len(unmatched_tabs),
         "unmatched_tabs": unmatched_tabs,
+    }
+
+
+def sync_internal_sheet_links(
+    session: Session,
+    *,
+    source_id: int | None = None,
+    connector: Any | None = None,
+    month: int | None = None,
+) -> dict[str, Any]:
+    """Đọc các tab đang hiện (hidden=False) trên Sheet Nội bộ khớp '{Tên khách} T{Tháng}' và tự động gắn Customer.internal_sheet_url."""
+    import re
+    from zoneinfo import ZoneInfo
+    from app.connectors.sheets import GoogleSheetsConnector
+    from app.services.teams import _pick_best_tab_for_customer
+
+    source = _resolve_active_source(session, source_id)
+    if source is None or not (source.spreadsheet_id or "").strip():
+        return {
+            "source_id": source.id if source else None,
+            "updated_count": 0,
+            "matched_count": 0,
+            "hidden_tabs_skipped": 0,
+            "matched": [],
+            "unmatched_customers": [],
+            "error": "Chưa có nguồn Sheet Nội bộ đang hoạt động.",
+        }
+
+    target_month = month
+    if target_month is None and source.period:
+        m = re.match(r"^\d{4}-(\d{1,2})$", source.period.strip())
+        if m:
+            parsed_m = int(m.group(1))
+            if 1 <= parsed_m <= 12:
+                target_month = parsed_m
+    if target_month is None:
+        target_month = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).month
+
+    raw_tabs: list[dict[str, Any]] = []
+    source_mode = "google_sheets"
+    try:
+        conn = connector or GoogleSheetsConnector(spreadsheet_id=source.spreadsheet_id, use_mock=False)
+        raw_tabs = conn.list_sheets()
+    except Exception as exc:
+        if connector is not None:
+            raise
+        snap = _latest_non_empty_snapshot(session, source.id)
+        if snap and isinstance(snap.report, dict):
+            source_mode = "snapshot_fallback"
+            raw_tabs = [
+                {
+                    "sheet_id": item.get("sheet_id"),
+                    "title": item.get("source_sheet"),
+                    "hidden": bool(item.get("hidden", False)),
+                }
+                for item in (snap.report.get("customers") or [])
+            ]
+        else:
+            return {
+                "source_id": source.id,
+                "updated_count": 0,
+                "matched_count": 0,
+                "hidden_tabs_skipped": 0,
+                "matched": [],
+                "unmatched_customers": [],
+                "error": str(exc),
+            }
+
+    hidden_tabs_skipped = sum(1 for t in raw_tabs if bool(t.get("hidden", False)))
+    visible_tabs = [
+        t for t in raw_tabs
+        if not bool(t.get("hidden", False)) and t.get("sheet_id") is not None
+    ]
+
+    active_customers = session.scalars(
+        select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name, Customer.id)
+    ).all()
+
+    existing_links_by_cid = {
+        lk.customer_id: lk
+        for lk in session.scalars(
+            select(SheetReportCustomerLink).where(
+                SheetReportCustomerLink.source_id == source.id,
+                SheetReportCustomerLink.active.is_(True),
+            )
+        ).all()
+    }
+    used_sheet_ids = {lk.sheet_id for lk in existing_links_by_cid.values()}
+
+    matched: list[dict[str, Any]] = []
+    unmatched_customers: list[str] = []
+    updated_count = 0
+
+    for cust in active_customers:
+        best_tab = _pick_best_tab_for_customer(visible_tabs, cust.name, int(target_month))
+        if best_tab is None:
+            unmatched_customers.append(cust.name)
+            continue
+
+        gid = best_tab["sheet_id"]
+        tab_title = str(best_tab.get("title") or "").strip()
+        internal_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={gid}"
+
+        if cust.internal_sheet_url != internal_url or cust.internal_sheet_tab_name != tab_title[:255]:
+            cust.internal_sheet_url = internal_url
+            cust.internal_sheet_tab_name = tab_title[:255]
+            updated_count += 1
+
+        if cust.id not in existing_links_by_cid and gid not in used_sheet_ids:
+            session.add(
+                SheetReportCustomerLink(
+                    source_id=source.id,
+                    sheet_id=gid,
+                    source_title=tab_title,
+                    customer_id=cust.id,
+                    active=True,
+                )
+            )
+            used_sheet_ids.add(gid)
+
+        matched.append({
+            "customer_id": cust.id,
+            "customer_name": cust.name,
+            "tab_title": tab_title,
+            "gid": gid,
+            "internal_sheet_url": internal_url,
+        })
+
+    session.flush()
+    return {
+        "source_id": source.id,
+        "source_name": source.name,
+        "period": source.period,
+        "target_month": target_month,
+        "source_mode": source_mode,
+        "hidden_tabs_skipped": hidden_tabs_skipped,
+        "matched_count": len(matched),
+        "updated_count": updated_count,
+        "matched": matched,
+        "unmatched_customers": unmatched_customers,
     }
 
 

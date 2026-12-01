@@ -10,6 +10,9 @@ export type Customer = {
   is_active: boolean;
   sheet_url: string | null;
   sheet_tab_name: string | null;
+  internal_sheet_url?: string | null;
+  internal_sheet_tab_name?: string | null;
+  public_sheet_url?: string | null;
   sync_time: string | null;
   sheet_sync_approval_status: string | null;
 };

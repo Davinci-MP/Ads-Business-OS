@@ -33,6 +33,8 @@ class Customer(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     sheet_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     sheet_tab_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    internal_sheet_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    internal_sheet_tab_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     team_id: Mapped[Optional[int]] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
     public_sheet_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     public_sheet_url_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)

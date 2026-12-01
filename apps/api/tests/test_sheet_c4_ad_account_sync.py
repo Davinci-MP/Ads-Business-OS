@@ -306,3 +306,86 @@ def test_c4_batch_get_old_snapshot_and_multi_customers_hero_messi_tommy(db, monk
         client.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_sync_internal_sheet_links_skips_hidden_and_never_leaks_to_telegram_balance(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.customer import Customer
+    from app.models.sheet_reports import SheetReportSource
+    from app.services.telegram_bot import TelegramBotAgent
+
+    hunter = Customer(
+        name="HUNTER_INT_TEST",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/PUBLIC_TEAM_SHEET_123456/edit#gid=111",
+        is_active=True,
+    )
+    db.add(hunter)
+    db.flush()
+
+    src = SheetReportSource(
+        name="Nội bộ T12",
+        spreadsheet_id="INTERNAL_SHEET_1234567890",
+        period="2028-12",
+        mapping_version="v1",
+        mapping_config={},
+        active=True,
+        sync_enabled=False,
+    )
+    db.add(src)
+    db.commit()
+
+    class FakeInternalConn:
+        def __init__(self, spreadsheet_id, use_mock=False):
+            self.spreadsheet_id = spreadsheet_id
+
+        def list_sheets(self):
+            return [
+                {"sheet_id": 777, "title": "HUNTER_INT_TEST T12", "hidden": True},
+                {"sheet_id": 888, "title": "HUNTER_INT_TEST T12", "hidden": False},
+            ]
+
+    monkeypatch.setattr("app.connectors.sheets.GoogleSheetsConnector", FakeInternalConn)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.post("/api/v1/customers/sync-internal-sheet-links")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["hidden_tabs_skipped"] == 1
+        assert body["matched_count"] >= 1
+
+        db.refresh(hunter)
+        expected_url = "https://docs.google.com/spreadsheets/d/INTERNAL_SHEET_1234567890/edit#gid=888"
+        assert hunter.internal_sheet_url == expected_url
+        assert hunter.internal_sheet_tab_name == "HUNTER_INT_TEST T12"
+
+        # Kiểm tra GET /api/v1/customers trả về đủ internal_sheet_url & public_sheet_url
+        list_res = client.get("/api/v1/customers")
+        assert list_res.status_code == 200
+        hunter_row = next(x for x in list_res.json() if x["id"] == hunter.id)
+        assert hunter_row["internal_sheet_url"] == expected_url
+        assert hunter_row["internal_sheet_tab_name"] == "HUNTER_INT_TEST T12"
+        assert hunter_row["public_sheet_url"] == hunter.public_sheet_url
+
+        # Kiểm tra Bot Telegram /balance KHÔNG BAO GIỜ lộ internal_sheet_url
+        monkeypatch.setattr(
+            "app.services.customer_sheets.read_customer_direct_sheet_tab",
+            lambda cust, **kwargs: {
+                "tab": {
+                    "period_totals": {"current_balance": {"value": "1000000"}},
+                    "closing_balances": {},
+                },
+                "public_sheet_url": cust.public_sheet_url,
+            },
+        )
+        bot = TelegramBotAgent.__new__(TelegramBotAgent)
+        reply_text = bot._customer_balance_text(db, hunter)
+        assert "INTERNAL_SHEET_1234567890" not in reply_text
+        assert "#gid=888" not in reply_text
+        assert "PUBLIC_TEAM_SHEET_123456" in reply_text
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
