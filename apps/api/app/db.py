@@ -32,6 +32,9 @@ def _build_engine():
     kwargs: dict = {"future": True, "pool_pre_ping": True}
     if driver.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+    else:
+        kwargs["pool_size"] = 10
+        kwargs["max_overflow"] = 20
     return create_engine(url, **kwargs)
 
 

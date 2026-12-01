@@ -3739,99 +3739,160 @@ function _adsosToMajor(rawVal, currency) {
   return Number((num / _adsosCurrencyDivisor(currency)).toFixed(2));
 }
 
+const ADSOS_TOKEN_CACHE_TTL_MS = 6 * 3600 * 1000;
+const ADSOS_DNR_RULE_ID = 94001;
+
+function _adsosSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function _adsosEnsureFacebookHeaderRules() {
+  try {
+    if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateDynamicRules) return;
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [ADSOS_DNR_RULE_ID],
+      addRules: [
+        {
+          id: ADSOS_DNR_RULE_ID,
+          priority: 1,
+          action: {
+            type: "modifyHeaders",
+            requestHeaders: [
+              { header: "Origin", operation: "set", value: "https://adsmanager.facebook.com" },
+              { header: "Referer", operation: "set", value: "https://adsmanager.facebook.com/" },
+            ],
+          },
+          condition: {
+            urlFilter: "||facebook.com",
+            initiatorDomains: [chrome.runtime.id],
+            resourceTypes: ["xmlhttprequest", "other"],
+          },
+        },
+      ],
+    });
+  } catch (_) {}
+}
+
+chrome.runtime.onInstalled.addListener(() => { void _adsosEnsureFacebookHeaderRules(); });
+chrome.runtime.onStartup.addListener(() => { void _adsosEnsureFacebookHeaderRules(); });
+
 async function _adsosExtractTokensFromWeb(cookieHeader) {
+  await _adsosEnsureFacebookHeaderRules();
   let eaab = "";
   let eaag = "";
   let eaai = "";
   let eaah = "";
   let fbDtsg = "";
+
+  const scanHtml = (rawHtml) => {
+    if (!rawHtml) return;
+    const unescaped = rawHtml
+      .replace(/\\\//g, "/")
+      .replace(/\\u0025/g, "%")
+      .replace(/\\"/g, '"');
+    const matches = unescaped.match(/\b(EAAG|EAAB|EAAI|EAAH)[0-9A-Za-z_-]{50,}\b/g) || [];
+    for (const tok of matches) {
+      if (tok.startsWith("EAAG") && !eaag) eaag = tok;
+      else if (tok.startsWith("EAAB") && !eaab) eaab = tok;
+      else if (tok.startsWith("EAAI") && !eaai) eaai = tok;
+      else if (tok.startsWith("EAAH") && !eaah) eaah = tok;
+    }
+    if (!fbDtsg) {
+      const mDtsg =
+        unescaped.match(/\["DTSGInitialData",\[\],\{"token":"([^"]+)"/) ||
+        unescaped.match(/name="fb_dtsg" value="([^"]+)"/);
+      if (mDtsg) fbDtsg = mDtsg[1];
+    }
+  };
+
   const urls = [
     "https://adsmanager.facebook.com/adsmanager/manage/accounts",
+    "https://business.facebook.com/business_locations",
     "https://business.facebook.com/settings/ad-accounts",
-    "https://business.facebook.com/billing_hub/accounts",
-    "https://www.facebook.com/",
   ];
-  for (const url of urls) {
+  for (let idx = 0; idx < urls.length; idx += 1) {
     if (eaab && eaag && eaai && eaah && fbDtsg) break;
+    if (idx > 0) await _adsosSleep(450);
     try {
-      const resp = await fetch(url, {
+      const resp = await fetch(urls[idx], {
         headers: cookieHeader ? { Cookie: cookieHeader } : {},
         cache: "no-store",
       });
       const html = await resp.text();
-      if (!eaab) {
-        const mEaab = html.match(/\b(EAAB[A-Za-z0-9]+)\b/);
-        if (mEaab) eaab = mEaab[1];
-      }
-      if (!eaag) {
-        const mEaag = html.match(/\b(EAAG[A-Za-z0-9]+)\b/);
-        if (mEaag) eaag = mEaag[1];
-      }
-      if (!eaai) {
-        const mEaai = html.match(/\b(EAAI[A-Za-z0-9]+)\b/);
-        if (mEaai) eaai = mEaai[1];
-      }
-      if (!eaah) {
-        const mEaah = html.match(/\b(EAAH[A-Za-z0-9]+)\b/);
-        if (mEaah) eaah = mEaah[1];
-      }
-      if (!fbDtsg) {
-        const mDtsg = html.match(/\["DTSGInitialData",\[\],\{"token":"([^"]+)"/) || html.match(/name="fb_dtsg" value="([^"]+)"/);
-        if (mDtsg) fbDtsg = mDtsg[1];
-      }
+      scanHtml(html);
     } catch (_) {}
   }
   return { eaab, eaag, eaai, eaah, fbDtsg };
 }
 
 async function adsosBridgeGetSession(forceRefresh = false) {
+  await _adsosEnsureFacebookHeaderRules();
   const cookies = await getCookiesForUrl("https://www.facebook.com/");
   const cookieHeader = formatCookieHeader(cookies);
   const cookieMap = Object.fromEntries(cookies.map((c) => [c.name, c.value]));
   const uid = cookieMap.c_user || "";
-  const stored = await chrome.storage.local.get([
-    "accessToken", "eaagToken", "eaabToken", "eaaiToken", "eaahToken", "fb_dtsg", "viaProfileName",
-  ]);
-  let eaab = stored.eaabToken || "";
-  let eaag = stored.eaagToken || "";
-  let eaai = stored.eaaiToken || "";
-  let eaah = stored.eaahToken || "";
-  let accessToken = stored.accessToken || "";
-  let fbDtsg = stored.fb_dtsg || "";
 
-  if (uid && (forceRefresh || (!eaab && !eaag && !eaai && !eaah && !accessToken))) {
+  const stored = await chrome.storage.local.get(["adsosTokenCacheByUid"]);
+  const cacheMap = stored.adsosTokenCacheByUid && typeof stored.adsosTokenCacheByUid === "object"
+    ? { ...stored.adsosTokenCacheByUid }
+    : {};
+  const uidEntry = uid && cacheMap[uid] && typeof cacheMap[uid] === "object" ? cacheMap[uid] : {};
+  const cacheFresh = Boolean(
+    uidEntry.cached_at &&
+    Date.now() - Number(uidEntry.cached_at) < ADSOS_TOKEN_CACHE_TTL_MS &&
+    (uidEntry.eaab_token || uidEntry.eaag_token || uidEntry.eaai_token || uidEntry.eaah_token)
+  );
+
+  let eaab = uidEntry.eaab_token || "";
+  let eaag = uidEntry.eaag_token || "";
+  let eaai = uidEntry.eaai_token || "";
+  let eaah = uidEntry.eaah_token || "";
+  let fbDtsg = uidEntry.fb_dtsg || "";
+  let profileName = uidEntry.profile_name || "";
+
+  if (uid && (forceRefresh || !cacheFresh)) {
     const extracted = await _adsosExtractTokensFromWeb(cookieHeader);
     if (extracted.eaab) eaab = extracted.eaab;
     if (extracted.eaag) eaag = extracted.eaag;
     if (extracted.eaai) eaai = extracted.eaai;
     if (extracted.eaah) eaah = extracted.eaah;
     if (extracted.fbDtsg) fbDtsg = extracted.fbDtsg;
-    accessToken = eaag || eaab || eaai || eaah || accessToken;
+
+    const bestNew = eaag || eaab || eaai || eaah || "";
+    if (bestNew && (!profileName || forceRefresh)) {
+      try {
+        const meResp = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(bestNew)}`);
+        if (meResp.ok) {
+          const meJson = await meResp.json();
+          if (meJson && meJson.name) profileName = meJson.name;
+        }
+      } catch (_) {}
+    }
+
+    cacheMap[uid] = {
+      uid,
+      profile_name: profileName || `VIA ${uid}`,
+      eaab_token: eaab,
+      eaag_token: eaag,
+      eaai_token: eaai,
+      eaah_token: eaah,
+      fb_dtsg: fbDtsg,
+      cookie: cookieHeader,
+      cached_at: Date.now(),
+    };
     await chrome.storage.local.set({
-      accessToken,
+      adsosTokenCacheByUid: cacheMap,
+      accessToken: bestNew,
       eaagToken: eaag,
       eaabToken: eaab,
       eaaiToken: eaai,
       eaahToken: eaah,
       fb_dtsg: fbDtsg,
+      viaProfileName: cacheMap[uid].profile_name,
     });
   }
 
-  let profileName = stored.viaProfileName || "";
-  const bestToken = eaag || eaab || eaai || eaah || accessToken;
-  if (bestToken && (!profileName || forceRefresh)) {
-    try {
-      const meResp = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(bestToken)}`);
-      if (meResp.ok) {
-        const meJson = await meResp.json();
-        if (meJson && meJson.name) {
-          profileName = meJson.name;
-          await chrome.storage.local.set({ viaProfileName: profileName });
-        }
-      }
-    } catch (_) {}
-  }
-
+  const bestToken = eaag || eaab || eaai || eaah || "";
   return {
     ok: Boolean(uid),
     uid,
@@ -3907,17 +3968,20 @@ function _adsosNormalizeAccount(raw) {
   };
 }
 
-async function fetchAllGraphPages(initialUrl, maxPages = 20) {
+async function fetchAllGraphPages(initialUrl, maxPages = 30) {
   const all = [];
   let nextUrl = initialUrl;
   let pageCount = 0;
   while (nextUrl && pageCount < maxPages) {
+    if (pageCount > 0) await _adsosSleep(400);
     pageCount += 1;
     const resp = await fetch(nextUrl);
     const json = await resp.json();
     if (!resp.ok || json.error) {
       if (pageCount === 1) {
-        throw new Error((json.error && json.error.message) || `Meta Graph API HTTP ${resp.status}`);
+        const err = new Error((json.error && json.error.message) || `Meta Graph API HTTP ${resp.status}`);
+        err.metaCode = json.error && json.error.code;
+        throw err;
       }
       break;
     }
@@ -3961,11 +4025,11 @@ function _adsosNormalizePage(raw) {
   };
 }
 
-async function adsosBridgeScanExtension(manualToken) {
+async function adsosBridgeScanExtension(manualToken, _retried = false) {
   const session = await adsosBridgeGetSession(false);
   const token = String(manualToken || session.access_token || session.eaag_token || session.eaab_token || "").trim();
   if (!token) {
-    throw new Error("Chưa lấy được Token EAAB/EAAG từ trình duyệt. Hãy mở facebook.com / adsmanager.facebook.com hoặc gạt sang chế độ Token / API Server.");
+    throw new Error("Chưa lấy được Token EAAB/EAAG từ trình duyệt. Hãy mở facebook.com / adsmanager.facebook.com hoặc gạt sang chế độ API.");
   }
 
   const tier1Fields = [
@@ -3980,29 +4044,34 @@ async function adsosBridgeScanExtension(manualToken) {
     "adtrust_dsl", "funding_source_details", "created_time", "disable_reason", "timezone_name", "business{id,name}",
   ].join(",");
 
-  const accUrlTier1 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier1Fields)}&access_token=${encodeURIComponent(token)}`;
-  const accUrlTier2 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier2Fields)}&access_token=${encodeURIComponent(token)}`;
+  const accUrlTier1 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=100&fields=${encodeURIComponent(tier1Fields)}&access_token=${encodeURIComponent(token)}`;
+  const accUrlTier2 = `https://graph.facebook.com/v21.0/me/adaccounts?limit=100&fields=${encodeURIComponent(tier2Fields)}&access_token=${encodeURIComponent(token)}`;
   const bmFields = "id,name,verification_status,created_time,permitted_roles,owned_ad_accounts.limit(1).summary(true),client_ad_accounts.limit(1).summary(true)";
-  const bmUrl = `https://graph.facebook.com/v21.0/me/businesses?limit=200&fields=${encodeURIComponent(bmFields)}&access_token=${encodeURIComponent(token)}`;
+  const bmUrl = `https://graph.facebook.com/v21.0/me/businesses?limit=100&fields=${encodeURIComponent(bmFields)}&access_token=${encodeURIComponent(token)}`;
   const pageFields = "id,name,category,fan_count,verification_status,tasks";
-  const pageUrl = `https://graph.facebook.com/v21.0/me/accounts?limit=200&fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(token)}`;
+  const pageUrl = `https://graph.facebook.com/v21.0/me/accounts?limit=100&fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(token)}`;
 
-  const scanAccountsPromise = (async () => {
-    try {
-      return await fetchAllGraphPages(accUrlTier1, 20);
-    } catch (_) {
-      return await fetchAllGraphPages(accUrlTier2, 20);
+  let accRows = [];
+  try {
+    accRows = await fetchAllGraphPages(accUrlTier1, 30);
+  } catch (err1) {
+    if (err1 && err1.metaCode === 190 && !manualToken && !_retried) {
+      await adsosBridgeGetSession(true);
+      return adsosBridgeScanExtension(manualToken, true);
     }
-  })();
+    try {
+      accRows = await fetchAllGraphPages(accUrlTier2, 30);
+    } catch (err2) {
+      if (err2 && err2.metaCode === 190 && !manualToken && !_retried) {
+        await adsosBridgeGetSession(true);
+        return adsosBridgeScanExtension(manualToken, true);
+      }
+      throw err2;
+    }
+  }
 
-  const scanBmsPromise = fetchAllGraphPages(bmUrl, 20).catch(() => []);
-  const scanPagesPromise = fetchAllGraphPages(pageUrl, 20).catch(() => []);
-
-  const [accRows, bmRows, pageRows] = await Promise.all([
-    scanAccountsPromise,
-    scanBmsPromise,
-    scanPagesPromise,
-  ]);
+  const bmRows = await fetchAllGraphPages(bmUrl, 20).catch(() => []);
+  const pageRows = await fetchAllGraphPages(pageUrl, 20).catch(() => []);
 
   return {
     ok: true,

@@ -655,7 +655,8 @@
         ifr.setAttribute("scrolling", "no");
         ifr.setAttribute("width", "100%");
         ifr.style.cssText = "overflow:hidden;display:block;height:" + (_sc.ifrHBp || 550) + "px;width:100%;border-radius:8px;border:none;";
-        ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + id + "&bm=" + bmId + "&extId=" + chrome.runtime.id + "&_mk=" + _mk + _fxLangQS();
+        const _actParam = u.searchParams.get("act") || id;
+        ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + id + "&bm=" + bmId + (_actParam ? "&act=" + encodeURIComponent(_actParam) : "") + "&extId=" + chrome.runtime.id + "&_mk=" + _mk + _fxLangQS();
         root.appendChild(ifr);
         window.__fioxBpEl = div;
         window.__fioxBpIframe = ifr;
@@ -1142,7 +1143,8 @@
               _ifr.setAttribute("frameborder", "0");
               _ifr.setAttribute("scrolling", "no");
               _ifr.style.cssText = "width:100%;height:" + (_sc.ifrHAm || 480) + "px;border:none;border-radius:12px;display:block;";
-              _ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + assetId + "&bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
+              const _fbAct = new URL(location.href).searchParams.get("act") || assetId || "";
+              _ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + assetId + "&bm=" + businessId + (_fbAct ? "&act=" + encodeURIComponent(_fbAct) : "") + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
               _sr.appendChild(_ifr);
               popup.appendChild(_wrap);
               window.__fioxMenuIframe = _ifr;
@@ -1161,7 +1163,8 @@
               _ifrB.setAttribute("frameborder", "0");
               _ifrB.setAttribute("scrolling", "no");
               _ifrB.style.cssText = "width:100%;height:" + (_sc.ifrHBm || 520) + "px;border:none;border-radius:12px;display:block;";
-              _ifrB.src = getApiBase() + "/adscheck?ext=1&popup=1&bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
+              const _fbActB = new URL(location.href).searchParams.get("act") || "";
+              _ifrB.src = getApiBase() + "/adscheck?ext=1&popup=1&bm=" + businessId + (_fbActB ? "&act=" + encodeURIComponent(_fbActB) : "") + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
               _srB.appendChild(_ifrB);
               popup.appendChild(_wrapB);
               window.__fioxMenuIframe = _ifrB;

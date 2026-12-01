@@ -218,3 +218,70 @@ def test_bridge_sync_saves_bms_pages_and_counts_shared_ad_accounts(db):
         db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key Full Sync").delete(synchronize_session=False)
         db.query(Customer).filter(Customer.id == cust_old.id).delete()
         db.commit()
+
+
+def test_bridge_sync_batch_250_accounts_20_bms_20_pages(db):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+    from app.models.extension_auth import ExtensionAccessKey
+    from app.models.via import SyncedAdAccount, SyncedBM, SyncedPage, ViaProfile
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        k_res = client.post("/api/v1/ext/keys", json={"label": "Key Batch 250", "role": "STAFF"})
+        assert k_res.status_code == 200
+        ext_key = k_res.json()["item"]["key_value"]
+
+        accs = [
+            {
+                "act_id": f"88000{i:04d}",
+                "name": f"Batch Account {i}",
+                "account_status": 1,
+                "currency": "USD",
+                "amount_spent": float(i * 10),
+                "balance": 50.0,
+                "ad_trust_dsl": 250.0,
+            }
+            for i in range(250)
+        ]
+        bms = [
+            {"id": f"77000{i:03d}", "name": f"Batch BM {i}", "verification_status": "verified"}
+            for i in range(20)
+        ]
+        pages = [
+            {"id": f"66000{i:03d}", "name": f"Batch Page {i}", "fan_count": i * 100}
+            for i in range(20)
+        ]
+
+        res = client.post(
+            "/api/v1/vias/bridge-sync",
+            headers={"X-Extension-Key": ext_key},
+            json={
+                "fb_uid": "888999000",
+                "profile_name": "VIA BATCH 250",
+                "ad_accounts": accs,
+                "businesses": bms,
+                "pages": pages,
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["ok"] is True
+
+        via = db.query(ViaProfile).filter(ViaProfile.uid == "888999000").one()
+        assert via.ad_account_count == 250
+        assert via.bm_count == 20
+        assert via.page_count == 20
+        assert db.query(SyncedAdAccount).filter(SyncedAdAccount.via_profile_id == via.id).count() == 250
+        assert db.query(SyncedBM).filter(SyncedBM.via_profile_id == via.id).count() == 20
+        assert db.query(SyncedPage).filter(SyncedPage.via_profile_id == via.id).count() == 20
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        db.query(SyncedPage).filter(SyncedPage.page_id.like("66000%")).delete(synchronize_session=False)
+        db.query(SyncedBM).filter(SyncedBM.bm_id.like("77000%")).delete(synchronize_session=False)
+        db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id.like("88000%")).delete(synchronize_session=False)
+        db.query(ViaProfile).filter(ViaProfile.uid == "888999000").delete(synchronize_session=False)
+        db.query(ExtensionAccessKey).filter(ExtensionAccessKey.label == "Key Batch 250").delete(synchronize_session=False)
+        db.commit()

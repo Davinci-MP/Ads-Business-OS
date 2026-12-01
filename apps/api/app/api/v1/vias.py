@@ -2232,4 +2232,9 @@ def bridge_sync_endpoint(
         )
         return {"ok": bool(res.get("success")), **res}
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(400, detail=str(exc))
+    except Exception as exc:
+        db.rollback()
+        logging.getLogger(__name__).exception("bridge_sync_endpoint error for uid=%s", raw_uid)
+        raise HTTPException(400, detail=f"Lỗi đồng bộ dữ liệu lên CRM: {exc}")

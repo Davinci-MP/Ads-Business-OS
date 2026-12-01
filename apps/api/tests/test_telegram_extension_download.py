@@ -127,7 +127,7 @@ def test_telegram_ext_download_guest_customer_staff_and_version(db):
             v_res = client.get("/api/v1/ext/version")
             assert v_res.status_code == 200
             v_data = v_res.json()
-            assert v_data["latest_bridge_version"] == "2.3.1"
+            assert v_data["latest_bridge_version"] == "2.3.2"
             assert bool(v_data["web_build_id"])
             client.close()
         finally:

@@ -229,6 +229,15 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [extMode] = useState(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ext") === "1"
   );
+  const [popupMode] = useState(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("popup") === "1"
+  );
+  const [focusActId] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const qs = new URLSearchParams(window.location.search);
+    return (qs.get("act") || qs.get("id") || "").replace(/^act_/, "").trim();
+  });
+  const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [hasAdminToken] = useState(() =>
     typeof window !== "undefined" && Boolean(window.localStorage.getItem("adsos_auth_token"))
   );
@@ -673,38 +682,51 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
     setSyncingCrm(true);
     setNotice(null);
+    const allAccs = extScannedAccounts || accounts;
+    const allBms = extScannedBms || [];
+    const allPages = extScannedPages || [];
+    const CHUNK_SIZE = 50;
+    const chunks: Account[][] = [];
+    for (let i = 0; i < allAccs.length; i += CHUNK_SIZE) {
+      chunks.push(allAccs.slice(i, i + CHUNK_SIZE));
+    }
+    if (chunks.length === 0) chunks.push([]);
+
     try {
-      const res = await fetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({
-          fb_uid: sess.uid,
-          profile_name: sess.profile_name || `VIA ${sess.uid}`,
-          cookie: sess.cookie || "",
-          eaab_token: sess.eaab_token || null,
-          eaag_token: sess.eaag_token || null,
-          access_token: sess.access_token || manualFbToken.trim() || null,
-          fb_dtsg: sess.fb_dtsg || null,
-          ad_accounts: extScannedAccounts || accounts,
-          businesses: extScannedBms || [],
-          pages: extScannedPages || [],
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.detail || data.message || "Không đồng bộ được lên CRM.");
+      let syncedCount = 0;
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const batch = chunks[idx];
+        setSyncProgress(`Đang đồng bộ ${Math.min(syncedCount + batch.length, allAccs.length)}/${allAccs.length} TKQC...`);
+        const res = await fetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({
+            fb_uid: sess.uid,
+            profile_name: sess.profile_name || `VIA ${sess.uid}`,
+            ad_accounts: batch,
+            businesses: idx === 0 ? allBms : [],
+            pages: idx === 0 ? allPages : [],
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.detail || data.message || `Batch ${idx + 1}/${chunks.length} thất bại (HTTP ${res.status}).`);
+        }
+        syncedCount += batch.length;
       }
-      const syncedAccs = (extScannedAccounts || accounts).length;
-      const syncedBms = (extScannedBms || []).length;
-      const syncedPages = (extScannedPages || []).length;
       setNotice({
-        message: `Đã đồng bộ ${syncedAccs} TKQC · ${syncedBms} BM · ${syncedPages} Page lên CRM (VIA ${sess.uid}).`,
+        message: `Đã đồng bộ ${allAccs.length} TKQC · ${allBms.length} BM · ${allPages.length} Page lên CRM (VIA ${sess.uid}).`,
         success: true,
       });
       refresh();
     } catch (err) {
-      setNotice({ message: errorText(err, "Lỗi đồng bộ lên CRM."), success: false });
+      const rawMsg = errorText(err, "Lỗi đồng bộ lên CRM.");
+      const friendly = rawMsg.includes("Failed to fetch")
+        ? "Lỗi kết nối mạng tới Server CRM (Failed to fetch). Vui lòng kiểm tra lại Proxy hoặc mạng."
+        : rawMsg;
+      setNotice({ message: friendly, success: false });
     } finally {
+      setSyncProgress(null);
       setSyncingCrm(false);
     }
   }
@@ -734,7 +756,11 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             success: true,
           });
         } catch (err) {
-          setNotice({ message: errorText(err, "Lỗi quét bằng Extension."), success: false });
+          const rawMsg = errorText(err, "Lỗi quét bằng Extension.");
+          const msg = rawMsg.includes("Failed to fetch")
+            ? "Lỗi quét từ trình duyệt (Failed to fetch). Vui lòng kiểm tra Proxy/mạng hoặc đăng nhập lại Facebook."
+            : rawMsg;
+          setNotice({ message: msg, success: false });
         } finally {
           setScanning(false);
         }
@@ -787,10 +813,14 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || "Không quét được bằng luồng TOKEN.");
         const listItems = Array.isArray(data.items) ? data.items : [];
-        setExtScannedAccounts(listItems);
-        setNotice({ message: `Đã quét ${listItems.length} TKQC qua luồng TOKEN (${data.source || "token"}).`, success: true });
+        if (listItems.length > 0) {
+          setExtScannedAccounts(listItems);
+          setNotice({ message: `Đã quét ${listItems.length} TKQC qua luồng TOKEN (${data.source || "token"}).`, success: true });
+        } else {
+          setNotice({ message: "Luồng TOKEN trả về 0 TKQC mới — giữ nguyên danh sách hiện tại.", success: false });
+        }
       } catch (err) {
-        setNotice({ message: errorText(err, "Lỗi quét luồng TOKEN."), success: false });
+        setNotice({ message: errorText(err, "Lỗi quét luồng TOKEN (giữ nguyên danh sách hiện tại)."), success: false });
       } finally {
         setScanning(false);
       }
@@ -966,7 +996,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               disabled={syncingCrm}
               onClick={() => void syncExtToCrm()}
             >
-              {syncingCrm ? "Đang đồng bộ…" : "Đồng bộ lên CRM"}
+              {syncingCrm ? (syncProgress || "Đang đồng bộ…") : "Đồng bộ lên CRM"}
             </button>
           )}
           {!unavailable && <>
@@ -1075,6 +1105,171 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const effectiveStaff: WorkspaceIdentity = extMode && extKeyInfo
     ? { name: extKeyInfo.owner_name, detail: extKeyInfo.role }
     : staff;
+
+  if (popupMode) {
+    const popupOrdered = [...filteredAccounts].sort((a, b) => {
+      if (!focusActId) return 0;
+      const aMatch = String(a.act_id || "").replace(/^act_/, "") === focusActId ? -1 : 0;
+      const bMatch = String(b.act_id || "").replace(/^act_/, "") === focusActId ? -1 : 0;
+      return aMatch - bMatch;
+    });
+    const popupViaLabel = extSession?.uid
+      ? `${extSession.profile_name || "VIA"} (${extSession.uid})`
+      : activeVia
+        ? `${activeVia.profile_name || "VIA"} (${activeVia.uid})`
+        : effectiveStaff.name;
+
+    return (
+      <div className="mx-auto min-h-screen w-full max-w-[400px] bg-slate-50 p-2.5 text-xs text-slate-900">
+        <header className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+          <div className="min-w-0">
+            <div className="truncate font-bold text-slate-900">{popupViaLabel}</div>
+            <div className="text-[11px] text-slate-500">{popupOrdered.length} / {accounts.length} TKQC</div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              disabled={scanning}
+              onClick={() => void runScan()}
+              className="rounded-lg bg-[#0754C3] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0645a3] disabled:opacity-50"
+            >
+              {scanning ? "Đang quét…" : "↻ Quét"}
+            </button>
+            <button
+              type="button"
+              disabled={syncingCrm}
+              onClick={() => void syncExtToCrm()}
+              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {syncingCrm ? (syncProgress || "Đang đồng bộ…") : "Đồng bộ CRM"}
+            </button>
+            <a
+              href="/adscheck?ext=1"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              title="Mở rộng toàn màn hình"
+            >
+              ↗ Mở rộng
+            </a>
+          </div>
+        </header>
+
+        <div className="mt-2 flex items-center gap-1.5">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Tìm tên / act_id..."
+            className="h-8 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+          />
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold"
+          >
+            <option value="">Tất cả</option>
+            <option value="LIVE">Hoạt động</option>
+            <option value="DIE">DIE</option>
+          </select>
+        </div>
+
+        {(visibleNotice || bridgeUpdateVersion) && (
+          <div className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${visibleNotice && !visibleNotice.success ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-800"}`}>
+            {bridgeUpdateVersion ? `Có bản Extension mới v${bridgeUpdateVersion} (/ext trên Bot Telegram).` : visibleNotice?.message}
+          </div>
+        )}
+
+        <div className="mt-2 space-y-2">
+          {popupOrdered.slice(0, 80).map((acc) => {
+            const st = accountStatus(acc);
+            const isFocus = Boolean(focusActId && String(acc.act_id || "").replace(/^act_/, "") === focusActId);
+            const ccy = acc.currency || "USD";
+            return (
+              <div
+                key={acc.act_id}
+                className={`rounded-xl border bg-white p-2.5 shadow-sm ${isFocus ? "border-[#0754C3] ring-1 ring-[#0754C3]" : "border-slate-200"}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-bold text-slate-900">{acc.name || acc.act_id}</div>
+                    <div className="font-mono text-[11px] text-slate-500">act_{acc.act_id} · {ccy}</div>
+                  </div>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${st.tone === "live" ? "bg-emerald-50 text-emerald-700" : st.tone === "die" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
+                    {st.label}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600 tabular-nums">
+                  <span>Quỹ: <strong>{Number(acc.balance || 0).toLocaleString("vi-VN")}</strong></span>
+                  <span>Tiêu: <strong>{Number(acc.amount_spent ?? acc.total_spend ?? 0).toLocaleString("vi-VN")}</strong></span>
+                  <span>Ngưỡng: <strong>{Number(acc.threshold_amount ?? acc.threshold ?? 0).toLocaleString("vi-VN")}</strong></span>
+                  <span>Limit: <strong>{Number(acc.ad_trust_dsl ?? 0) < 0 ? "Không giới hạn" : Number(acc.ad_trust_dsl ?? 0).toLocaleString("vi-VN")}</strong></span>
+                  <span className="truncate max-w-[140px]">{acc.funding_source_summary || "Chưa gắn thẻ"}</span>
+                  <button
+                    type="button"
+                    onClick={() => openSpendCapModal(acc)}
+                    className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-[#0754C3] hover:bg-sky-50"
+                  >
+                    + Limit
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {popupOrdered.length === 0 && (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center text-slate-500">
+              Chưa có TKQC phù hợp. Bấm <strong>↻ Quét</strong> để tải dữ liệu.
+            </div>
+          )}
+        </div>
+
+        {spendCapTarget && (
+          <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
+            <form
+              className="admin-form"
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                if (!spendCapTarget || savingSpendCap) return;
+                setSavingSpendCap(true);
+                try {
+                  const raw = spendCapInput.trim();
+                  const val = raw === "" || Number(raw) <= 0 ? 0 : Number(raw);
+                  const bridge = getBridgeHandle();
+                  if (engineMode === "token" && bridge) {
+                    const bRes = await bridge.updateSpendCap(spendCapTarget.act_id, val, spendCapTarget.currency || "USD", manualFbToken.trim() || undefined);
+                    if (!bRes.ok) throw new Error(bRes.error || "Không cập nhật được Spend Cap.");
+                  } else {
+                    const res = await fetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json", ...(extKey ? { "X-Extension-Key": extKey } : {}) },
+                      body: JSON.stringify({ spend_cap: val, source_mode: engineMode }),
+                    });
+                    if (!res.ok) throw new Error("Không cập nhật được Spend Cap.");
+                  }
+                  setSpendCapTarget(null);
+                  setNotice({ message: "Đã cập nhật giới hạn chi tiêu.", success: true });
+                  refresh();
+                } catch (err) {
+                  setNotice({ message: errorText(err, "Không cập nhật được giới hạn."), success: false });
+                } finally {
+                  setSavingSpendCap(false);
+                }
+              }}
+            >
+              <label>
+                Số tiền giới hạn mới (0 để gỡ)
+                <input type="number" min="0" step="any" value={spendCapInput} onChange={(e) => setSpendCapInput(e.target.value)} />
+              </label>
+              <div className="form-footer">
+                <button type="button" className="btn" onClick={() => setSpendCapTarget(null)}>Hủy</button>
+                <button type="submit" className="btn primary" disabled={savingSpendCap}>{savingSpendCap ? "Đang lưu…" : "Lưu"}</button>
+              </div>
+            </form>
+          </Modal>
+        )}
+      </div>
+    );
+  }
 
   return (
     <WorkspaceShell audience="staff" view={view} onNavigate={navigate} onSettings={() => setSettingsOpen(true)} onReview={onReview}
