@@ -670,3 +670,73 @@ def sync_customer_ad_accounts_from_sheets(
         "total_missing": total_missing,
         "results": results,
     }
+
+
+def _extract_gid_from_url(url: str) -> Optional[int]:
+    import re
+
+    match = re.search(r"[#?&]gid=(\d+)", (url or "").strip())
+    return int(match.group(1)) if match else None
+
+
+def read_customer_direct_sheet_tab(
+    customer: Customer,
+    *,
+    period: Optional[str] = None,
+    connector: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Đọc trực tiếp số liệu từ 1 tab Google Sheet của Khách/Team theo `public_sheet_url` (hoặc `sheet_url`)."""
+    from datetime import datetime, timezone
+    from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, parse_spreadsheet_url
+    from app.services.sheets_report import _build_customer_report
+
+    raw_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
+    if not raw_url:
+        raise ValueError("Khách hàng chưa có link Google Sheet công khai hoặc link Sheet riêng.")
+
+    spreadsheet_id = parse_spreadsheet_url(raw_url)
+    gid = _extract_gid_from_url(raw_url)
+    conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
+    all_metas = conn.list_sheets()
+
+    target_meta: Optional[dict[str, Any]] = None
+    if gid is not None:
+        target_meta = next(
+            (m for m in all_metas if str(m.get("sheet_id")) == str(gid)),
+            None,
+        )
+    if target_meta is None and (customer.sheet_tab_name or "").strip():
+        target_norm = normalize_tab_name(customer.sheet_tab_name or "")
+        target_meta = next(
+            (m for m in all_metas if not m.get("hidden") and normalize_tab_name(str(m.get("title") or "")) == target_norm),
+            None,
+        )
+    if target_meta is None and gid is None:
+        target_meta = next((m for m in all_metas if not m.get("hidden")), None) or (all_metas[0] if all_metas else None)
+
+    if target_meta is None:
+        raise SheetsAPIError(f"Không tìm thấy tab khớp trên Google Sheet (gid={gid}).")
+
+    detail = conn.read_sheet_detail(str(target_meta["title"]))
+    tab = _build_customer_report(
+        target_meta,
+        detail,
+        linked_summary_rows=[],
+        source_period=period,
+    )
+    resolved_gid = target_meta.get("sheet_id")
+    public_url = (customer.public_sheet_url or "").strip()
+    if not public_url:
+        public_url = (
+            f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit#gid={resolved_gid}"
+            if resolved_gid is not None
+            else raw_url
+        )
+    return {
+        "tab": tab,
+        "spreadsheet_id": spreadsheet_id,
+        "gid": resolved_gid,
+        "tab_title": target_meta.get("title"),
+        "read_at": datetime.now(timezone.utc),
+        "public_sheet_url": public_url,
+    }

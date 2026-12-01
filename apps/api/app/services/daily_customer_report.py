@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.sheets import SheetsAPIError
+from app.connectors.sheets import SheetsAPIError, SheetsAuthError
 from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.db import SessionLocal
 from app.models.customer import Customer
@@ -154,45 +154,57 @@ def build_customer_daily_report(
     yesterday_iso = yesterday_vn.isoformat()
     yesterday_ddmmyyyy = yesterday_vn.strftime("%d/%m/%Y")
 
-    source = _resolve_current_source(session, period)
-    if sync_sheet and source is not None:
-        try:
-            sync_source(session, source.id, "DAILY_REPORT")
-        except (SheetsAPIError, SyncBusy, ValueError):
-            logger.warning("Không sync lại được Sheet trước giờ gửi báo cáo (source=%s)", source.id)
-
     tab: Optional[dict[str, Any]] = None
     link: Optional[SheetReportCustomerLink] = None
-    if source is not None:
-        snapshot = latest_snapshot(session, source.id)
-        link = session.scalar(
-            select(SheetReportCustomerLink).where(
-                SheetReportCustomerLink.source_id == source.id,
-                SheetReportCustomerLink.customer_id == customer.id,
-                SheetReportCustomerLink.active.is_(True),
+    direct_url_raw = (customer.public_sheet_url or customer.sheet_url or "").strip()
+    sheet_url = (customer.public_sheet_url or "").strip() or None
+    auth_error_msg: Optional[str] = None
+
+    # Ưu tiên 1: Đọc trực tiếp từ link Sheet Team/Khách (public_sheet_url hoặc sheet_url riêng)
+    if direct_url_raw:
+        from app.services.customer_sheets import read_customer_direct_sheet_tab
+
+        try:
+            direct_res = read_customer_direct_sheet_tab(customer, period=period)
+            tab = direct_res.get("tab")
+            sheet_url = (customer.public_sheet_url or direct_res.get("public_sheet_url") or "").strip() or None
+        except SheetsAuthError as exc:
+            logger.warning("Thiếu quyền Service Account khi đọc Sheet khách %s: %s", customer.id, exc)
+            auth_error_msg = "Lỗi quyền Service Account (chưa share file Sheet)"
+        except (SheetsAPIError, ValueError) as exc:
+            logger.warning("Không đọc trực tiếp được Sheet khách %s: %s", customer.id, exc)
+
+    # Ưu tiên 2: Nếu khách chưa có link riêng -> lấy số liệu từ SheetReportSource (KHÔNG lộ link Sheet Nội bộ)
+    if tab is None and not direct_url_raw:
+        source = _resolve_current_source(session, period)
+        if sync_sheet and source is not None:
+            try:
+                sync_source(session, source.id, "DAILY_REPORT")
+            except (SheetsAPIError, SyncBusy, ValueError):
+                logger.warning("Không sync lại được Sheet trước giờ gửi báo cáo (source=%s)", source.id)
+
+        if source is not None:
+            snapshot = latest_snapshot(session, source.id)
+            link = session.scalar(
+                select(SheetReportCustomerLink).where(
+                    SheetReportCustomerLink.source_id == source.id,
+                    SheetReportCustomerLink.customer_id == customer.id,
+                    SheetReportCustomerLink.active.is_(True),
+                )
             )
-        )
-        if snapshot and link:
-            tabs = snapshot.report.get("customers") or []
-            matches = [t for t in tabs if t.get("sheet_id") == link.sheet_id]
-            if matches:
-                tab = matches[0]
+            if snapshot and link:
+                tabs = snapshot.report.get("customers") or []
+                matches = [t for t in tabs if t.get("sheet_id") == link.sheet_id]
+                if matches:
+                    tab = matches[0]
 
     totals = (tab or {}).get("tab_source_totals") or {}
     month_spend_val = (totals.get("spend_vnd") or {}).get("value")
     month_balance_val = (totals.get("current_balance") or {}).get("value")
 
-    month_spend_text = _fmt_vnd(month_spend_val) or "Chưa có số liệu"
-    month_balance_text = _fmt_vnd(month_balance_val) or "Chưa có số liệu"
+    month_spend_text = _fmt_vnd(month_spend_val) or auth_error_msg or "Chưa có số liệu"
+    month_balance_text = _fmt_vnd(month_balance_val) or auth_error_msg or "Chưa có số liệu"
     yesterday_spend_text = _extract_yesterday_spend(tab, yesterday_iso)
-
-    sheet_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
-    if not sheet_url and source is not None:
-        gid = (tab or {}).get("sheet_id") or (link.sheet_id if link else None)
-        if gid is not None:
-            sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit#gid={gid}"
-        else:
-            sheet_url = f"https://docs.google.com/spreadsheets/d/{source.spreadsheet_id}/edit"
 
     return {
         "customer_id": customer.id,
@@ -203,7 +215,7 @@ def build_customer_daily_report(
         "month_balance": month_balance_text,
         "yesterday_date": yesterday_ddmmyyyy,
         "yesterday_spend": yesterday_spend_text,
-        "sheet_url": sheet_url or None,
+        "sheet_url": sheet_url,
         "has_sheet_url": bool(sheet_url),
     }
 
@@ -219,7 +231,7 @@ def format_customer_daily_report_html(data: dict[str, Any]) -> str:
     sheet_line = (
         f'• 🔗 Link bảng sheet: <a href="{html.escape(str(sheet_url), quote=True)}">Mở Google Sheet</a>'
         if sheet_url
-        else "• 🔗 Link bảng sheet: ⚠️ Chưa có link view bảng sheet"
+        else "• 🔗 Link bảng sheet: Chưa gắn link bảng công khai"
     )
     return (
         f"📊 <b>BÁO CÁO NGÂN SÁCH HÀNG NGÀY ({safe_period})</b>\n\n"

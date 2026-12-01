@@ -115,7 +115,7 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert data["month_balance"] == "5,200,000 đ"
     assert data["yesterday_date"] == "29/11/2026"
     assert data["yesterday_spend"] == "1,250,000 đ"
-    assert data["sheet_url"] == "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit#gid=987654"
+    assert data["sheet_url"] is None
 
     msg_html = format_customer_daily_report_html(data)
     assert "JOKER_DAILY_REPORT" in msg_html
@@ -123,7 +123,8 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert "5,200,000 đ" in msg_html
     assert "29/11/2026" in msg_html
     assert "1,250,000 đ" in msg_html
-    assert "#gid=987654" in msg_html
+    assert "1AbCdEfGhIjKlMnOpQrStUvWxYz" not in msg_html
+    assert "Chưa gắn link bảng công khai" in msg_html
 
     # 2. Chạy job lần 1 -> gửi 1 tin duy nhất cho c_ok, bỏ qua c_no_user và c_no_chat
     tg = TelegramBotConnector(bot_token="x", admin_chat_id="1000", allowed_chat_ids=["1000"], use_mock=True)
