@@ -25,6 +25,7 @@ class Customer(Base):
     name: Mapped[str] = mapped_column(String(255), unique=True)
     telegram_chat_id: Mapped[Optional[str]] = mapped_column(String(64))
     telegram_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    extra_telegram_contacts_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     group_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     allow_bot_inbox: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     fee_rate: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=DEFAULT_FEE_RATE)
@@ -61,3 +62,65 @@ class CustomerSheetSyncRun(Base):
     error_message: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     executed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+def parse_extra_telegram_contacts(raw: object) -> list[dict[str, str]]:
+    """Chuẩn hóa danh sách liên hệ Telegram phụ [{chat_id, username}] (bỏ @, loại trùng)."""
+    import json
+
+    items: list[dict[str, str]] = []
+    if raw is None:
+        return items
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return items
+        try:
+            raw = json.loads(stripped)
+        except Exception:
+            return items
+    if not isinstance(raw, list):
+        return items
+    seen: set[tuple[str, str]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        cid = str(entry.get("chat_id") or "").strip()
+        uname = str(entry.get("username") or "").strip().lstrip("@")
+        if not cid and not uname:
+            continue
+        key = (cid, uname.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append({"chat_id": cid, "username": uname})
+    return items
+
+
+def serialize_extra_telegram_contacts(raw: object) -> Optional[str]:
+    import json
+
+    items = parse_extra_telegram_contacts(raw)
+    return json.dumps(items) if items else None
+
+
+def get_customer_telegram_contacts(customer: Customer) -> list[dict[str, str]]:
+    """Hợp nhất liên hệ Telegram chính + phụ của 1 Customer, chuẩn hóa bỏ @ và loại trùng."""
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(cid_raw: object, uname_raw: object) -> None:
+        cid = str(cid_raw or "").strip()
+        uname = str(uname_raw or "").strip().lstrip("@")
+        if not cid and not uname:
+            return
+        key = (cid, uname.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"chat_id": cid, "username": uname})
+
+    _add(customer.telegram_chat_id, customer.telegram_username)
+    for extra in parse_extra_telegram_contacts(getattr(customer, "extra_telegram_contacts_json", None)):
+        _add(extra.get("chat_id"), extra.get("username"))
+    return out
