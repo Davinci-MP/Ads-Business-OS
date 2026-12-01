@@ -30,11 +30,15 @@ from app.services.app_settings import (
     AppSettingsError,
     get_daily_broadcast_config,
     get_realtime_monitor_config,
+    get_telegram_command_menus,
     get_telegram_daily_report_config,
+    get_telegram_role_permissions,
     save_daily_broadcast_config,
     save_realtime_monitor_config,
+    save_telegram_command_menus,
     save_telegram_daily_report_config,
     save_telegram_delivery_pause,
+    save_telegram_role_permissions,
     telegram_delivery_paused,
 )
 from app.services.automation_rules import ensure_default_rules, evaluate_automation_rules
@@ -357,36 +361,79 @@ def update_bot_config(
     }
 
 
+class RolePermissionsUpdate(BaseModel):
+    permissions: dict[str, dict[str, bool]]
+
+
+class CommandMenusUpdate(BaseModel):
+    menus: dict[str, list[dict[str, Any]]]
+
+
+@router.get("/permissions-config", dependencies=[Depends(require_telegram_admin)])
+def get_permissions_config(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return get_telegram_role_permissions(db)
+
+
+@router.put("/permissions-config", dependencies=[Depends(require_telegram_admin)])
+def update_permissions_config(
+    payload: RolePermissionsUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    res = save_telegram_role_permissions(db, payload.permissions, updated_by="telegram_admin")
+    db.commit()
+    return res
+
+
+@router.get("/command-menus-config", dependencies=[Depends(require_telegram_admin)])
+def get_command_menus_config(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return {"menus": get_telegram_command_menus(db)}
+
+
+@router.put("/command-menus-config", dependencies=[Depends(require_telegram_admin)])
+def update_command_menus_config(
+    payload: CommandMenusUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    saved = save_telegram_command_menus(db, payload.menus, updated_by="telegram_admin")
+    db.commit()
+    return {"menus": saved}
+
+
 @router.post("/commands/sync", dependencies=[Depends(require_telegram_admin)])
-def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
+def sync_private_commands(
+    payload: Optional[CommandMenusUpdate] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if payload is not None:
+        menus = save_telegram_command_menus(db, payload.menus, updated_by="telegram_admin")
+        db.commit()
+    else:
+        menus = get_telegram_command_menus(db)
+
+    def _to_tg(items: list[dict[str, Any]]) -> list[dict[str, str]]:
+        return [
+            {"command": str(x["command"]), "description": str(x["description"])}
+            for x in items
+            if x.get("enabled", True)
+        ]
+
+    private_cmds = _to_tg(menus.get("private_customer") or [])
+    group_cmds = _to_tg(menus.get("group") or [])
+    staff_cmds = _to_tg(menus.get("staff") or [])
+    admin_cmds = _to_tg(menus.get("admin") or [])
+
     connector = get_configured_telegram_connector(db)
     try:
-        # Bỏ hoàn toàn /myid ở nhóm (all_group_chats & default), chỉ giữ ở chat riêng (all_private_chats).
         connector.delete_my_commands(scope={"type": "all_group_chats"})
         connector.delete_my_commands(scope={"type": "default"})
         connector.delete_my_commands(scope={"type": "all_private_chats"})
-        connector.set_private_commands([
-            {"command": "start", "description": "Bắt đầu / Xem hướng dẫn kết nối tài khoản"},
-            {"command": "myid", "description": "Lấy Chat ID và Username Telegram của bạn"},
-            {"command": "balance", "description": "Kiểm tra ngân sách còn lại & ngày cập nhật Sheet"},
-            {"command": "accounts", "description": "Số account còn live được gán cho bạn"},
-            {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy"},
-        ])
+        if private_cmds:
+            connector.set_private_commands(private_cmds)
+        if group_cmds:
+            connector.set_group_commands(group_cmds)
     except TelegramAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
-    staff_commands = [
-        {"command": "menu", "description": "Mở bảng nút chức năng nhân viên"},
-        {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
-    ]
-    admin_commands = [
-        {"command": "menu", "description": "Mở bảng nút chức năng Admin"},
-        {"command": "start", "description": "Bắt đầu & kiểm tra kết nối"},
-        {"command": "myid", "description": "Xem Chat ID và Username Telegram"},
-        {"command": "balance", "description": "Tra cứu ngân sách & Sheet"},
-        {"command": "accounts", "description": "Danh sách TKQC live"},
-        {"command": "stopads", "description": "Tắt khẩn cấp quảng cáo"},
-    ]
     admin_cid = str(connector.admin_chat_id or "").strip()
     target_cids = set(connector.allowed_chat_ids)
     if admin_cid:
@@ -395,15 +442,35 @@ def sync_private_commands(db: Session = Depends(get_db)) -> dict[str, Any]:
     staff_synced = 0
     for cid in sorted(target_cids):
         try:
-            connector.set_chat_commands(cid, admin_commands if cid == admin_cid else staff_commands)
+            cmds_for_cid = admin_cmds if cid == admin_cid else staff_cmds
+            if cmds_for_cid:
+                connector.set_chat_commands(cid, cmds_for_cid)
+            else:
+                scope_chat: int | str = int(cid) if cid.lstrip("-").isdigit() else cid
+                connector.delete_my_commands(scope={"type": "chat", "chat_id": scope_chat})
             staff_synced += 1
         except TelegramAPIError:
             continue
+
+    actual_private = connector.get_my_commands(scope={"type": "all_private_chats"})
+    actual_group = connector.get_my_commands(scope={"type": "all_group_chats"})
+    actual_admin: list[dict[str, str]] = []
+    if admin_cid:
+        scope_admin: int | str = int(admin_cid) if admin_cid.lstrip("-").isdigit() else admin_cid
+        actual_admin = connector.get_my_commands(scope={"type": "chat", "chat_id": scope_admin})
+
+    private_summary = ", ".join(f"/{c['command']}" for c in private_cmds) or "trống"
     return {
         "message": (
-            f"Đã xóa cache menu cũ, cập nhật menu khách hàng (4 lệnh: /start, /myid, /balance, /accounts)"
-            f" và menu đầy đủ cho {staff_synced} nhân viên/admin."
-        )
+            f"Đã xóa cache cũ, đồng bộ menu chat riêng ({len(private_cmds)} lệnh: {private_summary}), "
+            f"nhóm ({len(group_cmds)} lệnh) và {staff_synced} nhân viên/admin."
+        ),
+        "synced_commands": {
+            "private_customer": actual_private or private_cmds,
+            "group": actual_group or group_cmds,
+            "admin": actual_admin or admin_cmds,
+            "staff": staff_cmds,
+        },
     }
 
 

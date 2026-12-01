@@ -342,6 +342,7 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
     all_cust_ids = sorted(all_cust_ids_set)
     cust_metrics = _customer_month_metrics(session, all_cust_ids, month_start, month_end)
 
+    team_names_by_id = {t.id: t.name for t in session.scalars(select(Team)).all()}
     items: list[dict[str, Any]] = []
     total_payroll = Decimal("0.00")
     total_new_brought = 0
@@ -403,6 +404,7 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
             "note": m.note,
             "user_id": m.user_id,
             "customers_count": len(staff_cust_seen),
+            "full_team_names": [team_names_by_id[ta.team_id] for ta in team_asgs if ta.team_id in team_names_by_id],
             "new_brought_count": new_brought,
             "customers_spend": str(_round_money(total_spend)),
             "commission_amount": str(total_commission),

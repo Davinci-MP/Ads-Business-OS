@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
+import PermissionsMatrixPanel from "./permissions-matrix-panel";
 import {
   deleteJson,
   fetchJson,
@@ -43,6 +46,16 @@ export default function TelegramManagementPage() {
   const [allowedChatsInput, setAllowedChatsInput] = useState("");
   const [webhookUrlInput, setWebhookUrlInput] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [crmStaff, setCrmStaff] = useState<
+    Array<{
+      id: number;
+      name: string;
+      telegram_chat_id: string | null;
+      customers_count: number;
+      full_team_names?: string[];
+      status: string;
+    }>
+  >([]);
   const [staffScope, setStaffScope] = useState<Record<string, TelegramStaffScopeEntry>>({});
   const [newStaffChatId, setNewStaffChatId] = useState("");
   const [newStaffName, setNewStaffName] = useState("");
@@ -83,7 +96,7 @@ export default function TelegramManagementPage() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [st, cfg, rls, custRes, dailyCfg] = await Promise.all([
+      const [st, cfg, rls, custRes, dailyCfg, staffRes] = await Promise.all([
         fetchJson<TelegramFullStatus>("/telegram/status"),
         fetchJson<TelegramConfigInfo>("/telegram/config"),
         fetchJson<AutomationRule[]>("/telegram/rules"),
@@ -100,11 +113,22 @@ export default function TelegramManagementPage() {
             missing_sheet_link?: boolean;
           }>;
         }>("/telegram/daily-report/config").catch(() => null),
+        fetchJson<{
+          items: Array<{
+            id: number;
+            name: string;
+            telegram_chat_id: string | null;
+            customers_count: number;
+            full_team_names?: string[];
+            status: string;
+          }>;
+        }>("/staff-crm").catch(() => ({ items: [] })),
       ]);
       setStatus(st);
       setConfig(cfg);
       setRules(rls);
       setCustomers(custRes.filter((c) => c.is_active));
+      setCrmStaff(staffRes?.items || []);
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
@@ -810,115 +834,81 @@ export default function TelegramManagementPage() {
               </div>
             </div>
 
-            {/* Phân quyền Nhân viên ↔ Khách hàng */}
+            {/* Phân quyền Nhân viên ↔ Khách hàng (rút gọn, đồng bộ từ CRM Nhân viên) */}
             <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                 <div>
-                  <strong style={{ fontSize: 13, color: "#171717" }}>Phân quyền Nhân viên ↔ Khách hàng</strong>
+                  <strong style={{ fontSize: 13, color: "#171717" }}>Phân quyền Nhân viên ↔ Khách hàng (CRM)</strong>
                   <div style={{ fontSize: 11, color: "#666666" }}>
-                    Admin (<code>{adminChatIdInput || "chưa đặt"}</code>): <b>Toàn quyền</b> · Nhân viên: <b>Chỉ xem khách hàng/TKQC được tích chọn</b> (chưa gán = bị khóa tra cứu).
+                    Admin (<code>{adminChatIdInput || "chưa đặt"}</code>): <b>Toàn quyền</b> · Nhân viên được đồng bộ tự động từ{" "}
+                    <Link href="/staff" style={{ color: "#0070f3", fontWeight: 600 }}>
+                      CRM Nhân viên
+                    </Link>{" "}
+                    &amp;{" "}
+                    <Link href="/teams" style={{ color: "#0070f3", fontWeight: 600 }}>
+                      Team
+                    </Link>
+                    .
                   </div>
                 </div>
+                <Link href="/staff" className="btn" style={{ fontSize: 11, padding: "4px 10px" }}>
+                  Mở CRM Nhân viên →
+                </Link>
               </div>
 
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                <input
-                  type="text"
-                  placeholder="Chat ID nhân viên (vd: 7123456)"
-                  value={newStaffChatId}
-                  onChange={(e) => setNewStaffChatId(e.target.value)}
-                  style={{ flex: "1 1 160px", background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "monospace" }}
-                />
-                <input
-                  type="text"
-                  placeholder="Tên gợi nhớ (vd: Sale A)"
-                  value={newStaffName}
-                  onChange={(e) => setNewStaffName(e.target.value)}
-                  style={{ flex: "1 1 160px", background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 10px", fontSize: 12 }}
-                />
-                <button
-                  type="button"
-                  onClick={handleAddStaffMember}
-                  style={{ background: "#171717", color: "#fff", border: 0, borderRadius: 6, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                >
-                  + Thêm nhân viên
-                </button>
-              </div>
-
-              {Object.keys(staffScope).length === 0 ? (
-                <div style={{ fontSize: 12, color: "#666666" }}>Chưa có nhân viên nào được cấu hình phạm vi khách hàng.</div>
+              {crmStaff.length === 0 ? (
+                <div style={{ fontSize: 12, color: "#666666" }}>
+                  Chưa có nhân viên nào trong CRM Nhân viên.
+                </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {Object.entries(staffScope).map(([staffCid, entry]) => {
-                    const isAdminCid = staffCid === adminChatIdInput.trim();
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {crmStaff.map((s) => {
+                    const teamsList = s.full_team_names || [];
+                    const scopeLabel =
+                      teamsList.length > 0
+                        ? `Phạm vi: Toàn bộ Team ${teamsList.join(", ")} (${s.customers_count} khách)`
+                        : s.customers_count > 0
+                        ? `Đang quản lý ${s.customers_count} khách`
+                        : "Chưa gán khách (Bị khóa tra cứu)";
                     return (
-                      <div key={staffCid} style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.1)", borderRadius: 6, padding: 10 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <code style={{ fontSize: 12, fontWeight: 700 }}>{staffCid}</code>
-                            <input
-                              type="text"
-                              placeholder="Tên nhân viên"
-                              value={entry.name}
-                              onChange={(e) =>
-                                setStaffScope((prev) => ({
-                                  ...prev,
-                                  [staffCid]: { ...entry, name: e.target.value },
-                                }))
-                              }
-                              style={{ border: "1px solid rgba(0,0,0,0.12)", borderRadius: 4, padding: "2px 8px", fontSize: 12 }}
-                            />
-                            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: isAdminCid ? "#dbeafe" : entry.customer_ids.length ? "#dcfce7" : "#fee2e2", color: isAdminCid ? "#1d4ed8" : entry.customer_ids.length ? "#166534" : "#991b1b" }}>
-                              {isAdminCid
-                                ? "Admin (Toàn quyền)"
-                                : entry.customer_ids.length
-                                ? `Nhân viên (${entry.customer_ids.length} khách)`
-                                : "Chưa gán khách (Bị khóa tra cứu)"}
+                      <div
+                        key={s.id}
+                        style={{
+                          background: "#fff",
+                          border: "1px solid rgba(0,0,0,0.08)",
+                          borderRadius: 6,
+                          padding: "8px 10px",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <strong>{s.name}</strong>
+                          {teamsList.length > 0 && (
+                            <span className="pill good" style={{ fontSize: 11 }}>
+                              Team {teamsList.join(", ")}
                             </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStaffMember(staffCid)}
-                            style={{ background: "none", border: "1px solid #fca5a5", color: "#dc2626", borderRadius: 4, padding: "2px 8px", fontSize: 11, cursor: "pointer" }}
+                          )}
+                          <code style={{ fontSize: 11, color: "#475569" }}>
+                            {s.telegram_chat_id ? `Chat ID: ${s.telegram_chat_id}` : "Chưa gắn Chat ID"}
+                          </code>
+                          <span
+                            className={`pill ${s.customers_count > 0 ? "good" : "warn"}`}
+                            style={{ fontSize: 11 }}
                           >
-                            Xóa
-                          </button>
+                            {scopeLabel}
+                          </span>
                         </div>
-
-                        {!isAdminCid && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                            {customers.length === 0 ? (
-                              <span style={{ fontSize: 11, color: "#666666" }}>Chưa có khách hàng active trong DB.</span>
-                            ) : (
-                              customers.map((cust) => {
-                                const checked = entry.customer_ids.includes(cust.id);
-                                return (
-                                  <label
-                                    key={cust.id}
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 5,
-                                      fontSize: 12,
-                                      padding: "3px 8px",
-                                      borderRadius: 6,
-                                      border: checked ? "1px solid #0070f3" : "1px solid rgba(0,0,0,0.12)",
-                                      background: checked ? "#eff6ff" : "#fafafa",
-                                      cursor: "pointer",
-                                    }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() => handleToggleStaffCustomer(staffCid, cust.id)}
-                                    />
-                                    <span>#{cust.id} {cust.name}</span>
-                                  </label>
-                                );
-                              })
-                            )}
-                          </div>
-                        )}
+                        <Link
+                          href={`/staff/${s.id}`}
+                          style={{ fontSize: 11, fontWeight: 600, color: "#0070f3", whiteSpace: "nowrap" }}
+                        >
+                          Quản lý tại CRM Nhân viên →
+                        </Link>
                       </div>
                     );
                   })}
@@ -996,6 +986,12 @@ export default function TelegramManagementPage() {
             </ol>
           </div>
         </div>
+      </div>
+
+      {/* Ma trận Quyền Bot & Cài đặt Menu Lệnh Telegram */}
+      <div className="mb-6 space-y-6">
+        <PermissionsMatrixPanel />
+        <CommandMenuPanel />
       </div>
 
       {/* Báo cáo ngân sách tự động hàng ngày cho Khách hàng */}
