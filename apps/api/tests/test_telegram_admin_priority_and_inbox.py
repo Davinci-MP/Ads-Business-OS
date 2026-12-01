@@ -298,6 +298,28 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
             assert mr.status_code == 200
             assert mr.json()["marked_count"] == 1
             assert operational_dashboard(db)["recent_telegram_messages"]["unread_count"] == 0
+
+            # Kiểm tra endpoint bulk PUT /api/v1/customers/bot-inbox/bulk
+            bulk1 = client.put(
+                "/api/v1/customers/bot-inbox/bulk",
+                json={"enabled_customer_ids": [cust_denied.id, cust_allowed.id]},
+            )
+            assert bulk1.status_code == 200
+            assert bulk1.json()["enabled_count"] >= 2
+            db.refresh(cust_denied)
+            db.refresh(cust_allowed)
+            assert cust_denied.allow_bot_inbox is True
+            assert cust_allowed.allow_bot_inbox is True
+
+            bulk2 = client.put(
+                "/api/v1/customers/bot-inbox/bulk",
+                json={"enabled_customer_ids": [cust_allowed.id]},
+            )
+            assert bulk2.status_code == 200
+            db.refresh(cust_denied)
+            db.refresh(cust_allowed)
+            assert cust_denied.allow_bot_inbox is False
+            assert cust_allowed.allow_bot_inbox is True
             client.close()
         finally:
             app.dependency_overrides.clear()

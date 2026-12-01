@@ -614,13 +614,24 @@ export default function DashboardPage() {
                       </span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 tabular-nums">
+                      <span className="text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                         {msg.created_at
-                          ? new Intl.DateTimeFormat("vi-VN", {
-                              timeZone: "Asia/Ho_Chi_Minh",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            }).format(new Date(msg.created_at))
+                          ? (() => {
+                              const d = new Date(msg.created_at);
+                              const hhmm = new Intl.DateTimeFormat("vi-VN", {
+                                timeZone: "Asia/Ho_Chi_Minh",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: false,
+                              }).format(d);
+                              const dmy = new Intl.DateTimeFormat("vi-VN", {
+                                timeZone: "Asia/Ho_Chi_Minh",
+                                day: "2-digit",
+                                month: "2-digit",
+                                year: "numeric",
+                              }).format(d);
+                              return `${hhmm} · ${dmy}`;
+                            })()
                           : "—"}
                       </span>
                       {unreadForCust > 0 && (

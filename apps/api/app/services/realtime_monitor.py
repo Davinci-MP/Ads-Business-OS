@@ -641,19 +641,37 @@ def notify_customer_ad_account_changes(
             )
         )
 
+        vn_stamp = current.astimezone(VN_TZ).strftime("%H:%M %d/%m/%Y")
+        status_map = {
+            2: "Vô hiệu hóa (Disabled)",
+            3: "Nợ chưa thanh toán (Unsettled)",
+            7: "Đang xét duyệt rủi ro (Pending Risk Review)",
+            8: "Chờ thanh toán (Pending Settlement)",
+            9: "Đang ân hạn (In Grace Period)",
+            101: "Đã đóng (Closed)",
+        }
+        status_label = status_map.get(
+            int(acc.account_status) if acc.account_status is not None else -1,
+            f"DIE / Vô hiệu hóa (Mã {acc.account_status})" if acc.account_status is not None else "DIE / Vô hiệu hóa",
+        )
+        act_display = f"act_{act_clean}"
+
         if event_type == "DIE":
             text = (
                 f"🚨 <b>CẢNH BÁO TÀI KHOẢN QUẢNG CÁO DIE / HẠN CHẾ</b>\n"
                 f"• Khách hàng: <b>{html.escape(cust.name)}</b>\n"
-                f"• TKQC: <b>{html.escape(acc.name or act_clean)}</b> (<code>{html.escape(act_clean)}</code>)\n"
-                f"• Trạng thái: <b>DIE / Vô hiệu hóa</b>"
+                f"• TKQC: <b>{html.escape(acc.name or act_display)}</b> (<code>{html.escape(act_display)}</code>)\n"
+                f"• Trạng thái: <b>{html.escape(status_label)}</b>\n"
+                f"• Phát hiện lúc: <b>{vn_stamp}</b> (giờ VN)\n"
+                f"💬 Vui lòng liên hệ CSKH / nhân viên phụ trách để kiểm tra hoặc đổi TKQC mới."
             )
         else:
             text = (
                 f"🆕 <b>CẤP TÀI KHOẢN QUẢNG CÁO MỚI</b>\n"
                 f"• Khách hàng: <b>{html.escape(cust.name)}</b>\n"
-                f"• TKQC: <b>{html.escape(acc.name or act_clean)}</b> (<code>{html.escape(act_clean)}</code>)\n"
-                f"• Trạng thái: <b>LIVE</b>"
+                f"• TKQC: <b>{html.escape(acc.name or act_display)}</b> (<code>{html.escape(act_display)}</code>)\n"
+                f"• Trạng thái: <b>LIVE</b>\n"
+                f"• Thời điểm: <b>{vn_stamp}</b> (giờ VN)"
             )
 
         sent_targets: set[str] = set()
