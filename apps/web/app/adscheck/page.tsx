@@ -157,6 +157,18 @@ function getBridgeHandle(): AdsosBridgeHandle | null {
   return ((window as unknown as { AdsosExtensionBridge?: AdsosBridgeHandle }).AdsosExtensionBridge) || null;
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
+  }
+  return 0;
+}
+
 function loadSavedFilters() {
   try {
     const raw = window.localStorage.getItem(FILTER_STORAGE_KEY);
@@ -252,6 +264,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     cookie: "",
   });
   const [reloadingSecurity, setReloadingSecurity] = useState(false);
+  const [bridgeUpdateVersion, setBridgeUpdateVersion] = useState<string | null>(null);
   const manualFbToken = (
     securityTokens.eaag ||
     securityTokens.eaab ||
@@ -297,6 +310,29 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     window.addEventListener("adsos-bridge-ready", syncBridge);
     return () => window.removeEventListener("adsos-bridge-ready", syncBridge);
   }, []);
+
+  useEffect(() => {
+    if (!hasBridge) {
+      setBridgeUpdateVersion(null);
+      return;
+    }
+    let alive = true;
+    const localVer = getBridgeHandle()?.version || "0.0.0";
+    fetch(`${API_BASE}/api/v1/ext/version`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { latest_bridge_version?: string } | null) => {
+        if (!alive || !data?.latest_bridge_version) return;
+        if (compareSemver(localVer, data.latest_bridge_version) < 0) {
+          setBridgeUpdateVersion(data.latest_bridge_version);
+        } else {
+          setBridgeUpdateVersion(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [hasBridge]);
 
   useEffect(() => {
     if (!extKey) {
@@ -1046,7 +1082,12 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       staff={effectiveStaff} profile={extSession?.uid ? { name: extSession.profile_name || extSession.uid, detail: `UID ${extSession.uid}`, active: true } : profile}
       notice={displayError || visibleNotice?.message} toolbar={renderToolbar}
       drawer={<ActionDrawer audience="staff" actions={adsArea ? adsDrawerActions(actions) : actions} />}>
-      {(displayError || visibleNotice || suggestTokenFallback) && <div className="ws-banners">
+      {(displayError || visibleNotice || suggestTokenFallback || bridgeUpdateVersion) && <div className="ws-banners">
+        {bridgeUpdateVersion && (
+          <p className="ws-banner" role="status">
+            Đã có bản Extension nền mới (v{bridgeUpdateVersion}) — Vui lòng tải bản mới tại Bot Telegram (<code>/ext</code>) hoặc giải nén đè &amp; bấm Tải lại trong Tiện ích Chrome.
+          </p>
+        )}
         {displayError && <p className="ws-banner" role="alert">{displayError}</p>}
         {visibleNotice && (
           <div className="ws-banner flex flex-wrap items-center justify-between gap-2" role={visibleNotice.success ? "status" : "alert"}>

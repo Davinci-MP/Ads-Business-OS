@@ -53,13 +53,13 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
 
     private_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope") == {"type": "all_private_chats"}]
     assert [data.get("language_code") for data in private_reqs] == [None, "vi", "en"]
-    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts", "nap", "stopads"] for data in private_reqs)
+    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts", "nap", "stopads", "ext"] for data in private_reqs)
 
     chat_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope", {}).get("type") == "chat"]
     assert len(chat_reqs) == 2
     by_chat = {str(d["scope"]["chat_id"]): [item["command"] for item in d["commands"]] for d in chat_reqs}
-    assert by_chat["100"] == ["menu", "start", "myid", "balance", "accounts", "nap", "stopads"]
-    assert by_chat["200"] == ["menu", "myid"]
+    assert by_chat["100"] == ["menu", "start", "myid", "balance", "accounts", "nap", "stopads", "ext"]
+    assert by_chat["200"] == ["menu", "myid", "ext"]
 
 
 def test_telegram_agent_unauthorized_rejection(db):

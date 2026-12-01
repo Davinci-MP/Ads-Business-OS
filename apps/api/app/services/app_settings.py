@@ -687,6 +687,7 @@ TELEGRAM_PERMISSION_DEFINITIONS: list[dict[str, Any]] = [
     {"key": "staff_risk_alerts", "label": "Xem cảnh báo TKQC DIE / Rủi ro / Tiền trôi theo phạm vi", "category": "Nội bộ"},
     {"key": "admin_new_camp_alerts", "label": "Nhận cảnh báo Set Ads mới / Chống set trộm + nút Tạm dừng", "category": "Quản trị"},
     {"key": "admin_treasury_and_broadcast", "label": "Xem quỹ Binance/PingPong/TRON & Gửi Broadcast", "category": "Quản trị"},
+    {"key": "cmd_extension_download", "label": "Tải Extension & Lấy Key (/ext)", "category": "Lệnh tương tác"},
 ]
 
 TELEGRAM_ROLES = ("admin", "staff", "customer_linked", "customer_guest")
@@ -707,6 +708,7 @@ _DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         "staff_risk_alerts": True,
         "admin_new_camp_alerts": True,
         "admin_treasury_and_broadcast": True,
+        "cmd_extension_download": True,
     },
     "staff": {
         "cmd_start_menu": True,
@@ -723,6 +725,7 @@ _DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         "staff_risk_alerts": True,
         "admin_new_camp_alerts": False,
         "admin_treasury_and_broadcast": False,
+        "cmd_extension_download": True,
     },
     "customer_linked": {
         "cmd_start_menu": True,
@@ -739,6 +742,7 @@ _DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         "staff_risk_alerts": False,
         "admin_new_camp_alerts": False,
         "admin_treasury_and_broadcast": False,
+        "cmd_extension_download": True,
     },
     "customer_guest": {
         "cmd_start_menu": True,
@@ -755,6 +759,7 @@ _DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         "staff_risk_alerts": False,
         "admin_new_camp_alerts": False,
         "admin_treasury_and_broadcast": False,
+        "cmd_extension_download": False,
     },
 }
 
@@ -766,6 +771,7 @@ _ADMIN_ALWAYS_ON = {
     "staff_risk_alerts",
     "admin_new_camp_alerts",
     "admin_treasury_and_broadcast",
+    "cmd_extension_download",
 }
 _STAFF_FORBIDDEN = {"admin_new_camp_alerts", "admin_treasury_and_broadcast"}
 _CUSTOMER_LINKED_FORBIDDEN = {"staff_risk_alerts", "admin_new_camp_alerts", "admin_treasury_and_broadcast"}
@@ -781,6 +787,7 @@ _CUSTOMER_GUEST_FORBIDDEN = {
     "staff_risk_alerts",
     "admin_new_camp_alerts",
     "admin_treasury_and_broadcast",
+    "cmd_extension_download",
 }
 
 
@@ -870,11 +877,13 @@ _DEFAULT_COMMAND_MENUS: dict[str, list[dict[str, Any]]] = {
         {"command": "accounts", "description": "Số account còn live được gán cho bạn", "enabled": True},
         {"command": "nap", "description": "Lấy thông tin nạp tiền & ảnh VietQR", "enabled": True},
         {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy", "enabled": True},
+        {"command": "ext", "description": "Tải Extension ADS & Lấy Key cá nhân", "enabled": True},
     ],
     "group": [],
     "staff": [
         {"command": "menu", "description": "Mở bảng nút chức năng nhân viên", "enabled": True},
         {"command": "myid", "description": "Xem Chat ID và Username Telegram", "enabled": True},
+        {"command": "ext", "description": "Tải Extension ADS & Lấy Key cá nhân", "enabled": True},
     ],
     "admin": [
         {"command": "menu", "description": "Mở bảng nút chức năng Admin", "enabled": True},
@@ -884,6 +893,7 @@ _DEFAULT_COMMAND_MENUS: dict[str, list[dict[str, Any]]] = {
         {"command": "accounts", "description": "Danh sách TKQC live", "enabled": True},
         {"command": "nap", "description": "Thông tin nạp tiền & VietQR", "enabled": True},
         {"command": "stopads", "description": "Tắt khẩn cấp quảng cáo", "enabled": True},
+        {"command": "ext", "description": "Tải Extension ADS & Lấy Key cá nhân", "enabled": True},
     ],
 }
 
@@ -1012,3 +1022,73 @@ def verify_bridge_sync_token(session: Session, candidate: str | None) -> bool:
     if not expected:
         return False
     return hmac.compare_digest(cand, expected)
+
+
+EXTENSION_DISTRIBUTION_KEY = "EXTENSION_DISTRIBUTION"
+
+
+def _read_manifest_bridge_version() -> str:
+    from pathlib import Path
+
+    for candidate in (
+        Path(__file__).resolve().parents[4] / "extensions" / "adsos-check-bridge" / "manifest.json",
+        Path.cwd() / "extensions" / "adsos-check-bridge" / "manifest.json",
+        Path.cwd().parent.parent / "extensions" / "adsos-check-bridge" / "manifest.json",
+    ):
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                ver = str(data.get("version") or "").strip()
+                if ver:
+                    return ver
+            except Exception:
+                pass
+    return "2.3.1"
+
+
+def get_extension_distribution_config(session: Session) -> dict[str, Any]:
+    """Đọc cấu hình phân phối Extension (.zip + version + cached Telegram file_id)."""
+    default_ver = _read_manifest_bridge_version()
+    out: dict[str, Any] = {
+        "latest_bridge_version": default_ver,
+        "cached_telegram_file_id": None,
+        "cached_file_hash": None,
+    }
+    row = session.get(AppSetting, EXTENSION_DISTRIBUTION_KEY)
+    if row is not None:
+        try:
+            loaded = json.loads(_decrypt(row.encrypted_value))
+            if isinstance(loaded, dict):
+                if loaded.get("latest_bridge_version"):
+                    out["latest_bridge_version"] = str(loaded["latest_bridge_version"]).strip()
+                if loaded.get("cached_telegram_file_id"):
+                    out["cached_telegram_file_id"] = str(loaded["cached_telegram_file_id"]).strip()
+                if loaded.get("cached_file_hash"):
+                    out["cached_file_hash"] = str(loaded["cached_file_hash"]).strip()
+        except Exception:
+            pass
+    # Luôn ưu tiên version mới nhất từ manifest nếu manifest mới hơn
+    out["latest_bridge_version"] = default_ver or out["latest_bridge_version"]
+    return out
+
+
+def save_extension_distribution_config(
+    session: Session,
+    data: dict[str, Any],
+    updated_by: str = "system",
+) -> dict[str, Any]:
+    current = get_extension_distribution_config(session)
+    merged = {
+        "latest_bridge_version": str(data.get("latest_bridge_version") or current["latest_bridge_version"]).strip(),
+        "cached_telegram_file_id": data.get("cached_telegram_file_id", current.get("cached_telegram_file_id")),
+        "cached_file_hash": data.get("cached_file_hash", current.get("cached_file_hash")),
+    }
+    token = _encrypt(json.dumps(merged))
+    row = session.get(AppSetting, EXTENSION_DISTRIBUTION_KEY)
+    if row is None:
+        session.add(AppSetting(key=EXTENSION_DISTRIBUTION_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.commit()
+    return merged

@@ -9,8 +9,10 @@ Chuẩn: Bot API chính thức (`https://api.telegram.org/bot<token>/sendMessage
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -174,6 +176,56 @@ class TelegramBotConnector:
         if response.status_code != 200:
             raise TelegramAPIError(f"Telegram API lỗi sendPhoto ({response.status_code}): {response.text}")
         return {"mode": "live", "ok": True}
+
+    def send_document(
+        self,
+        chat_id: Any,
+        document: str | Path,
+        *,
+        caption: Optional[str] = None,
+        parse_mode: str = "HTML",
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Gửi file tài liệu (.zip, PDF...) hoặc file_id qua Telegram sendDocument."""
+        cid_str = str(chat_id).strip()
+        doc_str = str(document)
+        if self._use_mock:
+            entry: dict[str, Any] = {"chat_id": cid_str, "document": doc_str, "text": caption or ""}
+            if reply_markup is not None:
+                entry["reply_markup"] = reply_markup
+            self.sent_messages.append(entry)
+            return {"mode": "mock", "queued": True, "file_id": f"mock_doc_{Path(doc_str).name}"}
+        if not self._token:
+            raise TelegramAPIError("Thiếu token Bot Telegram")
+
+        url = f"https://api.telegram.org/bot{self._token}/sendDocument"
+        doc_path = Path(doc_str)
+        if doc_path.is_file():
+            data: dict[str, Any] = {"chat_id": cid_str, "parse_mode": parse_mode}
+            if caption:
+                data["caption"] = caption
+            if reply_markup is not None:
+                data["reply_markup"] = json.dumps(reply_markup)
+            with doc_path.open("rb") as fh:
+                response = httpx.post(
+                    url,
+                    data=data,
+                    files={"document": (doc_path.name, fh, "application/zip")},
+                    timeout=max(self._timeout, 60.0),
+                )
+        else:
+            payload: dict[str, Any] = {"chat_id": cid_str, "document": doc_str, "parse_mode": parse_mode}
+            if caption:
+                payload["caption"] = caption
+            if reply_markup is not None:
+                payload["reply_markup"] = reply_markup
+            response = httpx.post(url, json=payload, timeout=self._timeout)
+
+        if response.status_code != 200:
+            raise TelegramAPIError(f"Telegram API lỗi sendDocument ({response.status_code}): {response.text}")
+        resp_json = response.json()
+        file_id = ((resp_json.get("result") or {}).get("document") or {}).get("file_id")
+        return {"mode": "live", "ok": True, "file_id": file_id}
 
     def send_admin_message(
         self,
