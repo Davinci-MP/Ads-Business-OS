@@ -916,6 +916,76 @@ export default function TelegramManagementPage() {
               )}
             </div>
 
+            {/* Chỉ định Khách hàng được phép nhắn giao việc trực tiếp qua Bot (allow_bot_inbox) */}
+            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
+              <div style={{ marginBottom: 8 }}>
+                <strong style={{ fontSize: 13, color: "#171717" }}>
+                  Khách hàng được chỉ định nhắn giao việc lên Dashboard
+                </strong>
+                <div style={{ fontSize: 11, color: "#666666" }}>
+                  Chỉ những khách được bật công tắc mới lưu tin nhắn text thành Task trên <code>/dashboard</code>. Khách chưa bật sẽ bị từ chối lịch sự; khách chưa gắn ID sẽ nhận Chat ID &amp; Username để gửi Admin.
+                </div>
+              </div>
+              {customers.filter((c) => c.telegram_chat_id && c.telegram_username).length === 0 ? (
+                <div style={{ fontSize: 12, color: "#666666" }}>
+                  Chưa có khách hàng nào gắn đủ Telegram Chat ID &amp; @username.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {customers
+                    .filter((c) => c.telegram_chat_id && c.telegram_username)
+                    .map((c) => {
+                      const enabled = Boolean(c.allow_bot_inbox);
+                      return (
+                        <label
+                          key={c.id}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            fontSize: 12,
+                            padding: "4px 10px",
+                            borderRadius: 6,
+                            border: enabled ? "1px solid #0070f3" : "1px solid rgba(0,0,0,0.12)",
+                            background: enabled ? "#eff6ff" : "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={async (e) => {
+                              const nextVal = e.target.checked;
+                              setCustomers((prev) =>
+                                prev.map((item) => (item.id === c.id ? { ...item, allow_bot_inbox: nextVal } : item))
+                              );
+                              try {
+                                await patchJson(`/customers/${c.id}/bot-inbox`, { allow_bot_inbox: nextVal });
+                                setToast({
+                                  ok: true,
+                                  text: `${nextVal ? "Đã bật" : "Đã tắt"} quyền nhắn giao việc qua Bot cho ${c.name}.`,
+                                });
+                              } catch (err) {
+                                setCustomers((prev) =>
+                                  prev.map((item) => (item.id === c.id ? { ...item, allow_bot_inbox: !nextVal } : item))
+                                );
+                                setToast({
+                                  ok: false,
+                                  text: err instanceof Error ? err.message : "Không cập nhật được quyền nhắn Bot.",
+                                });
+                              }
+                            }}
+                          />
+                          <span>
+                            <strong>{c.name}</strong> (@{c.telegram_username})
+                          </span>
+                        </label>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
             <div>
               <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
                 Webhook URL (Tùy chọn)

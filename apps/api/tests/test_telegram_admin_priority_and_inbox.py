@@ -90,6 +90,7 @@ def test_customer_plain_text_saved_forwarded_and_replied_via_dashboard(db, monke
         name="XINZHAO_VIP",
         telegram_chat_id="666001",
         telegram_username="xinzhao_vip",
+        allow_bot_inbox=True,
         is_active=True,
     )
     db.add(cust)
@@ -158,3 +159,150 @@ def test_customer_plain_text_saved_forwarded_and_replied_via_dashboard(db, monke
     db.refresh(saved)
     assert saved.is_read is True
     assert any(m["chat_id"] == "666001" and "đang check ngay" in m["text"] for m in notifier.sent_messages)
+
+
+def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+
+    db.query(TelegramMessage).delete()
+    db.flush()
+
+    tg_cfg = TelegramBotConfig(admin_chat_id="1000", allowed_chat_ids="1000", is_active=True)
+    db.add(tg_cfg)
+
+    cust_denied = Customer(
+        name="TIER2_DENIED",
+        telegram_chat_id="667002",
+        telegram_username="tier2_denied",
+        allow_bot_inbox=False,
+        is_active=True,
+    )
+    cust_allowed = Customer(
+        name="TIER3_ALLOWED",
+        telegram_chat_id="667003",
+        telegram_username="tier3_allowed",
+        allow_bot_inbox=True,
+        is_active=True,
+    )
+    db.add_all([cust_denied, cust_allowed])
+    db.commit()
+
+    notifier = TelegramBotConnector(bot_token=None, admin_chat_id="1000", allowed_chat_ids=["1000"])
+    bot = TelegramBotAgent(telegram_connector=notifier)
+
+    try:
+        # Tầng 1: Khách mới chưa gắn ID -> trả Chat ID + Username, KHÔNG lưu DB
+        r1 = bot.process_update(
+            db,
+            {
+                "update_id": 991001,
+                "message": {
+                    "chat": {"id": 667001, "type": "private"},
+                    "from": {"id": 667001, "username": "guest_new"},
+                    "text": "Alo admin ơi mình muốn thuê TK",
+                },
+            },
+        )
+        assert r1["tier"] == "unlinked_info"
+        assert "667001" in r1["text"]
+        assert "@guest_new" in r1["text"]
+        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667001")) is None
+
+        # Tầng 2: Khách đã gắn ID nhưng allow_bot_inbox=False -> từ chối, KHÔNG lưu DB
+        r2 = bot.process_update(
+            db,
+            {
+                "update_id": 991002,
+                "message": {
+                    "chat": {"id": 667002, "type": "private"},
+                    "from": {"id": 667002, "username": "tier2_denied"},
+                    "text": "Gửi yêu cầu giao việc",
+                },
+            },
+        )
+        assert r2["status"] == "rejected"
+        assert r2["reason"] == "bot_inbox_not_allowed"
+        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667002")) is None
+
+        # Tầng 3: Khách được chỉ định (allow_bot_inbox=True) nhắn 2 tin -> gom 1 dòng, forward Admin nút msg_read:
+        bot.process_update(
+            db,
+            {
+                "update_id": 991003,
+                "message": {
+                    "chat": {"id": 667003, "type": "private"},
+                    "from": {"id": 667003, "username": "tier3_allowed"},
+                    "text": "Tin 1: nạp thêm giúp mình",
+                },
+            },
+        )
+        bot.process_update(
+            db,
+            {
+                "update_id": 991004,
+                "message": {
+                    "chat": {"id": 667003, "type": "private"},
+                    "from": {"id": 667003, "username": "tier3_allowed"},
+                    "text": "Tin 2: mở thêm 2 TKQC nữa",
+                },
+            },
+        )
+
+        admin_fwd = [m for m in notifier.sent_messages if str(m["chat_id"]) == "1000" and "TIER3_ALLOWED" in m["text"]]
+        assert len(admin_fwd) >= 1
+        assert admin_fwd[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"msg_read:{cust_allowed.id}"
+
+        dash = operational_dashboard(db)
+        inbox = dash["recent_telegram_messages"]
+        assert inbox["unread_count"] == 2
+        tier3_items = [i for i in inbox["items"] if i["customer_id"] == cust_allowed.id]
+        assert len(tier3_items) == 1
+        assert tier3_items[0]["unread_count"] == 2
+        assert "Tin 2" in tier3_items[0]["text"]
+
+        # Bấm nút ✅ Đã xử lý / Đã xong trên Telegram -> unread_count về 0
+        cb_res = bot.process_update(
+            db,
+            {
+                "update_id": 991005,
+                "callback_query": {
+                    "id": "cb_read_1",
+                    "from": {"id": 1000, "username": "admin"},
+                    "message": {"chat": {"id": 1000, "type": "private"}},
+                    "data": f"msg_read:{cust_allowed.id}",
+                },
+            },
+        )
+        assert cb_res["status"] == "processed"
+        assert operational_dashboard(db)["recent_telegram_messages"]["unread_count"] == 0
+
+        # Kiểm tra endpoint POST /api/v1/telegram/messages/mark-read
+        bot.process_update(
+            db,
+            {
+                "update_id": 991006,
+                "message": {
+                    "chat": {"id": 667003, "type": "private"},
+                    "from": {"id": 667003, "username": "tier3_allowed"},
+                    "text": "Tin 3: test mark-read API",
+                },
+            },
+        )
+        assert operational_dashboard(db)["recent_telegram_messages"]["unread_count"] == 1
+        app.dependency_overrides[get_db] = lambda: db
+        try:
+            client = TestClient(app)
+            mr = client.post("/api/v1/telegram/messages/mark-read", json={"mark_all": True})
+            assert mr.status_code == 200
+            assert mr.json()["marked_count"] == 1
+            assert operational_dashboard(db)["recent_telegram_messages"]["unread_count"] == 0
+            client.close()
+        finally:
+            app.dependency_overrides.clear()
+    finally:
+        db.query(TelegramMessage).filter(TelegramMessage.chat_id.in_(["667001", "667002", "667003"])).delete()
+        db.query(Customer).filter(Customer.id.in_([cust_denied.id, cust_allowed.id])).delete()
+        db.query(TelegramBotConfig).filter(TelegramBotConfig.id == tg_cfg.id).delete()
+        db.commit()

@@ -620,8 +620,17 @@ class TelegramBotAgent:
             f"• Nội dung:\n{html.escape(text)}"
         )
         admin_cid = str(self.telegram.admin_chat_id or "").strip()
+        markup = (
+            {
+                "inline_keyboard": [
+                    [{"text": "✅ Đã xử lý / Đã xong", "callback_data": f"msg_read:{customer.id}"}]
+                ]
+            }
+            if customer is not None
+            else None
+        )
         try:
-            self.telegram.send_admin_message(fwd_msg)
+            self.telegram.send_admin_message(fwd_msg, reply_markup=markup)
         except Exception:
             logger.warning("Không chuyển tiếp được tin nhắn khách tới Admin")
 
@@ -851,10 +860,11 @@ class TelegramBotAgent:
             is_camp_cb = cb_data.startswith("camp_ok:") or cb_data.startswith("camp_pause:")
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
             is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
+            is_msg_read_cb = cb_data.startswith("msg_read:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb:
+            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -945,6 +955,30 @@ class TelegramBotAgent:
                     reply_text = res["message"]
                     status_val = "SUCCESS" if res.get("ok") else "ERROR"
                     self.telegram.send_message(cb_chat_id, reply_text)
+            elif is_msg_read_cb:
+                is_staff_cb_actor, is_admin_cb_actor, _ = self._staff_actor_context(session, cb_chat, cb_from)
+                if not is_admin_cb_actor and not is_staff_cb_actor:
+                    reply_text = "⛔ Chỉ Admin hoặc Nhân viên mới có quyền đánh dấu đã xong."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "REJECTED"
+                else:
+                    try:
+                        target_cust_id = int(cb_data.split(":", 1)[1].strip())
+                    except ValueError:
+                        target_cust_id = 0
+                    unread_rows = session.scalars(
+                        select(TelegramMessage).where(
+                            TelegramMessage.customer_id == target_cust_id,
+                            TelegramMessage.direction == "INBOUND",
+                            TelegramMessage.is_read.is_(False),
+                        )
+                    ).all()
+                    for row in unread_rows:
+                        row.is_read = True
+                    session.commit()
+                    reply_text = f"✅ Đã đánh dấu đã xử lý toàn bộ tin nhắn của khách #{target_cust_id}."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "SUCCESS"
             elif is_camp_cb:
                 _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_admin:
@@ -1143,15 +1177,30 @@ class TelegramBotAgent:
             if group_res is not None:
                 return group_res
 
-        # Lưu & chuyển tiếp tin nhắn text thường (không phải lệnh /...) từ khách hàng hoặc user mới
-        if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp:
-            if not self._check_role_permission(session, actor_role, "inbound_inbox"):
-                self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
-                session.commit()
-            elif linked_customer is None:
-                deny_msg = "⛔ Tính năng nhắn tin trực tiếp hiện đang tạm khóa cho tài khoản chưa liên kết."
+        # Phân loại 3 tầng khi nhận tin nhắn text thường (không phải lệnh /...) ở private chat
+        if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp and chat_type == "private":
+            if linked_customer is None:
+                # Tầng 1: Chưa liên kết -> trả ngay Chat ID + Username để gửi Admin, KHÔNG lưu DB
+                info_msg = (
+                    f"{self._format_myid_reply(chat_id, from_user)}\n\n"
+                    "📩 Gửi thông tin này cho Admin để được gắn tài khoản."
+                )
+                self.telegram.send_message(chat_id, info_msg, reply_markup=_MYID_REPLY_MARKUP)
+                return {"status": "processed", "chat_id": chat_id, "tier": "unlinked_info", "text": info_msg}
+
+            if not bool(getattr(linked_customer, "allow_bot_inbox", False)):
+                # Tầng 2: Đã liên kết nhưng chưa được chỉ định nhắn giao việc -> từ chối, KHÔNG lưu DB
+                deny_msg = "⛔ Tài khoản của bạn chưa được cấp quyền nhắn tin giao việc trực tiếp qua Bot."
                 self.telegram.send_message(chat_id, deny_msg)
-                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_msg}
+                return {"status": "rejected", "chat_id": chat_id, "reason": "bot_inbox_not_allowed", "text": deny_msg}
+
+            # Tầng 3: Đã liên kết & allow_bot_inbox == True -> lưu DB + forward Admin kèm nút Đã xong
+            deny_inbox = self._check_role_permission(session, actor_role, "inbound_inbox")
+            if deny_inbox:
+                self.telegram.send_message(chat_id, deny_inbox)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_inbox}
+            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
+            session.commit()
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."

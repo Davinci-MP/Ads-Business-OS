@@ -379,22 +379,63 @@ def operational_dashboard(
     from sqlalchemy import func
     from app.models.telegram import TelegramMessage
 
-    recent_inbound = session.scalars(
-        select(TelegramMessage)
-        .where(TelegramMessage.direction == "INBOUND")
-        .order_by(TelegramMessage.created_at.desc(), TelegramMessage.id.desc())
-        .limit(10)
+    allowed_customers = session.scalars(
+        select(Customer).where(Customer.allow_bot_inbox.is_(True), Customer.is_active.is_(True))
     ).all()
-    unread_count = (
-        session.scalar(
-            select(func.count(TelegramMessage.id)).where(
+    allowed_cust_map = {c.id: c for c in allowed_customers}
+    allowed_ids = list(allowed_cust_map.keys())
+
+    recent_inbound_all = (
+        session.scalars(
+            select(TelegramMessage)
+            .where(
                 TelegramMessage.direction == "INBOUND",
+                TelegramMessage.customer_id.in_(allowed_ids),
+            )
+            .order_by(TelegramMessage.created_at.desc(), TelegramMessage.id.desc())
+            .limit(100)
+        ).all()
+        if allowed_ids
+        else []
+    )
+    unread_by_cust: dict[int, int] = {}
+    if allowed_ids:
+        for cid_val, cnt_val in session.execute(
+            select(TelegramMessage.customer_id, func.count(TelegramMessage.id))
+            .where(
+                TelegramMessage.direction == "INBOUND",
+                TelegramMessage.customer_id.in_(allowed_ids),
                 TelegramMessage.is_read.is_(False),
             )
-        )
-        or 0
-    )
-    cust_name_map = {c.id: c.name for c in session.scalars(select(Customer)).all()}
+            .group_by(TelegramMessage.customer_id)
+        ).all():
+            if cid_val is not None:
+                unread_by_cust[int(cid_val)] = int(cnt_val or 0)
+
+    # Gom nhóm 1 khách hàng = 1 dòng gọn (hiển thị tin nhắn mới nhất của từng khách)
+    grouped_items: list[dict[str, Any]] = []
+    seen_cust_ids: set[int] = set()
+    for m in recent_inbound_all:
+        if m.customer_id is None or m.customer_id in seen_cust_ids:
+            continue
+        seen_cust_ids.add(m.customer_id)
+        cust_obj = allowed_cust_map.get(m.customer_id)
+        cust_unread = unread_by_cust.get(m.customer_id, 0)
+        grouped_items.append({
+            "id": m.id,
+            "chat_id": m.chat_id,
+            "username": m.username or (cust_obj.telegram_username if cust_obj else None),
+            "customer_id": m.customer_id,
+            "customer_name": cust_obj.name if cust_obj else None,
+            "text": m.text,
+            "is_read": cust_unread == 0,
+            "unread_count": cust_unread,
+            "created_at": _iso(m.created_at),
+        })
+        if len(grouped_items) >= 20:
+            break
+
+    unread_count = sum(unread_by_cust.values())
 
     return {
         "business_date": today.isoformat(),
@@ -441,18 +482,6 @@ def operational_dashboard(
         ],
         "recent_telegram_messages": {
             "unread_count": int(unread_count),
-            "items": [
-                {
-                    "id": m.id,
-                    "chat_id": m.chat_id,
-                    "username": m.username,
-                    "customer_id": m.customer_id,
-                    "customer_name": cust_name_map.get(m.customer_id) if m.customer_id else None,
-                    "text": m.text,
-                    "is_read": m.is_read,
-                    "created_at": _iso(m.created_at),
-                }
-                for m in recent_inbound
-            ],
+            "items": grouped_items,
         },
     }

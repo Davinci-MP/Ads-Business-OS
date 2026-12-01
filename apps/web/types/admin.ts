@@ -4,6 +4,7 @@ export type Customer = {
   name: string;
   telegram_chat_id: string | null;
   telegram_username: string | null;
+  allow_bot_inbox?: boolean;
   fee_rate: string;
   recon_mode: string;
   is_active: boolean;
@@ -47,6 +48,7 @@ export type OperationalDashboard = {
       customer_name: string | null;
       text: string;
       is_read: boolean;
+      unread_count?: number;
       created_at: string | null;
     }>;
   };

@@ -146,6 +146,8 @@ export default function DashboardPage() {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyBusyId, setReplyBusyId] = useState<number | null>(null);
+  const [openReplyKey, setOpenReplyKey] = useState<string | null>(null);
+  const [markingRead, setMarkingRead] = useState(false);
   const [pendingBills, setPendingBills] = useState<
     Array<{
       id: number;
@@ -547,98 +549,151 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Hộp thư tin nhắn mới từ Khách hàng (Telegram) */}
+      {/* Hộp thư Task từ Khách hàng được chỉ định (Telegram) */}
       <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
-              Tin nhắn mới từ Khách hàng (Telegram)
+              Task từ Khách hàng (Telegram)
             </h2>
             {(data?.recent_telegram_messages?.unread_count ?? 0) > 0 && (
               <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-bold text-white tabular-nums">
-                {data?.recent_telegram_messages?.unread_count} chưa đọc
+                {data?.recent_telegram_messages?.unread_count} chưa xong
               </span>
             )}
           </div>
-          <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
-            Cấu hình Bot Telegram →
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {(data?.recent_telegram_messages?.unread_count ?? 0) > 0 && (
+              <button
+                type="button"
+                className="btn"
+                disabled={markingRead}
+                onClick={async () => {
+                  setMarkingRead(true);
+                  try {
+                    await postJson("/telegram/messages/mark-read", { mark_all: true });
+                    reload();
+                  } finally {
+                    setMarkingRead(false);
+                  }
+                }}
+              >
+                {markingRead ? "Đang xử lý…" : "✓ Đã xong tất cả"}
+              </button>
+            )}
+            <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
+              Quản lý Khách giao việc →
+            </Link>
+          </div>
         </div>
         {!data?.recent_telegram_messages?.items?.length ? (
-          <p className="m-0 text-sm text-slate-500">Chưa có tin nhắn văn bản nào từ khách hàng.</p>
+          <p className="m-0 text-sm text-slate-500">Chưa có task nào từ khách hàng được chỉ định.</p>
         ) : (
-          <div className="space-y-2.5">
+          <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
             {data.recent_telegram_messages.items.map((msg) => {
-              const draftKey = String(msg.id);
+              const draftKey = String(msg.customer_id ?? msg.id);
+              const unreadForCust = msg.unread_count ?? (msg.is_read ? 0 : 1);
+              const isOpen = openReplyKey === draftKey;
               return (
                 <div
-                  key={msg.id}
-                  className={`rounded-lg border p-3 ${
-                    msg.is_read
+                  key={draftKey}
+                  className={`rounded-lg border px-3 py-2 ${
+                    unreadForCust === 0
                       ? "border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/30"
                       : "border-blue-300 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-sm text-slate-900 dark:text-slate-100">
-                        {msg.customer_name || "Khách mới"}
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <strong className="shrink-0 text-slate-900 dark:text-slate-100">
+                        {msg.customer_name || "Khách"}
                       </strong>
-                      {msg.username && <span className="text-slate-500">@{msg.username}</span>}
-                      <code className="text-[11px] text-slate-500">{msg.chat_id}</code>
-                      {!msg.is_read && (
-                        <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
-                          Mới
+                      {msg.username && <span className="shrink-0 text-slate-500">@{msg.username}</span>}
+                      <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-slate-300" title={msg.text}>
+                        · {msg.text}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        {msg.created_at
+                          ? new Intl.DateTimeFormat("vi-VN", {
+                              timeZone: "Asia/Ho_Chi_Minh",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }).format(new Date(msg.created_at))
+                          : "—"}
+                      </span>
+                      {unreadForCust > 0 && (
+                        <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                          {unreadForCust} mới
                         </span>
                       )}
+                      {unreadForCust > 0 && msg.customer_id != null && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: "2px 8px", fontSize: 11 }}
+                          disabled={replyBusyId === msg.id}
+                          onClick={async () => {
+                            setReplyBusyId(msg.id);
+                            try {
+                              await postJson("/telegram/messages/mark-read", { customer_id: msg.customer_id });
+                              reload();
+                            } finally {
+                              setReplyBusyId(null);
+                            }
+                          }}
+                        >
+                          ✓ Đã xong
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "2px 8px", fontSize: 11 }}
+                        onClick={() => setOpenReplyKey(isOpen ? null : draftKey)}
+                      >
+                        {isOpen ? "Đóng" : "Trả lời"}
+                      </button>
                     </div>
-                    <span className="text-slate-500 tabular-nums">
-                      {msg.created_at
-                        ? new Intl.DateTimeFormat("vi-VN", {
-                            timeZone: "Asia/Ho_Chi_Minh",
-                            dateStyle: "short",
-                            timeStyle: "short",
-                          }).format(new Date(msg.created_at))
-                        : "—"}
-                    </span>
                   </div>
-                  <p className="mt-1.5 mb-2 whitespace-pre-wrap text-sm text-slate-800 dark:text-slate-200">
-                    {msg.text}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder="Nhập nội dung trả lời nhanh…"
-                      className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:w-auto dark:border-slate-700 dark:bg-slate-800"
-                      value={replyDrafts[draftKey] || ""}
-                      onChange={(e) =>
-                        setReplyDrafts((prev) => ({ ...prev, [draftKey]: e.target.value }))
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn primary"
-                      disabled={replyBusyId === msg.id || !(replyDrafts[draftKey] || "").trim()}
-                      onClick={async () => {
-                        const text = (replyDrafts[draftKey] || "").trim();
-                        if (!text) return;
-                        setReplyBusyId(msg.id);
-                        try {
-                          await postJson("/telegram/messages/reply", {
-                            chat_id: msg.chat_id,
-                            customer_id: msg.customer_id,
-                            text,
-                          });
-                          setReplyDrafts((prev) => ({ ...prev, [draftKey]: "" }));
-                          reload();
-                        } finally {
-                          setReplyBusyId(null);
+                  {isOpen && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Nhập nội dung trả lời nhanh…"
+                        className="min-w-0 w-full flex-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs sm:w-auto dark:border-slate-700 dark:bg-slate-800"
+                        value={replyDrafts[draftKey] || ""}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({ ...prev, [draftKey]: e.target.value }))
                         }
-                      }}
-                    >
-                      {replyBusyId === msg.id ? "Đang gửi…" : "Trả lời"}
-                    </button>
-                  </div>
+                      />
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={replyBusyId === msg.id || !(replyDrafts[draftKey] || "").trim()}
+                        onClick={async () => {
+                          const text = (replyDrafts[draftKey] || "").trim();
+                          if (!text) return;
+                          setReplyBusyId(msg.id);
+                          try {
+                            await postJson("/telegram/messages/reply", {
+                              chat_id: msg.chat_id,
+                              customer_id: msg.customer_id,
+                              text,
+                            });
+                            setReplyDrafts((prev) => ({ ...prev, [draftKey]: "" }));
+                            setOpenReplyKey(null);
+                            reload();
+                          } finally {
+                            setReplyBusyId(null);
+                          }
+                        }}
+                      >
+                        {replyBusyId === msg.id ? "Đang gửi…" : "Gửi"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
