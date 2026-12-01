@@ -1,8 +1,10 @@
 """Customer balances from explicitly linked, saved Sheets snapshots."""
+from __future__ import annotations
+
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -672,7 +674,7 @@ def sync_customer_ad_accounts_from_sheets(
     }
 
 
-def _extract_gid_from_url(url: str) -> Optional[int]:
+def _extract_gid_from_url(url: str) -> int | None:
     import re
 
     match = re.search(r"[#?&]gid=(\d+)", (url or "").strip())
@@ -682,11 +684,10 @@ def _extract_gid_from_url(url: str) -> Optional[int]:
 def read_customer_direct_sheet_tab(
     customer: Customer,
     *,
-    period: Optional[str] = None,
-    connector: Optional[Any] = None,
+    period: str | None = None,
+    connector: Any | None = None,
 ) -> dict[str, Any]:
     """Đọc trực tiếp số liệu từ 1 tab Google Sheet của Khách/Team theo `public_sheet_url` (hoặc `sheet_url`)."""
-    from datetime import datetime, timezone
     from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, parse_spreadsheet_url
     from app.services.sheets_report import _build_customer_report
 
@@ -699,7 +700,7 @@ def read_customer_direct_sheet_tab(
     conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
     all_metas = conn.list_sheets()
 
-    target_meta: Optional[dict[str, Any]] = None
+    target_meta: dict[str, Any] | None = None
     if gid is not None:
         target_meta = next(
             (m for m in all_metas if str(m.get("sheet_id")) == str(gid)),
