@@ -78,3 +78,38 @@ def require_local_admin_or_owner(
         403,
         "Chức năng quản trị: cần máy local, Client Key, hoặc đăng nhập OWNER.",
     )
+
+
+def require_bridge_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+) -> None:
+    """Xác thực VIA Bridge Token (X-Bridge-Token hoặc Bearer) dành riêng cho 2 endpoint Bridge.
+    Token này không phải JWT nên không thể truy cập các route quản trị/tài chính khác."""
+    from app.services.app_settings import verify_bridge_sync_token
+
+    bridge_hdr = request.headers.get("x-bridge-token") or request.headers.get("X-Bridge-Token")
+    if bridge_hdr is not None:
+        if verify_bridge_sync_token(db, bridge_hdr):
+            return
+        raise HTTPException(401, "VIA Bridge Token không hợp lệ.")
+
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        if verify_bridge_sync_token(db, credentials.credentials):
+            return
+        from app.core.security import get_current_staff
+
+        try:
+            user = get_current_staff(credentials, db)
+        except HTTPException:
+            user = None
+        if user is not None and getattr(user, "role", None) == "OWNER" and getattr(user, "is_active", False):
+            return
+        raise HTTPException(401, "VIA Bridge Token hoặc phiên đăng nhập không hợp lệ.")
+
+    if request.client and request.client.host in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        # Nếu chạy từ máy local không truyền token -> vẫn cho qua để debug local, nhưng nếu có token sai ở trên đã bị chặn 401
+        return
+
+    raise HTTPException(401, "Thiếu X-Bridge-Token để đồng bộ Bridge.")

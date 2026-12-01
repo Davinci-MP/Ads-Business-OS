@@ -15,10 +15,12 @@ Thiết kế:
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
@@ -951,3 +953,62 @@ def save_telegram_command_menus(
         row.updated_by = updated_by
     session.flush()
     return sanitized
+
+
+BRIDGE_SYNC_TOKEN_KEY = "BRIDGE_SYNC_TOKEN"
+
+
+def _generate_bridge_token() -> str:
+    return f"adsos_br_{secrets.token_urlsafe(24)}"
+
+
+def get_bridge_sync_token(session: Session) -> str:
+    """Đọc VIA Bridge Token (tự sinh & lưu mã hóa Fernet nếu chưa có)."""
+    row = session.get(AppSetting, BRIDGE_SYNC_TOKEN_KEY)
+    if row is not None:
+        try:
+            val = _decrypt(row.encrypted_value).strip()
+            if val:
+                return val
+        except Exception:
+            pass
+    new_tok = _generate_bridge_token()
+    enc = _encrypt(new_tok)
+    if row is None:
+        session.add(AppSetting(key=BRIDGE_SYNC_TOKEN_KEY, encrypted_value=enc, updated_by="system"))
+    else:
+        row.encrypted_value = enc
+        row.updated_by = "system"
+    session.commit()
+    return new_tok
+
+
+def reset_bridge_sync_token(session: Session, updated_by: str = "admin") -> str:
+    """Tạo mới VIA Bridge Token và vô hiệu hóa token cũ."""
+    new_tok = _generate_bridge_token()
+    enc = _encrypt(new_tok)
+    row = session.get(AppSetting, BRIDGE_SYNC_TOKEN_KEY)
+    if row is None:
+        session.add(AppSetting(key=BRIDGE_SYNC_TOKEN_KEY, encrypted_value=enc, updated_by=updated_by))
+    else:
+        row.encrypted_value = enc
+        row.updated_by = updated_by
+    session.commit()
+    return new_tok
+
+
+def verify_bridge_sync_token(session: Session, candidate: str | None) -> bool:
+    """Kiểm tra an toàn constant-time với VIA Bridge Token đang lưu."""
+    cand = str(candidate or "").strip()
+    if not cand:
+        return False
+    row = session.get(AppSetting, BRIDGE_SYNC_TOKEN_KEY)
+    if row is None:
+        return False
+    try:
+        expected = _decrypt(row.encrypted_value).strip()
+    except Exception:
+        return False
+    if not expected:
+        return False
+    return hmac.compare_digest(cand, expected)

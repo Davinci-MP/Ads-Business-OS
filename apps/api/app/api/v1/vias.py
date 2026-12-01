@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.local_admin import require_local_admin, require_local_admin_or_owner
+from app.core.local_admin import require_bridge_token, require_local_admin, require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer, utcnow
 from app.models.extension_remote import (
@@ -105,6 +105,22 @@ def ping_bridge() -> dict[str, Any]:
         "message": "AdsOS Extension Bridge Connected",
         "timestamp": utcnow().isoformat(),
     }
+
+
+@router.get("/bridge-token")
+def get_bridge_token_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Lấy VIA Bridge Token để dán vào Extension trên các Chrome Profile chứa VIA."""
+    from app.services.app_settings import get_bridge_sync_token
+
+    return {"bridge_token": get_bridge_sync_token(db)}
+
+
+@router.post("/bridge-token/reset")
+def reset_bridge_token_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Tạo mới VIA Bridge Token và vô hiệu hóa token cũ."""
+    from app.services.app_settings import reset_bridge_sync_token
+
+    return {"bridge_token": reset_bridge_sync_token(db)}
 
 
 # ==============================================================================
@@ -2186,3 +2202,26 @@ def toggle_bm_primary(
         "message": f"Đã cập nhật trạng thái BM {bm.bm_id} thành: {status_label}",
         "bm": serialize_synced_bm(bm),
     }
+
+
+bridge_vias_router = APIRouter(
+    prefix="/vias",
+    tags=["vias-bridge"],
+    dependencies=[Depends(require_bridge_token)],
+)
+
+
+@bridge_vias_router.post("/bridge-sync")
+def bridge_sync_endpoint(
+    req: ExtensionIngestRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Nhận thông tin VIA hiện tại + mảng dữ liệu TKQC đã quét đầy đủ từ Extension (xác thực qua X-Bridge-Token)."""
+    raw_uid = (req.fb_uid or "").strip()
+    if not raw_uid or raw_uid.lower() in ("0", "undefined", "null", "none"):
+        raise HTTPException(400, "Thiếu fb_uid hợp lệ để đồng bộ VIA.")
+    try:
+        res = ingest_extension_payload(session=db, payload=req, run_deep_sync=False)
+        return {"ok": bool(res.get("success")), **res}
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc))

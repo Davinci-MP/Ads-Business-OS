@@ -1469,6 +1469,14 @@ export type ScanResult = {
   error?: string;
 };
 
+export async function getBridgeToken(): Promise<{ bridge_token: string }> {
+  return fetchJson<{ bridge_token: string }>("/vias/bridge-token");
+}
+
+export async function resetBridgeToken(): Promise<{ bridge_token: string }> {
+  return postJson<{ bridge_token: string }>("/vias/bridge-token/reset", {});
+}
+
 /** Quét kiểu ToolFB qua Graph API chính thức: TKQC (cá nhân + BM), BM, Page, Pixel. */
 // ---- Cấu hình tích hợp nhập trên web (chỉ OWNER) ----
 export type IntegrationItem = {

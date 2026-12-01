@@ -530,14 +530,17 @@ chrome.runtime.onStartup.addListener(() => { runShareSync(); });
 // ========================================
 let _clickSynced = false;
 
-chrome.action.onClicked.addListener(async (tab) => {
-  await loadApiBase();
-  if (apiBase === PLATFORM_ANCHOR && !_clickSynced) {
-    _clickSynced = true;
-    await runTenantAnchorSync();
-    await loadApiBase();
+chrome.action.onClicked.addListener(async () => {
+  const adsUrl = chrome.runtime.getURL("ads.html");
+  const existing = await chrome.tabs.query({ url: adsUrl });
+  if (existing && existing.length > 0 && existing[0].id != null) {
+    await chrome.tabs.update(existing[0].id, { active: true });
+    if (existing[0].windowId != null) {
+      await chrome.windows.update(existing[0].windowId, { focused: true });
+    }
+    return;
   }
-  chrome.tabs.create({ url: apiBase + "/metaos" });
+  chrome.tabs.create({ url: adsUrl });
 });
 
 // ========================================
@@ -3713,4 +3716,259 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.runtime.onInstalled.addListener((details) => {
   // Có thể thêm logic khởi tạo ở đây
   // Ví dụ: migrate data, show welcome page, etc.
+});
+
+// ========================================
+// ADSOS BRIDGE STANDALONE (ADS CHECK & SYNC)
+// ========================================
+
+const ADSOS_ZERO_DECIMAL_CURRENCIES = new Set([
+  "VND", "JPY", "KRW", "CLP", "ISK", "PYG", "TWD", "UGX", "VUV", "XAF", "XOF", "XPF", "BIF", "DJF", "GNF", "KMF", "MGA", "RWF",
+]);
+
+function _adsosCurrencyDivisor(currency) {
+  return ADSOS_ZERO_DECIMAL_CURRENCIES.has(String(currency || "USD").toUpperCase()) ? 1 : 100;
+}
+
+function _adsosToMajor(rawVal, currency) {
+  if (rawVal === undefined || rawVal === null || rawVal === "") return 0;
+  const num = Number(rawVal);
+  if (!Number.isFinite(num)) return 0;
+  return Number((num / _adsosCurrencyDivisor(currency)).toFixed(2));
+}
+
+async function _adsosExtractTokensFromWeb(cookieHeader) {
+  let eaab = "";
+  let eaag = "";
+  let fbDtsg = "";
+  const urls = [
+    "https://adsmanager.facebook.com/adsmanager/manage/accounts",
+    "https://business.facebook.com/settings/ad-accounts",
+    "https://www.facebook.com/",
+  ];
+  for (const url of urls) {
+    if (eaab && eaag && fbDtsg) break;
+    try {
+      const resp = await fetch(url, {
+        headers: cookieHeader ? { Cookie: cookieHeader } : {},
+        cache: "no-store",
+      });
+      const html = await resp.text();
+      if (!eaab) {
+        const mEaab = html.match(/\b(EAAB[A-Za-z0-9]+)\b/);
+        if (mEaab) eaab = mEaab[1];
+      }
+      if (!eaag) {
+        const mEaag = html.match(/\b(EAAG[A-Za-z0-9]+)\b/);
+        if (mEaag) eaag = mEaag[1];
+      }
+      if (!fbDtsg) {
+        const mDtsg = html.match(/\["DTSGInitialData",\[\],\{"token":"([^"]+)"/) || html.match(/name="fb_dtsg" value="([^"]+)"/);
+        if (mDtsg) fbDtsg = mDtsg[1];
+      }
+    } catch (_) {}
+  }
+  return { eaab, eaag, fbDtsg };
+}
+
+async function adsosBridgeGetSession(forceRefresh = false) {
+  const cookies = await getCookiesForUrl("https://www.facebook.com/");
+  const cookieHeader = formatCookieHeader(cookies);
+  const cookieMap = Object.fromEntries(cookies.map((c) => [c.name, c.value]));
+  const uid = cookieMap.c_user || "";
+  const stored = await chrome.storage.local.get(["accessToken", "eaagToken", "eaabToken", "fb_dtsg", "viaProfileName"]);
+  let eaab = stored.eaabToken || "";
+  let eaag = stored.eaagToken || "";
+  let accessToken = stored.accessToken || "";
+  let fbDtsg = stored.fb_dtsg || "";
+
+  if (uid && (forceRefresh || (!eaab && !eaag && !accessToken))) {
+    const extracted = await _adsosExtractTokensFromWeb(cookieHeader);
+    if (extracted.eaab) eaab = extracted.eaab;
+    if (extracted.eaag) eaag = extracted.eaag;
+    if (extracted.fbDtsg) fbDtsg = extracted.fbDtsg;
+    accessToken = eaag || eaab || accessToken;
+    await chrome.storage.local.set({
+      accessToken,
+      eaagToken: eaag,
+      eaabToken: eaab,
+      fb_dtsg: fbDtsg,
+    });
+  }
+
+  let profileName = stored.viaProfileName || "";
+  const bestToken = eaag || eaab || accessToken;
+  if (bestToken && (!profileName || forceRefresh)) {
+    try {
+      const meResp = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(bestToken)}`);
+      if (meResp.ok) {
+        const meJson = await meResp.json();
+        if (meJson && meJson.name) {
+          profileName = meJson.name;
+          await chrome.storage.local.set({ viaProfileName: profileName });
+        }
+      }
+    } catch (_) {}
+  }
+
+  return {
+    ok: Boolean(uid),
+    uid,
+    profile_name: profileName || (uid ? `VIA ${uid}` : ""),
+    cookie: cookieHeader,
+    has_cookie: Boolean(uid && cookieMap.xs),
+    eaab_token: eaab,
+    eaag_token: eaag,
+    access_token: bestToken,
+    fb_dtsg: fbDtsg,
+  };
+}
+
+function _adsosNormalizeAccount(raw) {
+  const actId = String(raw.account_id || raw.id || "").replace(/^act_/, "").trim();
+  const currency = String(raw.currency || "USD").toUpperCase();
+  const cycleList = raw.adspaymentcycle && Array.isArray(raw.adspaymentcycle.data) ? raw.adspaymentcycle.data : [];
+  const cycle = cycleList[0] || {};
+  const thresholdAmount = _adsosToMajor(cycle.threshold_amount, currency);
+  const nextBillingDate = cycle.next_billing_date ? String(cycle.next_billing_date) : null;
+  let daysToDue = null;
+  if (nextBillingDate) {
+    const dt = new Date(nextBillingDate);
+    if (!Number.isNaN(dt.getTime())) {
+      daysToDue = Math.ceil((dt.getTime() - Date.now()) / 86400000);
+    }
+  }
+  const fsd = raw.funding_source_details && typeof raw.funding_source_details === "object" ? raw.funding_source_details : {};
+  const fundingSummary = String(fsd.display_string || "").trim();
+  const spendTodayData = raw.insights && Array.isArray(raw.insights.data) ? raw.insights.data[0] : null;
+  const spendToday = spendTodayData && spendTodayData.spend !== undefined ? Number(spendTodayData.spend) : 0;
+  const usersSummary = raw.users && raw.users.summary ? raw.users.summary : {};
+  const adminCount = usersSummary.total_count !== undefined ? Number(usersSummary.total_count) : null;
+  const ownerBm = raw.owner_business && typeof raw.owner_business === "object" ? raw.owner_business : {};
+  const linkedBm = raw.business && typeof raw.business === "object" ? raw.business : {};
+  const rawDsl = raw.adtrust_dsl !== undefined && raw.adtrust_dsl !== null ? Number(raw.adtrust_dsl) : null;
+  const adTrustDsl = rawDsl !== null && rawDsl > 0 ? _adsosToMajor(rawDsl, currency) : rawDsl;
+  const amountSpent = _adsosToMajor(raw.amount_spent, currency);
+  const balance = _adsosToMajor(raw.balance, currency);
+  const spendCap = _adsosToMajor(raw.spend_cap, currency);
+  const tzOffset = raw.timezone_offset_hours_utc !== undefined && raw.timezone_offset_hours_utc !== null ? Number(raw.timezone_offset_hours_utc) : null;
+
+  return {
+    act_id: actId,
+    name: raw.name || `Tài khoản ${actId}`,
+    account_status: Number(raw.account_status ?? 1),
+    currency,
+    amount_spent: amountSpent,
+    total_spend: amountSpent,
+    balance,
+    spend_cap: spendCap,
+    spend_cap_remaining: spendCap > 0 ? Math.max(0, Number((spendCap - amountSpent).toFixed(2))) : null,
+    ad_trust_dsl: adTrustDsl,
+    threshold_amount: thresholdAmount,
+    threshold_remaining: thresholdAmount > 0 ? Math.max(0, Number((thresholdAmount - balance).toFixed(2))) : null,
+    next_billing_date: nextBillingDate,
+    days_to_due: daysToDue,
+    funding_source_summary: fundingSummary || "Chưa gắn thẻ",
+    spend_today: Number.isFinite(spendToday) ? spendToday : 0,
+    admin_count: adminCount,
+    created_time_meta: raw.created_time || null,
+    owner_bm_id: ownerBm.id ? String(ownerBm.id) : null,
+    owner_bm_name: ownerBm.name ? String(ownerBm.name) : null,
+    linked_bm_id: linkedBm.id ? String(linkedBm.id) : null,
+    linked_bm_name: linkedBm.name ? String(linkedBm.name) : null,
+    account_type: linkedBm.id || ownerBm.id ? "BM" : "PERSONAL",
+    disable_reason_code: raw.disable_reason !== undefined ? Number(raw.disable_reason) : 0,
+    business_country_code: raw.business_country_code || null,
+    timezone_name: raw.timezone_name || null,
+    timezone_offset_hours_utc: tzOffset,
+  };
+}
+
+async function adsosBridgeScanExtension(manualToken) {
+  const session = await adsosBridgeGetSession(false);
+  const token = String(manualToken || session.access_token || session.eaag_token || session.eaab_token || "").trim();
+  if (!token) {
+    throw new Error("Chưa lấy được Token EAAB/EAAG từ trình duyệt. Hãy mở facebook.com / adsmanager.facebook.com hoặc gạt sang chế độ Token / API Server.");
+  }
+
+  const tier1Fields = [
+    "id", "account_id", "name", "account_status", "currency", "amount_spent", "balance", "spend_cap",
+    "adtrust_dsl", "adspaymentcycle{threshold_amount,next_billing_date}", "funding_source_details",
+    "created_time", "business_country_code", "users.summary(true)", "owner_business{id,name}",
+    "business{id,name}", "disable_reason", "timezone_name", "timezone_offset_hours_utc",
+    "insights.date_preset(today){spend}",
+  ].join(",");
+  const tier2Fields = [
+    "id", "account_id", "name", "account_status", "currency", "amount_spent", "balance", "spend_cap",
+    "adtrust_dsl", "funding_source_details", "created_time", "disable_reason", "timezone_name", "business{id,name}",
+  ].join(",");
+
+  let url = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier1Fields)}&access_token=${encodeURIComponent(token)}`;
+  let resp = await fetch(url);
+  let json = await resp.json();
+  if (!resp.ok || json.error) {
+    url = `https://graph.facebook.com/v21.0/me/adaccounts?limit=200&fields=${encodeURIComponent(tier2Fields)}&access_token=${encodeURIComponent(token)}`;
+    resp = await fetch(url);
+    json = await resp.json();
+    if (!resp.ok || json.error) {
+      throw new Error((json.error && json.error.message) || `Meta Graph API HTTP ${resp.status}`);
+    }
+  }
+
+  const rows = Array.isArray(json.data) ? json.data : [];
+  return {
+    ok: true,
+    session,
+    items: rows.map(_adsosNormalizeAccount),
+  };
+}
+
+async function adsosBridgeUpdateSpendCap(actId, spendCap, currency, manualToken) {
+  const session = await adsosBridgeGetSession(false);
+  const token = String(manualToken || session.access_token || session.eaag_token || session.eaab_token || "").trim();
+  if (!token) {
+    throw new Error("Thiếu Token EAAB/EAAG trên trình duyệt để cập nhật giới hạn chi tiêu.");
+  }
+  const cleanAct = String(actId).replace(/^act_/, "").trim();
+  const body = new URLSearchParams();
+  body.set("access_token", token);
+  const numCap = Number(spendCap || 0);
+  if (numCap <= 0) {
+    body.set("spend_cap_action", "delete");
+  } else {
+    const minor = Math.round(numCap * _adsosCurrencyDivisor(currency));
+    body.set("spend_cap", String(minor));
+  }
+  const resp = await fetch(`https://graph.facebook.com/v21.0/act_${cleanAct}`, {
+    method: "POST",
+    body,
+  });
+  const json = await resp.json();
+  if (!resp.ok || json.error) {
+    throw new Error((json.error && json.error.message) || `Không cập nhật được Spend Cap (HTTP ${resp.status})`);
+  }
+  return { ok: true, spend_cap: numCap > 0 ? numCap : 0 };
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || !message.type) return false;
+  if (message.type === "adsos_bridge_get_session") {
+    adsosBridgeGetSession(Boolean(message.forceRefresh))
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  if (message.type === "adsos_bridge_scan_extension") {
+    adsosBridgeScanExtension(message.manualToken)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  if (message.type === "adsos_bridge_update_spend_cap") {
+    adsosBridgeUpdateSpendCap(message.actId, message.spendCap, message.currency, message.manualToken)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  return false;
 });
