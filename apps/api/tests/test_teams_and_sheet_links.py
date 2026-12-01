@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.connectors.sheets import GoogleSheetsConnector
+from app.connectors.sheets import GoogleSheetsConnector, SheetsAuthError
 from app.db import get_db
 from app.main import app
 from app.models.ad_account import AdAccount
@@ -377,4 +377,138 @@ def test_telegram_daily_report_balance_and_missing_sheet_warning(db):
             db.query(SheetReportSource).filter(SheetReportSource.id == src.id).delete()
         c_with_link.is_active = False
         c_no_link.is_active = False
+        db.commit()
+
+
+def test_remove_customer_from_team_via_put_and_delete_updates_telegram_scope(db):
+    tg_cfg = TelegramBotConfig(admin_chat_id="1000", allowed_chat_ids="1000", is_active=True)
+    db.add(tg_cfg)
+    c1 = Customer(name="RM_CUST_1", is_active=True)
+    c2 = Customer(name="RM_CUST_2", is_active=True)
+    db.add_all([c1, c2])
+    db.commit()
+
+    team_id = None
+    staff_id = None
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        team_id = client.post("/api/v1/teams", json={"name": "Team Remove Test"}).json()["id"]
+        client.put(f"/api/v1/teams/{team_id}/customers", json={"customer_ids": [c1.id, c2.id]})
+
+        staff_id = client.post(
+            "/api/v1/staff-crm",
+            json={
+                "name": "Staff Remove Test",
+                "role_title": "CSKH",
+                "base_salary": "100.00",
+                "telegram_chat_id": "999002",
+                "telegram_username": "@staff_rm",
+            },
+        ).json()["id"]
+        client.put(
+            f"/api/v1/staff-crm/{staff_id}/teams",
+            json={
+                "team_assignments": [
+                    {
+                        "team_id": team_id,
+                        "manage_full_team": True,
+                        "commission_basis": "ON_SERVICE_FEE",
+                        "commission_rate": "0.1000",
+                    }
+                ]
+            },
+        )
+
+        # 1. Bỏ tick c2 qua PUT /teams/{id}/customers -> c2.team_id thành None & scope mất c2
+        put_res = client.put(f"/api/v1/teams/{team_id}/customers", json={"customer_ids": [c1.id]})
+        assert put_res.status_code == 200
+        db.refresh(c2)
+        db.refresh(tg_cfg)
+        assert c2.team_id is None
+        scopes1 = json.loads(tg_cfg.staff_customer_scope or "{}")
+        assert scopes1["999002"]["customer_ids"] == [c1.id]
+
+        # 2. Gỡ lẻ c1 qua DELETE /teams/{id}/customers/{c1.id}
+        del_res = client.delete(f"/api/v1/teams/{team_id}/customers/{c1.id}")
+        assert del_res.status_code == 200
+        assert del_res.json()["status"] == "REMOVED"
+        db.refresh(c1)
+        db.refresh(tg_cfg)
+        assert c1.team_id is None
+        scopes2 = json.loads(tg_cfg.staff_customer_scope or "{}")
+        assert scopes2.get("999002", {}).get("customer_ids", []) == []
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        if staff_id is not None:
+            db.query(StaffTeamAssignment).filter(StaffTeamAssignment.staff_id == staff_id).delete()
+            db.query(StaffMember).filter(StaffMember.id == staff_id).delete()
+        if team_id is not None:
+            db.query(Team).filter(Team.id == team_id).delete()
+        db.query(Customer).filter(Customer.id.in_([c1.id, c2.id])).update({"team_id": None, "is_active": False})
+        db.query(TelegramBotConfig).filter(TelegramBotConfig.id == tg_cfg.id).delete()
+        db.commit()
+
+
+def test_sync_team_sheet_links_variants_and_google_api_error_not_swallowed(db, monkeypatch):
+    monkeypatch.setattr(
+        GoogleSheetsConnector,
+        "list_sheets",
+        lambda self: [
+            {"sheet_id": 101, "title": "VAR_ALPHA T11/2026", "hidden": False},
+            {"sheet_id": 102, "title": "T11 - VAR_BETA", "hidden": False},
+            {"sheet_id": 103, "title": "VAR_GAMMA", "hidden": False},
+            {"sheet_id": 104, "title": "VAR_ALPHA T10", "hidden": False},
+            {"sheet_id": 105, "title": "HIDDEN_TAB T11", "hidden": True},
+        ],
+    )
+
+    team_id = None
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        team_id = client.post(
+            "/api/v1/teams",
+            json={
+                "name": "Team Variants Sync",
+                "sheet_url": "https://docs.google.com/spreadsheets/d/1VariantsSheetIdAbCdEfGhIjKlMnOpQr/edit",
+            },
+        ).json()["id"]
+
+        c_a = Customer(name="VAR_ALPHA", team_id=team_id, is_active=True)
+        c_b = Customer(name="VAR_BETA", team_id=team_id, is_active=True)
+        c_c = Customer(name="VAR_GAMMA", team_id=team_id, is_active=True)
+        db.add_all([c_a, c_b, c_c])
+        db.commit()
+
+        res = client.post(f"/api/v1/teams/{team_id}/sync-sheet-links?month=11")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["matched"] == 3
+        assert body["hidden_tabs_skipped"] == 1
+        assert "VAR_ALPHA T11/2026" in body["visible_tab_titles"]
+
+        db.refresh(c_a)
+        db.refresh(c_b)
+        db.refresh(c_c)
+        # VAR_ALPHA phải ưu tiên T11 (101) thay vì T10 (104)
+        assert c_a.public_sheet_url.endswith("#gid=101")
+        assert c_b.public_sheet_url.endswith("#gid=102")
+        assert c_c.public_sheet_url.endswith("#gid=103")
+
+        # Kiểm tra không nuốt lỗi Google API khi thiếu quyền (SheetsAuthError -> HTTP 403)
+        def _raise_auth(self):
+            raise SheetsAuthError("403 The caller does not have permission")
+
+        monkeypatch.setattr(GoogleSheetsConnector, "list_sheets", _raise_auth)
+        err_res = client.post(f"/api/v1/teams/{team_id}/sync-sheet-links?month=11")
+        assert err_res.status_code == 403
+        assert "Service Account" in err_res.json()["detail"]
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        if team_id is not None:
+            db.query(Customer).filter(Customer.team_id == team_id).update({"team_id": None, "is_active": False})
+            db.query(Team).filter(Team.id == team_id).delete()
         db.commit()

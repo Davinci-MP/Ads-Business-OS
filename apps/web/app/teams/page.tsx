@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
-import { fetchJson, patchJson, postJson, putJson } from "../../lib/api";
+import { deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
 import type { Customer } from "../../types/admin";
 
 type TeamSummary = {
@@ -66,15 +66,33 @@ export default function TeamsPage() {
   const [newName, setNewName] = useState("");
   const [newCompany, setNewCompany] = useState("");
   const [newSheetUrl, setNewSheetUrl] = useState("");
+  const [showEditTeam, setShowEditTeam] = useState(false);
+  const [editTeamName, setEditTeamName] = useState("");
+  const [editTeamCompany, setEditTeamCompany] = useState("");
+  const [editTeamSheetUrl, setEditTeamSheetUrl] = useState("");
 
   // Assign Customers modal
   const [showAssign, setShowAssign] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [syncDiagnostic, setSyncDiagnostic] = useState<{
+    visible_tab_titles: string[];
+    hidden_tabs_skipped: number;
+    unmatched_customers: string[];
+  } | null>(null);
 
   // Inline edit customer sheet link
   const [editingLinkCust, setEditingLinkCust] = useState<TeamCustomerRow | null>(null);
   const [linkInput, setLinkInput] = useState("");
   const [linkLocked, setLinkLocked] = useState(true);
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return allCustomers;
+    return allCustomers.filter(
+      (c) => c.name.toLowerCase().includes(q) || String(c.id).includes(q.replace(/^#/, ""))
+    );
+  }, [allCustomers, customerSearch]);
 
   const loadTeams = useCallback(async () => {
     setLoading(true);
@@ -145,12 +163,15 @@ export default function TeamsPage() {
     setSyncing(true);
     setError(null);
     setNotice(null);
+    setSyncDiagnostic(null);
     try {
       const res = await postJson<{
         status: string;
         matched: number;
         updated: number;
         skipped_locked: number;
+        hidden_tabs_skipped?: number;
+        visible_tab_titles?: string[];
         unmatched_customers: string[];
       }>(`/teams/${selectedId}/sync-sheet-links`, {});
       setNotice(
@@ -158,11 +179,50 @@ export default function TeamsPage() {
           (res.skipped_locked ? `, giữ nguyên ${res.skipped_locked} link đã khóa` : "") +
           (res.unmatched_customers?.length ? `. Chưa khớp: ${res.unmatched_customers.join(", ")}` : ".")
       );
+      setSyncDiagnostic({
+        visible_tab_titles: res.visible_tab_titles || [],
+        hidden_tabs_skipped: res.hidden_tabs_skipped || 0,
+        unmatched_customers: res.unmatched_customers || [],
+      });
       await loadDetail(selectedId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không đồng bộ được Sheet Team.");
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function handleEditTeam(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await patchJson(`/teams/${selectedId}`, {
+        name: editTeamName,
+        company_name: editTeamCompany || null,
+        sheet_url: editTeamSheetUrl || null,
+      });
+      setShowEditTeam(false);
+      setNotice("Đã cập nhật thông tin Team & Link Sheet.");
+      await loadTeams();
+      await loadDetail(selectedId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Không cập nhật được thông tin Team.");
+    }
+  }
+
+  async function handleRemoveCustomerFromTeam(cust: TeamCustomerRow) {
+    if (!selectedId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteJson(`/teams/${selectedId}/customers/${cust.id}`);
+      setNotice(`Đã gỡ khách hàng ${cust.name} khỏi Team & cập nhật phạm vi Telegram.`);
+      await loadTeams();
+      await loadDetail(selectedId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Không gỡ được khách hàng khỏi Team.");
     }
   }
 
@@ -278,7 +338,20 @@ export default function TeamsPage() {
                     type="button"
                     className="btn"
                     onClick={() => {
+                      setEditTeamName(detail.team.name);
+                      setEditTeamCompany(detail.team.company_name || "");
+                      setEditTeamSheetUrl(detail.team.sheet_url || "");
+                      setShowEditTeam(true);
+                    }}
+                  >
+                    Sửa Team / Link Sheet
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
                       setSelectedCustomerIds(detail.customers.map((c) => c.id));
+                      setCustomerSearch("");
                       setShowAssign(true);
                     }}
                   >
@@ -294,6 +367,20 @@ export default function TeamsPage() {
                   </button>
                 </div>
               </div>
+
+              {syncDiagnostic && syncDiagnostic.visible_tab_titles.length > 0 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                  <div>
+                    <strong>Tab đang hiện đọc được từ Sheet ({syncDiagnostic.visible_tab_titles.length}):</strong>{" "}
+                    {syncDiagnostic.visible_tab_titles.join(" · ")}
+                    {syncDiagnostic.hidden_tabs_skipped > 0 && (
+                      <span className="ml-2 text-slate-500">
+                        (Đã bỏ qua {syncDiagnostic.hidden_tabs_skipped} tab ẩn)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="table-scroll">
                 <table>
@@ -344,17 +431,26 @@ export default function TeamsPage() {
                             )}
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="btn"
-                              onClick={() => {
-                                setEditingLinkCust(c);
-                                setLinkInput(c.public_sheet_url || "");
-                                setLinkLocked(c.public_sheet_url_locked ?? true);
-                              }}
-                            >
-                              Sửa link
-                            </button>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                className="btn"
+                                onClick={() => {
+                                  setEditingLinkCust(c);
+                                  setLinkInput(c.public_sheet_url || "");
+                                  setLinkLocked(c.public_sheet_url_locked ?? true);
+                                }}
+                              >
+                                Sửa link
+                              </button>
+                              <button
+                                type="button"
+                                className="btn danger"
+                                onClick={() => void handleRemoveCustomerFromTeam(c)}
+                              >
+                                Gỡ
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -395,24 +491,88 @@ export default function TeamsPage() {
         </Modal>
       )}
 
+      {showEditTeam && detail && (
+        <Modal title={`Sửa Team: ${detail.team.name}`} onClose={() => setShowEditTeam(false)}>
+          <form className="admin-form" onSubmit={(e) => void handleEditTeam(e)}>
+            <label>
+              Tên Team
+              <input required value={editTeamName} onChange={(e) => setEditTeamName(e.target.value)} />
+            </label>
+            <label>
+              Công ty / Nhánh (tuỳ chọn)
+              <input value={editTeamCompany} onChange={(e) => setEditTeamCompany(e.target.value)} />
+            </label>
+            <label>
+              Link Google Sheet tổng của Team
+              <input
+                type="url"
+                value={editTeamSheetUrl}
+                onChange={(e) => setEditTeamSheetUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+              />
+            </label>
+            <div className="form-footer">
+              <button type="button" className="btn" onClick={() => setShowEditTeam(false)}>Hủy</button>
+              <button type="submit" className="btn primary">Lưu thay đổi</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {showAssign && detail && (
         <Modal title={`Chọn khách hàng cho ${detail.team.name}`} onClose={() => setShowAssign(false)}>
           <form className="admin-form" onSubmit={(e) => void handleSaveTeamCustomers(e)}>
-            <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-700">
-              {allCustomers.map((c) => (
-                <label key={c.id} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedCustomerIds.includes(c.id)}
-                    onChange={(e) =>
-                      setSelectedCustomerIds((prev) =>
-                        e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
-                      )
-                    }
-                  />
-                  <span>#{c.id} {c.name}</span>
-                </label>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <input
+                type="search"
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                placeholder="Tìm nhanh theo tên khách hàng hoặc #ID…"
+                className="min-w-0 flex-1"
+              />
+              <span className="pill good tabular-nums">Đã chọn {selectedCustomerIds.length} khách</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  setSelectedCustomerIds((prev) => {
+                    const next = new Set(prev);
+                    filteredCustomers.forEach((c) => next.add(c.id));
+                    return Array.from(next);
+                  })
+                }
+              >
+                Chọn tất cả đang lọc ({filteredCustomers.length})
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setSelectedCustomerIds([])}
+              >
+                Bỏ chọn hết
+              </button>
+            </div>
+            <div className="grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-3 text-xs sm:grid-cols-2 dark:border-slate-700">
+              {filteredCustomers.length === 0 ? (
+                <p className="col-span-full m-0 text-center text-slate-500">Không có khách hàng nào khớp tìm kiếm.</p>
+              ) : (
+                filteredCustomers.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    <input
+                      type="checkbox"
+                      checked={selectedCustomerIds.includes(c.id)}
+                      onChange={(e) =>
+                        setSelectedCustomerIds((prev) =>
+                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                        )
+                      }
+                    />
+                    <span className="truncate">#{c.id} {c.name}</span>
+                  </label>
+                ))
+              )}
             </div>
             <div className="form-footer">
               <button type="button" className="btn" onClick={() => setShowAssign(false)}>Hủy</button>

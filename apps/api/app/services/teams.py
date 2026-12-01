@@ -31,14 +31,67 @@ def _extract_spreadsheet_id_safe(sheet_url: Optional[str]) -> Optional[str]:
         return None
 
 
-def _tab_matches_customer_month(tab_title: str, customer_name: str, month_num: int) -> bool:
-    """Khớp tab '{Tên khách} T{Tháng}' (VD: 'LOCK T11', 'HUNTER T11')."""
+def _extract_month_match(tab_title: str, customer_name: str) -> Optional[tuple[int, int]]:
+    """Kiểm tra tab có khớp tên khách hàng không.
+
+    Trả về `(kind, month_num)` nếu khớp:
+    - kind=2: Khớp kèm tháng (VD: 'JOKER T11', 'JOKER T11/2026', 'JOKER - T11', 'JOKER_T11', 'T11 JOKER', 'T11 - JOKER')
+    - kind=1: Khớp trực tiếp tên khách (VD: 'JOKER')
+    """
     title_norm = _normalize_text(tab_title)
     cust_norm = _normalize_text(customer_name)
     if not title_norm or not cust_norm:
-        return False
-    pattern = rf"^{re.escape(cust_norm)}\s*[-–|]?\s*t0?{month_num}(?:\b|/.*|\s+.*)?$"
-    return bool(re.match(pattern, title_norm))
+        return None
+
+    esc = re.escape(cust_norm)
+    sep = r"[\s\-–|_]+"
+    month_expr = r"t0?(\d{1,2})(?:/\d{2,4})?"
+
+    # Dạng 1: {CUST} T11 / {CUST} - T11 / {CUST}_T11 / {CUST} T11/2026
+    m1 = re.match(rf"^{esc}(?:{sep}|(?=\bt))?{month_expr}(?:\b|[\s\-–|_/].*)?$", title_norm)
+    if m1:
+        m_num = int(m1.group(1))
+        if 1 <= m_num <= 12:
+            return (2, m_num)
+
+    # Dạng 2: T11 JOKER / T11 - JOKER / T11_JOKER / T11/2026 JOKER
+    m2 = re.match(rf"^{month_expr}{sep}{esc}(?:\b|[\s\-–|_/].*)?$", title_norm)
+    if m2:
+        m_num = int(m2.group(1))
+        if 1 <= m_num <= 12:
+            return (2, m_num)
+
+    # Dạng 3 (fallback): Tên tab trùng trực tiếp tên khách
+    if title_norm == cust_norm:
+        return (1, 0)
+
+    return None
+
+
+def _pick_best_tab_for_customer(
+    visible_tabs: list[dict[str, Any]],
+    customer_name: str,
+    target_month: int,
+) -> Optional[dict[str, Any]]:
+    """Chọn tab tốt nhất cho khách: ưu tiên đúng target_month -> tháng lớn nhất -> tên khách trực tiếp."""
+    best_tab: Optional[dict[str, Any]] = None
+    best_score: tuple[int, int] = (-1, -1)
+    for tab in visible_tabs:
+        title = str(tab.get("title") or "")
+        matched = _extract_month_match(title, customer_name)
+        if matched is None:
+            continue
+        kind, m_num = matched
+        if kind == 2 and m_num == target_month:
+            score = (3, m_num)
+        elif kind == 2:
+            score = (2, m_num)
+        else:
+            score = (1, 0)
+        if score > best_score:
+            best_score = score
+            best_tab = tab
+    return best_tab
 
 
 def list_teams(session: Session) -> list[dict[str, Any]]:
@@ -134,20 +187,15 @@ def sync_team_sheet_links(
 
     spreadsheet_id = team.spreadsheet_id or _extract_spreadsheet_id_safe(team.sheet_url)
     if not spreadsheet_id:
-        return {
-            "team_id": team.id,
-            "status": "NO_SHEET_URL",
-            "matched": 0,
-            "updated": 0,
-            "skipped_locked": 0,
-            "unmatched_customers": [],
-        }
+        raise ValueError("Link Google Sheet Team chưa hợp lệ hoặc chưa được cấu hình.")
     team.spreadsheet_id = spreadsheet_id
 
     target_month = int(month or datetime.now(VN_TZ).month)
     conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
     tabs = conn.list_sheets()
+    hidden_tabs_skipped = sum(1 for t in tabs if bool(t.get("hidden", False)))
     visible_tabs = [t for t in tabs if not bool(t.get("hidden", False)) and t.get("sheet_id") is not None]
+    visible_tab_titles = [str(t.get("title") or "") for t in visible_tabs]
 
     customers = session.scalars(
         select(Customer)
@@ -161,10 +209,7 @@ def sync_team_sheet_links(
     unmatched: list[str] = []
 
     for cust in customers:
-        matched_tab = next(
-            (t for t in visible_tabs if _tab_matches_customer_month(str(t.get("title") or ""), cust.name, target_month)),
-            None,
-        )
+        matched_tab = _pick_best_tab_for_customer(visible_tabs, cust.name, target_month)
         if matched_tab is None:
             unmatched.append(cust.name)
             continue
@@ -202,6 +247,8 @@ def sync_team_sheet_links(
         "month": target_month,
         "status": "OK",
         "visible_tabs_count": len(visible_tabs),
+        "hidden_tabs_skipped": hidden_tabs_skipped,
+        "visible_tab_titles": visible_tab_titles,
         "matched": len(matched_items),
         "updated": updated_count,
         "skipped_locked": skipped_locked,
