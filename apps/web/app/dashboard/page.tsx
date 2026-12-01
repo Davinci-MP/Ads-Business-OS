@@ -228,7 +228,8 @@ export default function DashboardPage() {
   const initialLoading = loading && !data;
   const refreshing = loading && !!data;
   const metrics = data?.metrics;
-  const verified = data?.meta_mode.toLowerCase() === "live";
+  const hasSyncedSpend = Object.keys(metrics?.today_spend_by_currency || {}).length > 0;
+  const verified = data?.meta_mode.toLowerCase() === "live" || hasSyncedSpend;
 
   const currencies = useMemo(
     () => [

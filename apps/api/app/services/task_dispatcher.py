@@ -53,19 +53,29 @@ def get_verified_customer(
     chat_id: str,
     username: Optional[str] = None,
 ) -> Optional[Customer]:
-    """Xác thực cả hai trường trên một hồ sơ hoạt động có Chat ID duy nhất."""
+    """Xác thực cả chat_id và username trên bất kỳ liên hệ Telegram nào của 1 hồ sơ hoạt động duy nhất."""
+    from app.models.customer import get_customer_telegram_contacts
+
     clean_chat_id = str(chat_id).strip()
     clean_user = (username or "").strip().lstrip("@").lower()
     if not clean_chat_id or not clean_user:
         return None
-    matches = session.scalars(
-        select(Customer).where(Customer.telegram_chat_id == clean_chat_id, Customer.is_active.is_(True)).limit(2)
+    active_customers = session.scalars(
+        select(Customer).where(Customer.is_active.is_(True))
     ).all()
-    if len(matches) != 1:
+    chat_matches: list[Customer] = []
+    for customer in active_customers:
+        contacts = get_customer_telegram_contacts(customer)
+        if any(c["chat_id"] == clean_chat_id for c in contacts):
+            chat_matches.append(customer)
+    if len(chat_matches) != 1:
         return None
-    customer = matches[0]
-    stored_user = (customer.telegram_username or "").strip().lstrip("@").lower()
-    return customer if stored_user == clean_user else None
+    customer = chat_matches[0]
+    contacts = get_customer_telegram_contacts(customer)
+    return customer if any(
+        c["chat_id"] == clean_chat_id and c["username"].lower() == clean_user
+        for c in contacts
+    ) else None
 
 
 def scan_mentioned_customer(session: Session, text: str) -> Optional[Customer]:

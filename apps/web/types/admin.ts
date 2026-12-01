@@ -4,6 +4,7 @@ export type Customer = {
   name: string;
   telegram_chat_id: string | null;
   telegram_username: string | null;
+  extra_telegram_contacts?: Array<{ chat_id: string; username: string }>;
   allow_bot_inbox?: boolean;
   fee_rate: string;
   recon_mode: string;

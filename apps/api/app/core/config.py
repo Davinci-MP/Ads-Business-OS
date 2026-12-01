@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     )
     database_url: str = "sqlite:///./adsos.db"
     staff_auth_secret: str = ""
-    staff_access_token_expires_minutes: int = 480
+    staff_access_token_expires_minutes: int = 43200
     staff_seed_default_owner: bool = True
     meta_access_token: str = ""
     meta_token_map: str = ""

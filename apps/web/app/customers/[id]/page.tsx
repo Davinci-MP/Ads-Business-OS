@@ -31,6 +31,7 @@ type CustomerReport = {
     internal_sheet_url?: string | null;
     internal_sheet_tab_name?: string | null;
     public_sheet_url?: string | null;
+    extra_telegram_contacts?: Array<{ chat_id: string; username: string }>;
   };
   ad_habit_profile?: {
     usual_hours: number[];
@@ -181,6 +182,7 @@ export default function CustomerDetailPage() {
   const [editName, setEditName] = useState("");
   const [editTgUser, setEditTgUser] = useState("");
   const [editTgChat, setEditTgChat] = useState("");
+  const [editExtraTelegrams, setEditExtraTelegrams] = useState<Array<{ chat_id: string; username: string }>>([]);
   const [editFee, setEditFee] = useState("4");
   const [editSheetUrl, setEditSheetUrl] = useState("");
   const [editSheetTab, setEditSheetTab] = useState("");
@@ -324,6 +326,7 @@ export default function CustomerDetailPage() {
     setEditName(profile?.name || c.name);
     setEditTgUser(profile?.telegram_username || "");
     setEditTgChat(profile?.telegram_chat_id || "");
+    setEditExtraTelegrams((profile?.extra_telegram_contacts ?? c.extra_telegram_contacts ?? []).map((x) => ({ ...x })));
     setEditFee(String(Number(profile?.fee_rate ?? c.fee_rate) * 100));
     setEditSheetUrl(profile?.sheet_url || "");
     setEditSheetTab(profile?.sheet_tab_name || "");
@@ -352,6 +355,9 @@ export default function CustomerDetailPage() {
         name: editName.trim(),
         telegram_username: editTgUser.trim().replace(/^@/, "") || null,
         telegram_chat_id: editTgChat.trim() || null,
+        extra_telegram_contacts: editExtraTelegrams
+          .map((x) => ({ chat_id: x.chat_id.trim(), username: x.username.trim().replace(/^@/, "") }))
+          .filter((x) => x.chat_id || x.username),
         fee_rate: rate,
         sheet_url: editSheetUrl.trim() || null,
         sheet_tab_name: editSheetTab.trim() || null,
@@ -1387,6 +1393,40 @@ export default function CustomerDetailPage() {
                 Telegram Chat ID
                 <input maxLength={64} value={editTgChat} onChange={(e) => setEditTgChat(e.target.value)} />
               </label>
+            </div>
+            <div className="space-y-2">
+              {editExtraTelegrams.map((item, idx) => (
+                <div key={idx} className="flex flex-wrap items-center gap-2">
+                  <input
+                    maxLength={64}
+                    placeholder="@username phụ"
+                    value={item.username}
+                    onChange={(e) => setEditExtraTelegrams((prev) => prev.map((x, i) => (i === idx ? { ...x, username: e.target.value } : x)))}
+                    className="flex-1 min-w-[140px]"
+                  />
+                  <input
+                    maxLength={64}
+                    placeholder="Chat ID phụ"
+                    value={item.chat_id}
+                    onChange={(e) => setEditExtraTelegrams((prev) => prev.map((x, i) => (i === idx ? { ...x, chat_id: e.target.value } : x)))}
+                    className="flex-1 min-w-[140px]"
+                  />
+                  <button
+                    type="button"
+                    className="btn danger"
+                    onClick={() => setEditExtraTelegrams((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    Xóa
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setEditExtraTelegrams((prev) => [...prev, { chat_id: "", username: "" }])}
+              >
+                + Thêm Telegram
+              </button>
             </div>
             <label>
               Phí dịch vụ (%)

@@ -503,6 +503,9 @@ def customer_report(
             "internal_sheet_url": customer.internal_sheet_url,
             "internal_sheet_tab_name": customer.internal_sheet_tab_name,
             "public_sheet_url": customer.public_sheet_url,
+            "extra_telegram_contacts": __import__(
+                "app.models.customer", fromlist=["parse_extra_telegram_contacts"]
+            ).parse_extra_telegram_contacts(customer.extra_telegram_contacts_json),
         },
         "ad_habit_profile": {
             "usual_hours": list(habit.usual_hours_json or []) if habit else [],

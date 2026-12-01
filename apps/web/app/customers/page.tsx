@@ -26,6 +26,7 @@ function CustomersContent() {
   const [name, setName] = useState("");
   const [telegram, setTelegram] = useState("");
   const [chat, setChat] = useState("");
+  const [extraTelegrams, setExtraTelegrams] = useState<Array<{ chat_id: string; username: string }>>([]);
   const [fee, setFee] = useState("4");
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetTab, setSheetTab] = useState("");
@@ -79,6 +80,7 @@ function CustomersContent() {
     setName(customer === "new" ? "" : customer.name);
     setTelegram(customer === "new" ? "" : customer.telegram_username || "");
     setChat(customer === "new" ? "" : customer.telegram_chat_id || "");
+    setExtraTelegrams(customer === "new" ? [] : (customer.extra_telegram_contacts || []).map(x => ({ ...x })));
     let defaultFee = "4";
     try { defaultFee = localStorage.getItem("adsos.new-customer-fee") || "4"; } catch { /* trình duyệt chặn lưu cục bộ */ }
     setFee(customer === "new" ? defaultFee : String(Number(customer.fee_rate) * 100));
@@ -107,6 +109,9 @@ function CustomersContent() {
         name: name.trim(),
         telegram_username: telegram.trim().replace(/^@/, "") || null,
         telegram_chat_id: chat.trim() || null,
+        extra_telegram_contacts: extraTelegrams
+          .map(x => ({ chat_id: x.chat_id.trim(), username: x.username.trim().replace(/^@/, "") }))
+          .filter(x => x.chat_id || x.username),
         fee_rate: rate,
         sheet_url: sheetUrl.trim() || null,
         sheet_tab_name: sheetTab.trim() || null,
@@ -240,7 +245,7 @@ function CustomersContent() {
     <ErrorNotice message={errors.join(" · ") || null}/>
     <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={data.accounts.filter(account => account.customer_id != null).length} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
     <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><input type="month" aria-label="Tháng đối soát" value={selectedMonth} onChange={event => { if (event.target.value) setSelectedMonth(event.target.value); }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold" /><button type="button" className="btn" disabled={reconcilingMonth} onClick={() => void reconcileSelectedMonth()}>{reconcilingMonth ? "Đang đối soát…" : "↻ Đối soát tháng đang chọn"}</button><button type="button" className={`btn ${mismatchOnly ? "primary" : ""}`} onClick={() => setMismatchOnly(v => !v)}>⚠️ Lệch chi tiêu</button><Link href="/clients" className="btn">Định tuyến BM</Link></div>
-      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>{monthHeaderLabel}</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · {customer.mismatched_accounts_count || 1} TK lệch</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
+      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr><th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu lũy kế · ảnh đọc</th><th>Phí</th><th>Google Sheets</th><th>{monthHeaderLabel}</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{rows.slice((page - 1) * size, page * size).map(customer => <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountsFor(customer.id).length}</td><td className="mono">{spendFor(customer.id)}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · {customer.mismatched_accounts_count || 1} TK lệch</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>)}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
       <Pagination total={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
     </section>
     {editing && <Modal title={editing === "new" ? "Thêm khách hàng" : "Chỉnh sửa khách hàng"} onClose={() => { if (!saving) setEditing(null); }}>
@@ -249,6 +254,40 @@ function CustomersContent() {
         <div className="form-grid">
           <label>Username Telegram<input maxLength={64} placeholder="@khachhang" value={telegram} onChange={event => setTelegram(event.target.value)}/></label>
           <label>Telegram Chat ID<input maxLength={64} value={chat} onChange={event => setChat(event.target.value)}/></label>
+        </div>
+        <div className="space-y-2">
+          {extraTelegrams.map((item, idx) => (
+            <div key={idx} className="flex flex-wrap items-center gap-2">
+              <input
+                maxLength={64}
+                placeholder="@username phụ"
+                value={item.username}
+                onChange={e => setExtraTelegrams(prev => prev.map((x, i) => i === idx ? { ...x, username: e.target.value } : x))}
+                className="flex-1 min-w-[140px]"
+              />
+              <input
+                maxLength={64}
+                placeholder="Chat ID phụ"
+                value={item.chat_id}
+                onChange={e => setExtraTelegrams(prev => prev.map((x, i) => i === idx ? { ...x, chat_id: e.target.value } : x))}
+                className="flex-1 min-w-[140px]"
+              />
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => setExtraTelegrams(prev => prev.filter((_, i) => i !== idx))}
+              >
+                Xóa
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setExtraTelegrams(prev => [...prev, { chat_id: "", username: "" }])}
+          >
+            + Thêm Telegram
+          </button>
         </div>
         <label>Phí dịch vụ đã thỏa thuận (%)<input required type="number" min="0" max="100" step="0.01" value={fee} onChange={event => setFee(event.target.value)}/>
           <small>Phí là khoản riêng, không gộp vào chi tiêu Meta.</small>

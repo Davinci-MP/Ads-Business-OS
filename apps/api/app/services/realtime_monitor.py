@@ -285,10 +285,15 @@ def check_customer_budget_alerts(
             admin_msg += f"\n• Ngưỡng cảnh báo: {_fmt_vnd(Decimal(str(threshold)))}"
         _send_or_queue(session, notifier, None, admin_msg)
 
-        cust_cid = (customer.telegram_chat_id or "").strip()
-        is_private_chat = bool(cust_cid) and not cust_cid.startswith("-")
-        has_tg_user = bool(is_private_chat and (customer.telegram_username or "").strip().lstrip("@"))
-        if has_tg_user:
+        from app.models.customer import get_customer_telegram_contacts
+
+        private_chat_ids: list[str] = []
+        for ct in get_customer_telegram_contacts(customer):
+            cid = ct["chat_id"]
+            if cid and not cid.startswith("-") and ct["username"] and cid not in private_chat_ids:
+                private_chat_ids.append(cid)
+
+        if private_chat_ids:
             from app.services.app_settings import get_realtime_monitor_config
 
             pay_cfg = get_realtime_monitor_config(session)
@@ -317,7 +322,8 @@ def check_customer_budget_alerts(
             )
             if payment_lines:
                 cust_msg += "\n\n<b>Thông tin thanh toán:</b>\n" + "\n".join(payment_lines)
-            _send_or_queue(session, notifier, cust_cid, cust_msg)
+            for target_cid in private_chat_ids:
+                _send_or_queue(session, notifier, target_cid, cust_msg)
 
         alerted += 1
 
@@ -612,11 +618,12 @@ def notify_customer_ad_account_changes(
         is_die = (acc.account_status is not None and acc.account_status != 1) or (
             str(acc.status_dot or "").upper() == "DIE"
         )
+        created_ts = getattr(acc, "created_at", None) or getattr(acc, "created_time", None)
         is_new_active = (
             not is_die
             and acc.account_status == 1
-            and acc.created_at is not None
-            and (current - (acc.created_at.replace(tzinfo=timezone.utc) if acc.created_at.tzinfo is None else acc.created_at)).total_seconds() <= 86400
+            and created_ts is not None
+            and (current - (created_ts.replace(tzinfo=timezone.utc) if created_ts.tzinfo is None else created_ts)).total_seconds() <= 86400
         )
 
         event_type: Optional[str] = None
@@ -626,20 +633,6 @@ def notify_customer_ad_account_changes(
             event_type = "NEW"
         if event_type is None:
             continue
-
-        idem_key = f"cust_acc:{vn_date.isoformat()}:{act_clean}:{event_type}:{cust.id}"
-        if session.scalar(select(RealtimeAlertLog.id).where(RealtimeAlertLog.idempotency_key == idem_key)):
-            continue
-
-        session.add(
-            RealtimeAlertLog(
-                alert_type=f"CUSTOMER_AD_ACCOUNT_{event_type}",
-                idempotency_key=idem_key,
-                customer_id=cust.id,
-                severity="CRITICAL" if event_type == "DIE" else "INFO",
-                detail_json={"act_id": act_clean, "name": acc.name, "account_status": acc.account_status},
-            )
-        )
 
         vn_stamp = current.astimezone(VN_TZ).strftime("%H:%M %d/%m/%Y")
         status_map = {
@@ -674,16 +667,34 @@ def notify_customer_ad_account_changes(
                 f"• Thời điểm: <b>{vn_stamp}</b> (giờ VN)"
             )
 
-        sent_targets: set[str] = set()
-        priv_cid = (cust.telegram_chat_id or "").strip()
-        if priv_cid and not priv_cid.startswith("-") and (cust.telegram_username or "").strip().lstrip("@"):
-            _send_or_queue(session, notifier, priv_cid, text)
-            sent_targets.add(priv_cid)
+        from app.models.customer import get_customer_telegram_contacts
+
+        target_cids: list[str] = []
+        for ct in get_customer_telegram_contacts(cust):
+            cid = ct["chat_id"]
+            if cid and not cid.startswith("-") and ct["username"] and cid not in target_cids:
+                target_cids.append(cid)
         grp_cid = (cust.group_chat_id or "").strip()
-        if grp_cid and grp_cid not in sent_targets:
-            _send_or_queue(session, notifier, grp_cid, text)
-            sent_targets.add(grp_cid)
-        if sent_targets:
+        if grp_cid and grp_cid not in target_cids:
+            target_cids.append(grp_cid)
+
+        sent_for_acc = 0
+        for target_cid in target_cids:
+            per_chat_idem = f"cust_acc:{vn_date.isoformat()}:{act_clean}:{event_type}:{cust.id}:{target_cid}"
+            if session.scalar(select(RealtimeAlertLog.id).where(RealtimeAlertLog.idempotency_key == per_chat_idem)):
+                continue
+            session.add(
+                RealtimeAlertLog(
+                    alert_type=f"CUSTOMER_AD_ACCOUNT_{event_type}",
+                    idempotency_key=per_chat_idem,
+                    customer_id=cust.id,
+                    severity="CRITICAL" if event_type == "DIE" else "INFO",
+                    detail_json={"act_id": act_clean, "name": acc.name, "account_status": acc.account_status, "chat_id": target_cid},
+                )
+            )
+            _send_or_queue(session, notifier, target_cid, text)
+            sent_for_acc += 1
+        if sent_for_acc > 0:
             alerted += 1
 
     session.flush()

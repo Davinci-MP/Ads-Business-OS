@@ -20,6 +20,8 @@ from app.models.staff import StaffAuditLog, StaffUser, hash_password, verify_pas
 
 _bearer = HTTPBearer(auto_error=False)
 _local_signing_key = secrets.token_bytes(32)
+_cached_db_signing_key: bytes | None = None
+_STAFF_AUTH_SECRET_SETTING_KEY = "staff_auth_signing_secret"
 
 
 def _b64encode(value: bytes) -> str:
@@ -30,13 +32,47 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
+def _load_or_create_db_signing_key(db: Session | None = None) -> bytes:
+    global _cached_db_signing_key
+    if _cached_db_signing_key is not None:
+        return _cached_db_signing_key
+    try:
+        from app.db import SessionLocal
+        from app.models.app_setting import AppSetting
+        from app.services.via_manager import decrypt_via_credentials, encrypt_via_credentials
+
+        own_session = db is None
+        session = db or SessionLocal()
+        try:
+            row = session.get(AppSetting, _STAFF_AUTH_SECRET_SETTING_KEY)
+            if row is not None and row.encrypted_value:
+                data = decrypt_via_credentials(row.encrypted_value)
+                secret_str = str(data.get("secret") or "").strip() if isinstance(data, dict) else ""
+                if secret_str:
+                    _cached_db_signing_key = secret_str.encode("utf-8")
+                    return _cached_db_signing_key
+            generated = secrets.token_urlsafe(48)
+            enc = encrypt_via_credentials({"secret": generated})
+            if row is None:
+                session.add(AppSetting(key=_STAFF_AUTH_SECRET_SETTING_KEY, encrypted_value=enc, updated_by="system"))
+            else:
+                row.encrypted_value = enc
+                row.updated_by = "system"
+            session.commit()
+            _cached_db_signing_key = generated.encode("utf-8")
+            return _cached_db_signing_key
+        finally:
+            if own_session:
+                session.close()
+    except Exception:
+        return _local_signing_key
+
+
 def _signing_key() -> bytes:
     configured = settings.staff_auth_secret.strip()
     if configured:
         return configured.encode("utf-8")
-    if settings.app_env == "production":
-        raise RuntimeError("ADSOS_STAFF_AUTH_SECRET là bắt buộc trong production")
-    return _local_signing_key
+    return _load_or_create_db_signing_key()
 
 
 def create_access_token(subject: str | int, expires_delta: int | None = None) -> str:

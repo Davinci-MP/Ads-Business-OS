@@ -91,6 +91,7 @@ def list_customers(
 ) -> list[dict[str, Any]]:
     from datetime import datetime
     from zoneinfo import ZoneInfo
+    from app.models.customer import parse_extra_telegram_contacts
     from app.services.spend_reconciliation import get_spend_recon_cache
 
     target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
@@ -104,6 +105,7 @@ def list_customers(
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
+         "extra_telegram_contacts": parse_extra_telegram_contacts(c.extra_telegram_contacts_json),
          "allow_bot_inbox": bool(c.allow_bot_inbox),
          "sheet_url": c.sheet_url, "sheet_tab_name": c.sheet_tab_name, "sync_time": c.sync_time,
          "internal_sheet_url": c.internal_sheet_url,
@@ -145,6 +147,7 @@ class CustomerCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     telegram_chat_id: Optional[str] = Field(None, max_length=64)
     telegram_username: Optional[str] = Field(None, max_length=64)
+    extra_telegram_contacts: Optional[list[dict[str, str]]] = None
     fee_rate: Decimal = Field(Decimal("0.04"), ge=0, le=1, max_digits=6, decimal_places=4)
     sheet_url: Optional[str] = Field(None, max_length=1024)
     sheet_tab_name: Optional[str] = Field(None, max_length=255)
@@ -317,12 +320,16 @@ class AdAccountCreate(BaseModel):
 @router.post("/customers", dependencies=[Depends(require_local_admin_or_owner)])
 def create_customer(payload: CustomerCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
+        from app.models.customer import serialize_extra_telegram_contacts
+
         customer = account_service.create_customer(
             db, payload.name, telegram_chat_id=payload.telegram_chat_id,
             telegram_username=(payload.telegram_username or "").strip().lstrip("@") or None,
             fee_rate=payload.fee_rate, sheet_url=payload.sheet_url,
             sheet_tab_name=payload.sheet_tab_name, sync_time=payload.sync_time,
         )
+        if payload.extra_telegram_contacts is not None:
+            customer.extra_telegram_contacts_json = serialize_extra_telegram_contacts(payload.extra_telegram_contacts)
         db.commit()
     except account_service.AccountError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -338,6 +345,10 @@ def update_customer(customer_id: int, payload: CustomerCreate, db: Session = Dep
                                                             payload.sheet_url, payload.sheet_tab_name, payload.sync_time)
         if payload.allow_bot_inbox is not None:
             customer.allow_bot_inbox = bool(payload.allow_bot_inbox)
+        if "extra_telegram_contacts" in payload.model_fields_set:
+            from app.models.customer import serialize_extra_telegram_contacts
+
+            customer.extra_telegram_contacts_json = serialize_extra_telegram_contacts(payload.extra_telegram_contacts)
         if "internal_sheet_url" in payload.model_fields_set:
             customer.internal_sheet_url = (payload.internal_sheet_url or "").strip() or None
         if "internal_sheet_tab_name" in payload.model_fields_set:

@@ -60,20 +60,20 @@ def _fmt_currency_amount(raw: Any, currency: str) -> Optional[str]:
 
 
 def eligible_customers(session: Session) -> list[Customer]:
-    """Chỉ chọn Customer active đã có đủ cả telegram_chat_id và telegram_username hợp lệ."""
+    """Chọn Customer active có ít nhất 1 liên hệ Telegram hợp lệ (đủ chat_id và username)."""
+    from app.models.customer import get_customer_telegram_contacts
+
     rows = session.scalars(
         select(Customer)
-        .where(
-            Customer.is_active.is_(True),
-            Customer.telegram_chat_id.isnot(None),
-            Customer.telegram_username.isnot(None),
-        )
+        .where(Customer.is_active.is_(True))
         .order_by(Customer.id)
     ).all()
-    return [
-        c for c in rows
-        if (c.telegram_chat_id or "").strip() and (c.telegram_username or "").strip().lstrip("@")
-    ]
+    out: list[Customer] = []
+    for c in rows:
+        contacts = get_customer_telegram_contacts(c)
+        if any(ct["chat_id"] and ct["username"] for ct in contacts):
+            out.append(c)
+    return out
 
 
 def _resolve_current_source(session: Session, period: str) -> Optional[SheetReportSource]:
@@ -244,14 +244,16 @@ def format_customer_daily_report_html(data: dict[str, Any]) -> str:
     )
 
 
-def _already_queued_today(session: Session, report_date: str, customer_id: int) -> bool:
-    key = f"{report_date}:{customer_id}"
+def _already_queued_today(session: Session, report_date: str, customer_id: int, chat_id: Optional[str] = None) -> bool:
+    keys = [f"{report_date}:{customer_id}"]
+    if chat_id:
+        keys.append(f"{report_date}:{customer_id}:{chat_id}")
     return (
         session.scalar(
             select(AuditLog.id).where(
                 AuditLog.action == DAILY_REPORT_AUDIT_ACTION,
                 AuditLog.entity_type == "customer",
-                AuditLog.entity_id == key,
+                AuditLog.entity_id.in_(keys),
             ).limit(1)
         )
         is not None
@@ -300,24 +302,33 @@ def run_daily_customer_report_job(
         queued_rows: list[TelegramOutbox] = []
         skipped_duplicate = 0
 
+        from app.models.customer import get_customer_telegram_contacts
+
         for cust in customers:
-            if _already_queued_today(db, report_date, cust.id):
-                skipped_duplicate += 1
+            valid_chat_ids: list[str] = []
+            for ct in get_customer_telegram_contacts(cust):
+                if ct["chat_id"] and ct["username"] and ct["chat_id"] not in valid_chat_ids:
+                    valid_chat_ids.append(ct["chat_id"])
+            if not valid_chat_ids:
                 continue
             data = build_customer_daily_report(db, cust, now=current, sync_sheet=False)
             html_msg = format_customer_daily_report_html(data)
-            outbox = TelegramOutbox(chat_id=(cust.telegram_chat_id or "").strip(), message=html_msg)
-            db.add(outbox)
-            db.add(
-                AuditLog(
-                    actor="daily_customer_report_job",
-                    action=DAILY_REPORT_AUDIT_ACTION,
-                    entity_type="customer",
-                    entity_id=f"{report_date}:{cust.id}",
-                    detail={"period": data["period"], "chat_id": outbox.chat_id},
+            for target_cid in valid_chat_ids:
+                if _already_queued_today(db, report_date, cust.id, target_cid):
+                    skipped_duplicate += 1
+                    continue
+                outbox = TelegramOutbox(chat_id=target_cid, message=html_msg)
+                db.add(outbox)
+                db.add(
+                    AuditLog(
+                        actor="daily_customer_report_job",
+                        action=DAILY_REPORT_AUDIT_ACTION,
+                        entity_type="customer",
+                        entity_id=f"{report_date}:{cust.id}:{target_cid}",
+                        detail={"period": data["period"], "chat_id": target_cid},
+                    )
                 )
-            )
-            queued_rows.append(outbox)
+                queued_rows.append(outbox)
 
         db.flush()
 

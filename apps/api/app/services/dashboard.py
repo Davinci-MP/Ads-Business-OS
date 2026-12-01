@@ -290,12 +290,15 @@ def operational_dashboard(
         bucket[currency] = bucket.get(currency, Decimal("0")) + value
 
     threshold_by_currency: dict[str, Decimal] = {}
+    threshold_limit_by_currency: dict[str, Decimal] = {}
     for account, _customer in assigned_pairs:
         currency = (account.currency or "").upper()
         if not currency:
             continue
         balance = Decimal(str(account.balance or 0))
         add_money(threshold_by_currency, currency, balance)
+        t_limit = Decimal(str(account.threshold_amount or account.threshold or 0))
+        add_money(threshold_limit_by_currency, currency, t_limit)
 
     account_map = {account.id: account for account in session.scalars(select(AdAccount)).all()}
     campaigns_query = select(Campaign).where(
@@ -311,6 +314,7 @@ def operational_dashboard(
     today_spend: dict[str, Decimal] = {}
     today_fee: dict[str, Decimal] = {}
     top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
+    acts_with_snapshot_today: set[str] = set()
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
         ad_account = account_map.get(campaign.ad_account_id)
         if ad_account is None:
@@ -331,12 +335,14 @@ def operational_dashboard(
             continue
         currency = (snapshot.currency or synced.currency or "").upper()
         spend = Decimal(snapshot.spend_amount)
-        fee = spend * Decimal(customer.fee_rate)
+        fee_rate = Decimal(str(synced.service_fee_rate)) if synced.service_fee_rate is not None else Decimal(customer.fee_rate)
+        fee = spend * fee_rate
         business_date = campaign.report_period_end.isoformat()
         day = chart.setdefault(business_date, {"spend": {}, "fee": {}})
         add_money(day["spend"], currency, spend)
         add_money(day["fee"], currency, fee)
         if campaign.report_period_end == today:
+            acts_with_snapshot_today.add(clean_act)
             add_money(today_spend, currency, spend)
             add_money(today_fee, currency, fee)
             key = (clean_act, currency)
@@ -348,6 +354,37 @@ def operational_dashboard(
                 "spend": Decimal("0"),
             })
             row["spend"] += spend
+
+    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today nếu chưa có SpendSnapshot ngày hôm nay
+    for synced, customer in assigned_pairs:
+        clean_act = synced.act_id.replace("act_", "").strip()
+        if clean_act in acts_with_snapshot_today:
+            continue
+        spend_today_dec = Decimal(str(synced.spend_today or 0))
+        if spend_today_dec <= 0:
+            continue
+        currency = (synced.currency or "VND").upper()
+        fee_rate = (
+            Decimal(str(synced.service_fee_rate))
+            if synced.service_fee_rate is not None
+            else Decimal(str(customer.fee_rate if customer.fee_rate is not None else "0.04"))
+        )
+        fee_dec = spend_today_dec * fee_rate
+        add_money(today_spend, currency, spend_today_dec)
+        add_money(today_fee, currency, fee_dec)
+        today_iso = today.isoformat()
+        day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
+        add_money(day["spend"], currency, spend_today_dec)
+        add_money(day["fee"], currency, fee_dec)
+        key = (clean_act, currency)
+        row = top_accounts.setdefault(key, {
+            "act_id": clean_act,
+            "account_name": synced.name,
+            "customer_name": customer.name,
+            "currency": currency,
+            "spend": Decimal("0"),
+        })
+        row["spend"] += spend_today_dec
 
     day_start_vn = datetime.combine(today, time.min, tzinfo=vn_tz)
     day_end_vn = datetime.combine(today, time.max, tzinfo=vn_tz)
@@ -443,6 +480,7 @@ def operational_dashboard(
         "metrics": {
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},
             "debt_threshold_by_currency": {key: str(value) for key, value in sorted(threshold_by_currency.items())},
+            "threshold_limit_by_currency": {key: str(value) for key, value in sorted(threshold_limit_by_currency.items())},
             "active_accounts": sum(1 for account, _ in assigned_pairs if account.status_dot == "LIVE"),
             "disabled_today": disabled_today,
             "fee_by_currency": {key: str(value) for key, value in sorted(today_fee.items())},
