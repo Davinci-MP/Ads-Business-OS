@@ -1,7 +1,8 @@
-"""Đối soát Chi tiêu Sheet gửi khách ↔ Meta CRM & Tự động Backup vào Sheet Nội bộ.
+"""Đối soát Chi tiêu Sheet gửi khách ↔ Meta CRM theo từng ID TKQC (act_id) & Tự động Backup vào Sheet Nội bộ.
 
 Nguyên tắc:
 - Tiền tính bằng Decimal, làm tròn ROUND_HALF_UP (AGENTS.md).
+- Không triệt tiêu chéo: lệch dương ở TKQC A và lệch âm ở TKQC B vẫn báo MISMATCH.
 - Giữ nguyên 100% các ô công thức ('=...') trên Sheet Nội bộ (đọc valueRenderOption='FORMULA' trước khi ghi).
 - Ghi kèm Cell Note chi tiết từng act_id qua spreadsheets.batchUpdate.
 - Tuyệt đối KHÔNG ghi đè lên Customer.public_sheet_url của nhân viên/khách.
@@ -34,16 +35,16 @@ from app.core.google_service_account import load_service_account_info
 from app.models.ad_account import AdAccount
 from app.models.app_setting import AppSetting
 from app.models.campaign import Campaign
-from app.models.spend import SpendSnapshot
 from app.models.customer import Customer
 from app.models.finance import AuditLog
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
+from app.models.spend import SpendSnapshot
 from app.models.via import SyncedAdAccount
 from app.services.customer_sheets import (
     _extract_gid_from_url,
     _resolve_active_source,
+    extract_act_ids_from_cell,
     extract_c4_act_ids_from_tab,
-    normalize_act_id,
     read_customer_direct_sheet_tab,
 )
 from app.services.sheet_report_store import latest_snapshot
@@ -53,12 +54,18 @@ logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 _RECON_CACHE_KEY = "spend_recon_summary_cache"
+_RECON_CACHE_MONTH_PREFIX = "spend_recon_summary:"
 _AUTO_BACKUP_KEY = "internal_sheet_auto_backup"
 _BACKUP_CHECKSUM_KEY = "internal_backup_checksums"
 
 
 def _round_money(val: Decimal) -> Decimal:
     return val.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _fmt_vnd_compact(val: Decimal) -> str:
+    rounded = int(_round_money(val))
+    return f"{rounded:,}".replace(",", ".") + "đ"
 
 
 def _to_decimal(raw: Any) -> Optional[Decimal]:
@@ -101,8 +108,11 @@ def _save_json_setting(session: Session, key: str, payload: Any, actor: str = "s
     session.flush()
 
 
-def get_spend_recon_cache(session: Session) -> dict[int, dict[str, Any]]:
-    raw = _load_json_setting(session, _RECON_CACHE_KEY, {})
+def get_spend_recon_cache(session: Session, month: Optional[str] = None) -> dict[int, dict[str, Any]]:
+    target_month = month or datetime.now(VN_TZ).strftime("%Y-%m")
+    raw = _load_json_setting(session, f"{_RECON_CACHE_MONTH_PREFIX}{target_month}", None)
+    if raw is None and month is None:
+        raw = _load_json_setting(session, _RECON_CACHE_KEY, {})
     if not isinstance(raw, dict):
         return {}
     out: dict[int, dict[str, Any]] = {}
@@ -133,26 +143,58 @@ def set_internal_backup_settings(session: Session, *, enabled: bool, actor: str 
     return cur
 
 
-def _extract_sheet_spend_from_tab(tab: Optional[dict[str, Any]], period: str) -> tuple[Optional[Decimal], dict[str, Decimal]]:
-    """Đọc tổng chi tiêu từ tab Sheet và chi tiêu từng dòng act_id (nếu có)."""
+def _extract_sheet_spend_from_tab(
+    tab: Optional[dict[str, Any]],
+    period: str,
+) -> tuple[Optional[Decimal], dict[str, Decimal], set[str]]:
+    """Đọc tổng chi tiêu từ tab Sheet, chi tiêu từng act_id và tập ID TKQC trên Sheet."""
     if not tab:
-        return None, {}
+        return None, {}, set()
+
+    col_map = tab.get("column_mapping") or {}
+    preferred_cols: list[str] = []
+    for key in ("spend_vnd", "spend_original", "billing_total"):
+        col_letter = col_map.get(key)
+        if col_letter and col_letter not in preferred_cols:
+            preferred_cols.append(str(col_letter).upper())
+    for fallback_col in ("F", "E", "G", "D"):
+        if fallback_col not in preferred_cols:
+            preferred_cols.append(fallback_col)
+
     per_row_spend: dict[str, Decimal] = {}
+    sheet_act_ids: set[str] = set(extract_c4_act_ids_from_tab(tab))
+
     for row in tab.get("account_rows") or []:
-        act_norm = normalize_act_id(row.get("account_id"))
-        if not act_norm:
+        row_acts = extract_act_ids_from_cell(row.get("account_id"))
+        if not row_acts:
             continue
-        row_val: Optional[Decimal] = None
+        for a in row_acts:
+            sheet_act_ids.add(a)
+
+        cell_by_col: dict[str, Any] = {}
         for cell in row.get("cells") or []:
             addr = str(cell.get("address") or "")
-            col = re.match(r"^([A-Z]+)", addr)
-            if col and col.group(1) in {"E", "F", "G"}:
-                cand = _to_decimal(cell.get("value"))
-                if cand is not None and cand > 0:
+            m_col = re.match(r"^([A-Z]+)", addr)
+            if m_col:
+                cell_by_col[m_col.group(1).upper()] = cell.get("value")
+
+        row_val: Optional[Decimal] = None
+        if row.get("spend_vnd") is not None:
+            row_val = _to_decimal(row.get("spend_vnd"))
+        elif row.get("spend") is not None:
+            row_val = _to_decimal(row.get("spend"))
+        if row_val is None:
+            for col_letter in preferred_cols:
+                cand = _to_decimal(cell_by_col.get(col_letter))
+                if cand is not None:
                     row_val = cand
                     break
+
         if row_val is not None:
-            per_row_spend[act_norm] = per_row_spend.get(act_norm, Decimal("0")) + row_val
+            rounded_row = _round_money(row_val)
+            # Nếu 1 dòng ghi nhiều act_id, gắn cho act_id đầu tiên hoặc cộng dồn từng dòng riêng
+            if len(row_acts) == 1:
+                per_row_spend[row_acts[0]] = per_row_spend.get(row_acts[0], Decimal("0")) + rounded_row
 
     totals = tab.get("tab_source_totals") or {}
     p_totals = (tab.get("period_totals") or {}).get(period) or {}
@@ -160,8 +202,11 @@ def _extract_sheet_spend_from_tab(tab: Optional[dict[str, Any]], period: str) ->
         for field in ("spend_vnd", "spend_original", "billing_total"):
             val = _to_decimal((block.get(field) or {}).get("value"))
             if val is not None:
-                return _round_money(val), per_row_spend
-    return None, per_row_spend
+                return _round_money(val), per_row_spend, sheet_act_ids
+
+    if per_row_spend:
+        return _round_money(sum(per_row_spend.values(), Decimal("0"))), per_row_spend, sheet_act_ids
+    return None, per_row_spend, sheet_act_ids
 
 
 def _meta_spend_for_accounts(
@@ -242,7 +287,7 @@ def reconcile_customer_sheet_vs_meta(
     tab_override: Optional[dict[str, Any]] = None,
     save_cache: bool = True,
 ) -> dict[str, Any]:
-    """Đối soát chi tiêu Sheet gửi khách (public_sheet_url / fallback SheetReportSource) ↔ Meta CRM."""
+    """Đối soát chi tiêu Sheet gửi khách ↔ Meta CRM chi tiết theo từng ID TKQC (không triệt tiêu chéo)."""
     cust = session.get(Customer, customer_id)
     if cust is None:
         raise ValueError("Không tìm thấy khách hàng")
@@ -261,7 +306,12 @@ def reconcile_customer_sheet_vs_meta(
             sheet_error = str(exc)
 
     if tab is None:
-        src = _resolve_active_source(session, None)
+        src = session.scalar(
+            select(SheetReportSource)
+            .where(SheetReportSource.period == target_period, SheetReportSource.active.is_(True))
+            .order_by(SheetReportSource.id.desc())
+            .limit(1)
+        ) or _resolve_active_source(session, None)
         if src is not None:
             snap = latest_snapshot(session, src.id)
             link = session.scalar(
@@ -278,83 +328,138 @@ def reconcile_customer_sheet_vs_meta(
                         sheet_source = "sheet_report_source"
                         break
 
-    sheet_spend, per_row_sheet = _extract_sheet_spend_from_tab(tab, target_period)
-    c4_ids = extract_c4_act_ids_from_tab(tab)
+    sheet_spend, per_row_sheet, sheet_act_ids = _extract_sheet_spend_from_tab(tab, target_period)
 
     assigned_accs = session.scalars(
         select(SyncedAdAccount).where(SyncedAdAccount.customer_id == cust.id).order_by(SyncedAdAccount.id)
     ).all()
     assigned_by_act = {a.act_id.replace("act_", "").strip(): a for a in assigned_accs}
 
-    extra_c4 = [cid for cid in c4_ids if cid not in assigned_by_act]
+    extra_c4 = [cid for cid in sheet_act_ids if cid not in assigned_by_act]
     extra_accs = (
         session.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_(extra_c4))).all()
         if extra_c4
         else []
     )
-    all_accs = list(assigned_accs) + [a for a in extra_accs if a.customer_id is None]
+    extra_by_act = {a.act_id.replace("act_", "").strip(): a for a in extra_accs}
 
     meta_total, act_spend_map, by_currency = _meta_spend_for_accounts(session, assigned_accs, target_period)
 
+    all_act_ids = list(dict.fromkeys(list(assigned_by_act.keys()) + sorted(sheet_act_ids)))
     account_details: list[dict[str, Any]] = []
-    seen_acts: set[str] = set()
-    for acc in all_accs:
-        clean_act = acc.act_id.replace("act_", "").strip()
-        seen_acts.add(clean_act)
-        m_val = act_spend_map.get(clean_act)
-        if m_val is None:
-            raw_amt = acc.amount_spent if acc.amount_spent is not None else acc.total_spend
-            m_val = _round_money(_to_decimal(raw_amt) or Decimal("0"))
-        s_val = per_row_sheet.get(clean_act)
+    has_per_row_sheet = bool(per_row_sheet)
+
+    for clean_act in all_act_ids:
+        acc = assigned_by_act.get(clean_act) or extra_by_act.get(clean_act)
+        in_crm = clean_act in assigned_by_act
+        in_sheet = clean_act in sheet_act_ids
+
+        meta_val = act_spend_map.get(clean_act, Decimal("0")) if in_crm else Decimal("0")
+        sheet_val = per_row_sheet.get(clean_act, Decimal("0")) if in_sheet else Decimal("0")
+        diff = _round_money(meta_val - sheet_val)
+
+        if not in_crm and in_sheet:
+            reason = "MISSING_IN_CRM"
+        elif in_crm and not in_sheet:
+            reason = "MISSING_ON_SHEET"
+        elif has_per_row_sheet:
+            if abs(diff) <= Decimal("1000"):
+                reason = "MATCHED"
+            elif diff > 0:
+                reason = "SHEET_UNDER"
+            else:
+                reason = "SHEET_OVER"
+        else:
+            # Sheet chỉ ghi tổng tháng (không ghi chi tiết dòng từng act_id)
+            reason = "MATCHED"
+
         account_details.append({
             "act_id": clean_act,
-            "name": acc.name,
-            "currency": acc.currency or "VND",
-            "status_dot": acc.status_dot,
-            "assigned": acc.customer_id == cust.id,
-            "in_c4": clean_act in c4_ids,
-            "meta_spend": str(m_val),
-            "sheet_row_spend": str(s_val) if s_val is not None else None,
+            "name": acc.name if acc else f"TKQC {clean_act} (chưa sync CRM)",
+            "currency": (acc.currency or "VND") if acc else "VND",
+            "status_dot": acc.status_dot if acc else "UNKNOWN",
+            "assigned": in_crm,
+            "in_c4": in_sheet,
+            "meta_spend": str(meta_val),
+            "sheet_row_spend": str(sheet_val) if (in_sheet and has_per_row_sheet) else ("0" if not in_sheet else None),
+            "diff": str(diff),
+            "abs_diff": str(abs(diff)),
+            "reason": reason,
         })
 
-    for cid in c4_ids:
-        if cid not in seen_acts:
-            s_val = per_row_sheet.get(cid)
-            account_details.append({
-                "act_id": cid,
-                "name": f"TKQC {cid} (chưa sync CRM)",
-                "currency": "VND",
-                "status_dot": "UNKNOWN",
-                "assigned": False,
-                "in_c4": True,
-                "meta_spend": "0",
-                "sheet_row_spend": str(s_val) if s_val is not None else None,
-            })
+    # Đẩy các TKQC bị lệch lên đầu bảng
+    account_details.sort(key=lambda a: (0 if a["reason"] != "MATCHED" else 1, -float(a["abs_diff"])))
 
-    has_meta = bool(assigned_accs)
-    if sheet_spend is None and not has_meta:
-        discrepancy_status = "NO_DATA"
-        discrepancy: Optional[Decimal] = None
-    elif sheet_spend is None:
-        discrepancy_status = "NO_DATA"
-        discrepancy = meta_total
+    crm_account_count = len(assigned_by_act)
+    sheet_account_count = len(sheet_act_ids)
+    mismatched_accounts = [a for a in account_details if a["reason"] != "MATCHED"]
+    mismatched_accounts_count = len(mismatched_accounts)
+
+    if has_per_row_sheet or mismatched_accounts:
+        abs_total_discrepancy = sum((Decimal(a["abs_diff"]) for a in mismatched_accounts), Decimal("0"))
+    elif sheet_spend is not None:
+        abs_total_discrepancy = abs(_round_money(meta_total - sheet_spend))
     else:
-        discrepancy = _round_money(meta_total - sheet_spend)
-        abs_diff = abs(discrepancy)
-        pct_ok = sheet_spend > 0 and (abs_diff / sheet_spend) <= Decimal("0.001")
-        discrepancy_status = "MATCHED" if (abs_diff <= Decimal("1000") or pct_ok) else "MISMATCH"
+        abs_total_discrepancy = Decimal("0")
+
+    has_meta = crm_account_count > 0
+    if sheet_spend is None and not has_meta and sheet_account_count == 0:
+        discrepancy_status = "NO_DATA"
+        net_discrepancy: Optional[Decimal] = None
+    elif sheet_spend is None and not has_per_row_sheet and sheet_account_count == 0:
+        discrepancy_status = "NO_DATA"
+        net_discrepancy = meta_total
+    else:
+        net_discrepancy = _round_money(meta_total - (sheet_spend or Decimal("0")))
+        abs_net = abs(net_discrepancy)
+        total_pct_ok = sheet_spend is not None and sheet_spend > 0 and (abs_net / sheet_spend) <= Decimal("0.001")
+        total_mismatch = sheet_spend is not None and abs_net > Decimal("1000") and not total_pct_ok
+        count_mismatch = crm_account_count != sheet_account_count and (has_meta or sheet_account_count > 0)
+        if mismatched_accounts_count > 0 or count_mismatch or total_mismatch:
+            discrepancy_status = "MISMATCH"
+        else:
+            discrepancy_status = "MATCHED"
 
     primary_currency = next(iter(by_currency.keys()), "VND") if len(by_currency) == 1 else "VND"
+
+    if discrepancy_status == "NO_DATA":
+        discrepancy_summary = "Chưa có dữ liệu"
+    elif discrepancy_status == "MATCHED":
+        discrepancy_summary = f"{sheet_account_count}/{crm_account_count} TKQC · Khớp"
+    else:
+        parts: list[str] = []
+        for a in mismatched_accounts[:3]:
+            d_val = Decimal(a["diff"])
+            short_id = f"act_{a['act_id'][-6:]}" if len(a["act_id"]) > 6 else f"act_{a['act_id']}"
+            if a["reason"] == "MISSING_ON_SHEET":
+                parts.append(f"{short_id}: thiếu trên Sheet ({_fmt_vnd_compact(d_val)})")
+            elif a["reason"] == "MISSING_IN_CRM":
+                parts.append(f"{short_id}: thiếu trên CRM")
+            elif d_val > 0:
+                parts.append(f"{short_id}: thiếu {_fmt_vnd_compact(d_val)}")
+            else:
+                parts.append(f"{short_id}: thừa {_fmt_vnd_compact(abs(d_val))}")
+        detail_txt = " · ".join(parts)
+        discrepancy_summary = f"{sheet_account_count}/{crm_account_count} TKQC · {mismatched_accounts_count} TK lệch" + (
+            f" ({detail_txt})" if detail_txt else ""
+        )
+
     result = {
         "customer_id": cust.id,
         "customer_name": cust.name,
         "period": target_period,
+        "discrepancy_month": target_period,
         "sheet_source": sheet_source,
         "sheet_error": sheet_error,
         "sheet_spend": str(sheet_spend) if sheet_spend is not None else None,
         "meta_spend": str(meta_total),
-        "spend_discrepancy": str(discrepancy) if discrepancy is not None else None,
+        "spend_discrepancy": str(net_discrepancy) if net_discrepancy is not None else None,
+        "abs_discrepancy": str(_round_money(abs_total_discrepancy)),
         "discrepancy_status": discrepancy_status,
+        "crm_account_count": crm_account_count,
+        "sheet_account_count": sheet_account_count,
+        "mismatched_accounts_count": mismatched_accounts_count,
+        "discrepancy_summary": discrepancy_summary,
         "currency": primary_currency,
         "per_currency": {k: str(v) for k, v in by_currency.items()},
         "accounts": account_details,
@@ -362,19 +467,26 @@ def reconcile_customer_sheet_vs_meta(
     }
 
     if save_cache:
-        cache = _load_json_setting(session, _RECON_CACHE_KEY, {})
+        month_key = f"{_RECON_CACHE_MONTH_PREFIX}{target_period}"
+        cache = _load_json_setting(session, month_key, {})
         if not isinstance(cache, dict):
             cache = {}
         cache[str(cust.id)] = {
             "sheet_spend": result["sheet_spend"],
             "meta_spend": result["meta_spend"],
             "spend_discrepancy": result["spend_discrepancy"],
+            "abs_discrepancy": result["abs_discrepancy"],
             "discrepancy_status": discrepancy_status,
+            "discrepancy_month": target_period,
+            "crm_account_count": crm_account_count,
+            "sheet_account_count": sheet_account_count,
+            "mismatched_accounts_count": mismatched_accounts_count,
+            "discrepancy_summary": discrepancy_summary,
             "currency": primary_currency,
             "period": target_period,
             "updated_at": result["checked_at"],
         }
-        _save_json_setting(session, _RECON_CACHE_KEY, cache, actor="reconcile")
+        _save_json_setting(session, month_key, cache, actor="reconcile")
 
     return result
 
@@ -404,23 +516,24 @@ def _get_google_write_token() -> Optional[str]:
 
 def _build_backup_note(recon: dict[str, Any]) -> str:
     now_vn = datetime.now(VN_TZ).strftime("%d/%m/%Y %H:%M")
-    status = recon["discrepancy_status"]
-    diff = recon.get("spend_discrepancy")
-    status_line = "Khớp" if status == "MATCHED" else (f"Lệch {diff} {recon['currency']}" if diff is not None else "Chưa đủ dữ liệu")
     lines = [
         f"[ADSOS Backup {now_vn} VN]",
         f"Khách: {recon['customer_name']} ({recon['period']})",
+        f"TKQC: CRM {recon['crm_account_count']} / Sheet {recon['sheet_account_count']}",
         f"Meta CRM: {recon['meta_spend']} {recon['currency']}",
         f"Sheet Khách: {recon['sheet_spend'] or 'N/A'} {recon['currency']}",
-        f"Đối soát: {status_line}",
+        f"Đối soát: {recon['discrepancy_summary']}",
         "Chi tiết TKQC:",
     ]
     for acc in recon.get("accounts") or []:
-        lines.append(f"- act_{acc['act_id']}: {acc['meta_spend']} {acc['currency']} ({acc['status_dot']})")
+        lines.append(
+            f"- act_{acc['act_id']}: Meta {acc['meta_spend']} / Sheet {acc['sheet_row_spend'] or '0'} "
+            f"(Lệch {acc['diff']} · {acc['reason']})"
+        )
     return "\n".join(lines)
 
 
-def _resolve_internal_target(session: Session, cust: Customer) -> tuple[Optional[str], Optional[int], Optional[str]]:
+def _resolve_internal_target(session: Session, cust: Customer, period: str) -> tuple[Optional[str], Optional[int], Optional[str]]:
     """Trả về (spreadsheet_id, gid, tab_title) của Sheet Nội bộ; tuyệt đối không dùng public_sheet_url."""
     raw_internal = (cust.internal_sheet_url or "").strip()
     if raw_internal:
@@ -431,7 +544,12 @@ def _resolve_internal_target(session: Session, cust: Customer) -> tuple[Optional
         except Exception:
             pass
 
-    src = _resolve_active_source(session, None)
+    src = session.scalar(
+        select(SheetReportSource)
+        .where(SheetReportSource.period == period, SheetReportSource.active.is_(True))
+        .order_by(SheetReportSource.id.desc())
+        .limit(1)
+    ) or _resolve_active_source(session, None)
     if src and (src.spreadsheet_id or "").strip():
         link = session.scalar(
             select(SheetReportCustomerLink).where(
@@ -455,6 +573,7 @@ def backup_customer_spend_to_internal_sheet(
     actor: str = "admin",
 ) -> dict[str, Any]:
     """Đối soát & Backup chi tiêu Meta vào Sheet Nội bộ (giữ 100% ô công thức '=', kèm Cell Note)."""
+    target_period = period or datetime.now(VN_TZ).strftime("%Y-%m")
     stmt = select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name, Customer.id)
     if customer_ids:
         stmt = stmt.where(Customer.id.in_(customer_ids))
@@ -472,11 +591,11 @@ def backup_customer_spend_to_internal_sheet(
     mismatch_count = 0
 
     for cust in customers:
-        recon = reconcile_customer_sheet_vs_meta(session, cust.id, period=period, save_cache=True)
+        recon = reconcile_customer_sheet_vs_meta(session, cust.id, period=target_period, save_cache=True)
         if recon["discrepancy_status"] == "MISMATCH":
             mismatch_count += 1
 
-        sid, gid, tab_title = _resolve_internal_target(session, cust)
+        sid, gid, tab_title = _resolve_internal_target(session, cust, target_period)
         if not sid or not tab_title:
             skipped_no_internal += 1
             results.append({
@@ -488,7 +607,6 @@ def backup_customer_spend_to_internal_sheet(
             })
             continue
 
-        # Bảo vệ tuyệt đối: không bao giờ ghi vào public_sheet_url
         if (cust.public_sheet_url or "").strip():
             try:
                 pub_sid = parse_spreadsheet_url(cust.public_sheet_url)
@@ -512,18 +630,18 @@ def backup_customer_spend_to_internal_sheet(
                 "meta_spend": recon["meta_spend"],
                 "sheet_spend": recon["sheet_spend"],
                 "status": recon["discrepancy_status"],
-                "accounts": [(a["act_id"], a["meta_spend"]) for a in recon["accounts"]],
+                "accounts": [(a["act_id"], a["meta_spend"], a["sheet_row_spend"]) for a in recon["accounts"]],
             },
             sort_keys=True,
         )
         checksum = hashlib.sha256(checksum_payload.encode("utf-8")).hexdigest()
-        is_unchanged = checksums.get(str(cust.id)) == checksum
+        checksum_key = f"{cust.id}:{target_period}"
+        is_unchanged = checksums.get(checksum_key) == checksum
 
         escaped_title = tab_title.replace("'", "''")
         target_range = f"'{escaped_title}'!K2:L2"
         note_text = _build_backup_note(recon)
 
-        # Đọc dải ô đích bằng valueRenderOption='FORMULA' để bảo toàn 100% ô công thức '='
         formula_values: list[list[Any]] = []
         try:
             conn = (
@@ -628,7 +746,7 @@ def backup_customer_spend_to_internal_sheet(
                     )
             execution_mode = "GOOGLE_SHEETS_WRITTEN"
 
-        checksums[str(cust.id)] = checksum
+        checksums[checksum_key] = checksum
         written_count += 1
         session.add(
             AuditLog(
@@ -674,6 +792,7 @@ def backup_customer_spend_to_internal_sheet(
     session.flush()
     return {
         "dry_run": dry_run,
+        "period": target_period,
         "total_customers": len(results),
         "written_count": written_count,
         "skipped_unchanged": skipped_unchanged,

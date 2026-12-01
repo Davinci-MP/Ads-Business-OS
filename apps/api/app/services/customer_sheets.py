@@ -1103,7 +1103,25 @@ def read_customer_direct_sheet_tab(
     all_metas = conn.list_sheets()
 
     target_meta: dict[str, Any] | None = None
-    if gid is not None:
+    if period:
+        import re as _re
+        m_period = _re.match(r"^\d{4}-(\d{1,2})$", period.strip())
+        if m_period:
+            req_month = int(m_period.group(1))
+            if 1 <= req_month <= 12:
+                from app.services.teams import _extract_month_match, _pick_best_tab_for_customer
+
+                visible_metas = [m for m in all_metas if not m.get("hidden")]
+                # Nếu gid hiện tại trỏ sang tháng khác mà có tab đúng tháng yêu cầu thì ưu tiên tab đúng tháng
+                gid_meta = next((m for m in all_metas if str(m.get("sheet_id")) == str(gid)), None) if gid is not None else None
+                gid_match = _extract_month_match(str(gid_meta.get("title") or ""), customer.name) if gid_meta else None
+                if gid_match is None or gid_match[1] != req_month:
+                    best = _pick_best_tab_for_customer(visible_metas, customer.name, req_month)
+                    if best is not None:
+                        best_match = _extract_month_match(str(best.get("title") or ""), customer.name)
+                        if best_match and best_match[1] == req_month:
+                            target_meta = best
+    if target_meta is None and gid is not None:
         target_meta = next(
             (m for m in all_metas if str(m.get("sheet_id")) == str(gid)),
             None,

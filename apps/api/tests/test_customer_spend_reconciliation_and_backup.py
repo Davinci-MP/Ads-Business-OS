@@ -153,3 +153,169 @@ def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypa
     assert second_res["skipped_unchanged"] == 1
     assert second_res["written_count"] == 0
     assert len(written_calls) == 1
+
+
+def test_reconcile_14_vs_13_missing_on_sheet(db, monkeypatch):
+    via = ViaProfile(
+        uid="800222333",
+        profile_name="VIA 14v13",
+        profile_dir="profiles/800222333",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    db.add(via)
+    db.flush()
+
+    cust = Customer(
+        name="CUST_14_VS_13",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/SHEET_14V13_1234567890/edit#gid=10",
+        is_active=True,
+    )
+    db.add(cust)
+    db.flush()
+
+    # 14 TKQC Meta: 13 cái đầu tổng 40tr, cái thứ 14 là 10tr -> tổng 50tr
+    for idx in range(1, 14):
+        amt = 10000000.0 if idx == 1 else 2500000.0
+        db.add(SyncedAdAccount(
+            via_profile_id=via.id,
+            customer_id=cust.id,
+            act_id=f"91000000{idx:02d}",
+            name=f"TK {idx}",
+            status_dot="LIVE",
+            currency="VND",
+            amount_spent=amt,
+            total_spend=amt,
+        ))
+    db.add(SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9100000014",
+        name="TK Missing",
+        status_dot="LIVE",
+        currency="VND",
+        amount_spent=10000000.0,
+        total_spend=10000000.0,
+    ))
+    db.commit()
+
+    account_rows = [
+        {"account_id": f"91000000{idx:02d}", "spend_vnd": "10000000" if idx == 1 else "2500000"}
+        for idx in range(1, 14)
+    ]
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "40000000"}},
+                "c4_act_ids": [f"91000000{idx:02d}" for idx in range(1, 14)],
+                "account_rows": account_rows,
+            }
+        },
+    )
+
+    recon = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-11", save_cache=True)
+    db.commit()
+    assert recon["crm_account_count"] == 14
+    assert recon["sheet_account_count"] == 13
+    assert recon["mismatched_accounts_count"] == 1
+    assert recon["discrepancy_status"] == "MISMATCH"
+    missing_row = next(a for a in recon["accounts"] if a["act_id"] == "9100000014")
+    assert missing_row["reason"] == "MISSING_ON_SHEET"
+    assert missing_row["diff"] == "10000000"
+
+
+def test_reconcile_non_canceling_plus_10m_and_minus_10m_and_month_cache(db, monkeypatch):
+    via = ViaProfile(
+        uid="800333444",
+        profile_name="VIA Cancel Test",
+        profile_dir="profiles/800333444",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    db.add(via)
+    db.flush()
+
+    cust = Customer(
+        name="CUST_NON_CANCEL",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/SHEET_CANCEL_1234567890/edit#gid=20",
+        is_active=True,
+    )
+    db.add(cust)
+    db.flush()
+
+    # TKQC A: Meta 60tr, Sheet 50tr (+10tr)
+    # TKQC B: Meta 60tr, Sheet 70tr (-10tr)
+    # Tổng Meta 120tr == Tổng Sheet 120tr nhưng vẫn phải bắt MISMATCH 2 TKQC!
+    db.add_all([
+        SyncedAdAccount(
+            via_profile_id=via.id, customer_id=cust.id, act_id="9200000001",
+            name="TK A", status_dot="LIVE", currency="VND", amount_spent=60000000.0, total_spend=60000000.0,
+        ),
+        SyncedAdAccount(
+            via_profile_id=via.id, customer_id=cust.id, act_id="9200000002",
+            name="TK B", status_dot="LIVE", currency="VND", amount_spent=60000000.0, total_spend=60000000.0,
+        ),
+    ])
+    db.commit()
+
+    def fake_tab(c, period=None, **kw):
+        if period == "2026-11":
+            return {
+                "tab": {
+                    "tab_source_totals": {"spend_vnd": {"value": "120000000"}},
+                    "c4_act_ids": ["9200000001", "9200000002"],
+                    "account_rows": [
+                        {"account_id": "9200000001", "spend_vnd": "50000000"},
+                        {"account_id": "9200000002", "spend_vnd": "70000000"},
+                    ],
+                }
+            }
+        return {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "120000000"}},
+                "c4_act_ids": ["9200000001", "9200000002"],
+                "account_rows": [
+                    {"account_id": "9200000001", "spend_vnd": "60000000"},
+                    {"account_id": "9200000002", "spend_vnd": "60000000"},
+                ],
+            }
+        }
+
+    monkeypatch.setattr("app.services.spend_reconciliation.read_customer_direct_sheet_tab", fake_tab)
+
+    recon_nov = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-11", save_cache=True)
+    recon_dec = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=True)
+    db.commit()
+
+    assert recon_nov["discrepancy_status"] == "MISMATCH"
+    assert recon_nov["mismatched_accounts_count"] == 2
+    assert recon_nov["abs_discrepancy"] == "20000000"
+    by_act = {a["act_id"]: a for a in recon_nov["accounts"]}
+    assert by_act["9200000001"]["reason"] == "SHEET_UNDER"
+    assert by_act["9200000001"]["diff"] == "10000000"
+    assert by_act["9200000002"]["reason"] == "SHEET_OVER"
+    assert by_act["9200000002"]["diff"] == "-10000000"
+
+    assert recon_dec["discrepancy_status"] == "MATCHED"
+    assert recon_dec["mismatched_accounts_count"] == 0
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res_nov = client.get("/api/v1/customers?month=2026-11")
+        assert res_nov.status_code == 200
+        row_nov = next(x for x in res_nov.json() if x["id"] == cust.id)
+        assert row_nov["discrepancy_month"] == "2026-11"
+        assert row_nov["discrepancy_status"] == "MISMATCH"
+        assert row_nov["mismatched_accounts_count"] == 2
+
+        res_dec = client.get("/api/v1/customers?month=2026-12")
+        assert res_dec.status_code == 200
+        row_dec = next(x for x in res_dec.json() if x["id"] == cust.id)
+        assert row_dec["discrepancy_month"] == "2026-12"
+        assert row_dec["discrepancy_status"] == "MATCHED"
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+

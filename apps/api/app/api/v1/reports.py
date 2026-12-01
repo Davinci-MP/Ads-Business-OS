@@ -56,6 +56,7 @@ def report_customer(
     customer_id: int,
     date_from: Optional[str] = Query(None, alias="from"),
     date_to: Optional[str] = Query(None, alias="to"),
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     report = reports.customer_report(
@@ -63,6 +64,7 @@ def report_customer(
         customer_id,
         date_from=_parse_date(date_from, "from"),
         date_to=_parse_date(date_to, "to"),
+        month=month,
     )
     if report.get("error"):
         raise HTTPException(status_code=404, detail=report["error"])

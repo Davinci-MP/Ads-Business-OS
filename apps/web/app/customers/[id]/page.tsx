@@ -118,12 +118,18 @@ type CustomerReport = {
   };
   spend_reconciliation?: {
     period: string;
+    discrepancy_month?: string;
     sheet_source: string;
     sheet_error?: string | null;
     sheet_spend: string | null;
     meta_spend: string;
     spend_discrepancy: string | null;
+    abs_discrepancy?: string | null;
     discrepancy_status: string;
+    crm_account_count?: number;
+    sheet_account_count?: number;
+    mismatched_accounts_count?: number;
+    discrepancy_summary?: string;
     currency: string;
     accounts: Array<{
       act_id: string;
@@ -134,6 +140,9 @@ type CustomerReport = {
       in_c4: boolean;
       meta_spend: string;
       sheet_row_spend: string | null;
+      diff?: string;
+      abs_diff?: string;
+      reason?: string;
     }>;
   };
   fee_note: string;
@@ -181,6 +190,13 @@ export default function CustomerDetailPage() {
   const [editPublicSheetUrl, setEditPublicSheetUrl] = useState("");
   const [reconcileBusy, setReconcileBusy] = useState(false);
   const [reconcileMsg, setReconcileMsg] = useState<string | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    if (typeof window !== "undefined") {
+      const m = new URLSearchParams(window.location.search).get("month");
+      if (m && /^\d{4}-\d{2}$/.test(m)) return m;
+    }
+    return new Date().toISOString().slice(0, 7);
+  });
 
   // Assign TKQC modal states
   const [assignSelection, setAssignSelection] = useState<string[]>([]);
@@ -193,7 +209,7 @@ export default function CustomerDetailPage() {
     setLoading(true);
     setError(null);
     const [repRes, bmRes, custRes, accRes] = await Promise.allSettled([
-      fetchJson<CustomerReport>(`/reports/customers/${id}`),
+      fetchJson<CustomerReport>(`/reports/customers/${id}?month=${encodeURIComponent(selectedMonth)}`),
       fetchJson<ClientBMPreference>(`/clients/${id}/bm-preferences`),
       fetchJson<Customer[]>("/customers"),
       loadAllAccounts(),
@@ -217,7 +233,7 @@ export default function CustomerDetailPage() {
     }
     if (accRes.status === "fulfilled") setAllAccounts(accRes.value);
     setLoading(false);
-  }, [id]);
+  }, [id, selectedMonth]);
 
   useEffect(() => {
     void loadAll();
@@ -901,36 +917,45 @@ export default function CustomerDetailPage() {
                   So sánh chi tiêu Sheet gửi khách với Meta CRM theo từng ID TKQC và backup an toàn vào Sheet Nội bộ (giữ nguyên ô công thức =).
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={reconcileBusy}
-                onClick={async () => {
-                  if (!id || reconcileBusy) return;
-                  setReconcileBusy(true);
-                  setReconcileMsg(null);
-                  try {
-                    const res = await postJson<{
-                      written_count: number;
-                      skipped_unchanged: number;
-                      item?: { status?: string; reason?: string; preserved_formula_cells?: string[] };
-                    }>(`/customers/${id}/reconcile-and-backup`, { dry_run: false });
-                    const st = res.item?.status || "DONE";
-                    const fCount = res.item?.preserved_formula_cells?.length || 0;
-                    setReconcileMsg(
-                      res.item?.reason ||
-                        `Đã đối soát & backup (${st}${fCount ? `, giữ nguyên ${fCount} ô công thức` : ""}).`
-                    );
-                    await loadAll();
-                  } catch (err) {
-                    setReconcileMsg(err instanceof Error ? err.message : "Không thể đối soát & backup.");
-                  } finally {
-                    setReconcileBusy(false);
-                  }
-                }}
-              >
-                {reconcileBusy ? "Đang đối soát…" : "↻ Đối soát & Backup ngay"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="month"
+                  aria-label="Tháng đối soát"
+                  value={selectedMonth}
+                  onChange={(e) => { if (e.target.value) setSelectedMonth(e.target.value); }}
+                  className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+                />
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={reconcileBusy}
+                  onClick={async () => {
+                    if (!id || reconcileBusy) return;
+                    setReconcileBusy(true);
+                    setReconcileMsg(null);
+                    try {
+                      const res = await postJson<{
+                        written_count: number;
+                        skipped_unchanged: number;
+                        item?: { status?: string; reason?: string; preserved_formula_cells?: string[] };
+                      }>(`/customers/${id}/reconcile-and-backup`, { dry_run: false, period: selectedMonth });
+                      const st = res.item?.status || "DONE";
+                      const fCount = res.item?.preserved_formula_cells?.length || 0;
+                      setReconcileMsg(
+                        res.item?.reason ||
+                          `Đã đối soát & backup tháng ${selectedMonth} (${st}${fCount ? `, giữ nguyên ${fCount} ô công thức` : ""}).`
+                      );
+                      await loadAll();
+                    } catch (err) {
+                      setReconcileMsg(err instanceof Error ? err.message : "Không thể đối soát & backup.");
+                    } finally {
+                      setReconcileBusy(false);
+                    }
+                  }}
+                >
+                  {reconcileBusy ? "Đang đối soát…" : "↻ Đối soát & Backup ngay"}
+                </button>
+              </div>
             </div>
             {reconcileMsg && (
               <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
@@ -939,29 +964,33 @@ export default function CustomerDetailPage() {
             )}
             {report.spend_reconciliation && (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                    <div className="text-xs font-bold uppercase text-slate-500">Sheet gửi khách</div>
+                    <div className="text-xs font-bold uppercase text-slate-500">TKQC gán CRM / Sheet</div>
                     <div className="mt-1 text-base font-extrabold tabular-nums">
+                      {report.spend_reconciliation.crm_account_count ?? 0} / {report.spend_reconciliation.sheet_account_count ?? 0} TKQC
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                    <div className="text-xs font-bold uppercase text-slate-500">Chi tiêu Meta vs Sheet</div>
+                    <div className="mt-1 text-sm font-extrabold tabular-nums">
+                      {moneyText(report.spend_reconciliation.meta_spend, report.spend_reconciliation.currency)}
+                      {" / "}
                       {report.spend_reconciliation.sheet_spend !== null
                         ? moneyText(report.spend_reconciliation.sheet_spend, report.spend_reconciliation.currency)
                         : "Chưa có số"}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                    <div className="text-xs font-bold uppercase text-slate-500">Meta CRM ({report.spend_reconciliation.period})</div>
-                    <div className="mt-1 text-base font-extrabold tabular-nums">
-                      {moneyText(report.spend_reconciliation.meta_spend, report.spend_reconciliation.currency)}
+                    <div className="text-xs font-bold uppercase text-slate-500">Số TKQC bị lệch</div>
+                    <div className={`mt-1 text-base font-extrabold tabular-nums ${(report.spend_reconciliation.mismatched_accounts_count ?? 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                      {report.spend_reconciliation.mismatched_accounts_count ?? 0} TKQC
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                    <div className="text-xs font-bold uppercase text-slate-500">Trạng thái đối soát</div>
-                    <div className="mt-1 text-base font-extrabold tabular-nums">
-                      {report.spend_reconciliation.discrepancy_status === "MATCHED"
-                        ? "✅ Khớp"
-                        : report.spend_reconciliation.discrepancy_status === "MISMATCH"
-                        ? `⚠️ Lệch ${Number(report.spend_reconciliation.spend_discrepancy || 0) >= 0 ? "+" : ""}${moneyText(report.spend_reconciliation.spend_discrepancy || "0", report.spend_reconciliation.currency)}`
-                        : "— Chưa đủ dữ liệu"}
+                    <div className="text-xs font-bold uppercase text-slate-500">Tổng lệch tuyệt đối</div>
+                    <div className={`mt-1 text-base font-extrabold tabular-nums ${Number(report.spend_reconciliation.abs_discrepancy || 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                      {moneyText(report.spend_reconciliation.abs_discrepancy || "0", report.spend_reconciliation.currency)}
                     </div>
                   </div>
                 </div>
@@ -970,25 +999,46 @@ export default function CustomerDetailPage() {
                     <table>
                       <thead>
                         <tr>
-                          <th>ID TKQC</th>
-                          <th>Tên tài khoản</th>
-                          <th>Trạng thái</th>
-                          <th className="text-right">Chi tiêu Meta CRM</th>
-                          <th className="text-right">Chi tiêu dòng Sheet</th>
+                          <th>ID TKQC &amp; Tên</th>
+                          <th>Có trên C4:C</th>
+                          <th className="text-right">Chi tiêu Meta</th>
+                          <th className="text-right">Chi tiêu Sheet</th>
+                          <th className="text-right">Chênh lệch (+/-)</th>
+                          <th>Kết luận</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {report.spend_reconciliation.accounts.map((acc) => (
-                          <tr key={acc.act_id}>
-                            <td className="mono">act_{acc.act_id}</td>
-                            <td>{acc.name}</td>
-                            <td>{acc.status_dot}</td>
-                            <td className="mono text-right tabular-nums">{moneyText(acc.meta_spend, acc.currency)}</td>
-                            <td className="mono text-right tabular-nums">
-                              {acc.sheet_row_spend !== null ? moneyText(acc.sheet_row_spend, acc.currency) : "—"}
-                            </td>
-                          </tr>
-                        ))}
+                        {report.spend_reconciliation.accounts.map((acc) => {
+                          const reason = acc.reason || "MATCHED";
+                          const diffNum = Number(acc.diff || 0);
+                          const reasonLabel =
+                            reason === "MISSING_ON_SHEET" ? "Thiếu ID trên Sheet" :
+                            reason === "SHEET_UNDER" ? "Sheet nhập thiếu" :
+                            reason === "SHEET_OVER" ? "Sheet nhập thừa" :
+                            reason === "MISSING_IN_CRM" ? "Thiếu trên CRM" :
+                            "Khớp";
+                          return (
+                            <tr key={acc.act_id}>
+                              <td>
+                                <div className="mono font-semibold">act_{acc.act_id}</div>
+                                <small className="table-muted">{acc.name}</small>
+                              </td>
+                              <td>{acc.in_c4 ? "✓ Có" : "✕ Thiếu"}</td>
+                              <td className="mono text-right tabular-nums">{moneyText(acc.meta_spend, acc.currency)}</td>
+                              <td className="mono text-right tabular-nums">
+                                {acc.sheet_row_spend !== null ? moneyText(acc.sheet_row_spend, acc.currency) : "—"}
+                              </td>
+                              <td className={`mono text-right font-bold tabular-nums ${reason !== "MATCHED" ? "text-rose-600" : ""}`}>
+                                {diffNum > 0 ? "+" : ""}{moneyText(acc.diff || "0", acc.currency)}
+                              </td>
+                              <td>
+                                <span className={`pill ${reason === "MATCHED" ? "good" : "warn"}`}>
+                                  {reason === "MATCHED" ? `✅ ${reasonLabel}` : `⚠️ ${reasonLabel}`}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
