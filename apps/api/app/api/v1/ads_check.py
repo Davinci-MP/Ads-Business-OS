@@ -729,6 +729,8 @@ adscheck_router = APIRouter(
 
 class SpendCapUpdateRequest(BaseModel):
     spend_cap: Optional[Decimal] = Field(None, ge=0)
+    source_mode: str = Field("api", description="'api' (Meta Chính thức) | 'token' (Cookie / EAAG / EAAB)")
+    access_token: Optional[str] = Field(None, description="Token EAAG/EAAB nhập tay (tùy chọn)")
 
 
 @adscheck_router.get("/data")
@@ -765,31 +767,43 @@ def update_ad_account_spend_cap_endpoint(
         raise HTTPException(404, f"Không tìm thấy tài khoản {clean_act}")
 
     currency = (acc.currency or "USD").upper()
+    mode = (body.source_mode or "api").strip().lower()
+    if mode not in {"api", "token"}:
+        mode = "api"
     conn = build_job_connector(db)
     last_err: Optional[str] = None
     updated = False
 
-    if not mock_blocked(conn):
-        try:
-            conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
-            updated = True
-        except MetaAPIError as exc:
-            last_err = str(exc)
-
-    # Fallback: dùng Token EAAG / EAAB của VIA gắn với TKQC
-    if not updated and acc.via_profile_id:
-        via = db.get(ViaProfile, acc.via_profile_id)
-        if via and via.encrypted_credentials:
+    if mode == "api":
+        if not mock_blocked(conn):
             try:
-                creds = decrypt_via_credentials(via.encrypted_credentials)
-                raw_tok = creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token")
-                tok = str(raw_tok).strip() if raw_tok else ""
-                if tok:
-                    via_conn = MetaAdsConnector(access_token=tok, use_mock=False)
-                    via_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
-                    updated = True
+                conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
+                updated = True
+            except MetaAPIError as exc:
+                last_err = str(exc)
+    else:
+        manual_tok = str(body.access_token or "").strip()
+        if manual_tok:
+            try:
+                manual_conn = MetaAdsConnector(access_token=manual_tok, use_mock=False)
+                manual_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
+                updated = True
             except Exception as exc:
                 last_err = str(exc)
+
+        if not updated and acc.via_profile_id:
+            via = db.get(ViaProfile, acc.via_profile_id)
+            if via and via.encrypted_credentials:
+                try:
+                    creds = decrypt_via_credentials(via.encrypted_credentials)
+                    raw_tok = creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token")
+                    tok = str(raw_tok).strip() if raw_tok else ""
+                    if tok:
+                        via_conn = MetaAdsConnector(access_token=tok, use_mock=False)
+                        via_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
+                        updated = True
+                except Exception as exc:
+                    last_err = str(exc)
 
     if not updated and conn.mode == "mock" and settings.app_env != "production":
         # Local mock mode fallback
@@ -812,6 +826,7 @@ def update_ad_account_spend_cap_endpoint(
 
 
 class BridgeFallbackScanRequest(BaseModel):
+    source_mode: str = Field("token", description="'api' (Meta Chính thức) | 'token' (Cookie / EAAG / EAAB)")
     access_token: Optional[str] = Field(None, description="Token EAAG/EAAB nhập tay hoặc từ trình duyệt")
     via_uid: Optional[str] = Field(None, description="UID của VIA đang mở")
     act_ids: Optional[list[str]] = Field(None, description="Danh sách ID tài khoản cần quét chi tiết")
@@ -821,6 +836,8 @@ class BridgeSpendCapSyncRequest(BaseModel):
     act_id: str
     spend_cap: Optional[Decimal] = Field(None, ge=0)
     update_on_meta: bool = False
+    source_mode: str = Field("token", description="'api' | 'token'")
+    access_token: Optional[str] = None
 
 
 bridge_adscheck_router = APIRouter(
@@ -840,32 +857,40 @@ def bridge_fallback_scan_endpoint(
     from app.services.meta_tokens import build_job_connector, mock_blocked
     from app.services.via_manager import decrypt_via_credentials
 
+    mode = (body.source_mode or "token").strip().lower()
+    if mode not in {"api", "token"}:
+        mode = "token"
     tok = str(body.access_token or "").strip()
     conn: Optional[MetaAdsConnector] = None
     source = "server_api"
 
-    if tok:
-        conn = MetaAdsConnector(access_token=tok, use_mock=False)
-        source = "manual_token"
-    elif body.via_uid:
-        via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
-        if via and via.encrypted_credentials:
-            try:
-                creds = decrypt_via_credentials(via.encrypted_credentials)
-                via_tok = str(
-                    creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token") or ""
-                ).strip()
-                if via_tok:
-                    conn = MetaAdsConnector(access_token=via_tok, use_mock=False)
-                    source = "via_stored_token"
-            except Exception:
-                pass
-
-    if conn is None:
+    if mode == "api":
         sys_conn = build_job_connector(db)
         if not mock_blocked(sys_conn):
             conn = sys_conn
             source = "server_system_token" if sys_conn.mode != "mock" else "mock"
+    else:
+        if tok:
+            conn = MetaAdsConnector(access_token=tok, use_mock=False)
+            source = "manual_token"
+        elif body.via_uid:
+            via = db.scalar(select(ViaProfile).where(ViaProfile.uid == str(body.via_uid).strip()))
+            if via and via.encrypted_credentials:
+                try:
+                    creds = decrypt_via_credentials(via.encrypted_credentials)
+                    via_tok = str(
+                        creds.get("access_token") or creds.get("eaag_token") or creds.get("eaab_token") or ""
+                    ).strip()
+                    if via_tok:
+                        conn = MetaAdsConnector(access_token=via_tok, use_mock=False)
+                        source = "via_stored_token"
+                except Exception:
+                    pass
+        if conn is None and settings.app_env != "production":
+            sys_conn = build_job_connector(db)
+            if sys_conn.mode == "mock":
+                conn = sys_conn
+                source = "mock"
 
     items: list[dict[str, Any]] = []
     api_error: Optional[str] = None
@@ -935,7 +960,11 @@ def bridge_spend_cap_endpoint(
     if body.update_on_meta:
         return update_ad_account_spend_cap_endpoint(
             act_id=clean_act,
-            body=SpendCapUpdateRequest(spend_cap=body.spend_cap),
+            body=SpendCapUpdateRequest(
+                spend_cap=body.spend_cap,
+                source_mode=body.source_mode,
+                access_token=body.access_token,
+            ),
             db=db,
         )
 
