@@ -4089,22 +4089,43 @@ def ingest_extension_payload(
             _, parent_bm_id = classify_account_type(account)
             _merge_payload_account(account, parent_bm_id)
 
+    def _clip_str(val: Any, max_len: int) -> Optional[str]:
+        if val is None:
+            return None
+        s = str(val).strip()
+        return s[:max_len] if s else None
+
     ad_accounts_list = list(accounts_by_id.values())
     if ad_accounts_list and isinstance(ad_accounts_list, list):
+        all_act_ids = [
+            str(a.get("act_id") or a.get("id") or a.get("account_id") or "").replace("act_", "").strip()[:64]
+            for a in ad_accounts_list
+        ]
+        all_act_ids = [x for x in all_act_ids if x]
+        existing_accs_by_act_id: dict[str, SyncedAdAccount] = {}
+        if all_act_ids:
+            # Batch-load hiện có 1 lần duy nhất thay vì N+1 query trong vòng lặp
+            for chunk_start in range(0, len(all_act_ids), 500):
+                chunk_ids = all_act_ids[chunk_start : chunk_start + 500]
+                for row in session.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_(chunk_ids))).all():
+                    existing_accs_by_act_id[row.act_id] = row
+
+        new_snapshots: list[AdAccountSnapshot] = []
         for acc in ad_accounts_list:
-            act_id = str(acc.get("act_id") or acc.get("id") or acc.get("account_id") or "").replace("act_", "").strip()
+            act_id = str(acc.get("act_id") or acc.get("id") or acc.get("account_id") or "").replace("act_", "").strip()[:64]
             if not act_id:
                 continue
-            synced_acc = session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act_id))
+            synced_acc = existing_accs_by_act_id.get(act_id)
             if not synced_acc:
                 synced_acc = SyncedAdAccount(via_profile_id=via.id, act_id=act_id, customer_id=default_customer_id)
                 session.add(synced_acc)
+                existing_accs_by_act_id[act_id] = synced_acc
             else:
                 if synced_acc.via_profile_id is None:
                     synced_acc.via_profile_id = via.id
                 if default_customer_id is not None and synced_acc.customer_id is None:
                     synced_acc.customer_id = default_customer_id
-            synced_acc.name = acc.get("name") or synced_acc.name or f"Tài khoản {act_id}"
+            synced_acc.name = _clip_str(acc.get("name"), 255) or synced_acc.name or f"Tài khoản {act_id}"
 
             raw_stat = acc.get("account_status") if acc.get("account_status") is not None else acc.get("status")
             stat_num, stat_dot = normalize_account_status_and_dot(raw_stat, acc.get("status_dot"))
@@ -4112,7 +4133,7 @@ def ingest_extension_payload(
             synced_acc.status_dot = stat_dot
 
             if acc.get("currency"):
-                synced_acc.currency = str(acc["currency"]).strip().upper()
+                synced_acc.currency = str(acc["currency"]).strip().upper()[:16]
             elif not synced_acc.currency:
                 synced_acc.currency = "VND"
 
@@ -4297,11 +4318,8 @@ def ingest_extension_payload(
                 synced_acc.pixel_list = acc.get("pixel_list") or acc.get("pixels")
 
             synced_acc.last_report_synced_at = now
-            session.flush()
-
-            session.add(
+            new_snapshots.append(
                 AdAccountSnapshot(
-                    ad_account_id=synced_acc.id,
                     act_id=act_id,
                     total_spend=float(synced_acc.total_spend or 0),
                     balance=float(synced_acc.balance or 0),
@@ -4312,31 +4330,49 @@ def ingest_extension_payload(
                     source="EXTENSION_INGEST",
                 )
             )
+        session.flush()
+        for snap in new_snapshots:
+            acc_obj = existing_accs_by_act_id.get(snap.act_id)
+            if acc_obj is not None:
+                snap.ad_account_id = acc_obj.id
+        if new_snapshots:
+            session.add_all(new_snapshots)
 
-    # 4. Upsert SyncedBMs từ payload
+    # 4. Upsert SyncedBMs từ payload (Batch Query)
     bm_items = _payload_items(bms_list)
     if bm_items:
+        all_bm_ids = [
+            str(b.get("bm_id") or b.get("business_id") or b.get("id") or "").strip()[:64]
+            for b in bm_items
+        ]
+        all_bm_ids = [x for x in all_bm_ids if x]
+        existing_bms_by_id: dict[str, SyncedBM] = {}
+        if all_bm_ids:
+            for row in session.scalars(
+                select(SyncedBM).where(SyncedBM.via_profile_id == via.id, SyncedBM.bm_id.in_(all_bm_ids))
+            ).all():
+                existing_bms_by_id[row.bm_id] = row
+
         for bm in bm_items:
-            bm_id = str(bm.get("bm_id") or bm.get("business_id") or bm.get("id") or "").strip()
+            bm_id = str(bm.get("bm_id") or bm.get("business_id") or bm.get("id") or "").strip()[:64]
             if not bm_id:
                 continue
-            synced_bm = session.scalar(
-                select(SyncedBM).where(
-                    SyncedBM.bm_id == bm_id,
-                    SyncedBM.via_profile_id == via.id,
-                )
-            )
+            synced_bm = existing_bms_by_id.get(bm_id)
             if not synced_bm:
                 synced_bm = SyncedBM(via_profile_id=via.id, bm_id=bm_id)
                 session.add(synced_bm)
-            synced_bm.name = bm.get("name") or synced_bm.name or f"BM {bm_id}"
-            synced_bm.verified_status = str(bm.get("verification_status") or bm.get("verified_status") or "not_verified")
+                existing_bms_by_id[bm_id] = synced_bm
+            synced_bm.name = _clip_str(bm.get("name"), 255) or synced_bm.name or f"BM {bm_id}"
+            synced_bm.verified_status = str(bm.get("verification_status") or bm.get("verified_status") or "not_verified")[:32]
             if bm.get("created_year"):
                 synced_bm.created_year = str(bm["created_year"])[:16]
             elif bm.get("created_time"):
                 synced_bm.created_year = str(bm["created_time"])[:4]
             if bm.get("ad_account_count") is not None:
-                synced_bm.ad_account_count = max(synced_bm.ad_account_count or 0, int(bm["ad_account_count"]))
+                try:
+                    synced_bm.ad_account_count = max(synced_bm.ad_account_count or 0, int(bm["ad_account_count"]))
+                except (ValueError, TypeError):
+                    pass
             mapped_count = sum(1 for account in ad_accounts_list if str(account.get("bm_id") or account.get("owner_bm_id") or account.get("linked_bm_id") or "") == bm_id)
             synced_bm.ad_account_count = max(synced_bm.ad_account_count or 0, mapped_count)
             if bm.get("hidden_admin_count") is not None:
@@ -4346,33 +4382,44 @@ def ingest_extension_payload(
                     pass
             synced_bm.updated_at = now
 
-    # 5. Upsert SyncedPages từ payload
+    # 5. Upsert SyncedPages từ payload (Batch Query)
     pages_list = d.get("fanpages") if d.get("fanpages") is not None else d.get("pages")
     page_items = _payload_items(pages_list)
     if page_items:
+        all_page_ids = [str(p.get("page_id") or p.get("id") or "").strip()[:64] for p in page_items]
+        all_page_ids = [x for x in all_page_ids if x]
+        existing_pages_by_id: dict[str, SyncedPage] = {}
+        if all_page_ids:
+            for row in session.scalars(
+                select(SyncedPage).where(SyncedPage.via_profile_id == via.id, SyncedPage.page_id.in_(all_page_ids))
+            ).all():
+                existing_pages_by_id[row.page_id] = row
+
         for p in page_items:
-            page_id = str(p.get("page_id") or p.get("id") or "").strip()
+            page_id = str(p.get("page_id") or p.get("id") or "").strip()[:64]
             if not page_id:
                 continue
-            synced_page = session.scalar(
-                select(SyncedPage).where(
-                    SyncedPage.page_id == page_id,
-                    SyncedPage.via_profile_id == via.id,
-                )
-            )
+            synced_page = existing_pages_by_id.get(page_id)
             if not synced_page:
                 synced_page = SyncedPage(via_profile_id=via.id, page_id=page_id)
                 session.add(synced_page)
-            synced_page.name = p.get("name") or synced_page.name or f"Page {page_id}"
+                existing_pages_by_id[page_id] = synced_page
+            synced_page.name = _clip_str(p.get("name"), 255) or synced_page.name or f"Page {page_id}"
             if p.get("category"):
                 synced_page.category = str(p["category"])[:128]
-            likes = int(p.get("fan_count") or p.get("likes_count") or 0)
+            try:
+                likes = int(p.get("fan_count") or p.get("likes_count") or 0)
+            except (ValueError, TypeError):
+                likes = 0
             synced_page.likes_count = likes
-            synced_page.followers_count = int(p.get("followers_count") or likes)
+            try:
+                synced_page.followers_count = int(p.get("followers_count") or likes)
+            except (ValueError, TypeError):
+                synced_page.followers_count = likes
             if p.get("is_published") is not None:
                 synced_page.is_published = bool(p["is_published"])
             if p.get("appeal_status"):
-                synced_page.appeal_status = str(p["appeal_status"]).strip().upper()
+                synced_page.appeal_status = str(p["appeal_status"]).strip().upper()[:64]
             synced_page.updated_at = now
 
     # 6. Kích hoạt Backend Asset Discovery & Concurrent Deep Sweep nếu accounts rỗng hoặc có BMs cần quét (chỉ khi run_deep_sync=True)
@@ -4398,9 +4445,9 @@ def ingest_extension_payload(
     db_acc_cnt = session.scalar(select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.via_profile_id == via.id)) or 0
     db_bm_cnt = session.scalar(select(func.count(SyncedBM.id)).where(SyncedBM.via_profile_id == via.id)) or 0
     db_page_cnt = session.scalar(select(func.count(SyncedPage.id)).where(SyncedPage.via_profile_id == via.id)) or 0
-    via.ad_account_count = max(db_acc_cnt, len(ad_accounts_list))
-    via.bm_count = max(db_bm_cnt, len(bm_items))
-    via.page_count = max(db_page_cnt, len(page_items))
+    via.ad_account_count = max(via.ad_account_count or 0, db_acc_cnt, len(ad_accounts_list)) if ad_accounts_list else max(via.ad_account_count or 0, db_acc_cnt)
+    via.bm_count = max(via.bm_count or 0, db_bm_cnt, len(bm_items)) if bm_items else max(via.bm_count or 0, db_bm_cnt)
+    via.page_count = max(via.page_count or 0, db_page_cnt, len(page_items)) if page_items else max(via.page_count or 0, db_page_cnt)
 
     session.commit()
     session.refresh(via)

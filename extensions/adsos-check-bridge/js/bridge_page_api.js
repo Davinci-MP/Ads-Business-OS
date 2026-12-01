@@ -32,7 +32,7 @@
   }
 
   window.AdsosExtensionBridge = {
-    version: "2.3.1",
+    version: "2.3.2",
     getSession: (forceRefresh = false) => callBridge("getSession", { forceRefresh }),
     getSecurityTokens: (forceRefresh = true) => callBridge("getSecurityTokens", { forceRefresh }),
     scanAccounts: (manualToken = "") => callBridge("scanAccounts", { manualToken }),
