@@ -25,6 +25,7 @@ class Customer(Base):
     name: Mapped[str] = mapped_column(String(255), unique=True)
     telegram_chat_id: Mapped[Optional[str]] = mapped_column(String(64))
     telegram_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    group_chat_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     fee_rate: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=DEFAULT_FEE_RATE)
     recon_mode: Mapped[str] = mapped_column(String(32), default=RECON_SIMPLE_FEE)
     profit_share_enabled: Mapped[bool] = mapped_column(Boolean, default=False)

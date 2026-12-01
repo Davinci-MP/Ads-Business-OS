@@ -109,7 +109,7 @@ def test_cskh_4_commands_callbacks_and_isolation(db):
     assert "KHACH_MOT" in cb_bal["text"]
     assert "2,500,000 đ" in cb_bal["text"]
     assert "2027-01-09" in cb_bal["text"]
-    assert len(tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]) == 2
+    assert len(tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]) == 3
 
     # 2. Khách 1 bấm /accounts -> chỉ thấy TKQC của Khách 1 (Tổng 2, LIVE 1), không thấy TK_C2_LIVE
     cb_acc = bot.process_update(

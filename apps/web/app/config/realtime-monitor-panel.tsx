@@ -5,6 +5,7 @@ import { fetchJson, putJson } from "../../lib/api";
 
 export type RealtimeConfig = {
   usdt_trc20_address: string;
+  bank_bin: string;
   bank_name: string;
   bank_account_number: string;
   bank_account_holder: string;
@@ -17,6 +18,7 @@ export type RealtimeConfig = {
 
 export const EMPTY_REALTIME_CONFIG: RealtimeConfig = {
   usdt_trc20_address: "",
+  bank_bin: "",
   bank_name: "",
   bank_account_number: "",
   bank_account_holder: "",
@@ -125,6 +127,16 @@ export function RealtimeMonitorConfigPanel({
                     placeholder="VD: Techcombank / Vietcombank"
                     value={form.bank_name}
                     onChange={(e) => setForm({ ...form, bank_name: e.target.value })}
+                    className="w-full"
+                  />
+                </label>
+                <label className="grid gap-1 text-xs font-semibold">
+                  <span>Mã ngân hàng VietQR (bank_bin)</span>
+                  <input
+                    type="text"
+                    placeholder="VD: VCB, TCB, MB, ACB, BIDV, VPB"
+                    value={form.bank_bin}
+                    onChange={(e) => setForm({ ...form, bank_bin: e.target.value })}
                     className="w-full"
                   />
                 </label>

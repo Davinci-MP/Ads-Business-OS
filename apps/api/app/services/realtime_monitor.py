@@ -571,3 +571,102 @@ def stop_all_customer_campaigns(
         "failed_count": len(failed),
         "message": cust_msg,
     }
+
+
+def notify_customer_ad_account_changes(
+    session: Session,
+    notifier: Optional[TelegramBotConnector] = None,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Thông báo biến động TKQC tức thì cho Khách (DIE/Hạn chế hoặc mới được cấp TKQC)."""
+    from app.models.via import SyncedAdAccount
+    from app.services.app_settings import is_telegram_role_permitted
+
+    if not is_telegram_role_permitted(session, "customer_linked", "customer_ad_account_alerts"):
+        return {"checked": 0, "alerts": 0, "skipped_disabled": True}
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    vn_date = current.astimezone(VN_TZ).date()
+
+    accounts = session.scalars(
+        select(SyncedAdAccount).where(SyncedAdAccount.customer_id.isnot(None))
+    ).all()
+    if not accounts:
+        return {"checked": 0, "alerts": 0}
+
+    cust_ids = {int(a.customer_id) for a in accounts if a.customer_id is not None}
+    customers = {
+        c.id: c
+        for c in session.scalars(select(Customer).where(Customer.id.in_(cust_ids), Customer.is_active.is_(True))).all()
+    }
+
+    alerted = 0
+    for acc in accounts:
+        cust = customers.get(acc.customer_id) if acc.customer_id is not None else None
+        if cust is None:
+            continue
+
+        act_clean = str(acc.act_id or "").removeprefix("act_")
+        is_die = (acc.account_status is not None and acc.account_status != 1) or (
+            str(acc.status_dot or "").upper() == "DIE"
+        )
+        is_new_active = (
+            not is_die
+            and acc.account_status == 1
+            and acc.created_at is not None
+            and (current - (acc.created_at.replace(tzinfo=timezone.utc) if acc.created_at.tzinfo is None else acc.created_at)).total_seconds() <= 86400
+        )
+
+        event_type: Optional[str] = None
+        if is_die:
+            event_type = "DIE"
+        elif is_new_active:
+            event_type = "NEW"
+        if event_type is None:
+            continue
+
+        idem_key = f"cust_acc:{vn_date.isoformat()}:{act_clean}:{event_type}:{cust.id}"
+        if session.scalar(select(RealtimeAlertLog.id).where(RealtimeAlertLog.idempotency_key == idem_key)):
+            continue
+
+        session.add(
+            RealtimeAlertLog(
+                alert_type=f"CUSTOMER_AD_ACCOUNT_{event_type}",
+                idempotency_key=idem_key,
+                customer_id=cust.id,
+                severity="CRITICAL" if event_type == "DIE" else "INFO",
+                detail_json={"act_id": act_clean, "name": acc.name, "account_status": acc.account_status},
+            )
+        )
+
+        if event_type == "DIE":
+            text = (
+                f"🚨 <b>CẢNH BÁO TÀI KHOẢN QUẢNG CÁO DIE / HẠN CHẾ</b>\n"
+                f"• Khách hàng: <b>{html.escape(cust.name)}</b>\n"
+                f"• TKQC: <b>{html.escape(acc.name or act_clean)}</b> (<code>{html.escape(act_clean)}</code>)\n"
+                f"• Trạng thái: <b>DIE / Vô hiệu hóa</b>"
+            )
+        else:
+            text = (
+                f"🆕 <b>CẤP TÀI KHOẢN QUẢNG CÁO MỚI</b>\n"
+                f"• Khách hàng: <b>{html.escape(cust.name)}</b>\n"
+                f"• TKQC: <b>{html.escape(acc.name or act_clean)}</b> (<code>{html.escape(act_clean)}</code>)\n"
+                f"• Trạng thái: <b>LIVE</b>"
+            )
+
+        sent_targets: set[str] = set()
+        priv_cid = (cust.telegram_chat_id or "").strip()
+        if priv_cid and not priv_cid.startswith("-") and (cust.telegram_username or "").strip().lstrip("@"):
+            _send_or_queue(session, notifier, priv_cid, text)
+            sent_targets.add(priv_cid)
+        grp_cid = (cust.group_chat_id or "").strip()
+        if grp_cid and grp_cid not in sent_targets:
+            _send_or_queue(session, notifier, grp_cid, text)
+            sent_targets.add(grp_cid)
+        if sent_targets:
+            alerted += 1
+
+    session.flush()
+    return {"checked": len(accounts), "alerts": alerted}

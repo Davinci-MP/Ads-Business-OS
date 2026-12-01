@@ -115,6 +115,46 @@ def _pick_best_tab_for_customer(
     return best_tab
 
 
+def parse_partner_leader_ids(raw: Any) -> list[str]:
+    """Chuẩn hóa danh sách Telegram User ID hoặc @username của Leader Team đối tác."""
+    import json
+
+    items: list[str] = []
+    if raw is None:
+        return items
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return items
+        if stripped.startswith("["):
+            try:
+                loaded = json.loads(stripped)
+                if isinstance(loaded, list):
+                    raw = loaded
+            except Exception:
+                raw = [s for s in stripped.split(",")]
+        else:
+            raw = [s for s in re.split(r"[,\n;]+", stripped)]
+    if isinstance(raw, list):
+        seen: set[str] = set()
+        for entry in raw:
+            val = str(entry or "").strip()
+            if not val:
+                continue
+            norm = val.lower()
+            if norm not in seen:
+                seen.add(norm)
+                items.append(val)
+    return items
+
+
+def serialize_partner_leader_ids(raw: Any) -> Optional[str]:
+    import json
+
+    items = parse_partner_leader_ids(raw)
+    return json.dumps(items) if items else None
+
+
 def list_teams(session: Session) -> list[dict[str, Any]]:
     teams = session.scalars(select(Team).order_by(Team.id.desc())).all()
     counts = dict(
@@ -131,6 +171,8 @@ def list_teams(session: Session) -> list[dict[str, Any]]:
             "company_name": t.company_name,
             "sheet_url": t.sheet_url,
             "spreadsheet_id": t.spreadsheet_id,
+            "group_chat_id": t.group_chat_id,
+            "partner_leader_ids": parse_partner_leader_ids(t.partner_leader_ids_json),
             "last_sheet_sync_at": t.last_sheet_sync_at.isoformat() if t.last_sheet_sync_at else None,
             "is_active": t.is_active,
             "note": t.note,
@@ -163,6 +205,8 @@ def get_team_detail(session: Session, team_id: int) -> dict[str, Any]:
             "company_name": team.company_name,
             "sheet_url": team.sheet_url,
             "spreadsheet_id": team.spreadsheet_id,
+            "group_chat_id": team.group_chat_id,
+            "partner_leader_ids": parse_partner_leader_ids(team.partner_leader_ids_json),
             "last_sheet_sync_at": team.last_sheet_sync_at.isoformat() if team.last_sheet_sync_at else None,
             "is_active": team.is_active,
             "note": team.note,

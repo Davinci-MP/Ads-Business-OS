@@ -25,7 +25,7 @@ from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
-from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage
+from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage, TopupSubmission
 from app.services.app_settings import (
     AppSettingsError,
     get_daily_broadcast_config,
@@ -627,6 +627,7 @@ def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depe
 
 class RealtimeMonitorConfigUpdate(BaseModel):
     usdt_trc20_address: str = ""
+    bank_bin: str = ""
     bank_name: str = ""
     bank_account_number: str = ""
     bank_account_holder: str = ""
@@ -692,6 +693,75 @@ def send_test_daily_report(body: DailyReportTestRequest, db: Session = Depends(g
     except (TelegramAPIError, TelegramDeliveryPaused) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"success": True, "customer_id": cust.id, "chat_id": chat_id, "result": res, "html": html_msg}
+
+
+class TopupReviewRequest(BaseModel):
+    approve: bool = True
+
+
+@router.get("/topup-submissions", dependencies=[Depends(require_telegram_admin)])
+def list_topup_submissions(
+    status: Optional[str] = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    from app.models.customer import Customer
+    from app.models.team import Team
+
+    q = select(TopupSubmission).order_by(desc(TopupSubmission.id)).limit(limit)
+    if status:
+        q = q.where(TopupSubmission.status == status.upper())
+    rows = db.scalars(q).all()
+    cust_ids = {r.customer_id for r in rows if r.customer_id}
+    team_ids = {r.team_id for r in rows if r.team_id}
+    cust_map = {
+        c.id: c.name
+        for c in (db.scalars(select(Customer).where(Customer.id.in_(cust_ids))).all() if cust_ids else [])
+    }
+    team_map = {
+        t.id: t.name
+        for t in (db.scalars(select(Team).where(Team.id.in_(team_ids))).all() if team_ids else [])
+    }
+    return [
+        {
+            "id": r.id,
+            "team_id": r.team_id,
+            "team_name": team_map.get(r.team_id) if r.team_id else None,
+            "customer_id": r.customer_id,
+            "customer_name": cust_map.get(r.customer_id) if r.customer_id else None,
+            "group_chat_id": r.group_chat_id,
+            "sender_user_id": r.sender_user_id,
+            "sender_username": r.sender_username,
+            "caption": r.caption,
+            "telegram_file_id": r.telegram_file_id,
+            "txid": r.txid,
+            "status": r.status,
+            "reviewed_by": r.reviewed_by,
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/topup-submissions/{submission_id}/review", dependencies=[Depends(require_telegram_admin)])
+def review_topup_submission_endpoint(
+    submission_id: int,
+    body: TopupReviewRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    connector = get_configured_telegram_connector(db)
+    res = TelegramBotAgent.review_topup_submission(
+        db,
+        submission_id,
+        approve=body.approve,
+        actor="web_admin",
+        notifier=connector,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message") or "Không xử lý được phiếu bill")
+    db.commit()
+    return res
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---

@@ -139,6 +139,42 @@ class TelegramBotConnector:
             pass
         return {"mode": "live", "ok": True}
 
+    def send_photo(
+        self,
+        chat_id: Any,
+        photo: str,
+        *,
+        caption: Optional[str] = None,
+        parse_mode: str = "HTML",
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Gửi ảnh (URL hoặc file_id) kèm caption tới chat_id."""
+        if self._use_mock:
+            entry: dict[str, Any] = {"chat_id": chat_id, "photo": photo, "text": caption or ""}
+            if reply_markup is not None:
+                entry["reply_markup"] = reply_markup
+            self.sent_messages.append(entry)
+            return {"mode": "mock", "queued": True}
+        if not self._token:
+            raise TelegramAPIError("Thiếu token Bot Telegram")
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "photo": photo,
+            "parse_mode": parse_mode,
+        }
+        if caption:
+            payload["caption"] = caption
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        response = httpx.post(
+            f"https://api.telegram.org/bot{self._token}/sendPhoto",
+            json=payload,
+            timeout=self._timeout,
+        )
+        if response.status_code != 200:
+            raise TelegramAPIError(f"Telegram API lỗi sendPhoto ({response.status_code}): {response.text}")
+        return {"mode": "live", "ok": True}
+
     def send_admin_message(
         self,
         text: str,

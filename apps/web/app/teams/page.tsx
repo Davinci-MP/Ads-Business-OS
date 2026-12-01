@@ -12,6 +12,8 @@ type TeamSummary = {
   company_name: string | null;
   sheet_url: string | null;
   spreadsheet_id: string | null;
+  group_chat_id?: string | null;
+  partner_leader_ids?: string[];
   last_sheet_sync_at: string | null;
   is_active: boolean;
   note: string | null;
@@ -37,6 +39,8 @@ type TeamDetail = {
     company_name: string | null;
     sheet_url: string | null;
     spreadsheet_id: string | null;
+    group_chat_id?: string | null;
+    partner_leader_ids?: string[];
     last_sheet_sync_at: string | null;
     is_active: boolean;
     note: string | null;
@@ -66,10 +70,14 @@ export default function TeamsPage() {
   const [newName, setNewName] = useState("");
   const [newCompany, setNewCompany] = useState("");
   const [newSheetUrl, setNewSheetUrl] = useState("");
+  const [newGroupChatId, setNewGroupChatId] = useState("");
+  const [newLeaderIds, setNewLeaderIds] = useState("");
   const [showEditTeam, setShowEditTeam] = useState(false);
   const [editTeamName, setEditTeamName] = useState("");
   const [editTeamCompany, setEditTeamCompany] = useState("");
   const [editTeamSheetUrl, setEditTeamSheetUrl] = useState("");
+  const [editGroupChatId, setEditGroupChatId] = useState("");
+  const [editLeaderIds, setEditLeaderIds] = useState("");
 
   // Assign Customers modal
   const [showAssign, setShowAssign] = useState(false);
@@ -158,11 +166,15 @@ export default function TeamsPage() {
         name: newName,
         company_name: newCompany || null,
         sheet_url: newSheetUrl || null,
+        group_chat_id: newGroupChatId.trim() || null,
+        partner_leader_ids: newLeaderIds,
       });
       setShowCreate(false);
       setNewName("");
       setNewCompany("");
       setNewSheetUrl("");
+      setNewGroupChatId("");
+      setNewLeaderIds("");
       setSelectedId(res.id);
       setNotice(`Đã tạo Team ${res.name}.`);
       await loadTeams();
@@ -236,6 +248,8 @@ export default function TeamsPage() {
         name: editTeamName,
         company_name: editTeamCompany || null,
         sheet_url: editTeamSheetUrl || null,
+        group_chat_id: editGroupChatId.trim() || null,
+        partner_leader_ids: editLeaderIds,
       });
       setShowEditTeam(false);
       setNotice("Đã cập nhật thông tin Team & Link Sheet.");
@@ -410,6 +424,8 @@ export default function TeamsPage() {
                       setEditTeamName(detail.team.name);
                       setEditTeamCompany(detail.team.company_name || "");
                       setEditTeamSheetUrl(detail.team.sheet_url || "");
+                      setEditGroupChatId(detail.team.group_chat_id || "");
+                      setEditLeaderIds((detail.team.partner_leader_ids || []).join(", "));
                       setShowEditTeam(true);
                     }}
                   >
@@ -591,6 +607,24 @@ export default function TeamsPage() {
                 placeholder="https://docs.google.com/spreadsheets/d/..."
               />
             </label>
+            <label>
+              Group Chat ID (-100...)
+              <input
+                type="text"
+                value={newGroupChatId}
+                onChange={(e) => setNewGroupChatId(e.target.value)}
+                placeholder="VD: -1001234567890"
+              />
+            </label>
+            <label>
+              Telegram ID / @username Leader giữ ngân sách
+              <input
+                type="text"
+                value={newLeaderIds}
+                onChange={(e) => setNewLeaderIds(e.target.value)}
+                placeholder="VD: 712345678, @leader_a (cách nhau dấu phẩy)"
+              />
+            </label>
             <div className="form-footer">
               <button type="button" className="btn" onClick={() => setShowCreate(false)}>Hủy</button>
               <button type="submit" className="btn primary">Tạo Team</button>
@@ -617,6 +651,24 @@ export default function TeamsPage() {
                 value={editTeamSheetUrl}
                 onChange={(e) => setEditTeamSheetUrl(e.target.value)}
                 placeholder="https://docs.google.com/spreadsheets/d/..."
+              />
+            </label>
+            <label>
+              Group Chat ID (-100...)
+              <input
+                type="text"
+                value={editGroupChatId}
+                onChange={(e) => setEditGroupChatId(e.target.value)}
+                placeholder="VD: -1001234567890"
+              />
+            </label>
+            <label>
+              Telegram ID / @username Leader giữ ngân sách
+              <input
+                type="text"
+                value={editLeaderIds}
+                onChange={(e) => setEditLeaderIds(e.target.value)}
+                placeholder="VD: 712345678, @leader_a (cách nhau dấu phẩy)"
               />
             </label>
             <div className="form-footer">

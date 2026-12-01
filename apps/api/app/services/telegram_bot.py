@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Các lệnh còn lại (/status, /khoatk, /set_bm, /lencamp...) chỉ dành cho nhân viên.
 CUSTOMER_COMMANDS = {
     "/start", "/help", "/myid", "/balance", "/accounts",
-    "/stopads", "/tk", "/taikhoan", "/baocao", "/report",
+    "/nap", "/stopads", "/tk", "/taikhoan", "/baocao", "/report",
 }
 PUBLIC_COMMANDS = {"/myid"}
 ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan"}
@@ -55,6 +55,9 @@ _CUSTOMER_MENU_MARKUP = {
         ],
         [
             {"text": "📊 Tài khoản còn live", "callback_data": "/accounts"},
+            {"text": "💳 Nạp tiền ngay", "callback_data": "/nap"},
+        ],
+        [
             {"text": "📘 Hướng dẫn kết nối", "callback_data": "/start"},
         ],
     ]
@@ -226,6 +229,297 @@ class TelegramBotAgent:
         if is_telegram_role_permitted(session, role, perm_key):
             return None
         return "⛔ Tính năng này hiện đang được Admin tạm khóa cho nhóm tài khoản của bạn."
+
+    @staticmethod
+    def _strip_accents(text: str) -> str:
+        import unicodedata
+
+        nfkd = unicodedata.normalize("NFKD", (text or "").replace("đ", "d").replace("Đ", "D"))
+        return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+    @classmethod
+    def _match_customer_in_caption(cls, customers: list[Customer], raw_text: str) -> Optional[Customer]:
+        norm_text = re.sub(r"\s+", " ", cls._strip_accents(raw_text)).strip()
+        if not norm_text:
+            return None
+        for cust in sorted(customers, key=lambda c: len(c.name or ""), reverse=True):
+            norm_name = re.sub(r"\s+", " ", cls._strip_accents(cust.name or "")).strip()
+            if not norm_name:
+                continue
+            if re.search(rf"(?<![a-z0-9]){re.escape(norm_name)}(?![a-z0-9])", norm_text):
+                return cust
+        return None
+
+    def _send_nap_info(
+        self,
+        session: Session,
+        chat_id: Any,
+        customer: Optional[Customer],
+        *,
+        reply_markup: Optional[dict[str, Any]] = None,
+    ) -> str:
+        """Gửi thông tin nạp tiền USDT TRC20 + Ngân hàng + ảnh VietQR (nếu đã cấu hình bank_bin)."""
+        from urllib.parse import quote
+        from app.services.app_settings import get_realtime_monitor_config
+
+        pay_cfg = get_realtime_monitor_config(session)
+        cust_name = (customer.name if customer else "TEN_KHACH").strip()
+        syntax = f"NAP {cust_name}"
+
+        lines = [f"💳 <b>THÔNG TIN NẠP TIỀN{f' — {html.escape(cust_name)}' if customer else ''}</b>\n"]
+        trc20 = (pay_cfg.get("usdt_trc20_address") or "").strip()
+        if trc20:
+            lines.append(f"• 💎 <b>USDT TRC20:</b> <code>{html.escape(trc20)}</code>")
+
+        bank_bin = (pay_cfg.get("bank_bin") or "").strip()
+        bank_name = (pay_cfg.get("bank_name") or "").strip()
+        bank_acc = (pay_cfg.get("bank_account_number") or "").strip()
+        bank_holder = (pay_cfg.get("bank_account_holder") or "").strip()
+        if bank_acc:
+            bank_title = f"{bank_name} ({bank_bin})" if (bank_name and bank_bin) else (bank_name or bank_bin or "Ngân hàng")
+            lines.append(f"• 🏦 <b>{html.escape(bank_title)}:</b> <code>{html.escape(bank_acc)}</code>")
+            if bank_holder:
+                lines.append(f"• 👤 Chủ TK: <b>{html.escape(bank_holder)}</b>")
+            lines.append(f"• 📝 Nội dung CK: <code>{html.escape(syntax)}</code>")
+
+        if not trc20 and not bank_acc:
+            lines.append("ℹ️ Admin chưa cấu hình ví TRC20 hoặc tài khoản ngân hàng trong Cài đặt.")
+
+        nap_text = "\n".join(lines)
+        if bank_bin and bank_acc:
+            vietqr_url = (
+                f"https://img.vietqr.io/image/{quote(bank_bin)}-{quote(bank_acc)}-compact2.png"
+                f"?addInfo={quote(syntax)}&accountName={quote(bank_holder)}"
+            )
+            self.telegram.send_photo(chat_id, vietqr_url, caption=nap_text, reply_markup=reply_markup)
+        else:
+            self.telegram.send_message(chat_id, nap_text, reply_markup=reply_markup)
+        return nap_text
+
+    @staticmethod
+    def review_topup_submission(
+        session: Session,
+        submission_id: int,
+        *,
+        approve: bool,
+        actor: str,
+        notifier: Optional[TelegramBotConnector] = None,
+    ) -> dict[str, Any]:
+        """Duyệt hoặc từ chối bill chuyển khoản từ Leader Team."""
+        from datetime import datetime, timezone
+        from app.models.telegram import TopupSubmission
+
+        sub = session.get(TopupSubmission, submission_id)
+        if sub is None:
+            return {"ok": False, "message": f"Không tìm thấy phiếu bill #{submission_id}."}
+        if sub.status != "PENDING":
+            return {"ok": False, "message": f"Phiếu bill #{submission_id} đã được xử lý trước đó ({sub.status})."}
+
+        sub.status = "APPROVED" if approve else "REJECTED"
+        sub.reviewed_by = actor
+        sub.reviewed_at = datetime.now(timezone.utc)
+        session.flush()
+
+        cust = session.get(Customer, sub.customer_id) if sub.customer_id else None
+        cust_label = cust.name if cust else "Chưa xác định"
+        status_label = "✅ ĐÃ XÁC NHẬN NHẬN TIỀN" if approve else "❌ ĐÃ TỪ CHỐI BILL"
+        group_msg = (
+            f"{status_label} (Phiếu #{sub.id})\n"
+            f"• Khách hàng: <b>{html.escape(cust_label)}</b>\n"
+            f"• Xử lý bởi: <b>{html.escape(actor)}</b>"
+        )
+        if notifier is not None and sub.group_chat_id:
+            try:
+                notifier.send_message(sub.group_chat_id, group_msg)
+            except TelegramAPIError:
+                pass
+        if notifier is not None and cust and cust.telegram_chat_id and not str(cust.telegram_chat_id).startswith("-"):
+            if str(cust.telegram_chat_id) != str(sub.group_chat_id):
+                try:
+                    notifier.send_message(cust.telegram_chat_id, group_msg)
+                except TelegramAPIError:
+                    pass
+        return {"ok": True, "status": sub.status, "message": group_msg}
+
+    def _handle_group_message(
+        self,
+        *,
+        session: Session,
+        message: dict[str, Any],
+        chat_id: Any,
+        from_user: dict[str, Any],
+        username: str,
+        text: str,
+        has_photo: bool,
+        is_doc_image: bool,
+        doc: dict[str, Any],
+        is_admin: bool,
+        update_id: Optional[str],
+    ) -> Optional[dict[str, Any]]:
+        """Xử lý tin nhắn trong Group của Team / Khách hàng (bill Leader & yêu cầu hỗ trợ lên Inbox)."""
+        from app.models.staff import StaffCustomerAssignment, StaffMember
+        from app.models.team import StaffTeamAssignment, Team
+        from app.models.telegram import TopupSubmission
+        from app.services.app_settings import is_telegram_role_permitted
+        from app.services.teams import parse_partner_leader_ids
+
+        cid_str = str(chat_id)
+        team = session.scalar(select(Team).where(Team.group_chat_id == cid_str, Team.is_active.is_(True)))
+        group_customer = session.scalar(select(Customer).where(Customer.group_chat_id == cid_str, Customer.is_active.is_(True)))
+        if team is None and group_customer is None:
+            return None
+
+        txid_match = re.search(r"\b([a-fA-F0-9]{64})\b", text or "")
+        txid = txid_match.group(1) if txid_match else None
+        is_bill_payload = has_photo or is_doc_image or (txid is not None)
+
+        team_customers = (
+            session.scalars(select(Customer).where(Customer.team_id == team.id, Customer.is_active.is_(True)).order_by(Customer.id)).all()
+            if team is not None
+            else ([group_customer] if group_customer is not None else [])
+        )
+        matched_cust = self._match_customer_in_caption(team_customers, text) or group_customer
+
+        if is_bill_payload:
+            leaders = parse_partner_leader_ids(team.partner_leader_ids_json) if team is not None else []
+            sender_uid = str(from_user.get("id") or "").strip()
+            sender_uname = str(from_user.get("username") or "").strip().lstrip("@").lower()
+            leader_uids = {l.strip() for l in leaders if not l.startswith("@")}
+            leader_unames = {l.lstrip("@").lower() for l in leaders if l.startswith("@") or not l.isdigit()}
+            is_leader = is_admin or (bool(sender_uid) and sender_uid in leader_uids) or (bool(sender_uname) and sender_uname in leader_unames)
+
+            if not is_leader:
+                return None
+            if not is_telegram_role_permitted(session, "customer_linked", "partner_leader_bill"):
+                return None
+
+            file_id = None
+            if has_photo and isinstance(message.get("photo"), list) and message["photo"]:
+                file_id = message["photo"][-1].get("file_id")
+            elif is_doc_image:
+                file_id = doc.get("file_id")
+
+            sub = TopupSubmission(
+                team_id=team.id if team else None,
+                customer_id=matched_cust.id if matched_cust else None,
+                group_chat_id=cid_str,
+                sender_user_id=sender_uid or None,
+                sender_username=from_user.get("username"),
+                caption=text or None,
+                telegram_file_id=file_id,
+                txid=txid,
+                status="PENDING",
+            )
+            session.add(sub)
+            session.flush()
+
+            cust_label = matched_cust.name if matched_cust else "Chưa nhận diện khách"
+            reply_msg = f"✅ Đã tiếp nhận bill cho khách <b>{html.escape(cust_label)}</b>, đang chờ Admin kiểm tra (Mã #{sub.id})."
+            self.telegram.send_message(chat_id, reply_msg)
+
+            admin_cid = str(self.telegram.admin_chat_id or "").strip()
+            if admin_cid:
+                admin_caption = (
+                    f"🧾 <b>BILL CHUYỂN KHOẢN CHỜ DUYỆT (#{sub.id})</b>\n"
+                    f"• Team: <b>{html.escape(team.name if team else 'Riêng')}</b>\n"
+                    f"• Khách hàng: <b>{html.escape(cust_label)}</b>\n"
+                    f"• Leader gửi: <b>@{html.escape(username)}</b>\n"
+                    f"• Nội dung: {html.escape(text or '(Không có caption)')}"
+                )
+                if txid:
+                    admin_caption += f"\n• TXID: <code>{html.escape(txid)}</code>"
+                markup = {
+                    "inline_keyboard": [
+                        [
+                            {"text": "✅ Xác nhận đã nhận", "callback_data": f"bill_approve:{sub.id}"},
+                            {"text": "❌ Từ chối", "callback_data": f"bill_reject:{sub.id}"},
+                        ]
+                    ]
+                }
+                try:
+                    if file_id:
+                        self.telegram.send_photo(admin_cid, file_id, caption=admin_caption, reply_markup=markup)
+                    else:
+                        self.telegram.send_message(admin_cid, admin_caption, reply_markup=markup)
+                except TelegramAPIError:
+                    pass
+
+            if update_id:
+                session.add(
+                    TelegramActivityLog(
+                        update_id=update_id,
+                        chat_id=cid_str,
+                        username=username,
+                        command="[BILL_SUBMISSION]",
+                        response_summary=reply_msg[:250],
+                        status="SUCCESS",
+                    )
+                )
+            session.commit()
+            return {"status": "processed", "chat_id": chat_id, "submission_id": sub.id, "text": reply_msg}
+
+        # Yêu cầu hỗ trợ từ Group (không phải lệnh hệ thống /...) -> lưu lên Inbox /dashboard + forward Admin & NV phụ trách
+        if text and not text.startswith("/"):
+            group_label = team.name if team is not None else (group_customer.name if group_customer is not None else cid_str)
+            sender_name = from_user.get("first_name") or username
+            inbox_text = f"[Group {group_label}] {text}"
+            session.add(
+                TelegramMessage(
+                    chat_id=cid_str,
+                    username=from_user.get("username") or sender_name,
+                    customer_id=matched_cust.id if matched_cust else (group_customer.id if group_customer else None),
+                    direction="INBOUND",
+                    text=inbox_text,
+                    is_read=False,
+                )
+            )
+            forward_msg = (
+                f"💬 <b>Yêu cầu mới từ Group {html.escape(group_label)}</b>\n"
+                f"• Người gửi: <b>{html.escape(sender_name)}</b> (@{html.escape(username)})\n"
+                f"• Nội dung: {html.escape(text)}"
+            )
+            targets: set[str] = set()
+            admin_cid = str(self.telegram.admin_chat_id or "").strip()
+            if admin_cid:
+                targets.add(admin_cid)
+            if team is not None:
+                staff_rows = session.scalars(
+                    select(StaffMember)
+                    .join(StaffTeamAssignment, StaffTeamAssignment.staff_id == StaffMember.id)
+                    .where(
+                        StaffTeamAssignment.team_id == team.id,
+                        StaffTeamAssignment.is_active.is_(True),
+                        StaffMember.status == "ACTIVE",
+                    )
+                ).all()
+                for st in staff_rows:
+                    if st.telegram_chat_id:
+                        targets.add(str(st.telegram_chat_id).strip())
+            if matched_cust is not None:
+                staff_cust_rows = session.scalars(
+                    select(StaffMember)
+                    .join(StaffCustomerAssignment, StaffCustomerAssignment.staff_id == StaffMember.id)
+                    .where(
+                        StaffCustomerAssignment.customer_id == matched_cust.id,
+                        StaffCustomerAssignment.is_active.is_(True),
+                        StaffMember.status == "ACTIVE",
+                    )
+                ).all()
+                for st in staff_cust_rows:
+                    if st.telegram_chat_id:
+                        targets.add(str(st.telegram_chat_id).strip())
+
+            for target_cid in targets:
+                if target_cid == cid_str:
+                    continue
+                try:
+                    self.telegram.send_message(target_cid, forward_msg)
+                except TelegramAPIError:
+                    pass
+            session.commit()
+            return {"status": "processed", "chat_id": chat_id, "inbox_saved": True}
+
+        return None
 
     @staticmethod
     def _format_myid_reply(chat_id: Any, from_user: dict[str, Any]) -> str:
@@ -552,14 +846,15 @@ class TelegramBotAgent:
                 return None
 
             is_public_myid = cb_cmd in ("/myid", "myid")
-            is_customer_menu_cb = cb_cmd in ("/balance", "/accounts", "/start")
+            is_customer_menu_cb = cb_cmd in ("/balance", "/accounts", "/start", "/nap")
             is_staff_cb = cb_data.startswith("staff:")
             is_camp_cb = cb_data.startswith("camp_ok:") or cb_data.startswith("camp_pause:")
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
+            is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb:
+            if not is_public_myid and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -615,10 +910,41 @@ class TelegramBotAgent:
                     reply_text = self._customer_balance_text(session, verified_cust)
                     self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
                     status_val = "SUCCESS"
+                elif cb_cmd == "/nap":
+                    deny_nap = self._check_role_permission(session, "customer_linked", "cmd_nap")
+                    if deny_nap:
+                        reply_text = deny_nap
+                        self.telegram.send_message(cb_chat_id, reply_text)
+                        status_val = "REJECTED"
+                    else:
+                        reply_text = self._send_nap_info(session, cb_chat_id, verified_cust, reply_markup=_CUSTOMER_MENU_MARKUP)
+                        status_val = "SUCCESS"
                 else:
                     reply_text = self._customer_accounts_text(session, verified_cust, 1)
                     self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
                     status_val = "SUCCESS"
+            elif is_bill_cb:
+                _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
+                if not is_admin:
+                    reply_text = "⛔ Chỉ Admin mới có quyền duyệt / từ chối bill nạp tiền."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "REJECTED"
+                else:
+                    approve = cb_data.startswith("bill_approve:")
+                    try:
+                        sub_id = int(cb_data.split(":", 1)[1].strip())
+                    except ValueError:
+                        sub_id = 0
+                    res = self.review_topup_submission(
+                        session,
+                        sub_id,
+                        approve=approve,
+                        actor=f"tg:{cb_username}",
+                        notifier=self.telegram,
+                    )
+                    reply_text = res["message"]
+                    status_val = "SUCCESS" if res.get("ok") else "ERROR"
+                    self.telegram.send_message(cb_chat_id, reply_text)
             elif is_camp_cb:
                 _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_admin:
@@ -710,11 +1036,14 @@ class TelegramBotAgent:
 
         chat = message.get("chat", {})
         chat_id = chat.get("id")
-        text = (message.get("text") or "").strip()
+        has_photo = bool(message.get("photo"))
+        doc = message.get("document") or {}
+        is_doc_image = bool(doc.get("file_id") and str(doc.get("mime_type") or "").startswith("image/"))
+        text = (message.get("text") or message.get("caption") or "").strip()
         from_user = message.get("from", {})
         username = from_user.get("username") or from_user.get("first_name") or str(chat_id)
 
-        if not chat_id or not text:
+        if not chat_id or (not text and not has_photo and not is_doc_image):
             return None
 
         update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -728,7 +1057,7 @@ class TelegramBotAgent:
 
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast"}
-        cmd_first = text.split()[0].lower().split("@")[0]
+        cmd_first = text.split()[0].lower().split("@")[0] if text else ""
 
         # Lệnh công khai (/myid): chỉ hoạt động ở chat riêng; bỏ qua hoàn toàn trong group/supergroup.
         chat_type = (chat.get("type") or "").strip().lower()
@@ -793,6 +1122,26 @@ class TelegramBotAgent:
             if is_admin
             else ("staff" if is_staff else ("customer_linked" if linked_customer is not None else "customer_guest"))
         )
+
+        # Xử lý Group của Team / Khách hàng trước khi kiểm tra private customer:
+        # 1) Leader Team gửi ảnh bill hoặc TXID TRC20 -> tạo TopupSubmission PENDING + forward Admin duyệt
+        # 2) Yêu cầu hỗ trợ trong Group -> đẩy lên Hộp thư /dashboard & forward Admin + Nhân viên phụ trách
+        if chat_type in ("group", "supergroup"):
+            group_res = self._handle_group_message(
+                session=session,
+                message=message,
+                chat_id=chat_id,
+                from_user=from_user,
+                username=username,
+                text=text,
+                has_photo=has_photo,
+                is_doc_image=is_doc_image,
+                doc=doc,
+                is_admin=is_admin,
+                update_id=update_id,
+            )
+            if group_res is not None:
+                return group_res
 
         # Lưu & chuyển tiếp tin nhắn text thường (không phải lệnh /...) từ khách hàng hoặc user mới
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp:
@@ -915,6 +1264,24 @@ class TelegramBotAgent:
             except Exception:
                 session.rollback()
             return {"status": "rejected", "chat_id": chat_id, "reason": "staff_only"}
+
+        # Lệnh /nap ở chat riêng -> gửi thông tin chuyển khoản + VietQR
+        if cmd_first == "/nap" and chat_type == "private":
+            deny_nap = self._check_role_permission(session, actor_role, "cmd_nap")
+            if deny_nap:
+                self.telegram.send_message(chat_id, deny_nap)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_nap}
+            if linked_customer is None and not is_admin:
+                reject_msg = "⛔ Vui lòng liên kết tài khoản khách hàng trước khi dùng lệnh /nap."
+                self.telegram.send_message(chat_id, reject_msg, reply_markup=_MYID_REPLY_MARKUP)
+                return {"status": "rejected", "chat_id": chat_id, "reason": "customer_not_linked", "text": reject_msg}
+            nap_text = self._send_nap_info(
+                session,
+                chat_id,
+                linked_customer,
+                reply_markup=_CUSTOMER_MENU_MARKUP if linked_customer is not None else None,
+            )
+            return {"status": "processed", "chat_id": chat_id, "text": nap_text}
 
         # Lệnh khẩn cấp /stopads hoặc nút "🛑 Tắt toàn bộ quảng cáo" (chỉ chat riêng khách hàng)
         if cmd_first == "/stopads" or text.strip() == "🛑 Tắt toàn bộ quảng cáo":
