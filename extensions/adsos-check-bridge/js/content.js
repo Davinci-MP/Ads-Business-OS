@@ -16,7 +16,7 @@
    * getApiBase() — địa chỉ giao diện của đại lý, đọc từ storage. Hôm nay bằng
    *   chính điểm neo nên hành vi không đổi.
    */
-  const PLATFORM_ANCHOR = "http://127.0.0.1:8000";
+  const PLATFORM_ANCHOR = "https://ads.vextech.vn";
   let _apiBase = PLATFORM_ANCHOR;
   try {
     chrome.storage &&
@@ -584,7 +584,7 @@
         window.__fioxPopupResizeBound = true;
         window.addEventListener("message", (e) => {
           const _mt = e.data && e.data.type; if (!_mt || (_mt !== _mk + "-h" && _mt !== _mk + "-r" && _mt !== "fiox-popup-height" && _mt !== "ext-popup-height")) return;
-          if (e.origin && !/^http:\/\/(127\.0\.0\.1|localhost):8000$/.test(e.origin)) return;
+          if (e.origin && !/^(https:\/\/ads\.vextech\.vn|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(e.origin)) return;
           const ifr = window.__fioxBpIframe;
           const h = parseInt(e.data.height);
           if (ifr && h > 0 && h < 4000) ifr.style.height = h + "px";
@@ -655,7 +655,7 @@
         ifr.setAttribute("scrolling", "no");
         ifr.setAttribute("width", "100%");
         ifr.style.cssText = "overflow:hidden;display:block;height:" + (_sc.ifrHBp || 550) + "px;width:100%;border-radius:8px;border:none;";
-        ifr.src = getApiBase() + "/popup?id=" + id + "&bm=" + bmId + "&extId=" + chrome.runtime.id + "&_mk=" + _mk + _fxLangQS();
+        ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + id + "&bm=" + bmId + "&extId=" + chrome.runtime.id + "&_mk=" + _mk + _fxLangQS();
         root.appendChild(ifr);
         window.__fioxBpEl = div;
         window.__fioxBpIframe = ifr;
@@ -1142,7 +1142,7 @@
               _ifr.setAttribute("frameborder", "0");
               _ifr.setAttribute("scrolling", "no");
               _ifr.style.cssText = "width:100%;height:" + (_sc.ifrHAm || 480) + "px;border:none;border-radius:12px;display:block;";
-              _ifr.src = getApiBase() + "/popup?id=" + assetId + "&bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
+              _ifr.src = getApiBase() + "/adscheck?ext=1&popup=1&id=" + assetId + "&bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
               _sr.appendChild(_ifr);
               popup.appendChild(_wrap);
               window.__fioxMenuIframe = _ifr;
@@ -1161,7 +1161,7 @@
               _ifrB.setAttribute("frameborder", "0");
               _ifrB.setAttribute("scrolling", "no");
               _ifrB.style.cssText = "width:100%;height:" + (_sc.ifrHBm || 520) + "px;border:none;border-radius:12px;display:block;";
-              _ifrB.src = getApiBase() + "/bm-popup.html?bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
+              _ifrB.src = getApiBase() + "/adscheck?ext=1&popup=1&bm=" + businessId + "&extId=" + chrome.runtime.id + "&floating=1&_mk=" + _mk + "&_=" + Date.now() + _fxLangQS();
               _srB.appendChild(_ifrB);
               popup.appendChild(_wrapB);
               window.__fioxMenuIframe = _ifrB;

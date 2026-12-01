@@ -230,7 +230,7 @@ try {
  * tách cấu trúc để bản extension đang phát hành đã sẵn cơ chế, vì client cập
  * nhật rất chậm.
  */
-const PLATFORM_ANCHOR = "http://127.0.0.1:8000";
+const PLATFORM_ANCHOR = "https://ads.vextech.vn";
 let apiBase = PLATFORM_ANCHOR;
 
 // Nạp apiBase đã lưu. Chỉ nhận https + đúng dạng domain để không bị trỏ bậy.
@@ -3742,14 +3742,17 @@ function _adsosToMajor(rawVal, currency) {
 async function _adsosExtractTokensFromWeb(cookieHeader) {
   let eaab = "";
   let eaag = "";
+  let eaai = "";
+  let eaah = "";
   let fbDtsg = "";
   const urls = [
     "https://adsmanager.facebook.com/adsmanager/manage/accounts",
     "https://business.facebook.com/settings/ad-accounts",
+    "https://business.facebook.com/billing_hub/accounts",
     "https://www.facebook.com/",
   ];
   for (const url of urls) {
-    if (eaab && eaag && fbDtsg) break;
+    if (eaab && eaag && eaai && eaah && fbDtsg) break;
     try {
       const resp = await fetch(url, {
         headers: cookieHeader ? { Cookie: cookieHeader } : {},
@@ -3764,13 +3767,21 @@ async function _adsosExtractTokensFromWeb(cookieHeader) {
         const mEaag = html.match(/\b(EAAG[A-Za-z0-9]+)\b/);
         if (mEaag) eaag = mEaag[1];
       }
+      if (!eaai) {
+        const mEaai = html.match(/\b(EAAI[A-Za-z0-9]+)\b/);
+        if (mEaai) eaai = mEaai[1];
+      }
+      if (!eaah) {
+        const mEaah = html.match(/\b(EAAH[A-Za-z0-9]+)\b/);
+        if (mEaah) eaah = mEaah[1];
+      }
       if (!fbDtsg) {
         const mDtsg = html.match(/\["DTSGInitialData",\[\],\{"token":"([^"]+)"/) || html.match(/name="fb_dtsg" value="([^"]+)"/);
         if (mDtsg) fbDtsg = mDtsg[1];
       }
     } catch (_) {}
   }
-  return { eaab, eaag, fbDtsg };
+  return { eaab, eaag, eaai, eaah, fbDtsg };
 }
 
 async function adsosBridgeGetSession(forceRefresh = false) {
@@ -3778,28 +3789,36 @@ async function adsosBridgeGetSession(forceRefresh = false) {
   const cookieHeader = formatCookieHeader(cookies);
   const cookieMap = Object.fromEntries(cookies.map((c) => [c.name, c.value]));
   const uid = cookieMap.c_user || "";
-  const stored = await chrome.storage.local.get(["accessToken", "eaagToken", "eaabToken", "fb_dtsg", "viaProfileName"]);
+  const stored = await chrome.storage.local.get([
+    "accessToken", "eaagToken", "eaabToken", "eaaiToken", "eaahToken", "fb_dtsg", "viaProfileName",
+  ]);
   let eaab = stored.eaabToken || "";
   let eaag = stored.eaagToken || "";
+  let eaai = stored.eaaiToken || "";
+  let eaah = stored.eaahToken || "";
   let accessToken = stored.accessToken || "";
   let fbDtsg = stored.fb_dtsg || "";
 
-  if (uid && (forceRefresh || (!eaab && !eaag && !accessToken))) {
+  if (uid && (forceRefresh || (!eaab && !eaag && !eaai && !eaah && !accessToken))) {
     const extracted = await _adsosExtractTokensFromWeb(cookieHeader);
     if (extracted.eaab) eaab = extracted.eaab;
     if (extracted.eaag) eaag = extracted.eaag;
+    if (extracted.eaai) eaai = extracted.eaai;
+    if (extracted.eaah) eaah = extracted.eaah;
     if (extracted.fbDtsg) fbDtsg = extracted.fbDtsg;
-    accessToken = eaag || eaab || accessToken;
+    accessToken = eaag || eaab || eaai || eaah || accessToken;
     await chrome.storage.local.set({
       accessToken,
       eaagToken: eaag,
       eaabToken: eaab,
+      eaaiToken: eaai,
+      eaahToken: eaah,
       fb_dtsg: fbDtsg,
     });
   }
 
   let profileName = stored.viaProfileName || "";
-  const bestToken = eaag || eaab || accessToken;
+  const bestToken = eaag || eaab || eaai || eaah || accessToken;
   if (bestToken && (!profileName || forceRefresh)) {
     try {
       const meResp = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(bestToken)}`);
@@ -3821,6 +3840,8 @@ async function adsosBridgeGetSession(forceRefresh = false) {
     has_cookie: Boolean(uid && cookieMap.xs),
     eaab_token: eaab,
     eaag_token: eaag,
+    eaai_token: eaai,
+    eaah_token: eaah,
     access_token: bestToken,
     fb_dtsg: fbDtsg,
   };
@@ -4021,8 +4042,8 @@ async function adsosBridgeUpdateSpendCap(actId, spendCap, currency, manualToken)
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return false;
-  if (message.type === "adsos_bridge_get_session") {
-    adsosBridgeGetSession(Boolean(message.forceRefresh))
+  if (message.type === "adsos_bridge_get_session" || message.type === "adsos_bridge_get_security_tokens") {
+    adsosBridgeGetSession(message.type === "adsos_bridge_get_security_tokens" ? message.forceRefresh !== false : Boolean(message.forceRefresh))
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;

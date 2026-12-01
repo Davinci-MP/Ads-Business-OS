@@ -197,3 +197,82 @@ export function viaRow(via: ViaProfile, scan?: ScanRow): AssetRow {
       accounts: via.ad_account_count, businesses: via.bm_count, pages: via.page_count },
   };
 }
+
+export type AdAccountFilterParams = {
+  viaId?: string;
+  status?: string;
+  search?: string;
+  accountType?: string;
+  currency?: string;
+  customerFilter?: "ALL" | "ASSIGNED" | "UNASSIGNED";
+  cardFilter?: "ALL" | "HAS_CARD" | "NO_CARD";
+  metricFilter?: "ALL" | "HAS_SPEND" | "HAS_BALANCE" | "NOLIMIT";
+};
+
+export function resolveAccountStatusGroup(acc: Pick<Account, "account_status" | "status_dot">): "LIVE" | "UNSETTLED" | "IN_REVIEW" | "DIE" {
+  const code = acc.account_status;
+  if (code !== undefined && code !== null) {
+    if (Number(code) === 1) return "LIVE";
+    if (Number(code) === 3) return "UNSETTLED";
+    if (Number(code) === 7) return "IN_REVIEW";
+    return "DIE";
+  }
+  const dot = String(acc.status_dot || "").toUpperCase();
+  if (dot === "LIVE" || dot === "ACTIVE") return "LIVE";
+  if (dot === "UNSETTLED") return "UNSETTLED";
+  if (dot === "IN_REVIEW") return "IN_REVIEW";
+  return "DIE";
+}
+
+export function filterAdAccounts(accounts: Account[], params: AdAccountFilterParams): Account[] {
+  const q = (params.search || "").trim().toLowerCase();
+  return accounts.filter((acc) => {
+    if (params.viaId && acc.via_profile_id != null && String(acc.via_profile_id) !== params.viaId) {
+      return false;
+    }
+    if (params.status) {
+      const group = resolveAccountStatusGroup(acc);
+      if (group !== params.status) return false;
+    }
+    if (params.accountType) {
+      const hasBm = Boolean(acc.bm_id || acc.owner_bm_id || acc.linked_bm_id || acc.account_type === "BM");
+      const acctType = hasBm ? "BM" : "PERSONAL";
+      if (acctType !== params.accountType) return false;
+    }
+    if (params.currency && params.currency !== "Mix") {
+      if (String(acc.currency || "USD").toUpperCase() !== params.currency.toUpperCase()) return false;
+    }
+    if (params.customerFilter === "ASSIGNED" && acc.customer_id == null) return false;
+    if (params.customerFilter === "UNASSIGNED" && acc.customer_id != null) return false;
+    const hasCard = Boolean(
+      (acc.funding_source_summary && acc.funding_source_summary !== "Chưa gắn thẻ") ||
+      (acc.card_display && acc.card_display !== "Chưa gắn thẻ")
+    );
+    if (params.cardFilter === "HAS_CARD" && !hasCard) return false;
+    if (params.cardFilter === "NO_CARD" && hasCard) return false;
+    const spent = Number(acc.amount_spent ?? acc.total_spend ?? 0);
+    const bal = Number(acc.balance ?? 0);
+    if (params.metricFilter === "HAS_SPEND" && spent <= 0) return false;
+    if (params.metricFilter === "HAS_BALANCE" && bal <= 0) return false;
+    if (params.metricFilter === "NOLIMIT" && Number(acc.ad_trust_dsl ?? 0) >= 0) return false;
+    if (q) {
+      const hay = [
+        acc.act_id,
+        acc.name,
+        acc.owner_bm_id,
+        acc.owner_bm_name,
+        acc.linked_bm_id,
+        acc.linked_bm_name,
+        acc.business_name,
+        acc.bm_id,
+        acc.funding_source_summary,
+        acc.customer_name,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}

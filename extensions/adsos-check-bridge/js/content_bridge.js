@@ -10,6 +10,8 @@
     let msg = null;
     if (action === "getSession") {
       msg = { type: "adsos_bridge_get_session", forceRefresh: Boolean(payload && payload.forceRefresh) };
+    } else if (action === "getSecurityTokens") {
+      msg = { type: "adsos_bridge_get_security_tokens", forceRefresh: payload ? payload.forceRefresh !== false : true };
     } else if (action === "scanAccounts") {
       msg = { type: "adsos_bridge_scan_extension", manualToken: payload && payload.manualToken ? payload.manualToken : "" };
     } else if (action === "updateSpendCap") {

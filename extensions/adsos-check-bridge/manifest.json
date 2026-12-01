@@ -3,7 +3,7 @@
     "version": "2.2.5",
     "manifest_version": 3,
     "description": "metaOs — Công cụ hỗ trợ quản lý tài khoản và quảng cáo Meta",
-    "homepage_url": "http://127.0.0.1:8000/metaos",
+    "homepage_url": "https://ads.vextech.vn/adscheck?ext=1",
     "icons": {
         "16": "img/icon-16.png",
         "48": "img/icon-48.png",
@@ -18,7 +18,7 @@
         }
     },
     "content_security_policy": {
-        "extension_pages": "script-src 'self'; object-src 'self'; frame-src http://localhost:* http://127.0.0.1:*"
+        "extension_pages": "script-src 'self'; object-src 'self'; frame-src https://ads.vextech.vn http://localhost:* http://127.0.0.1:*"
     },
     "content_scripts": [
         {

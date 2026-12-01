@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "../../components/admin-ui";
 import { BridgeTokenModal } from "../../components/BridgeTokenModal";
 import { WorkspaceShell } from "../../components/workspace/WorkspaceShell";
 import { AssetTable } from "../../components/workspace/AssetTable";
 import { ActionDrawer, adsDrawerActions, type WorkspaceAction } from "../../components/workspace/ActionDrawer";
-import { SettingsModal } from "../../components/workspace/SettingsModal";
+import { SettingsModal, type SecurityTokensState } from "../../components/workspace/SettingsModal";
 import { WorkspaceHome } from "../../components/workspace/WorkspaceHome";
 import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorkspace";
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
@@ -16,7 +16,7 @@ import { csvCell } from "../../lib/admin-utils.mjs";
 import { API_BASE, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction, ShareAccountsAction } from "./AdsCheckActions";
-import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, fmtDate, pageColumns, pageRow, pixelColumns,
+import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, filterAdAccounts, fmtDate, pageColumns, pageRow, pixelColumns,
   pixelRow, roleNames, scanLabel, viaColumns, viaRow, type Account, type CheckSummary, type ScanRow } from "./assets";
 
 const titles: Record<WorkspaceView, string> = {
@@ -124,8 +124,22 @@ type AdsosBridgeHandle = {
     cookie: string;
     eaab_token?: string;
     eaag_token?: string;
+    eaai_token?: string;
+    eaah_token?: string;
     access_token?: string;
     fb_dtsg?: string;
+  }>;
+  getSecurityTokens?: (forceRefresh?: boolean) => Promise<{
+    ok: boolean;
+    uid: string;
+    profile_name: string;
+    cookie: string;
+    eaab_token?: string;
+    eaag_token?: string;
+    eaai_token?: string;
+    eaah_token?: string;
+    access_token?: string;
+    error?: string;
   }>;
   scanAccounts: (manualToken?: string) => Promise<{
     ok: boolean;
@@ -224,14 +238,27 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       ? "token"
       : "api";
   });
-  const [showManualTokenInput, setShowManualTokenInput] = useState(false);
   const [suggestTokenFallback, setSuggestTokenFallback] = useState(false);
   const [extScannedAccounts, setExtScannedAccounts] = useState<Account[] | null>(null);
   const [extScannedBms, setExtScannedBms] = useState<any[] | null>(null);
   const [extScannedPages, setExtScannedPages] = useState<any[] | null>(null);
   const [extSession, setExtSession] = useState<any | null>(null);
   const [syncingCrm, setSyncingCrm] = useState(false);
-  const [manualFbToken, setManualFbToken] = useState("");
+  const [securityTokens, setSecurityTokens] = useState<SecurityTokensState>({
+    eaag: "",
+    eaab: "",
+    eaai: "",
+    eaah: "",
+    cookie: "",
+  });
+  const [reloadingSecurity, setReloadingSecurity] = useState(false);
+  const manualFbToken = (
+    securityTokens.eaag ||
+    securityTokens.eaab ||
+    securityTokens.eaai ||
+    securityTokens.eaah ||
+    ""
+  ).trim();
 
   function switchEngineMode(next: "api" | "token") {
     setEngineMode(next);
@@ -477,17 +504,91 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const pickedRows = rows.filter((row) => selected.has(row.key));
   const selectedBm = view === "bm" && pickedRows.length === 1 ? pickedRows[0].id : undefined;
   const sameBm = selectedAccounts.length && selectedAccounts.every((account) => account.bm_id === selectedAccounts[0].bm_id) ? selectedAccounts[0].bm_id : null;
+  const filteredAccounts = useMemo(
+    () =>
+      hasAccountFilters
+        ? filterAdAccounts(accounts, {
+            viaId,
+            status,
+            search,
+            accountType,
+            currency,
+            customerFilter,
+            cardFilter,
+            metricFilter,
+          })
+        : accounts,
+    [hasAccountFilters, accounts, viaId, status, search, accountType, currency, customerFilter, cardFilter, metricFilter]
+  );
+
+  const clientFilteredMode = extScannedAccounts !== null || (extMode && !hasAdminToken);
   const spendByCurrency = summary ? Object.fromEntries(Object.entries(summary.currency_breakdown ?? {}).map(([key, amount]) => [key, amount.total_spend])) : undefined;
   const totals = {
-    count: current?.data?.total_count ?? rows.length,
-    live: (view === "accounts" ? summary?.live_count : undefined) ?? rows.filter((row) => row.status.tone === "live").length,
-    die: (view === "accounts" ? summary?.die_count : undefined) ?? rows.filter((row) => row.status.tone === "die").length,
+    count: clientFilteredMode && hasAccountFilters ? filteredAccounts.length : (current?.data?.total_count ?? rows.length),
+    live: clientFilteredMode && hasAccountFilters
+      ? filteredAccounts.filter((a) => Number(a.account_status ?? 1) === 1).length
+      : ((view === "accounts" ? summary?.live_count : undefined) ?? rows.filter((row) => row.status.tone === "live").length),
+    die: clientFilteredMode && hasAccountFilters
+      ? filteredAccounts.filter((a) => Number(a.account_status ?? 1) !== 1 && Number(a.account_status ?? 1) !== 3 && Number(a.account_status ?? 1) !== 7).length
+      : ((view === "accounts" ? summary?.die_count : undefined) ?? rows.filter((row) => row.status.tone === "die").length),
     spendByCurrency: view === "accounts" ? spendByCurrency : undefined,
   };
 
   const scanTargets = scanTarget === "all" ? authorizedVias : scanTarget === "current"
     ? authorizedVias.filter((via) => view === "vias" && pickedRows.length ? selected.has(`via:${via.id}`) : !viaId || String(via.id) === viaId)
     : authorizedVias.filter((via) => String(via.id) === scanTarget);
+
+  async function reloadSecurityTokens() {
+    const bridge = getBridgeHandle();
+    if (!bridge) {
+      setNotice({ message: "Chưa phát hiện Extension Bridge để quét Token/Cookie từ trình duyệt.", success: false });
+      return;
+    }
+    setReloadingSecurity(true);
+    try {
+      const fn = bridge.getSecurityTokens || bridge.getSession;
+      const res = await fn(true);
+      if (res) {
+        setExtSession(res);
+        setSecurityTokens({
+          eaag: res.eaag_token || "",
+          eaab: res.eaab_token || "",
+          eaai: res.eaai_token || "",
+          eaah: res.eaah_token || "",
+          cookie: res.cookie || "",
+        });
+        setNotice({
+          message: res.ok
+            ? `Đã tải lại Token & Cookie cho UID ${res.uid || "FB"}.`
+            : "Chưa phát hiện phiên Facebook đang đăng nhập trên trình duyệt.",
+          success: Boolean(res.ok),
+        });
+      }
+    } catch (err) {
+      setNotice({ message: errorText(err, "Không tải lại được thông tin bảo mật."), success: false });
+    } finally {
+      setReloadingSecurity(false);
+    }
+  }
+
+  async function saveExtKeyFromSettings(nextKey: string) {
+    if (!nextKey) {
+      window.localStorage.removeItem(EXT_KEY_STORAGE);
+      setExtKey("");
+      setExtKeyInfo(null);
+      return;
+    }
+    const res = await fetch(`${API_BASE}/api/v1/ext/verify-key`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Extension-Key": nextKey },
+      body: JSON.stringify({ key: nextKey }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Key Extension không hợp lệ.");
+    window.localStorage.setItem(EXT_KEY_STORAGE, nextKey);
+    setExtKey(nextKey);
+    setExtKeyInfo(data as ExtKeyInfo);
+  }
 
   async function handleVerifyExtKey(e: FormEvent) {
     e.preventDefault();
@@ -818,38 +919,9 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             </button>
           </div>
           {engineMode === "token" && (
-            <div className="inline-flex items-center gap-1.5">
-              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${hasBridge ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
-                {hasBridge ? "Extension (Cookie trình duyệt)" : "Token VIA / Nhập tay"}
-              </span>
-              {showManualTokenInput ? (
-                <div className="inline-flex items-center gap-1">
-                  <input
-                    type="password"
-                    value={manualFbToken}
-                    onChange={(e) => setManualFbToken(e.target.value)}
-                    placeholder="Dán Token EAAG/EAAB..."
-                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs"
-                    style={{ width: 170 }}
-                  />
-                  <button
-                    type="button"
-                    className="rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-                    onClick={() => setShowManualTokenInput(false)}
-                  >
-                    Thu gọn
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                  onClick={() => setShowManualTokenInput(true)}
-                >
-                  {manualFbToken.trim() ? "Đã nhập Token ✓" : "+ Dán Token"}
-                </button>
-              )}
-            </div>
+            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${hasBridge ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
+              {hasBridge ? "Extension (Cookie trình duyệt)" : "Token VIA / Nhập tay"}
+            </span>
           )}
           {(extScannedAccounts !== null || extSession?.uid) && (
             <button
@@ -868,8 +940,8 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               {viaItems.map((via) => <option key={via.id} value={via.id}>{via.profile_name || via.uid}</option>)}
             </select>
             {hasAccountFilters && <select value={status} onChange={(event) => { setStatus(event.target.value); changePage(1); }} aria-label="Lọc trạng thái">
-              <option value="">Trạng thái</option><option value="LIVE">Hoạt động</option><option value="DIE">Vô hiệu hóa</option>
-              <option value="UNSETTLED">Nợ / Chưa thanh toán</option><option value="IN_REVIEW">Đang xét duyệt</option>
+              <option value="">Tất cả trạng thái</option><option value="LIVE">Hoạt động (LIVE)</option><option value="DIE">Vô hiệu hóa / DIE</option>
+              <option value="UNSETTLED">Nợ / Hạn chế</option><option value="IN_REVIEW">Đang xét duyệt</option>
             </select>}
             <label className="ws-search">
               <MonoIcon name="search" />
@@ -1004,21 +1076,6 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         <section className="ws-table-panel"><div className="ws-table-message"><MonoIcon name="link" /><strong>Chưa có kết nối dữ liệu</strong>
           <span>Mục {titles[view]} chưa có API trong Workspace.</span></div></section>
       ) : (() => {
-        const filteredAccounts = hasAccountFilters
-          ? accounts.filter((acc) => {
-              if (customerFilter === "ASSIGNED" && acc.customer_id == null) return false;
-              if (customerFilter === "UNASSIGNED" && acc.customer_id != null) return false;
-              const hasCard = Boolean(acc.funding_source_summary || acc.card_display);
-              if (cardFilter === "HAS_CARD" && !hasCard) return false;
-              if (cardFilter === "NO_CARD" && hasCard) return false;
-              const spent = Number(acc.amount_spent ?? acc.total_spend ?? 0);
-              const bal = Number(acc.balance ?? 0);
-              if (metricFilter === "HAS_SPEND" && spent <= 0) return false;
-              if (metricFilter === "HAS_BALANCE" && bal <= 0) return false;
-              if (metricFilter === "NOLIMIT" && Number(acc.ad_trust_dsl ?? 0) >= 0) return false;
-              return true;
-            })
-          : accounts;
         const displayedRows = hasAccountFilters ? filteredAccounts.map((acc) => accountRow(acc, openSpendCapModal)) : rows;
         const hasAnyFilter = Boolean(
           viaId || status || accountType || currency !== "Mix" || search ||
@@ -1099,7 +1156,23 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           </>
         );
       })()}
-      {settingsOpen && <SettingsModal audience="staff" settings={settings} onChange={updateSettings} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsModal
+          audience="staff"
+          settings={settings}
+          onChange={updateSettings}
+          onClose={() => setSettingsOpen(false)}
+          engineMode={engineMode}
+          onChangeEngineMode={switchEngineMode}
+          securityTokens={securityTokens}
+          onChangeSecurityTokens={setSecurityTokens}
+          onReloadSecurityTokens={reloadSecurityTokens}
+          reloadingSecurity={reloadingSecurity}
+          extKey={extKey}
+          onSaveExtKey={saveExtKeyFromSettings}
+          staff={effectiveStaff}
+        />
+      )}
       <BridgeTokenModal open={bridgeTokenOpen} onClose={() => setBridgeTokenOpen(false)} />
       {spendCapTarget && (
         <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
