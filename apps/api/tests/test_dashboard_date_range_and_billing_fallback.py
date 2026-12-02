@@ -195,3 +195,49 @@ def test_parse_flexible_sheet_date_variants():
     assert parse_flexible_sheet_date("1-12", default_year=2026) == "2026-12-01"
     assert parse_flexible_sheet_date(46357) == "2026-12-01"
     assert parse_flexible_sheet_date("46357") == "2026-12-01"
+
+
+def test_sync_assigned_accounts_includes_recently_die_account_spend(db):
+    via = ViaProfile(
+        uid="90003",
+        profile_name="VIA Die Spend",
+        profile_dir="profiles/90003",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials=encrypt_via_credentials({"eaag_token": "EAAG_DIE_TEST"}),
+        uid_live_status="LIVE",
+        token_status="ACTIVE",
+    )
+    cust = Customer(name="Khách Có TK Mới DIE", telegram_chat_id="777003", is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    die_acc = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="act_123123123",
+        name="TKQC Vừa DIE Trong Ngày",
+        status_dot="DIE",
+        account_status=2,
+        currency="VND",
+        spend_today=0.0,
+    )
+    db.add(die_acc)
+    db.commit()
+
+    class FakeDieInsightsConnector:
+        def get_batch_account_insights(self, act_ids, access_token=None, errors=None):
+            assert "123123123" in act_ids
+            return {
+                "123123123": {
+                    "spend_today": Decimal("750000"),
+                    "spend_yesterday": Decimal("400000"),
+                    "spend_this_month": Decimal("1150000"),
+                    "balance": Decimal("200000"),
+                    "threshold_amount": None,
+                }
+            }
+
+    summary = sync_assigned_live_accounts_batch_insights(db, connector=FakeDieInsightsConnector())
+    assert summary["updated"] == 1
+    db.refresh(die_acc)
+    assert die_acc.spend_today == 750000.0

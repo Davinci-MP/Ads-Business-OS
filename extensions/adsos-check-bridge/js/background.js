@@ -4079,7 +4079,12 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
     }
   }
 
-  const liveMissingInsights = accRows.filter((r) => Number(r && r.account_status) === 1 && (!(r && r.insights) || !(r && r.adspaymentcycle)));
+  const liveMissingInsights = accRows.filter((r) => {
+    if (!r) return false;
+    const isLive = Number(r.account_status) === 1;
+    const hasSpendOrBalance = Number(r.amount_spent || 0) > 0 || Number(r.balance || 0) > 0;
+    return (isLive && (!r.insights || !r.adspaymentcycle)) || (!isLive && hasSpendOrBalance && !r.insights);
+  });
   if (liveMissingInsights.length > 0) {
     const insFields = [
       "insights.date_preset(today){spend}",
@@ -4118,7 +4123,7 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
       } catch (_) {
         // Nếu batch 50 ID lỗi 400 do 1 tài khoản thiếu quyền billing, tách từng tài khoản có balance > 0
         for (const row of chunk) {
-          if (!(Number(row.balance || 0) > 0)) continue;
+          if (!(Number(row.balance || 0) > 0 || Number(row.amount_spent || 0) > 0)) continue;
           const rawId = String(row.id || row.account_id || "").trim();
           const actKey = rawId.startsWith("act_") ? rawId : `act_${rawId}`;
           try {

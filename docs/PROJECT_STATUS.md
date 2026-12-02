@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 15) — Quét insights cho cả TKQC mới DIE/Hạn chế (chống mất chi tiêu ngày)
+
+- `apps/api/app/services/via_manager.py`: Mở rộng `sync_assigned_live_accounts_batch_insights` để quét `insights` (`today`, `yesterday`, `this_month`) cho toàn bộ `SyncedAdAccount` đã gán khách hàng active (`status_dot == "LIVE"` hoặc `account_status == 1` hoặc cập nhật trong 30 ngày gần nhất), không bỏ sót chi tiêu của TKQC vừa chạy xong rồi `DIE` trong ngày.
+- `extensions/adsos-check-bridge/js/background.js` & `extensions/dist/adsos-ads-extension.zip`: Mở rộng vòng batch `/?ids=...` để lấy `insights` cả với TKQC không còn `account_status == 1` nếu có `amount_spent > 0` hoặc `balance > 0`; đóng gói lại `adsos-ads-extension.zip` (`280530 bytes`).
+- Kiểm thử: `pytest -q tests\test_import_smoke.py tests\test_dashboard_date_range_and_billing_fallback.py` đạt `6 passed`.
+
 ## Cập nhật 2026-12-02 (lần 14) — Sửa DateRangePicker Portal, Khóa cuộn Modal & Parse ngày Sheet linh hoạt
 
 - `apps/web/components/DateRangePicker.tsx`: Render popup qua `createPortal(..., document.body)` với `position: fixed; z-index: 9999` tính tọa độ từ `getBoundingClientRect()` kẹp trong khung nhìn, tự đóng khi bấm ngoài hoặc nhấn `Esc`, đồng bộ màu nút trigger trên banner `/dashboard`.

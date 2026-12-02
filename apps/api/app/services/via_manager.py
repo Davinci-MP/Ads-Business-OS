@@ -4854,13 +4854,22 @@ def sync_assigned_live_accounts_batch_insights(
     session: Session,
     connector: Optional[Any] = None,
 ) -> dict[str, Any]:
-    """Đồng bộ batch insights today/yesterday/this_month cho tập TKQC đã gán khách & đang LIVE theo đúng token VIA."""
+    """Đồng bộ batch insights today/yesterday/this_month cho TKQC đã gán khách active (gồm cả TKQC mới DIE/hạn chế cập nhật trong 30 ngày)."""
     if connector is None or not hasattr(connector, "get_batch_account_insights"):
         return {"updated": 0, "updated_count": 0, "failed_count": 0, "errors": [], "skipped": "no_connector"}
+    cutoff_30d = datetime.now(timezone.utc) - timedelta(days=30)
     live_accounts = session.scalars(
-        select(SyncedAdAccount).where(
+        select(SyncedAdAccount)
+        .join(Customer, SyncedAdAccount.customer_id == Customer.id)
+        .where(
             SyncedAdAccount.customer_id.isnot(None),
-            SyncedAdAccount.status_dot == "LIVE",
+            Customer.is_active.is_(True),
+            or_(
+                SyncedAdAccount.status_dot == "LIVE",
+                SyncedAdAccount.account_status == 1,
+                SyncedAdAccount.updated_at >= cutoff_30d,
+                SyncedAdAccount.updated_at.is_(None),
+            ),
         )
     ).all()
     if not live_accounts:
@@ -4944,7 +4953,8 @@ def sync_assigned_live_accounts_batch_insights(
             acc.next_bill_date = str(row["next_billing_date"])[:32]
 
         # Fallback nhẹ riêng từng TKQC LIVE đã gán khách nếu threshold_amount <= 0
-        if (acc.threshold_amount or 0) <= 0 and hasattr(connector, "get_single_account_billing_cycle"):
+        is_live_acc = (str(acc.status_dot or "").upper() == "LIVE") or (acc.account_status == 1)
+        if is_live_acc and (acc.threshold_amount or 0) <= 0 and hasattr(connector, "get_single_account_billing_cycle"):
             chosen_tok = ""
             for vid in parse_holder_via_ids(getattr(acc, "holder_via_ids_json", None), acc.via_profile_id):
                 if vid in via_token_by_id:
