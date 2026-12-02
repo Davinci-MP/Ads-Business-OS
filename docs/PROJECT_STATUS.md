@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 17) — RAM Session Cache 0ms, Thiết kế lại /sheets full-width, Tối ưu /accounts & Bảo mật /telegram
+
+- `apps/web/components/ui-preferences.tsx`: Bổ sung RAM session cache (`getPageCache`, `setPageCache`, `invalidatePageCache`, TTL `120s`) gắn trong `UiPreferencesProvider` của `shell.tsx`, áp dụng cho `/dashboard`, `/sheets`, `/accounts`, `/telegram`, `/staff`, `/teams` (cùng `customersCacheByMonth` của `/customers`) để chuyển tab hiển thị tức thì `0ms`.
+- `apps/web/app/sheets/page.tsx`: Chuyển cột `NGUỒN ĐÃ LƯU` bên trái thành thanh chọn kỳ ngang full-width (pill kỳ + badge Auto + nút `Cập nhật ngay`, `Tắt/Bật sync 15p`, `Đặt mặc định`, `+ Thêm nguồn`), sửa tương phản thẻ KPI `Cảnh Báo Nguồn`, gộp gọn về 4 tab 1 tầng (`Bảng đối soát khách`, `Cảnh báo & Thiếu dữ liệu`, `Thiết lập & Cấu trúc`, `Bản lưu & Lịch sử`) và tô đỏ số dư âm.
+- `apps/web/app/accounts/page.tsx` & `apps/web/app/admin.css`: Gọn Banner Header (đưa `Nạp Nguyên Liệu & Quét Sâu`, `Báo cáo 4% Phí`, `Thêm TK / Khách thủ công` vào dropdown `Thao tác khác ▾`), rút 7 thẻ KPI xuống 5 thẻ đồng bộ `VND | USD` theo `displayCurrency`, thêm thanh cuộn mảnh thẩm mỹ.
+- `apps/web/app/telegram/page.tsx`: Chia thành 4 Tab (`1. Kết nối & Bảo mật`, `2. Phân quyền & Khách giao việc`, `3. Báo cáo & Tự động hóa`, `4. Menu Lệnh & Nhật ký`) nhớ trạng thái qua `usePersistentState`; mặc định che `Bot Token`, `Admin Chat ID`, `Chat ID Nhân viên`, `Webhook URL` và thu gọn danh sách khách `allow_bot_inbox`, có nút `👁 Hiện thông tin nhạy cảm`.
+- Kiểm thử: `npx.cmd tsc --noEmit` và `npm.cmd run build` tại `apps/web` đạt (`36/36 routes`).
+
 ## Cập nhật 2026-12-02 (lần 16) — Forward-fill ngày merge Sheet, ưu tiên cột F (VND), Nút Copilot kéo thả & Multi-AI Provider
 
 - `apps/api/app/services/sheets_report.py` & `dashboard.py`: Bổ sung forward-fill cột ngày (`A4:A7`) khi ô ngày bị merge/trống trên dòng có `ID TK`; sửa lỗi ưu tiên cột `E (USD)` trước `F (VND)` trong `_sheet_spend_by_act_for_periods` (luôn ưu tiên `spend_vnd` / `F` trước, chỉ fallback `E` khi `F` trống và nhân tỷ giá sang VND).

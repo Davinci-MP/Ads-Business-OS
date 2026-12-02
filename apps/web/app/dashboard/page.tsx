@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Empty, ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
 import { DateRangePicker, todayInHCM } from "../../components/DateRangePicker";
 import { SpendChart } from "../../components/spend-chart";
-import { useUiPreferences } from "../../components/ui-preferences";
+import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
 import { convertAmount, formatMoney, plainAccountId, sumConvertedAmounts } from "../../lib/currency";
@@ -136,7 +136,7 @@ function KpiCard({
 }
 
 export default function DashboardPage() {
-  const { prefs, displayCurrency, fxRates, updatePreferences } = useUiPreferences();
+  const { prefs, displayCurrency, fxRates, updatePreferences, getPageCache, setPageCache } = useUiPreferences();
   const [dateFrom, setDateFrom] = useState<string>(() => prefs.dashboard_date_from || prefs.dashboard_date || todayInHCM());
   const [dateTo, setDateTo] = useState<string>(() => prefs.dashboard_date_to || prefs.dashboard_date || todayInHCM());
   const [filter, setFilter] = useState<FilterKey>("last30");
@@ -195,20 +195,38 @@ export default function DashboardPage() {
 
   const range = useMemo(() => rangeFor(filter, customFrom, customTo), [filter, customFrom, customTo]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback((force = false) => {
+    const cacheKey = `dashboard:${dateFrom}:${dateTo}`;
+    const cached = getPageCache<{ dash: OperationalDashboard; bills: typeof pendingBills }>(cacheKey);
+    if (cached && !force) {
+      setData(cached.data.dash);
+      setPendingBills(cached.data.bills);
+      setLoading(false);
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) {
+        return new AbortController();
+      }
+    }
     activeController.current?.abort();
     const controller = new AbortController();
     activeController.current = controller;
     const query = new URLSearchParams();
     if (dateFrom) query.set("date_from", dateFrom);
     if (dateTo) query.set("date_to", dateTo);
-    setLoading(true);
+    if (!cached) setLoading(true);
     setError(null);
-    void fetchJson<OperationalDashboard>(`/dashboard/operational${query.size ? `?${query}` : ""}`, {
-      signal: controller.signal,
-    })
-      .then((res) => {
+    Promise.all([
+      fetchJson<OperationalDashboard>(`/dashboard/operational${query.size ? `?${query}` : ""}`, {
+        signal: controller.signal,
+      }),
+      fetchJson<typeof pendingBills>("/telegram/topup-submissions?status=PENDING&limit=10", {
+        signal: controller.signal,
+      }).catch(() => [] as typeof pendingBills),
+    ])
+      .then(([res, bills]) => {
         setData(res);
+        const safeBills = bills || [];
+        setPendingBills(safeBills);
+        setPageCache(cacheKey, { dash: res, bills: safeBills });
         setLastUpdatedAt(
           new Intl.DateTimeFormat("vi-VN", {
             timeZone: "Asia/Ho_Chi_Minh",
@@ -225,21 +243,8 @@ export default function DashboardPage() {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    void fetchJson<
-      Array<{
-        id: number;
-        team_name: string | null;
-        customer_name: string | null;
-        sender_username: string | null;
-        caption: string | null;
-        txid: string | null;
-        created_at: string | null;
-      }>
-    >("/telegram/topup-submissions?status=PENDING&limit=10", { signal: controller.signal })
-      .then((bills) => setPendingBills(bills || []))
-      .catch(() => undefined);
     return controller;
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, getPageCache, setPageCache]);
 
   useEffect(() => {
     const controller = reload();
@@ -375,7 +380,7 @@ export default function DashboardPage() {
               onClick={() => {
                 void postJson("/dashboard/refresh-live-spend", {})
                   .catch(() => null)
-                  .finally(() => { reload(); });
+                  .finally(() => { reload(true); });
               }}
             >
               {refreshing ? "↻ Đang cập nhật…" : "↻ Làm mới"}

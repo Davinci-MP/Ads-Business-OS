@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
 import PermissionsMatrixPanel from "./permissions-matrix-panel";
+import { PAGE_CACHE_TTL_MS, usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import {
   deleteJson,
   fetchJson,
@@ -22,6 +23,14 @@ import {
 import type { Customer } from "../../types/admin";
 
 export default function TelegramManagementPage() {
+  const { getPageCache, setPageCache } = useUiPreferences();
+  const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands">(
+    "adsos.telegram.tab",
+    "connection"
+  );
+  const [privacyReveal, setPrivacyReveal] = useState(false);
+  const [inboxExpanded, setInboxExpanded] = useState(false);
+
   // --- States: Data ---
   const [status, setStatus] = useState<TelegramFullStatus | null>(null);
   const [config, setConfig] = useState<TelegramConfigInfo | null>(null);
@@ -95,10 +104,60 @@ export default function TelegramManagementPage() {
   const [consoleOutput, setConsoleOutput] = useState<string | null>(null);
   const [runningCmd, setRunningCmd] = useState(false);
 
-  // --- Fetch Data ---
-  const loadData = useCallback(async () => {
-    try {
+  // --- Fetch Data (with RAM session cache) ---
+  const loadData = useCallback(async (force = false) => {
+    const cacheKey = "telegram:main";
+    const cached = getPageCache<{
+      st: TelegramFullStatus;
+      cfg: TelegramConfigInfo;
+      rls: AutomationRule[];
+      custRes: Customer[];
+      dailyCfg: {
+        enabled: boolean;
+        send_time: string;
+        eligible_customers: Array<{
+          id: number;
+          name: string;
+          telegram_username: string;
+          telegram_chat_id: string;
+          sheet_view_url?: string | null;
+          missing_sheet_link?: boolean;
+        }>;
+      } | null;
+      staffItems: Array<{
+        id: number;
+        name: string;
+        telegram_chat_id: string | null;
+        customers_count: number;
+        full_team_names?: string[];
+        status: string;
+      }>;
+    }>(cacheKey);
+
+    if (cached && !force) {
+      const { st, cfg, rls, custRes, dailyCfg, staffItems } = cached.data;
+      setStatus(st);
+      setConfig(cfg);
+      setRules(rls);
+      setCustomers(custRes.filter((c) => c.is_active));
+      setCrmStaff(staffItems);
+      if (dailyCfg) {
+        setDailyEnabled(dailyCfg.enabled);
+        setDailyTime(dailyCfg.send_time);
+        setEligibleCustomers(dailyCfg.eligible_customers || []);
+        setSelectedTestCustomerId((prev) => prev || (dailyCfg.eligible_customers?.[0]?.id ?? 0));
+      }
+      setAdminChatIdInput(cfg.admin_chat_id || "");
+      setAllowedChatsInput(cfg.allowed_chat_ids || "");
+      setStaffScope(cfg.staff_customer_scope || {});
+      setWebhookUrlInput(cfg.webhook_url || cfg.suggested_webhook_url || "");
+      setLoading(false);
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    } else if (!cached) {
       setLoading(true);
+    }
+
+    try {
       const [st, cfg, rls, custRes, dailyCfg, staffRes] = await Promise.all([
         fetchJson<TelegramFullStatus>("/telegram/status"),
         fetchJson<TelegramConfigInfo>("/telegram/config"),
@@ -127,11 +186,13 @@ export default function TelegramManagementPage() {
           }>;
         }>("/staff-crm").catch(() => ({ items: [] })),
       ]);
+      const staffItems = staffRes?.items || [];
       setStatus(st);
       setConfig(cfg);
       setRules(rls);
       setCustomers(custRes.filter((c) => c.is_active));
-      setCrmStaff(staffRes?.items || []);
+      setCrmStaff(staffItems);
+      setPageCache(cacheKey, { st, cfg, rls, custRes, dailyCfg, staffItems });
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
@@ -151,7 +212,7 @@ export default function TelegramManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [getPageCache, setPageCache]);
 
   useEffect(() => {
     void loadData();
@@ -513,7 +574,24 @@ export default function TelegramManagementPage() {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10 }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => setPrivacyReveal((v) => !v)}
+            style={{
+              background: privacyReveal ? "#fef3c7" : "#f1f5f9",
+              color: privacyReveal ? "#92400e" : "#334155",
+              border: "1px solid rgba(0,0,0,0.12)",
+              padding: "8px 14px",
+              borderRadius: 6,
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {privacyReveal ? "🙈 Ẩn thông tin nhạy cảm" : "👁 Hiện thông tin nhạy cảm"}
+          </button>
+
           <button
             onClick={handleTestConnection}
             disabled={testingConnection}
@@ -536,7 +614,7 @@ export default function TelegramManagementPage() {
           </button>
 
           <button
-            onClick={() => void loadData()}
+            onClick={() => void loadData(true)}
             style={{
               background: "#fafafa",
               color: "#171717",
@@ -552,8 +630,32 @@ export default function TelegramManagementPage() {
         </div>
       </div>
 
-      {/* KPI Cards Bar */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 14, marginBottom: 28 }}>
+      {/* Thanh chọn 4 Tab giống /config */}
+      <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        {(
+          [
+            { id: "connection", label: "1. Kết nối & Bảo mật" },
+            { id: "permissions", label: "2. Phân quyền & Khách giao việc" },
+            { id: "automation", label: "3. Báo cáo & Tự động hóa" },
+            { id: "commands", label: "4. Menu Lệnh & Nhật ký" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`btn ${activeTab === tab.id ? "primary" : ""}`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: KẾT NỐI & BẢO MẬT */}
+      {activeTab === "connection" && (
+        <>
+          {/* KPI Cards Bar */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 14, marginBottom: 24 }}>
         <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
           <div style={{ fontSize: 12, color: "#666666" }}>Tên định danh Bot</div>
           <div style={{ fontSize: 18, fontWeight: 700, color: "#171717", marginTop: 4 }}>
@@ -576,7 +678,7 @@ export default function TelegramManagementPage() {
             {status?.allowed_chat_ids_count ?? 0}
           </div>
           <div style={{ fontSize: 11, color: "#666666", marginTop: 2 }}>
-            Admin Chat: {status?.admin_chat_id || "Chưa gán"}
+            Admin Chat: {privacyReveal ? (status?.admin_chat_id || "Chưa gán") : "•••••• (Đang che)"}
           </div>
         </div>
 
@@ -591,10 +693,416 @@ export default function TelegramManagementPage() {
         </div>
       </div>
 
-      {/* Grid: Main Control & Automation Rules */}
-      <div className="mb-7 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* PHẦN 1: BẢNG QUY TẮC TỰ ĐỘNG HÓA (Automation Rules Builder) */}
-        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
+      {/* Form Cấu hình kết nối Bot (Tab 1) */}
+      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Cấu hình &amp; Bảo mật Telegram Bot</h2>
+          <p style={{ margin: "0 0 16px", color: "#666666", fontSize: 12 }}>
+            Token được mã hóa Fernet server-side an toàn. Các trường nhạy cảm mặc định được che; bấm <b>👁 Hiện thông tin nhạy cảm</b> ở trên để xem/chỉnh trực tiếp.
+          </p>
+
+          <form onSubmit={handleSaveConfig} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                Telegram Bot Token
+              </label>
+              <input
+                type={privacyReveal ? "text" : "password"}
+                placeholder={config?.has_token ? "•••••••••••••••• (Đã lưu token an toàn)" : "Nhập bot token từ @BotFather..."}
+                value={botTokenInput}
+                onChange={(e) => setBotTokenInput(e.target.value)}
+                style={{
+                  width: "100%",
+                  background: "#fafafa",
+                  border: "1px solid rgba(0,0,0,0.12)",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  color: "#171717",
+                  fontSize: 13,
+                  fontFamily: "monospace",
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                  Admin Chat ID <span style={{ color: "#0070f3" }}>(Toàn quyền hệ thống)</span>
+                </label>
+                <input
+                  type={privacyReveal ? "text" : "password"}
+                  placeholder="Ví dụ: 123456789"
+                  value={adminChatIdInput}
+                  onChange={(e) => setAdminChatIdInput(e.target.value)}
+                  style={{
+                    width: "100%",
+                    background: "#fafafa",
+                    border: "1px solid rgba(0,0,0,0.12)",
+                    borderRadius: 6,
+                    padding: "8px 12px",
+                    color: "#171717",
+                    fontSize: 13,
+                    fontFamily: "monospace",
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                  Chat ID Nhân viên (Chỉ xem khách hàng được chỉ định)
+                </label>
+                <input
+                  type={privacyReveal ? "text" : "password"}
+                  placeholder="123456789, -100987654321"
+                  value={allowedChatsInput}
+                  onChange={(e) => setAllowedChatsInput(e.target.value)}
+                  style={{
+                    width: "100%",
+                    background: "#fafafa",
+                    border: "1px solid rgba(0,0,0,0.12)",
+                    borderRadius: 6,
+                    padding: "8px 12px",
+                    color: "#171717",
+                    fontSize: 13,
+                    fontFamily: "monospace",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                Webhook URL (Tùy chọn)
+              </label>
+              {privacyReveal && config?.suggested_webhook_url && webhookUrlInput !== config.suggested_webhook_url && (
+                <button
+                  type="button"
+                  onClick={() => setWebhookUrlInput(config.suggested_webhook_url || "")}
+                  style={{ background: "none", border: 0, padding: 0, marginBottom: 6, color: "#0070f3", fontSize: 11, cursor: "pointer", textAlign: "left" }}
+                >
+                  Dùng URL của máy chủ này: {config.suggested_webhook_url}
+                </button>
+              )}
+              <input
+                type={privacyReveal ? "text" : "password"}
+                placeholder="https://your-domain.com/api/v1/telegram/webhook"
+                value={webhookUrlInput}
+                onChange={(e) => setWebhookUrlInput(e.target.value)}
+                style={{
+                  width: "100%",
+                  background: "#fafafa",
+                  border: "1px solid rgba(0,0,0,0.12)",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  color: "#171717",
+                  fontSize: 13,
+                  fontFamily: "monospace",
+                }}
+              />
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
+              <button
+                type="submit"
+                disabled={savingConfig}
+                style={{
+                  background: "#0070f3",
+                  color: "#fff",
+                  border: 0,
+                  borderRadius: 6,
+                  padding: "8px 18px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {savingConfig ? "Đang lưu…" : "Lưu cấu hình an toàn"}
+              </button>
+            </div>
+          </form>
+
+          {/* Quick Guide */}
+          <div style={{ marginTop: 18, background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "#f5a623", marginBottom: 6 }}> Hướng dẫn lấy Chat ID Telegram:</div>
+            <ol style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: "#666666", lineHeight: 1.6 }}>
+              <li>Chat với bot <code>@userinfobot</code> hoặc <code>@getidsbot</code> trên Telegram để xem ID cá nhân.</li>
+              <li>Nếu muốn bot gửi vào nhóm, thêm bot vào nhóm và lấy Chat ID dạng âm (ví dụ: <code>-100...</code>).</li>
+              <li>Nhập Chat ID của <b>nhân viên</b> vào ô phía trên để cấp toàn quyền điều khiển.</li>
+              <li><b>Khách hàng</b> nhắn riêng <code>/start</code> để lấy Chat ID nếu chưa liên kết. Vào Khách hàng → Chỉnh sửa, lưu Chat ID và @username hiện tại, rồi gán TKQC. Khách nhắn riêng <code>/tk</code> để xem các tài khoản được gán.</li>
+              <li>Webhook Secret được hệ thống tự tạo và lưu mã hóa khi bạn lưu Webhook URL — không cần tự nghĩ ra.</li>
+            </ol>
+          </div>
+      </div>
+        </>
+      )}
+
+      {/* TAB 2: PHÂN QUYỀN & KHÁCH GIAO VIỆC */}
+      {activeTab === "permissions" && (
+        <div className="space-y-6">
+          <PermissionsMatrixPanel />
+
+          <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* Phân quyền Nhân viên ↔ Khách hàng (rút gọn, đồng bộ từ CRM Nhân viên) */}
+            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 13, color: "#171717" }}>Phân quyền Nhân viên ↔ Khách hàng (CRM)</strong>
+                  <div style={{ fontSize: 11, color: "#666666" }}>
+                    Admin (<code>{privacyReveal ? (adminChatIdInput || "chưa đặt") : "••••••"}</code>): <b>Toàn quyền</b> · Nhân viên được đồng bộ tự động từ{" "}
+                    <Link href="/staff" style={{ color: "#0070f3", fontWeight: 600 }}>
+                      CRM Nhân viên
+                    </Link>{" "}
+                    &amp;{" "}
+                    <Link href="/teams" style={{ color: "#0070f3", fontWeight: 600 }}>
+                      Team
+                    </Link>
+                    .
+                  </div>
+                </div>
+                <Link href="/staff" className="btn" style={{ fontSize: 11, padding: "4px 10px" }}>
+                  Mở CRM Nhân viên →
+                </Link>
+              </div>
+
+              {crmStaff.length === 0 ? (
+                <div style={{ fontSize: 12, color: "#666666" }}>
+                  Chưa có nhân viên nào trong CRM Nhân viên.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {crmStaff.map((s) => {
+                    const teamsList = s.full_team_names || [];
+                    const scopeLabel =
+                      teamsList.length > 0
+                        ? `Phạm vi: Toàn bộ Team ${teamsList.join(", ")} (${s.customers_count} khách)`
+                        : s.customers_count > 0
+                        ? `Đang quản lý ${s.customers_count} khách`
+                        : "Chưa gán khách (Bị khóa tra cứu)";
+                    return (
+                      <div
+                        key={s.id}
+                        style={{
+                          background: "#fff",
+                          border: "1px solid rgba(0,0,0,0.08)",
+                          borderRadius: 6,
+                          padding: "8px 10px",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <strong>{s.name}</strong>
+                          {teamsList.length > 0 && (
+                            <span className="pill good" style={{ fontSize: 11 }}>
+                              Team {teamsList.join(", ")}
+                            </span>
+                          )}
+                          <code style={{ fontSize: 11, color: "#475569" }}>
+                            {s.telegram_chat_id ? (privacyReveal ? `Chat ID: ${s.telegram_chat_id}` : "Chat ID: ••••••") : "Chưa gắn Chat ID"}
+                          </code>
+                          <span
+                            className={`pill ${s.customers_count > 0 ? "good" : "warn"}`}
+                            style={{ fontSize: 11 }}
+                          >
+                            {scopeLabel}
+                          </span>
+                        </div>
+                        <Link
+                          href={`/staff/${s.id}`}
+                          style={{ fontSize: 11, fontWeight: 600, color: "#0070f3", whiteSpace: "nowrap" }}
+                        >
+                          Quản lý tại CRM Nhân viên →
+                        </Link>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Chỉ định Khách hàng được phép nhắn giao việc trực tiếp qua Bot (mặc định thu gọn để bảo mật) */}
+            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong style={{ fontSize: 13, color: "#171717" }}>
+                    Khách hàng được chỉ định nhắn giao việc lên Dashboard
+                  </strong>
+                  <div style={{ fontSize: 11, color: "#666666" }}>
+                    Đang bật {customers.filter((c) => Boolean(c.allow_bot_inbox)).length} / {customers.length} khách (mặc định thu gọn để tránh lộ danh sách khách).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: 12, padding: "5px 12px" }}
+                  onClick={() => setInboxExpanded((v) => !v)}
+                >
+                  {inboxExpanded ? "Thu gọn danh sách ▲" : "Mở chỉnh sửa danh sách ▼"}
+                </button>
+              </div>
+              {inboxExpanded && (() => {
+                const enabledCount = customers.filter((c) => Boolean(c.allow_bot_inbox)).length;
+                const q = botInboxSearch.trim().toLowerCase();
+                const filtered = customers.filter((c) => {
+                  if (botInboxFilter === "linked" && !(c.telegram_chat_id && c.telegram_username)) return false;
+                  if (botInboxFilter === "enabled" && !c.allow_bot_inbox) return false;
+                  if (!q) return true;
+                  return (
+                    c.name.toLowerCase().includes(q) ||
+                    String(c.id).includes(q.replace(/^#/, "")) ||
+                    (c.telegram_username || "").toLowerCase().includes(q.replace(/^@/, ""))
+                  );
+                });
+                return (
+                  <div className="mt-3 border-t border-slate-200 pt-3">
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="search"
+                        value={botInboxSearch}
+                        onChange={(e) => setBotInboxSearch(e.target.value)}
+                        placeholder="Tìm theo tên khách, #ID hoặc @username…"
+                        className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs"
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { key: "all", label: "Tất cả" },
+                            { key: "linked", label: "Đã gắn Telegram" },
+                            { key: "enabled", label: "Đang bật" },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            className={`btn ${botInboxFilter === tab.key ? "primary" : ""}`}
+                            style={{ padding: "3px 8px", fontSize: 11 }}
+                            onClick={() => setBotInboxFilter(tab.key)}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: "3px 8px", fontSize: 11 }}
+                          onClick={() => {
+                            const fSet = new Set(filtered.map((c) => c.id));
+                            setCustomers((prev) =>
+                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: true } : item))
+                            );
+                          }}
+                        >
+                          Chọn tất cả đang lọc ({filtered.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: "3px 8px", fontSize: 11 }}
+                          onClick={() => {
+                            const fSet = new Set(filtered.map((c) => c.id));
+                            setCustomers((prev) =>
+                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: false } : item))
+                            );
+                          }}
+                        >
+                          Bỏ chọn đang lọc
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        style={{ padding: "4px 12px", fontSize: 12 }}
+                        disabled={savingBotInbox}
+                        onClick={async () => {
+                          setSavingBotInbox(true);
+                          try {
+                            const enabledIds = customers.filter((c) => Boolean(c.allow_bot_inbox)).map((c) => c.id);
+                            const res = await putJson<{ ok: boolean; enabled_count: number }>("/customers/bot-inbox/bulk", {
+                              enabled_customer_ids: enabledIds,
+                            });
+                            setToast({
+                              ok: true,
+                              text: `Đã lưu danh sách chỉ định (${res.enabled_count} khách được phép nhắn giao việc).`,
+                            });
+                          } catch (err) {
+                            setToast({
+                              ok: false,
+                              text: err instanceof Error ? err.message : "Không lưu được danh sách khách hàng.",
+                            });
+                          } finally {
+                            setSavingBotInbox(false);
+                          }
+                        }}
+                      >
+                        {savingBotInbox ? "Đang lưu…" : "Lưu danh sách"}
+                      </button>
+                    </div>
+
+                    {filtered.length === 0 ? (
+                      <div style={{ fontSize: 12, color: "#666666" }}>Không có khách hàng nào khớp bộ lọc.</div>
+                    ) : (
+                      <div className="grid max-h-60 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                        {filtered.map((c) => {
+                          const hasTg = Boolean(c.telegram_chat_id && c.telegram_username);
+                          return (
+                            <label
+                              key={c.id}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                background: "#fff",
+                                border: "1px solid rgba(0,0,0,0.08)",
+                                borderRadius: 6,
+                                padding: "6px 8px",
+                                fontSize: 12,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(c.allow_bot_inbox)}
+                                onChange={(e) => {
+                                  const nextVal = e.target.checked;
+                                  setCustomers((prev) =>
+                                    prev.map((item) => (item.id === c.id ? { ...item, allow_bot_inbox: nextVal } : item))
+                                  );
+                                }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold">
+                                  #{c.id} {c.name}
+                                </div>
+                                <div className="truncate text-[11px] text-slate-500">
+                                  {hasTg ? `@${c.telegram_username}` : "Chưa gắn Telegram"}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: BÁO CÁO & TỰ ĐỘNG HÓA */}
+      {activeTab === "automation" && (
+        <div className="space-y-6">
+          {/* PHẦN 1: BẢNG QUY TẮC TỰ ĐỘNG HÓA (Automation Rules Builder) */}
+          <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
           <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 16 }}>
             <div>
               <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Quy tắc Tự động hóa (Automation Rules)</h2>
@@ -760,414 +1268,6 @@ export default function TelegramManagementPage() {
           </div>
         </div>
 
-        {/* PHẦN 2: CẤU HÌNH & KẾT NỐI BOT (Bot Config Form) */}
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Cấu hình &amp; Phân quyền Telegram Bot</h2>
-          <p style={{ margin: "0 0 16px", color: "#666666", fontSize: 12 }}>
-            Token được mã hóa Fernet server-side an toàn. Danh sách Chat ID bên dưới là của <b>nhân viên</b> (toàn quyền). 
-            Với khách hàng, hãy lưu cả <b>Telegram Chat ID</b> và <b>username</b> trong hồ sơ ở trang Khách hàng.
-          </p>
-
-          <form onSubmit={handleSaveConfig} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                Telegram Bot Token
-              </label>
-              <input
-                type="password"
-                placeholder={config?.has_token ? "•••••••••••••••• (Đã lưu token an toàn)" : "Nhập bot token từ @BotFather..."}
-                value={botTokenInput}
-                onChange={(e) => setBotTokenInput(e.target.value)}
-                style={{
-                  width: "100%",
-                  background: "#fafafa",
-                  border: "1px solid rgba(0,0,0,0.12)",
-                  borderRadius: 6,
-                  padding: "8px 12px",
-                  color: "#171717",
-                  fontSize: 13,
-                  fontFamily: "monospace",
-                }}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                  Admin Chat ID <span style={{ color: "#0070f3" }}>(Toàn quyền hệ thống)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ví dụ: 123456789"
-                  value={adminChatIdInput}
-                  onChange={(e) => setAdminChatIdInput(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                    fontFamily: "monospace",
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                  Chat ID Nhân viên (Chỉ xem khách hàng được chỉ định)
-                </label>
-                <input
-                  type="text"
-                  placeholder="123456789, -100987654321"
-                  value={allowedChatsInput}
-                  onChange={(e) => setAllowedChatsInput(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                    fontFamily: "monospace",
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Phân quyền Nhân viên ↔ Khách hàng (rút gọn, đồng bộ từ CRM Nhân viên) */}
-            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-                <div>
-                  <strong style={{ fontSize: 13, color: "#171717" }}>Phân quyền Nhân viên ↔ Khách hàng (CRM)</strong>
-                  <div style={{ fontSize: 11, color: "#666666" }}>
-                    Admin (<code>{adminChatIdInput || "chưa đặt"}</code>): <b>Toàn quyền</b> · Nhân viên được đồng bộ tự động từ{" "}
-                    <Link href="/staff" style={{ color: "#0070f3", fontWeight: 600 }}>
-                      CRM Nhân viên
-                    </Link>{" "}
-                    &amp;{" "}
-                    <Link href="/teams" style={{ color: "#0070f3", fontWeight: 600 }}>
-                      Team
-                    </Link>
-                    .
-                  </div>
-                </div>
-                <Link href="/staff" className="btn" style={{ fontSize: 11, padding: "4px 10px" }}>
-                  Mở CRM Nhân viên →
-                </Link>
-              </div>
-
-              {crmStaff.length === 0 ? (
-                <div style={{ fontSize: 12, color: "#666666" }}>
-                  Chưa có nhân viên nào trong CRM Nhân viên.
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {crmStaff.map((s) => {
-                    const teamsList = s.full_team_names || [];
-                    const scopeLabel =
-                      teamsList.length > 0
-                        ? `Phạm vi: Toàn bộ Team ${teamsList.join(", ")} (${s.customers_count} khách)`
-                        : s.customers_count > 0
-                        ? `Đang quản lý ${s.customers_count} khách`
-                        : "Chưa gán khách (Bị khóa tra cứu)";
-                    return (
-                      <div
-                        key={s.id}
-                        style={{
-                          background: "#fff",
-                          border: "1px solid rgba(0,0,0,0.08)",
-                          borderRadius: 6,
-                          padding: "8px 10px",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 8,
-                          fontSize: 12,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <strong>{s.name}</strong>
-                          {teamsList.length > 0 && (
-                            <span className="pill good" style={{ fontSize: 11 }}>
-                              Team {teamsList.join(", ")}
-                            </span>
-                          )}
-                          <code style={{ fontSize: 11, color: "#475569" }}>
-                            {s.telegram_chat_id ? `Chat ID: ${s.telegram_chat_id}` : "Chưa gắn Chat ID"}
-                          </code>
-                          <span
-                            className={`pill ${s.customers_count > 0 ? "good" : "warn"}`}
-                            style={{ fontSize: 11 }}
-                          >
-                            {scopeLabel}
-                          </span>
-                        </div>
-                        <Link
-                          href={`/staff/${s.id}`}
-                          style={{ fontSize: 11, fontWeight: 600, color: "#0070f3", whiteSpace: "nowrap" }}
-                        >
-                          Quản lý tại CRM Nhân viên →
-                        </Link>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Chỉ định Khách hàng được phép nhắn giao việc trực tiếp qua Bot (allow_bot_inbox) */}
-            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
-              {(() => {
-                const enabledCount = customers.filter((c) => Boolean(c.allow_bot_inbox)).length;
-                const q = botInboxSearch.trim().toLowerCase();
-                const filtered = customers.filter((c) => {
-                  if (botInboxFilter === "linked" && !(c.telegram_chat_id && c.telegram_username)) return false;
-                  if (botInboxFilter === "enabled" && !c.allow_bot_inbox) return false;
-                  if (!q) return true;
-                  return (
-                    c.name.toLowerCase().includes(q) ||
-                    String(c.id).includes(q.replace(/^#/, "")) ||
-                    (c.telegram_username || "").toLowerCase().includes(q.replace(/^@/, ""))
-                  );
-                });
-                return (
-                  <>
-                    <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <strong style={{ fontSize: 13, color: "#171717" }}>
-                          Khách hàng được chỉ định nhắn giao việc lên Dashboard
-                        </strong>
-                        <div style={{ fontSize: 11, color: "#666666" }}>
-                          Chỉ những khách được tích chọn mới lưu tin nhắn text thành Task trên <code>/dashboard</code>. Khách chưa bật sẽ bị từ chối lịch sự; khách chưa gắn ID sẽ nhận Chat ID &amp; Username để gửi Admin.
-                        </div>
-                      </div>
-                      <span className="pill good tabular-nums" style={{ fontSize: 11 }}>
-                        Đang bật {enabledCount} / {customers.length} khách
-                      </span>
-                    </div>
-
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <input
-                        type="search"
-                        value={botInboxSearch}
-                        onChange={(e) => setBotInboxSearch(e.target.value)}
-                        placeholder="Tìm theo tên khách, #ID hoặc @username…"
-                        className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs"
-                      />
-                      <div className="flex flex-wrap gap-1">
-                        {(
-                          [
-                            { key: "all", label: "Tất cả" },
-                            { key: "linked", label: "Đã gắn Telegram" },
-                            { key: "enabled", label: "Đang bật" },
-                          ] as const
-                        ).map((tab) => (
-                          <button
-                            key={tab.key}
-                            type="button"
-                            className={`btn ${botInboxFilter === tab.key ? "primary" : ""}`}
-                            style={{ padding: "3px 8px", fontSize: 11 }}
-                            onClick={() => setBotInboxFilter(tab.key)}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() => {
-                            const fSet = new Set(filtered.map((c) => c.id));
-                            setCustomers((prev) =>
-                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: true } : item))
-                            );
-                          }}
-                        >
-                          Chọn tất cả đang lọc ({filtered.length})
-                        </button>
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() => {
-                            const fSet = new Set(filtered.map((c) => c.id));
-                            setCustomers((prev) =>
-                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: false } : item))
-                            );
-                          }}
-                        >
-                          Bỏ chọn đang lọc
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn primary"
-                        style={{ padding: "4px 12px", fontSize: 12 }}
-                        disabled={savingBotInbox}
-                        onClick={async () => {
-                          setSavingBotInbox(true);
-                          try {
-                            const enabledIds = customers.filter((c) => Boolean(c.allow_bot_inbox)).map((c) => c.id);
-                            const res = await putJson<{ ok: boolean; enabled_count: number }>("/customers/bot-inbox/bulk", {
-                              enabled_customer_ids: enabledIds,
-                            });
-                            setToast({
-                              ok: true,
-                              text: `Đã lưu danh sách chỉ định (${res.enabled_count} khách được phép nhắn giao việc).`,
-                            });
-                          } catch (err) {
-                            setToast({
-                              ok: false,
-                              text: err instanceof Error ? err.message : "Không lưu được danh sách khách hàng.",
-                            });
-                          } finally {
-                            setSavingBotInbox(false);
-                          }
-                        }}
-                      >
-                        {savingBotInbox ? "Đang lưu…" : "Lưu danh sách"}
-                      </button>
-                    </div>
-
-                    {filtered.length === 0 ? (
-                      <div style={{ fontSize: 12, color: "#666666" }}>
-                        Không có khách hàng nào khớp bộ lọc hiện tại.
-                      </div>
-                    ) : (
-                      <div className="grid max-h-[280px] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                        {filtered.map((c) => {
-                          const enabled = Boolean(c.allow_bot_inbox);
-                          const hasTg = Boolean(c.telegram_chat_id && c.telegram_username);
-                          return (
-                            <label
-                              key={c.id}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 6,
-                                fontSize: 12,
-                                padding: "6px 8px",
-                                borderRadius: 6,
-                                border: enabled ? "1px solid #0070f3" : "1px solid rgba(0,0,0,0.12)",
-                                background: enabled ? "#eff6ff" : "#fff",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={enabled}
-                                onChange={(e) => {
-                                  const nextVal = e.target.checked;
-                                  setCustomers((prev) =>
-                                    prev.map((item) => (item.id === c.id ? { ...item, allow_bot_inbox: nextVal } : item))
-                                  );
-                                }}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate font-semibold">
-                                  #{c.id} {c.name}
-                                </div>
-                                <div className="truncate text-[11px] text-slate-500">
-                                  {hasTg ? `@${c.telegram_username}` : "Chưa gắn Telegram"}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-
-            <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                Webhook URL (Tùy chọn)
-              </label>
-              {config?.suggested_webhook_url && webhookUrlInput !== config.suggested_webhook_url && (
-                <button
-                  type="button"
-                  onClick={() => setWebhookUrlInput(config.suggested_webhook_url || "")}
-                  style={{ background: "none", border: 0, padding: 0, marginBottom: 6, color: "#0070f3", fontSize: 11, cursor: "pointer", textAlign: "left" }}
-                >
-                  Dùng URL của máy chủ này: {config.suggested_webhook_url}
-                </button>
-              )}
-              <input
-                type="text"
-                placeholder="https://your-domain.com/api/v1/telegram/webhook"
-                value={webhookUrlInput}
-                onChange={(e) => setWebhookUrlInput(e.target.value)}
-                style={{
-                  width: "100%",
-                  background: "#fafafa",
-                  border: "1px solid rgba(0,0,0,0.12)",
-                  borderRadius: 6,
-                  padding: "8px 12px",
-                  color: "#171717",
-                  fontSize: 13,
-                  fontFamily: "monospace",
-                }}
-              />
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
-              <button
-                type="submit"
-                disabled={savingConfig}
-                style={{
-                  background: "#0070f3",
-                  color: "#fff",
-                  border: 0,
-                  borderRadius: 6,
-                  padding: "8px 18px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {savingConfig ? "Đang lưu…" : "Lưu cấu hình an toàn"}
-              </button>
-            </div>
-          </form>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
-            <button type="button" className="btn" onClick={() => void handleUpdateCommands()} disabled={updatingCommands || !config?.has_token}>
-              {updatingCommands ? "Đang cập nhật…" : "Cập nhật menu lệnh Telegram"}
-            </button>
-            <small>Khách hàng: /start, /myid, /balance, /accounts · Nhân viên/Admin: /menu, /myid (dùng bảng nút bấm).</small>
-          </div>
-
-          {/* Quick Guide */}
-          <div style={{ marginTop: 18, background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "#f5a623", marginBottom: 6 }}> Hướng dẫn lấy Chat ID Telegram:</div>
-            <ol style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: "#666666", lineHeight: 1.6 }}>
-              <li>Chat với bot <code>@userinfobot</code> hoặc <code>@getidsbot</code> trên Telegram để xem ID cá nhân.</li>
-              <li>Nếu muốn bot gửi vào nhóm, thêm bot vào nhóm và lấy Chat ID dạng âm (ví dụ: <code>-100...</code>).</li>
-              <li>Nhập Chat ID của <b>nhân viên</b> vào ô phía trên để cấp toàn quyền điều khiển.</li>
-              <li><b>Khách hàng</b> nhắn riêng <code>/start</code> để lấy Chat ID nếu chưa liên kết. Vào Khách hàng → Chỉnh sửa, lưu Chat ID và @username hiện tại, rồi gán TKQC. Khách nhắn riêng <code>/tk</code> để xem các tài khoản được gán.</li>
-              <li>Webhook Secret được hệ thống tự tạo và lưu mã hóa khi bạn lưu Webhook URL — không cần tự nghĩ ra.</li>
-            </ol>
-          </div>
-        </div>
-      </div>
-
-      {/* Ma trận Quyền Bot & Cài đặt Menu Lệnh Telegram */}
-      <div className="mb-6 space-y-6">
-        <PermissionsMatrixPanel />
-        <CommandMenuPanel />
-      </div>
-
       {/* Báo cáo ngân sách tự động hàng ngày cho Khách hàng */}
       <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
@@ -1298,6 +1398,19 @@ export default function TelegramManagementPage() {
       </div>
 
       <DailyBroadcastPanel />
+        </div>
+      )}
+
+      {/* TAB 4: MENU LỆNH & NHẬT KÝ */}
+      {activeTab === "commands" && (
+        <div className="space-y-6">
+          <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <button type="button" className="btn" onClick={() => void handleUpdateCommands()} disabled={updatingCommands || !config?.has_token}>
+              {updatingCommands ? "Đang cập nhật…" : "Cập nhật menu lệnh Telegram"}
+            </button>
+            <small>Khách hàng: /start, /myid, /balance, /accounts · Nhân viên/Admin: /menu, /myid (dùng bảng nút bấm).</small>
+          </div>
+          <CommandMenuPanel />
 
       {/* Grid: Console Runner & Live Activity Logs */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1456,6 +1569,8 @@ export default function TelegramManagementPage() {
           </div>
         </div>
       </div>
+        </div>
+      )}
 
       {/* MODAL: Thêm quy tắc tự động hóa */}
       {showAddRuleModal && (

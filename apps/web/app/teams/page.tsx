@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
-import { useUiPreferences } from "../../components/ui-preferences";
+import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
 import type { Customer } from "../../types/admin";
 
@@ -81,7 +81,7 @@ export default function TeamsPage() {
   const [editLeaderIds, setEditLeaderIds] = useState("");
 
   // Assign Customers modal
-  const { invalidateCustomersCache } = useUiPreferences();
+  const { invalidateCustomersCache, getPageCache, setPageCache } = useUiPreferences();
   const [showAssign, setShowAssign] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -118,25 +118,39 @@ export default function TeamsPage() {
     );
   }, [allCustomers, customerSearch]);
 
-  const loadTeams = useCallback(async () => {
-    setLoading(true);
+  const loadTeams = useCallback(async (force = false) => {
+    const cacheKey = "teams:list";
+    const cached = getPageCache<{ teams: TeamSummary[]; customers: Customer[] }>(cacheKey);
+    if (cached && !force) {
+      setTeams(cached.data.teams);
+      setAllCustomers(cached.data.customers);
+      if (cached.data.teams.length > 0 && !selectedId) {
+        setSelectedId(cached.data.teams[0].id);
+      }
+      setLoading(false);
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    } else if (!cached) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [tRes, cRes] = await Promise.all([
         fetchJson<{ items: TeamSummary[] }>("/teams"),
         fetchJson<Customer[]>("/customers").catch(() => [] as Customer[]),
       ]);
-      setTeams(tRes.items || []);
+      const items = tRes.items || [];
+      setTeams(items);
       setAllCustomers(cRes);
-      if ((tRes.items || []).length > 0 && !selectedId) {
-        setSelectedId(tRes.items[0].id);
+      setPageCache(cacheKey, { teams: items, customers: cRes });
+      if (items.length > 0 && !selectedId) {
+        setSelectedId(items[0].id);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không thể tải danh sách Team.");
     } finally {
       setLoading(false);
     }
-  }, [selectedId]);
+  }, [selectedId, getPageCache, setPageCache]);
 
   const loadDetail = useCallback(async (tid: number) => {
     if (!tid) {

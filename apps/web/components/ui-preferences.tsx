@@ -62,6 +62,13 @@ function writeLocalPrefs(prefs: UiPreferences) {
   }
 }
 
+export const PAGE_CACHE_TTL_MS = 120_000;
+
+export type PageCacheEntry<T = unknown> = {
+  data: T;
+  updatedAt: number;
+};
+
 type UiPreferencesContextValue = {
   prefs: UiPreferences;
   displayCurrency: DisplayCurrency;
@@ -73,6 +80,9 @@ type UiPreferencesContextValue = {
   customerReportCache: Record<string, unknown>;
   setCustomerReportCache: (cacheKey: string, report: unknown) => void;
   invalidateCustomersCache: () => void;
+  getPageCache: <T>(key: string) => PageCacheEntry<T> | undefined;
+  setPageCache: <T>(key: string, data: T) => void;
+  invalidatePageCache: (prefix?: string) => void;
 };
 
 const UiPreferencesContext = createContext<UiPreferencesContextValue>({
@@ -86,12 +96,16 @@ const UiPreferencesContext = createContext<UiPreferencesContextValue>({
   customerReportCache: {},
   setCustomerReportCache: () => {},
   invalidateCustomersCache: () => {},
+  getPageCache: () => undefined,
+  setPageCache: () => {},
+  invalidatePageCache: () => {},
 });
 
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<UiPreferences>(() => readLocalPrefs());
   const [customersCacheByMonth, setCustomersCacheByMonth] = useState<Record<string, Customer[]>>({});
   const [customerReportCache, setCustomerReportCacheState] = useState<Record<string, unknown>>({});
+  const pageCacheRef = useRef<Record<string, PageCacheEntry>>({});
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -166,6 +180,31 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const invalidateCustomersCache = useCallback(() => {
     setCustomersCacheByMonth({});
     setCustomerReportCacheState({});
+    for (const k of Object.keys(pageCacheRef.current)) {
+      if (k.startsWith("customers:") || k.startsWith("dashboard:")) {
+        delete pageCacheRef.current[k];
+      }
+    }
+  }, []);
+
+  const getPageCache = useCallback(<T,>(key: string): PageCacheEntry<T> | undefined => {
+    return pageCacheRef.current[key] as PageCacheEntry<T> | undefined;
+  }, []);
+
+  const setPageCache = useCallback(<T,>(key: string, data: T) => {
+    pageCacheRef.current[key] = { data, updatedAt: Date.now() };
+  }, []);
+
+  const invalidatePageCache = useCallback((prefix?: string) => {
+    if (!prefix) {
+      pageCacheRef.current = {};
+      return;
+    }
+    for (const k of Object.keys(pageCacheRef.current)) {
+      if (k.startsWith(prefix)) {
+        delete pageCacheRef.current[k];
+      }
+    }
   }, []);
 
   return (
@@ -181,6 +220,9 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
         customerReportCache,
         setCustomerReportCache,
         invalidateCustomersCache,
+        getPageCache,
+        setPageCache,
+        invalidatePageCache,
       }}
     >
       {children}
