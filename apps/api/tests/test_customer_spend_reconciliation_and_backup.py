@@ -677,3 +677,89 @@ def test_inactive_die_accounts_from_prev_month_not_flagged_missing_on_sheet(db, 
     assert recon_dec["crm_account_count"] == 0
     assert all(a["reason"] == "INACTIVE_IN_MONTH" for a in recon_dec["accounts"])
 
+
+def test_batch_insights_sync_today_yesterday_this_month_and_reconcile(db, monkeypatch):
+    from datetime import timedelta
+    from app.services.via_manager import sync_assigned_live_accounts_batch_insights
+
+    via = ViaProfile(
+        uid="via_batch_ins_01",
+        profile_name="VIA Batch Ins",
+        profile_dir="profiles/via_batch_ins_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust Batch Ins",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/batch_ins/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+    acc = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9900000001",
+        name="TK Batch Ins",
+        account_status=1,
+        status_dot="LIVE",
+        currency="VND",
+        balance=200000.0,
+        threshold_amount=1000000.0,
+    )
+    db.add(acc)
+    db.commit()
+
+    class FakeBatchConn:
+        def get_batch_account_insights(self, act_ids):
+            assert "9900000001" in act_ids
+            return {
+                "9900000001": {
+                    "spend_today": Decimal("500000"),
+                    "spend_yesterday": Decimal("300000"),
+                    "spend_this_month": Decimal("800000"),
+                }
+            }
+
+    res = sync_assigned_live_accounts_batch_insights(db, connector=FakeBatchConn())
+    db.commit()
+    assert res["updated"] >= 1
+
+    vn_today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+    vn_yesterday = vn_today - timedelta(days=1)
+    cur_month = vn_today.strftime("%Y-%m")
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, period=None, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "800000"}},
+                "c4_act_ids": ["9900000001"],
+                "account_rows": [{"account_id": "9900000001", "spend_vnd": "800000"}],
+            }
+        },
+    )
+    recon = reconcile_customer_sheet_vs_meta(db, cust.id, period=cur_month, save_cache=False)
+    assert recon["meta_spend_vnd"] == "800000"
+    assert recon["discrepancy_status"] == "MATCHED"
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        d_today = client.get(f"/api/v1/dashboard/operational?date={vn_today.isoformat()}").json()
+        r_today = next((r for r in d_today["top_accounts"] if r["act_id"] == "9900000001"), None)
+        assert r_today is not None
+        assert Decimal(r_today["spend"]) == Decimal("500000")
+
+        d_yday = client.get(f"/api/v1/dashboard/operational?date={vn_yesterday.isoformat()}").json()
+        r_yday = next((r for r in d_yday["top_accounts"] if r["act_id"] == "9900000001"), None)
+        assert r_yday is not None
+        assert Decimal(r_yday["spend"]) == Decimal("300000")
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        acc.customer_id = None
+        cust.is_active = False
+        db.commit()
+

@@ -274,7 +274,7 @@ def _meta_spend_for_accounts(
             ).all()
             scoped_camps = [
                 c for c in camps
-                if str(c.meta_campaign_id or "").startswith("daily_sync_")
+                if str(c.meta_campaign_id or "").startswith(("daily_sync_", "monthly_sync_"))
                 or (
                     c.report_period_start is not None
                     and c.report_period_end is not None
@@ -282,8 +282,14 @@ def _meta_spend_for_accounts(
                     and c.report_period_end < period_end_date
                 )
             ]
+            monthly_camps = [c for c in scoped_camps if str(c.meta_campaign_id or "").startswith("monthly_sync_")]
             daily_camps = [c for c in scoped_camps if str(c.meta_campaign_id or "").startswith("daily_sync_")]
-            camp_ids = [c.id for c in (daily_camps if daily_camps else scoped_camps)]
+            monthly_camp_ids = {c.id for c in monthly_camps}
+            daily_camp_ids = {c.id for c in daily_camps}
+            if monthly_camps or daily_camps:
+                camp_ids = [c.id for c in (monthly_camps + daily_camps)]
+            else:
+                camp_ids = [c.id for c in scoped_camps]
             if camp_ids:
                 snaps = session.scalars(
                     select(SpendSnapshot)
@@ -304,7 +310,18 @@ def _meta_spend_for_accounts(
                     if snap_at >= today_start_utc:
                         has_today_snapshot = True
                 if latest_by_camp:
-                    val_dec = sum((Decimal(str(s.spend_amount)) for s in latest_by_camp.values()), Decimal("0"))
+                    if monthly_camp_ids or daily_camp_ids:
+                        monthly_sum = sum(
+                            (Decimal(str(s.spend_amount)) for cid, s in latest_by_camp.items() if cid in monthly_camp_ids),
+                            Decimal("0"),
+                        )
+                        daily_sum = sum(
+                            (Decimal(str(s.spend_amount)) for cid, s in latest_by_camp.items() if cid in daily_camp_ids),
+                            Decimal("0"),
+                        )
+                        val_dec = max(monthly_sum, daily_sum)
+                    else:
+                        val_dec = sum((Decimal(str(s.spend_amount)) for s in latest_by_camp.values()), Decimal("0"))
 
         # Chỉ cộng thêm spend_today nếu đang xem tháng hiện tại và hôm nay chưa có SpendSnapshot
         if period == current_month and not has_today_snapshot:

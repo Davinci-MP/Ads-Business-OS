@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Empty, ErrorNotice, PageHeading } from "../../components/admin-ui";
+import { Empty, ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
 import { SpendChart } from "../../components/spend-chart";
 import { useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
@@ -154,6 +154,8 @@ export default function DashboardPage() {
   const [accountTab, setAccountTab] = useState<AccountTab>("currency");
   const [commandTab, setCommandTab] = useState<CommandTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [debtSearch, setDebtSearch] = useState("");
   const [data, setData] = useState<OperationalDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -389,16 +391,36 @@ export default function DashboardPage() {
           }
           note={`Theo tỷ lệ phí từng khách · ${displayCurrency}`}
         />
-        <KpiCard
-          label="Ngưỡng dư nợ TKQC"
-          value={
-            initialLoading
-              ? "—"
-              : formatMoney(sumConvertedAmounts(metrics?.debt_threshold_by_currency, displayCurrency, fxRates), displayCurrency)
-          }
-          note={`${metrics?.assigned_accounts || 0} TKQC hoạt động · ${displayCurrency}`}
-          tone="amber"
-        />
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setDebtModalOpen(true)}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDebtModalOpen(true); } }}
+          className="cursor-pointer transition hover:opacity-95"
+        >
+          <KpiCard
+            label="Dư nợ / Ngưỡng thanh toán"
+            value={
+              initialLoading ? (
+                "—"
+              ) : (() => {
+                const totalBal = sumConvertedAmounts(metrics?.total_balance_by_currency ?? metrics?.debt_threshold_by_currency, displayCurrency, fxRates);
+                const totalThr = sumConvertedAmounts(metrics?.total_threshold_by_currency ?? metrics?.threshold_limit_by_currency, displayCurrency, fxRates);
+                const pct = totalThr > 0 ? Math.round((totalBal / totalThr) * 100) : 0;
+                return (
+                  <div className="space-y-0.5 leading-tight tabular-nums">
+                    <div>{formatMoney(totalBal, displayCurrency)}</div>
+                    <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Ngưỡng: {formatMoney(totalThr, displayCurrency)} · {pct}%
+                    </div>
+                  </div>
+                );
+              })()
+            }
+            note={`${metrics?.assigned_accounts || 0} TKQC hoạt động · Bấm để xem chi tiết →`}
+            tone="amber"
+          />
+        </div>
         <KpiCard
           label="Tổng quỹ (Binance · PingPong)"
           value={
@@ -990,6 +1012,68 @@ export default function DashboardPage() {
         <Link href="/system">↗ Nhật ký hệ thống</Link>
         <Link href="/operations">↗ Tổng quan đối soát chi tiết</Link>
       </div>
+      {debtModalOpen && (
+        <Modal
+          title={`Chi tiết Dư nợ / Ngưỡng ${data?.debt_threshold_accounts?.length ?? metrics?.assigned_accounts ?? 0} TKQC hoạt động`}
+          onClose={() => setDebtModalOpen(false)}
+        >
+          <div className="space-y-3">
+            <input
+              type="search"
+              placeholder="Tìm theo tên khách, ID TKQC hoặc tên TKQC..."
+              value={debtSearch}
+              onChange={(e) => setDebtSearch(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+            <div className="max-h-[60vh] overflow-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="text-left">Khách hàng</th>
+                    <th className="text-left">ID &amp; Tên TKQC</th>
+                    <th className="text-right">Dư nợ ({displayCurrency})</th>
+                    <th className="text-right">Ngưỡng ({displayCurrency})</th>
+                    <th className="text-right">% Chạm</th>
+                    <th className="text-left">Thẻ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data?.debt_threshold_accounts || [])
+                    .filter((item) => {
+                      const q = debtSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      const plainQ = plainAccountId(q);
+                      const hay = `${item.customer_name} ${plainAccountId(item.meta_ad_account_id)} ${item.name}`.toLowerCase();
+                      return hay.includes(q) || hay.includes(plainQ);
+                    })
+                    .map((item) => {
+                      const balDisp = convertAmount(item.balance, item.currency, displayCurrency, fxRates);
+                      const thrDisp = convertAmount(item.threshold_amount, item.currency, displayCurrency, fxRates);
+                      const pct = thrDisp > 0 ? Math.round((balDisp / thrDisp) * 100) : 0;
+                      return (
+                        <tr key={`${item.meta_ad_account_id}-${item.customer_id}`}>
+                          <td>
+                            <Link href={`/customers/${item.customer_id}`} className="font-semibold text-sky-600 hover:underline">
+                              {item.customer_name}
+                            </Link>
+                          </td>
+                          <td>
+                            <div className="mono font-bold">{plainAccountId(item.meta_ad_account_id)}</div>
+                            <div className="text-[11px] text-slate-500 truncate max-w-[180px]">{item.name}</div>
+                          </td>
+                          <td className="mono text-right tabular-nums font-bold">{formatMoney(balDisp, displayCurrency)}</td>
+                          <td className="mono text-right tabular-nums">{formatMoney(thrDisp, displayCurrency)}</td>
+                          <td className={`mono text-right tabular-nums font-bold ${pct >= 80 ? "text-rose-600" : ""}`}>{pct}%</td>
+                          <td className="truncate max-w-[140px]">{item.funding_source_summary || "—"}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

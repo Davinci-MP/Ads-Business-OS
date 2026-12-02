@@ -230,6 +230,11 @@ def realtime_campaign_monitor_job(
             return {"status": "OUTSIDE_ACTIVE_HOURS", "vn_time": vn_hhmm}
 
         flush_outbox(session, notifier)
+        try:
+            from app.services.via_manager import sync_assigned_live_accounts_batch_insights
+            sync_assigned_live_accounts_batch_insights(session, connector=connector)
+        except Exception:
+            pass
         result = run_realtime_campaign_monitor(session, connector, now=now, notifier=notifier)
         session.commit()
         return result

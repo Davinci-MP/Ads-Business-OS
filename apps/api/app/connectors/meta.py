@@ -659,6 +659,57 @@ class MetaAdsConnector:
             "date_stop": row.get("date_stop"),
         }
 
+    def get_batch_account_insights(
+        self,
+        act_ids: list[str],
+        *,
+        access_token: Optional[str] = None,
+    ) -> dict[str, dict[str, Optional[Decimal]]]:
+        """Lấy nhanh insights today/yesterday/this_month cho tối đa 50 TKQC/request qua /?ids=..."""
+        clean_ids = [
+            f"act_{str(a).replace('act_', '').strip()}"
+            for a in act_ids
+            if str(a or "").strip()
+        ]
+        if not clean_ids or self.mode == "mock":
+            return {}
+        tok = (access_token or self.access_token or "").strip()
+        if not tok:
+            return {}
+        fields = ",".join([
+            "insights.date_preset(today){spend}",
+            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+            "insights.date_preset(this_month).as(insights_month){spend}",
+        ])
+        out: dict[str, dict[str, Optional[Decimal]]] = {}
+        for i in range(0, len(clean_ids), 50):
+            chunk = clean_ids[i : i + 50]
+            payload = self._get("", {"ids": ",".join(chunk), "fields": fields, "access_token": tok})
+            if not isinstance(payload, dict):
+                continue
+            for raw_key, item in payload.items():
+                if not isinstance(item, dict):
+                    continue
+                plain = str(raw_key).replace("act_", "").strip()
+                parsed: dict[str, Optional[Decimal]] = {
+                    "spend_today": None,
+                    "spend_yesterday": None,
+                    "spend_this_month": None,
+                }
+                for src_field, dst_field in (
+                    ("insights", "spend_today"),
+                    ("insights_yesterday", "spend_yesterday"),
+                    ("insights_month", "spend_this_month"),
+                ):
+                    blk = item.get(src_field)
+                    if isinstance(blk, dict) and isinstance(blk.get("data"), list) and blk["data"]:
+                        try:
+                            parsed[dst_field] = Decimal(str(blk["data"][0].get("spend") or "0"))
+                        except InvalidOperation:
+                            pass
+                out[plain] = parsed
+        return out
+
     def get_ad_account_billing_health(self, meta_ad_account_id: str) -> dict[str, Any]:
         """Lấy thông tin sức khoẻ và thanh toán của tài khoản quảng cáo với nhãn Tiếng Việt."""
         if self._use_mock:
@@ -680,7 +731,7 @@ class MetaAdsConnector:
             payload = self._graph_get_object(
                 path,
                 {
-                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},insights.date_preset(yesterday).as(insights_yesterday){{spend}},users.summary(true)",
+                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},insights.date_preset(yesterday).as(insights_yesterday){{spend}},insights.date_preset(this_month).as(insights_month){{spend}},users.summary(true)",
                     "access_token": token,
                 },
             )
@@ -787,6 +838,14 @@ class MetaAdsConnector:
             except InvalidOperation:
                 spend_yesterday_dec = None
 
+        spend_month_dec: Optional[Decimal] = None
+        insights_month = payload.get("insights_month") or {}
+        if isinstance(insights_month, dict) and isinstance(insights_month.get("data"), list) and insights_month["data"]:
+            try:
+                spend_month_dec = Decimal(str(insights_month["data"][0].get("spend") or "0"))
+            except InvalidOperation:
+                spend_month_dec = None
+
         funding = payload.get("funding_source_details") or {}
         card_display: Optional[str] = None
         if isinstance(funding, dict):
@@ -809,6 +868,8 @@ class MetaAdsConnector:
             "spend_today_str": str(spend_today_dec),
             "spend_yesterday": float(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
             "spend_yesterday_str": str(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
+            "spend_this_month": float(spend_month_dec) if spend_month_dec is not None else None,
+            "spend_this_month_str": str(spend_month_dec) if spend_month_dec is not None else None,
             "balance": float(balance_dec),
             "balance_str": str(balance_dec),
             "spend_cap": float(spend_cap_dec) if spend_cap_dec is not None else None,
@@ -1041,6 +1102,57 @@ class MockMetaConnector:
         if row is None:
             return None
         return dict(row)
+
+    def get_batch_account_insights(
+        self,
+        act_ids: list[str],
+        *,
+        access_token: Optional[str] = None,
+    ) -> dict[str, dict[str, Optional[Decimal]]]:
+        """Lấy nhanh insights today/yesterday/this_month cho tối đa 50 TKQC/request qua /?ids=..."""
+        clean_ids = [
+            f"act_{str(a).replace('act_', '').strip()}"
+            for a in act_ids
+            if str(a or "").strip()
+        ]
+        if not clean_ids or self.mode == "mock":
+            return {}
+        tok = (access_token or self.access_token or "").strip()
+        if not tok:
+            return {}
+        fields = ",".join([
+            "insights.date_preset(today){spend}",
+            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+            "insights.date_preset(this_month).as(insights_month){spend}",
+        ])
+        out: dict[str, dict[str, Optional[Decimal]]] = {}
+        for i in range(0, len(clean_ids), 50):
+            chunk = clean_ids[i : i + 50]
+            payload = self._get("", {"ids": ",".join(chunk), "fields": fields, "access_token": tok})
+            if not isinstance(payload, dict):
+                continue
+            for raw_key, item in payload.items():
+                if not isinstance(item, dict):
+                    continue
+                plain = str(raw_key).replace("act_", "").strip()
+                parsed: dict[str, Optional[Decimal]] = {
+                    "spend_today": None,
+                    "spend_yesterday": None,
+                    "spend_this_month": None,
+                }
+                for src_field, dst_field in (
+                    ("insights", "spend_today"),
+                    ("insights_yesterday", "spend_yesterday"),
+                    ("insights_month", "spend_this_month"),
+                ):
+                    blk = item.get(src_field)
+                    if isinstance(blk, dict) and isinstance(blk.get("data"), list) and blk["data"]:
+                        try:
+                            parsed[dst_field] = Decimal(str(blk["data"][0].get("spend") or "0"))
+                        except InvalidOperation:
+                            pass
+                out[plain] = parsed
+        return out
 
     def get_ad_account_billing_health(self, meta_ad_account_id: str) -> dict[str, Any]:
         return {

@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 6) — Sửa dứt điểm spend_today/this_month & Nâng cấp thẻ Dư nợ / Ngưỡng thanh toán
+
+- Extension (`background.js` + `adsos-ads-extension.zip`): Bổ sung `insights.date_preset(this_month)` và gọi batch `/?ids=...` (lô 50 ID) cho toàn bộ TKQC `LIVE` bị thiếu `insights`, gửi đủ `spend_today`, `spend_yesterday`, `spend_this_month` lên `bridge-sync`.
+- Backend (`via_manager.py`, `meta.py`, `spend_reconciliation.py`, `meta_sync_job.py`): Lưu `SpendSnapshot` cho `today`, `yesterday` (`daily_sync_*`) và `this_month` (`monthly_sync_*`), bổ sung cơ chế dự phòng delta `amount_spent` cùng ngày và đồng bộ batch insights mỗi 5 phút trong `realtime_campaign_monitor_job` cho các TKQC đã gán & `LIVE`.
+- Dashboard (`dashboard.py`, `dashboard/page.tsx`, `types/admin.ts`): Tách `total_balance_by_currency` và `total_threshold_by_currency`, trả mảng `debt_threshold_accounts` (không tiền tố `act_`), nâng cấp thẻ thành `DƯ NỢ / NGƯỠNG THANH TOÁN` có modal xem chi tiết từng TKQC và tìm kiếm nhanh.
+- Kiểm thử: `import app.main`, `pytest`, `tsc --noEmit` và `npm.cmd run build`.
+
 ## Cập nhật 2026-12-02 (lần 5) — Tách subdomain `crm.vextech.vn` & `app.vextech.vn` + Extension v2.3.3
 
 - Backend (`main.py`, `app_settings.py`, `telegram_bot.py`): Bổ sung `https://crm.vextech.vn` và `https://app.vextech.vn` vào CORS `allow_origins` mặc định (giữ tương thích ngược `https://ads.vextech.vn`), nâng `latest_bridge_version` mặc định lên `2.3.3` và trỏ link `/ext` sang `https://app.vextech.vn/adscheck?ext=1`.

@@ -350,7 +350,8 @@ def operational_dashboard(
 
     threshold_by_currency: dict[str, Decimal] = {}
     threshold_limit_by_currency: dict[str, Decimal] = {}
-    for account, _customer in assigned_pairs:
+    debt_threshold_accounts: list[dict[str, Any]] = []
+    for account, customer in assigned_pairs:
         currency = (account.currency or "").upper()
         if not currency:
             continue
@@ -358,6 +359,24 @@ def operational_dashboard(
         add_money(threshold_by_currency, currency, balance)
         t_limit = Decimal(str(account.threshold_amount or account.threshold or 0))
         add_money(threshold_limit_by_currency, currency, t_limit)
+        ratio = float(balance / t_limit) if t_limit > 0 else 0.0
+        debt_threshold_accounts.append({
+            "meta_ad_account_id": str(account.act_id or "").replace("act_", "").strip(),
+            "name": account.name or "",
+            "customer_id": customer.id,
+            "customer_name": customer.name,
+            "currency": currency,
+            "balance": str(balance),
+            "threshold_amount": str(t_limit),
+            "funding_source_summary": getattr(account, "funding_source_summary", None) or getattr(account, "card_display", None) or "Chưa gắn thẻ",
+            "account_status": account.account_status,
+            "_ratio": ratio,
+            "_bal": float(balance),
+        })
+    debt_threshold_accounts.sort(key=lambda r: (r["_ratio"], r["_bal"]), reverse=True)
+    for r in debt_threshold_accounts:
+        r.pop("_ratio", None)
+        r.pop("_bal", None)
 
     campaigns_query = select(Campaign).where(
         Campaign.recognition_status == RECOGNITION_CONFIRMED,
@@ -374,6 +393,8 @@ def operational_dashboard(
     top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
     acts_with_snapshot_today: set[str] = set()
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
+        if str(campaign.meta_campaign_id or "").startswith("monthly_sync_"):
+            continue
         ad_account = account_map.get(campaign.ad_account_id)
         if ad_account is None:
             continue
@@ -547,6 +568,8 @@ def operational_dashboard(
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},
             "debt_threshold_by_currency": {key: str(value) for key, value in sorted(threshold_by_currency.items())},
             "threshold_limit_by_currency": {key: str(value) for key, value in sorted(threshold_limit_by_currency.items())},
+            "total_balance_by_currency": {key: str(value) for key, value in sorted(threshold_by_currency.items())},
+            "total_threshold_by_currency": {key: str(value) for key, value in sorted(threshold_limit_by_currency.items())},
             "active_accounts": sum(1 for account, _ in assigned_pairs if account.status_dot == "LIVE"),
             "disabled_today": disabled_today,
             "fee_by_currency": {key: str(value) for key, value in sorted(today_fee.items())},
@@ -574,6 +597,7 @@ def operational_dashboard(
             {**row, "spend": str(row["spend"])}
             for row in sorted(top_accounts.values(), key=lambda item: item["spend"], reverse=True)
         ],
+        "debt_threshold_accounts": debt_threshold_accounts,
         "commands": [
             {
                 "id": command.id,

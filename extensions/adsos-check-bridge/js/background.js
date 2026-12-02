@@ -3928,6 +3928,8 @@ function _adsosNormalizeAccount(raw) {
   const spendToday = spendTodayData && spendTodayData.spend !== undefined ? Number(spendTodayData.spend) : 0;
   const spendYesterdayData = raw.insights_yesterday && Array.isArray(raw.insights_yesterday.data) ? raw.insights_yesterday.data[0] : null;
   const spendYesterday = spendYesterdayData && spendYesterdayData.spend !== undefined ? Number(spendYesterdayData.spend) : null;
+  const spendMonthData = raw.insights_month && Array.isArray(raw.insights_month.data) ? raw.insights_month.data[0] : null;
+  const spendThisMonth = spendMonthData && spendMonthData.spend !== undefined ? Number(spendMonthData.spend) : null;
   const usersSummary = raw.users && raw.users.summary ? raw.users.summary : {};
   const adminCount = usersSummary.total_count !== undefined ? Number(usersSummary.total_count) : null;
   const ownerBm = raw.owner_business && typeof raw.owner_business === "object" ? raw.owner_business : {};
@@ -3957,6 +3959,7 @@ function _adsosNormalizeAccount(raw) {
     funding_source_summary: fundingSummary || "Chưa gắn thẻ",
     spend_today: Number.isFinite(spendToday) ? spendToday : 0,
     spend_yesterday: spendYesterday !== null && Number.isFinite(spendYesterday) ? spendYesterday : null,
+    spend_this_month: spendThisMonth !== null && Number.isFinite(spendThisMonth) ? spendThisMonth : null,
     admin_count: adminCount,
     created_time_meta: raw.created_time || null,
     owner_bm_id: ownerBm.id ? String(ownerBm.id) : null,
@@ -4042,6 +4045,7 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
     "business{id,name}", "disable_reason", "timezone_name", "timezone_offset_hours_utc",
     "insights.date_preset(today){spend}",
     "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+    "insights.date_preset(this_month).as(insights_month){spend}",
   ].join(",");
   const tier2Fields = [
     "id", "account_id", "name", "account_status", "currency", "amount_spent", "balance", "spend_cap",
@@ -4071,6 +4075,41 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
         return adsosBridgeScanExtension(manualToken, true);
       }
       throw err2;
+    }
+  }
+
+  const liveMissingInsights = accRows.filter((r) => Number(r && r.account_status) === 1 && !(r && r.insights));
+  if (liveMissingInsights.length > 0) {
+    const insFields = [
+      "insights.date_preset(today){spend}",
+      "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+      "insights.date_preset(this_month).as(insights_month){spend}",
+    ].join(",");
+    for (let idx = 0; idx < liveMissingInsights.length; idx += 50) {
+      const chunk = liveMissingInsights.slice(idx, idx + 50);
+      const idsParam = chunk.map((r) => {
+        const rawId = String(r.id || r.account_id || "").trim();
+        return rawId.startsWith("act_") ? rawId : `act_${rawId}`;
+      }).filter(Boolean);
+      if (!idsParam.length) continue;
+      try {
+        const batchUrl = `https://graph.facebook.com/v21.0/?ids=${encodeURIComponent(idsParam.join(","))}&fields=${encodeURIComponent(insFields)}&access_token=${encodeURIComponent(token)}`;
+        const batchResp = await fetchGraphJson(batchUrl);
+        if (batchResp && typeof batchResp === "object") {
+          for (const row of chunk) {
+            const rawId = String(row.id || row.account_id || "").trim();
+            const actKey = rawId.startsWith("act_") ? rawId : `act_${rawId}`;
+            const hit = batchResp[actKey] || batchResp[rawId];
+            if (hit && typeof hit === "object") {
+              if (hit.insights) row.insights = hit.insights;
+              if (hit.insights_yesterday) row.insights_yesterday = hit.insights_yesterday;
+              if (hit.insights_month) row.insights_month = hit.insights_month;
+            }
+          }
+        }
+      } catch (_) {
+        // Bỏ qua lỗi batch bổ sung để không chặn danh sách TKQC
+      }
     }
   }
 
