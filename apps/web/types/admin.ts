@@ -38,9 +38,25 @@ export type Kpi = { meta_spend: MoneyBlock; service_fee_revenue: MoneyBlock; met
 export type DailyReport = { chart_rows: { business_date: string; meta_by_currency: Record<string, number | string>; fee_by_currency: Record<string, number | string> }[]; rows: { business_date: string; customer_id: number | null; customer_name: string | null; meta_by_currency: Record<string, number | string>; fee_by_currency: Record<string, number | string> }[]; meta_mode: string; meta_source_label: string };
 export type CampaignDraft = { id: number; draft_code: string; draft_name: string; source_act_id: string | null; source_via_uid: string | null; objective: string; daily_budget: number | string; initial_status: string; created_at: string | null };
 export type RemoteCommand = { id: number; via_uid: string; act_id: string | null; command_type?: string; status: string; created_at: string | null; draft_info?: { draft_name: string } | null };
+export type SpendBreakdownAccount = {
+  customer_id: number;
+  customer_name: string;
+  meta_ad_account_id: string;
+  account_name: string;
+  currency: string;
+  spend_native: string;
+  spend_vnd: string | null;
+  service_fee_vnd: string | null;
+  fee_rate: string;
+  sheet_spend_vnd: string | null;
+  diff_vnd: string | null;
+};
+
 export type OperationalDashboard = {
   business_date: string;
   selected_date?: string;
+  date_from?: string;
+  date_to?: string;
   meta_mode: string;
   metrics: {
     today_spend_by_currency: Record<string, string>;
@@ -72,6 +88,7 @@ export type OperationalDashboard = {
     account_status: number | null;
     is_prepay_account?: boolean;
   }>;
+  spend_breakdown_accounts?: SpendBreakdownAccount[];
   commands: Array<{ id: number; command: string; target_account: string; status: string; created_at: string | null }>;
   recent_telegram_messages?: {
     unread_count: number;

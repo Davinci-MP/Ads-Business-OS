@@ -7,7 +7,7 @@ snapshot is_checkpoint_9h gần nhất.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -259,6 +259,42 @@ def system_rows(session: Session) -> dict[str, Any]:
     }
 
 
+def _round_money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _sheet_spend_by_act_for_periods(session: Session, periods: list[str]) -> dict[str, Decimal]:
+    """Đọc nhanh chi tiêu theo từng act_id (số thuần) từ SheetReportSnapshot đã lưu trong DB."""
+    from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSnapshot, SheetReportSource
+    from app.services.spend_reconciliation import _extract_sheet_spend_from_tab
+
+    out: dict[str, Decimal] = {}
+    for period in periods:
+        src = session.scalar(
+            select(SheetReportSource)
+            .where(SheetReportSource.period == period, SheetReportSource.active.is_(True))
+            .order_by(SheetReportSource.id.desc())
+            .limit(1)
+        )
+        if src is None:
+            continue
+        snap = session.scalar(
+            select(SheetReportSnapshot)
+            .where(SheetReportSnapshot.source_id == src.id)
+            .order_by(SheetReportSnapshot.id.desc())
+            .limit(1)
+        )
+        if not snap or not isinstance(snap.report, dict):
+            continue
+        for tab in snap.report.get("customers") or []:
+            if not isinstance(tab, dict):
+                continue
+            _tab_total, per_row, _acts = _extract_sheet_spend_from_tab(tab, period)
+            for plain_act, val in per_row.items():
+                out[plain_act] = out.get(plain_act, Decimal("0")) + val
+    return out
+
+
 def operational_dashboard(
     session: Session,
     date_from: date | None = None,
@@ -266,24 +302,28 @@ def operational_dashboard(
     target_date: date | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và hoạt động trong tháng của ngày chọn."""
+    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và hoạt động trong khoảng ngày chọn."""
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     vn_tz = ZoneInfo("Asia/Ho_Chi_Minh")
     current_vn = current.astimezone(vn_tz)
     today = current_vn.date()
-    selected_date = target_date or date_to or today
-    is_today = selected_date == today
-    is_today_month = (selected_date.year == today.year and selected_date.month == today.month)
+    selected_date = date_to or target_date or date_from or today
+    range_end = date_to or target_date or date_from or today
+    range_start = date_from or target_date or date_to or today
+    if range_start > range_end:
+        range_start, range_end = range_end, range_start
+    includes_today = range_start <= today <= range_end
+    is_today_month = (range_start.year, range_start.month) <= (today.year, today.month) <= (range_end.year, range_end.month)
     start = date_from
-    end = date_to or selected_date
+    end = range_end
 
-    month_start_date = date(selected_date.year, selected_date.month, 1)
-    if selected_date.month == 12:
-        month_end_date = date(selected_date.year + 1, 1, 1)
+    month_start_date = date(range_start.year, range_start.month, 1)
+    if range_end.month == 12:
+        month_end_date = date(range_end.year + 1, 1, 1)
     else:
-        month_end_date = date(selected_date.year, selected_date.month + 1, 1)
+        month_end_date = date(range_end.year, range_end.month + 1, 1)
     month_start_utc = datetime.combine(month_start_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
     month_end_utc = datetime.combine(month_end_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
 
@@ -382,7 +422,10 @@ def operational_dashboard(
     today_spend: dict[str, Decimal] = {}
     today_fee: dict[str, Decimal] = {}
     top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
+    breakdown_map: dict[tuple[str, str], dict[str, Any]] = {}
     snapshot_today_by_act: dict[str, Decimal] = {}
+    from app.services.app_settings import get_customer_fee_for_month, get_fx_rates_for_month
+
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
         if str(campaign.meta_campaign_id or "").startswith("monthly_sync_"):
             continue
@@ -403,21 +446,21 @@ def operational_dashboard(
         ).order_by(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()).limit(1))
         if snapshot is None:
             continue
-        from app.services.app_settings import get_customer_fee_for_month
         currency = (snapshot.currency or synced.currency or "").upper()
         spend = Decimal(snapshot.spend_amount)
         fee_rate = (
             Decimal(str(synced.service_fee_rate))
             if synced.service_fee_rate is not None
-            else get_customer_fee_for_month(session, customer.id, selected_date.strftime("%Y-%m"), customer.fee_rate)
+            else get_customer_fee_for_month(session, customer.id, campaign.report_period_end.strftime("%Y-%m"), customer.fee_rate)
         )
         fee = spend * fee_rate
         business_date = campaign.report_period_end.isoformat()
         day = chart.setdefault(business_date, {"spend": {}, "fee": {}})
         add_money(day["spend"], currency, spend)
         add_money(day["fee"], currency, fee)
-        if campaign.report_period_end == selected_date:
-            snapshot_today_by_act[clean_act] = snapshot_today_by_act.get(clean_act, Decimal("0")) + spend
+        if range_start <= campaign.report_period_end <= range_end:
+            if campaign.report_period_end == today:
+                snapshot_today_by_act[clean_act] = snapshot_today_by_act.get(clean_act, Decimal("0")) + spend
             add_money(today_spend, currency, spend)
             add_money(today_fee, currency, fee)
             key = (clean_act, currency)
@@ -429,9 +472,21 @@ def operational_dashboard(
                 "spend": Decimal("0"),
             })
             row["spend"] += spend
+            b_row = breakdown_map.setdefault(key, {
+                "customer_id": customer.id,
+                "customer_name": customer.name,
+                "meta_ad_account_id": clean_act,
+                "account_name": synced.name or clean_act,
+                "currency": currency,
+                "spend_native": Decimal("0"),
+                "fee_native": Decimal("0"),
+                "fee_rate": fee_rate,
+            })
+            b_row["spend_native"] += spend
+            b_row["fee_native"] += fee
 
-    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today: lấy max(spend_today, snapshot_today)
-    if is_today:
+    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today nếu khoảng ngày bao gồm hôm nay
+    if includes_today:
         for synced, customer in assigned_pairs:
             clean_act = synced.act_id.replace("act_", "").strip()
             snap_today_dec = snapshot_today_by_act.get(clean_act, Decimal("0"))
@@ -440,16 +495,15 @@ def operational_dashboard(
             if delta_today <= 0:
                 continue
             currency = (synced.currency or "VND").upper()
-            from app.services.app_settings import get_customer_fee_for_month
             fee_rate = (
                 Decimal(str(synced.service_fee_rate))
                 if synced.service_fee_rate is not None
-                else get_customer_fee_for_month(session, customer.id, selected_date.strftime("%Y-%m"), customer.fee_rate)
+                else get_customer_fee_for_month(session, customer.id, today.strftime("%Y-%m"), customer.fee_rate)
             )
             fee_dec = delta_today * fee_rate
             add_money(today_spend, currency, delta_today)
             add_money(today_fee, currency, fee_dec)
-            today_iso = selected_date.isoformat()
+            today_iso = today.isoformat()
             day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
             add_money(day["spend"], currency, delta_today)
             add_money(day["fee"], currency, fee_dec)
@@ -462,6 +516,73 @@ def operational_dashboard(
                 "spend": Decimal("0"),
             })
             row["spend"] += delta_today
+            b_row = breakdown_map.setdefault(key, {
+                "customer_id": customer.id,
+                "customer_name": customer.name,
+                "meta_ad_account_id": clean_act,
+                "account_name": synced.name or clean_act,
+                "currency": currency,
+                "spend_native": Decimal("0"),
+                "fee_native": Decimal("0"),
+                "fee_rate": fee_rate,
+            })
+            b_row["spend_native"] += delta_today
+            b_row["fee_native"] += fee_dec
+
+    # Quy đổi spend_breakdown_accounts sang VND (Decimal + ROUND_HALF_UP) & đối chiếu nhanh Sheet
+    periods: list[str] = []
+    cur_y, cur_m = range_start.year, range_start.month
+    while (cur_y, cur_m) <= (range_end.year, range_end.month):
+        periods.append(f"{cur_y:04d}-{cur_m:02d}")
+        if cur_m == 12:
+            cur_y, cur_m = cur_y + 1, 1
+        else:
+            cur_m += 1
+    fx_rates = get_fx_rates_for_month(session, range_end.strftime("%Y-%m"))
+    sheet_by_act = _sheet_spend_by_act_for_periods(session, periods)
+
+    spend_breakdown_accounts: list[dict[str, Any]] = []
+    for b_row in breakdown_map.values():
+        curr = b_row["currency"]
+        s_native = b_row["spend_native"]
+        f_native = b_row["fee_native"]
+        if curr == "VND":
+            spend_vnd: Decimal | None = _round_money(s_native)
+            fee_vnd: Decimal | None = _round_money(f_native)
+        else:
+            rate = fx_rates.get(curr)
+            if rate is not None and Decimal(str(rate)) > 0:
+                rate_dec = Decimal(str(rate))
+                spend_vnd = _round_money(s_native * rate_dec)
+                fee_vnd = _round_money(f_native * rate_dec)
+            else:
+                spend_vnd = None
+                fee_vnd = None
+
+        sheet_val = sheet_by_act.get(b_row["meta_ad_account_id"])
+        sheet_vnd = _round_money(sheet_val) if sheet_val is not None else None
+        diff_vnd = (
+            _round_money(spend_vnd - sheet_vnd)
+            if (spend_vnd is not None and sheet_vnd is not None)
+            else None
+        )
+        spend_breakdown_accounts.append({
+            "customer_id": b_row["customer_id"],
+            "customer_name": b_row["customer_name"],
+            "meta_ad_account_id": b_row["meta_ad_account_id"],
+            "account_name": b_row["account_name"],
+            "currency": curr,
+            "spend_native": str(s_native),
+            "spend_vnd": str(spend_vnd) if spend_vnd is not None else None,
+            "service_fee_vnd": str(fee_vnd) if fee_vnd is not None else None,
+            "fee_rate": str(b_row["fee_rate"]),
+            "sheet_spend_vnd": str(sheet_vnd) if sheet_vnd is not None else None,
+            "diff_vnd": str(diff_vnd) if diff_vnd is not None else None,
+            "_sort_vnd": float(spend_vnd if spend_vnd is not None else s_native),
+        })
+    spend_breakdown_accounts.sort(key=lambda item: item["_sort_vnd"], reverse=True)
+    for item in spend_breakdown_accounts:
+        item.pop("_sort_vnd", None)
 
     day_start_vn = datetime.combine(today, time.min, tzinfo=vn_tz)
     day_end_vn = datetime.combine(today, time.max, tzinfo=vn_tz)
@@ -554,6 +675,8 @@ def operational_dashboard(
     return {
         "business_date": selected_date.isoformat(),
         "selected_date": selected_date.isoformat(),
+        "date_from": range_start.isoformat(),
+        "date_to": range_end.isoformat(),
         "meta_mode": meta_mode,
         "metrics": {
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},
@@ -589,6 +712,7 @@ def operational_dashboard(
             for row in sorted(top_accounts.values(), key=lambda item: item["spend"], reverse=True)
         ],
         "debt_threshold_accounts": debt_threshold_accounts,
+        "spend_breakdown_accounts": spend_breakdown_accounts,
         "commands": [
             {
                 "id": command.id,

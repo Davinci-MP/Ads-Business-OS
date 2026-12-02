@@ -4934,10 +4934,37 @@ def sync_assigned_live_accounts_batch_insights(
             upsert_daily_account_snapshot(session, acc, vn_today, row["spend_this_month"], "monthly_sync")
         if row.get("balance") is not None:
             acc.balance = float(row["balance"])
+        if row.get("is_prepay_account") is not None:
+            acc.is_prepay = bool(row["is_prepay_account"])
         if row.get("threshold_amount") is not None and float(row["threshold_amount"]) > 0:
             t_val = float(row["threshold_amount"])
             acc.threshold = t_val
             acc.threshold_amount = t_val
+        if row.get("next_billing_date"):
+            acc.next_bill_date = str(row["next_billing_date"])[:32]
+
+        # Fallback nhẹ riêng từng TKQC LIVE đã gán khách nếu threshold_amount <= 0
+        if (acc.threshold_amount or 0) <= 0 and hasattr(connector, "get_single_account_billing_cycle"):
+            chosen_tok = ""
+            for vid in parse_holder_via_ids(getattr(acc, "holder_via_ids_json", None), acc.via_profile_id):
+                if vid in via_token_by_id:
+                    chosen_tok = via_token_by_id[vid]
+                    break
+            try:
+                billing_info = connector.get_single_account_billing_cycle(clean, access_token=chosen_tok or None)
+            except Exception:
+                billing_info = {}
+            if isinstance(billing_info, dict) and billing_info:
+                if billing_info.get("is_prepay_account") is not None:
+                    acc.is_prepay = bool(billing_info["is_prepay_account"])
+                if billing_info.get("funding_source_summary"):
+                    acc.funding_source_summary = str(billing_info["funding_source_summary"])[:255]
+                if billing_info.get("next_billing_date"):
+                    acc.next_bill_date = str(billing_info["next_billing_date"])[:32]
+                if billing_info.get("threshold_amount") is not None and float(billing_info["threshold_amount"]) > 0:
+                    t_val = float(billing_info["threshold_amount"])
+                    acc.threshold = t_val
+                    acc.threshold_amount = t_val
         updated += 1
     session.flush()
     return {

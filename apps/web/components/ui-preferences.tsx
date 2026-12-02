@@ -9,6 +9,8 @@ export type UiPreferences = {
   display_currency: DisplayCurrency;
   fx_rates: FxRates;
   dashboard_date: string;
+  dashboard_date_from: string;
+  dashboard_date_to: string;
   customers_month: string;
   staff_month: string;
   filters: Record<string, unknown>;
@@ -21,6 +23,8 @@ function defaultUiPreferences(): UiPreferences {
     display_currency: "VND",
     fx_rates: { ...DEFAULT_FX_RATES },
     dashboard_date: "",
+    dashboard_date_from: "",
+    dashboard_date_to: "",
     customers_month: "",
     staff_month: "",
     filters: {},
@@ -38,6 +42,8 @@ function readLocalPrefs(): UiPreferences {
       display_currency: parsed.display_currency === "USD" ? "USD" : "VND",
       fx_rates: normalizeFxRates(parsed.fx_rates),
       dashboard_date: typeof parsed.dashboard_date === "string" ? parsed.dashboard_date : "",
+      dashboard_date_from: typeof parsed.dashboard_date_from === "string" ? parsed.dashboard_date_from : "",
+      dashboard_date_to: typeof parsed.dashboard_date_to === "string" ? parsed.dashboard_date_to : "",
       customers_month: typeof parsed.customers_month === "string" ? parsed.customers_month : "",
       staff_month: typeof parsed.staff_month === "string" ? parsed.staff_month : "",
       filters: parsed.filters && typeof parsed.filters === "object" ? parsed.filters : {},
@@ -99,6 +105,8 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
             display_currency: remote.display_currency === "USD" ? "USD" : remote.display_currency === "VND" ? "VND" : prev.display_currency,
             fx_rates: normalizeFxRates(remote.fx_rates || prev.fx_rates),
             dashboard_date: typeof remote.dashboard_date === "string" && remote.dashboard_date ? remote.dashboard_date : prev.dashboard_date,
+            dashboard_date_from: typeof remote.dashboard_date_from === "string" && remote.dashboard_date_from ? remote.dashboard_date_from : prev.dashboard_date_from,
+            dashboard_date_to: typeof remote.dashboard_date_to === "string" && remote.dashboard_date_to ? remote.dashboard_date_to : prev.dashboard_date_to,
             customers_month: typeof remote.customers_month === "string" && remote.customers_month ? remote.customers_month : prev.customers_month,
             staff_month: typeof remote.staff_month === "string" && remote.staff_month ? remote.staff_month : prev.staff_month,
             filters: remote.filters && typeof remote.filters === "object" ? { ...prev.filters, ...remote.filters } : prev.filters,

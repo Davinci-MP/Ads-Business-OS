@@ -750,17 +750,23 @@ class MetaAdsConnector:
                     except Exception:
                         pass
                 cycle_data = item.get("adspaymentcycle")
-                if isinstance(cycle_data, dict):
+                cycle_item = None
+                if isinstance(cycle_data, list) and cycle_data:
+                    cycle_item = cycle_data[0]
+                elif isinstance(cycle_data, dict):
                     cycle_item = (
                         cycle_data["data"][0]
                         if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
                         else cycle_data
                     )
-                    if isinstance(cycle_item, dict) and cycle_item.get("threshold_amount") is not None:
+                if isinstance(cycle_item, dict):
+                    if cycle_item.get("threshold_amount") is not None:
                         try:
                             parsed["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
                         except Exception:
                             pass
+                    if cycle_item.get("next_billing_date"):
+                        parsed["next_billing_date"] = str(cycle_item["next_billing_date"])
                 for src_field, dst_field in (
                     ("insights", "spend_today"),
                     ("insights_yesterday", "spend_yesterday"),
@@ -773,6 +779,63 @@ class MetaAdsConnector:
                         except InvalidOperation:
                             pass
                 out[plain] = parsed
+        return out
+
+    def get_single_account_billing_cycle(
+        self,
+        act_id: str,
+        access_token: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Fallback nhẹ lấy adspaymentcycle, funding_source_details, is_prepay_account cho 1 TKQC LIVE thiếu ngưỡng."""
+        plain = str(act_id or "").replace("act_", "").strip()
+        if not plain or self.mode == "mock":
+            return {}
+        tok = (
+            access_token
+            or getattr(self, "_default_token", None)
+            or (self._discovery_tokens[0] if getattr(self, "_discovery_tokens", None) else "")
+            or ""
+        ).strip()
+        if not tok:
+            return {}
+        try:
+            item = self._graph_get_object(
+                f"act_{plain}",
+                {
+                    "fields": "currency,adspaymentcycle{threshold_amount,next_billing_date},funding_source_details{display_string},is_prepay_account",
+                    "access_token": tok,
+                },
+            )
+        except Exception as exc:
+            logger.debug("get_single_account_billing_cycle skip act_%s: %s", plain, exc)
+            return {}
+        if not isinstance(item, dict):
+            return {}
+        currency = str(item.get("currency") or "USD").upper()
+        out: dict[str, Any] = {}
+        if "is_prepay_account" in item:
+            out["is_prepay_account"] = bool(item.get("is_prepay_account"))
+        fs = item.get("funding_source_details")
+        if isinstance(fs, dict) and fs.get("display_string"):
+            out["funding_source_summary"] = str(fs["display_string"])[:255]
+        cycle_data = item.get("adspaymentcycle")
+        cycle_item = None
+        if isinstance(cycle_data, list) and cycle_data:
+            cycle_item = cycle_data[0]
+        elif isinstance(cycle_data, dict):
+            cycle_item = (
+                cycle_data["data"][0]
+                if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
+                else cycle_data
+            )
+        if isinstance(cycle_item, dict):
+            if cycle_item.get("threshold_amount") is not None:
+                try:
+                    out["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
+                except Exception:
+                    pass
+            if cycle_item.get("next_billing_date"):
+                out["next_billing_date"] = str(cycle_item["next_billing_date"])[:32]
         return out
 
     def get_ad_account_billing_health(self, meta_ad_account_id: str) -> dict[str, Any]:
@@ -1259,17 +1322,23 @@ class MockMetaConnector:
                     except Exception:
                         pass
                 cycle_data = item.get("adspaymentcycle")
-                if isinstance(cycle_data, dict):
+                cycle_item = None
+                if isinstance(cycle_data, list) and cycle_data:
+                    cycle_item = cycle_data[0]
+                elif isinstance(cycle_data, dict):
                     cycle_item = (
                         cycle_data["data"][0]
                         if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
                         else cycle_data
                     )
-                    if isinstance(cycle_item, dict) and cycle_item.get("threshold_amount") is not None:
+                if isinstance(cycle_item, dict):
+                    if cycle_item.get("threshold_amount") is not None:
                         try:
                             parsed["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
                         except Exception:
                             pass
+                    if cycle_item.get("next_billing_date"):
+                        parsed["next_billing_date"] = str(cycle_item["next_billing_date"])
                 for src_field, dst_field in (
                     ("insights", "spend_today"),
                     ("insights_yesterday", "spend_yesterday"),
@@ -1282,6 +1351,63 @@ class MockMetaConnector:
                         except InvalidOperation:
                             pass
                 out[plain] = parsed
+        return out
+
+    def get_single_account_billing_cycle(
+        self,
+        act_id: str,
+        access_token: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Fallback nhẹ lấy adspaymentcycle, funding_source_details, is_prepay_account cho 1 TKQC LIVE thiếu ngưỡng."""
+        plain = str(act_id or "").replace("act_", "").strip()
+        if not plain or self.mode == "mock":
+            return {}
+        tok = (
+            access_token
+            or getattr(self, "_default_token", None)
+            or (self._discovery_tokens[0] if getattr(self, "_discovery_tokens", None) else "")
+            or ""
+        ).strip()
+        if not tok:
+            return {}
+        try:
+            item = self._graph_get_object(
+                f"act_{plain}",
+                {
+                    "fields": "currency,adspaymentcycle{threshold_amount,next_billing_date},funding_source_details{display_string},is_prepay_account",
+                    "access_token": tok,
+                },
+            )
+        except Exception as exc:
+            logger.debug("get_single_account_billing_cycle skip act_%s: %s", plain, exc)
+            return {}
+        if not isinstance(item, dict):
+            return {}
+        currency = str(item.get("currency") or "USD").upper()
+        out: dict[str, Any] = {}
+        if "is_prepay_account" in item:
+            out["is_prepay_account"] = bool(item.get("is_prepay_account"))
+        fs = item.get("funding_source_details")
+        if isinstance(fs, dict) and fs.get("display_string"):
+            out["funding_source_summary"] = str(fs["display_string"])[:255]
+        cycle_data = item.get("adspaymentcycle")
+        cycle_item = None
+        if isinstance(cycle_data, list) and cycle_data:
+            cycle_item = cycle_data[0]
+        elif isinstance(cycle_data, dict):
+            cycle_item = (
+                cycle_data["data"][0]
+                if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
+                else cycle_data
+            )
+        if isinstance(cycle_item, dict):
+            if cycle_item.get("threshold_amount") is not None:
+                try:
+                    out["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
+                except Exception:
+                    pass
+            if cycle_item.get("next_billing_date"):
+                out["next_billing_date"] = str(cycle_item["next_billing_date"])[:32]
         return out
 
     def get_ad_account_billing_health(self, meta_ad_account_id: str) -> dict[str, Any]:
