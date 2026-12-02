@@ -664,8 +664,8 @@ class MetaAdsConnector:
         act_ids: list[str],
         *,
         access_token: Optional[str] = None,
-    ) -> dict[str, dict[str, Optional[Decimal]]]:
-        """Lấy nhanh insights today/yesterday/this_month cho tối đa 50 TKQC/request qua /?ids=..."""
+    ) -> dict[str, dict[str, Any]]:
+        """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
         clean_ids = [
             f"act_{str(a).replace('act_', '').strip()}"
             for a in act_ids
@@ -673,29 +673,69 @@ class MetaAdsConnector:
         ]
         if not clean_ids or self.mode == "mock":
             return {}
-        tok = (access_token or self.access_token or "").strip()
+        tok = (
+            access_token
+            or getattr(self, "_default_token", None)
+            or (self._discovery_tokens[0] if getattr(self, "_discovery_tokens", None) else "")
+            or ""
+        ).strip()
         if not tok:
             return {}
-        fields = ",".join([
+        full_fields = ",".join([
+            "currency",
+            "balance",
+            "adspaymentcycle{threshold_amount,next_billing_date}",
+            "is_prepay_account",
             "insights.date_preset(today){spend}",
             "insights.date_preset(yesterday).as(insights_yesterday){spend}",
             "insights.date_preset(this_month).as(insights_month){spend}",
         ])
-        out: dict[str, dict[str, Optional[Decimal]]] = {}
+        fallback_fields = ",".join([
+            "currency",
+            "balance",
+            "insights.date_preset(today){spend}",
+            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+            "insights.date_preset(this_month).as(insights_month){spend}",
+        ])
+        out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(clean_ids), 50):
             chunk = clean_ids[i : i + 50]
-            payload = self._get("", {"ids": ",".join(chunk), "fields": fields, "access_token": tok})
+            try:
+                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": full_fields, "access_token": tok})
+            except Exception:
+                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
             if not isinstance(payload, dict):
                 continue
             for raw_key, item in payload.items():
                 if not isinstance(item, dict):
                     continue
                 plain = str(raw_key).replace("act_", "").strip()
-                parsed: dict[str, Optional[Decimal]] = {
+                currency = str(item.get("currency") or "USD").upper()
+                parsed: dict[str, Any] = {
                     "spend_today": None,
                     "spend_yesterday": None,
                     "spend_this_month": None,
+                    "balance": None,
+                    "threshold_amount": None,
+                    "is_prepay_account": bool(item.get("is_prepay_account", False)),
                 }
+                if item.get("balance") is not None:
+                    try:
+                        parsed["balance"] = _parse_meta_minor_amount(item["balance"], currency)
+                    except Exception:
+                        pass
+                cycle_data = item.get("adspaymentcycle")
+                if isinstance(cycle_data, dict):
+                    cycle_item = (
+                        cycle_data["data"][0]
+                        if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
+                        else cycle_data
+                    )
+                    if isinstance(cycle_item, dict) and cycle_item.get("threshold_amount") is not None:
+                        try:
+                            parsed["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
+                        except Exception:
+                            pass
                 for src_field, dst_field in (
                     ("insights", "spend_today"),
                     ("insights_yesterday", "spend_yesterday"),
@@ -1108,8 +1148,8 @@ class MockMetaConnector:
         act_ids: list[str],
         *,
         access_token: Optional[str] = None,
-    ) -> dict[str, dict[str, Optional[Decimal]]]:
-        """Lấy nhanh insights today/yesterday/this_month cho tối đa 50 TKQC/request qua /?ids=..."""
+    ) -> dict[str, dict[str, Any]]:
+        """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
         clean_ids = [
             f"act_{str(a).replace('act_', '').strip()}"
             for a in act_ids
@@ -1117,29 +1157,69 @@ class MockMetaConnector:
         ]
         if not clean_ids or self.mode == "mock":
             return {}
-        tok = (access_token or self.access_token or "").strip()
+        tok = (
+            access_token
+            or getattr(self, "_default_token", None)
+            or (self._discovery_tokens[0] if getattr(self, "_discovery_tokens", None) else "")
+            or ""
+        ).strip()
         if not tok:
             return {}
-        fields = ",".join([
+        full_fields = ",".join([
+            "currency",
+            "balance",
+            "adspaymentcycle{threshold_amount,next_billing_date}",
+            "is_prepay_account",
             "insights.date_preset(today){spend}",
             "insights.date_preset(yesterday).as(insights_yesterday){spend}",
             "insights.date_preset(this_month).as(insights_month){spend}",
         ])
-        out: dict[str, dict[str, Optional[Decimal]]] = {}
+        fallback_fields = ",".join([
+            "currency",
+            "balance",
+            "insights.date_preset(today){spend}",
+            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+            "insights.date_preset(this_month).as(insights_month){spend}",
+        ])
+        out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(clean_ids), 50):
             chunk = clean_ids[i : i + 50]
-            payload = self._get("", {"ids": ",".join(chunk), "fields": fields, "access_token": tok})
+            try:
+                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": full_fields, "access_token": tok})
+            except Exception:
+                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
             if not isinstance(payload, dict):
                 continue
             for raw_key, item in payload.items():
                 if not isinstance(item, dict):
                     continue
                 plain = str(raw_key).replace("act_", "").strip()
-                parsed: dict[str, Optional[Decimal]] = {
+                currency = str(item.get("currency") or "USD").upper()
+                parsed: dict[str, Any] = {
                     "spend_today": None,
                     "spend_yesterday": None,
                     "spend_this_month": None,
+                    "balance": None,
+                    "threshold_amount": None,
+                    "is_prepay_account": bool(item.get("is_prepay_account", False)),
                 }
+                if item.get("balance") is not None:
+                    try:
+                        parsed["balance"] = _parse_meta_minor_amount(item["balance"], currency)
+                    except Exception:
+                        pass
+                cycle_data = item.get("adspaymentcycle")
+                if isinstance(cycle_data, dict):
+                    cycle_item = (
+                        cycle_data["data"][0]
+                        if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
+                        else cycle_data
+                    )
+                    if isinstance(cycle_item, dict) and cycle_item.get("threshold_amount") is not None:
+                        try:
+                            parsed["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
+                        except Exception:
+                            pass
                 for src_field, dst_field in (
                     ("insights", "spend_today"),
                     ("insights_yesterday", "spend_yesterday"),

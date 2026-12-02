@@ -1015,6 +1015,7 @@ export default function DashboardPage() {
       {debtModalOpen && (
         <Modal
           title={`Chi tiết Dư nợ / Ngưỡng ${data?.debt_threshold_accounts?.length ?? metrics?.assigned_accounts ?? 0} TKQC hoạt động`}
+          className="w-full max-w-4xl"
           onClose={() => setDebtModalOpen(false)}
         >
           <div className="space-y-3">
@@ -1063,7 +1064,18 @@ export default function DashboardPage() {
                           </td>
                           <td className="mono text-right tabular-nums font-bold">{formatMoney(balDisp, displayCurrency)}</td>
                           <td className="mono text-right tabular-nums">{formatMoney(thrDisp, displayCurrency)}</td>
-                          <td className={`mono text-right tabular-nums font-bold ${pct >= 80 ? "text-rose-600" : ""}`}>{pct}%</td>
+                          <td className={`mono text-right tabular-nums font-bold ${pct >= 80 ? "text-rose-600" : ""}`}>
+                            {thrDisp <= 0 && balDisp > 0 ? (
+                              <div>
+                                <span>—</span>
+                                <div className="text-[10px] font-normal text-slate-400">
+                                  {item.is_prepay_account ? "Trả trước" : "Chưa lấy được ngưỡng"}
+                                </div>
+                              </div>
+                            ) : (
+                              `${pct}%`
+                            )}
+                          </td>
                           <td className="truncate max-w-[140px]">{item.funding_source_summary || "—"}</td>
                         </tr>
                       );

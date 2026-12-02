@@ -370,6 +370,7 @@ def operational_dashboard(
             "threshold_amount": str(t_limit),
             "funding_source_summary": getattr(account, "funding_source_summary", None) or getattr(account, "card_display", None) or "Chưa gắn thẻ",
             "account_status": account.account_status,
+            "is_prepay_account": bool(getattr(account, "is_prepay_account", False)),
             "_ratio": ratio,
             "_bal": float(balance),
         })
