@@ -625,3 +625,55 @@ def test_bulk_monthly_fee_update_isolated_from_other_months(db):
     finally:
         app.dependency_overrides.clear()
 
+
+def test_inactive_die_accounts_from_prev_month_not_flagged_missing_on_sheet(db, monkeypatch):
+    via = ViaProfile(
+        uid="via_die_inactive_01",
+        profile_name="VIA Die Inactive",
+        profile_dir="profiles/via_die_inactive_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust 4 DIE T11",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/die_t11/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+
+    for idx in range(1, 5):
+        act_id = f"98000000{idx:02d}"
+        db.add(SyncedAdAccount(
+            via_profile_id=via.id,
+            customer_id=cust.id,
+            act_id=act_id,
+            name=f"TK DIE {idx}",
+            account_status=2,
+            status_dot="DIE",
+            currency="VND",
+            amount_spent=10000000.0,
+            total_spend=10000000.0,
+            spend_today=0.0,
+        ))
+        _seed_month_snapshot(db, cust.id, act_id, "VND", 10000000.0, date(2026, 11, 15))
+    db.commit()
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, period=None, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "0"}},
+                "c4_act_ids": [],
+                "account_rows": [],
+            }
+        },
+    )
+
+    recon_dec = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=False)
+    assert recon_dec["discrepancy_status"] == "MATCHED"
+    assert recon_dec["mismatched_accounts_count"] == 0
+    assert recon_dec["crm_account_count"] == 0
+    assert all(a["reason"] == "INACTIVE_IN_MONTH" for a in recon_dec["accounts"])
+

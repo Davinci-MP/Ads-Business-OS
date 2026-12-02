@@ -409,7 +409,10 @@ def reconcile_customer_sheet_vs_meta(
         if not in_crm and in_sheet:
             reason = "MISSING_IN_CRM"
         elif in_crm and not in_sheet:
-            reason = "MISSING_ON_SHEET"
+            if meta_val_vnd == Decimal("0") and sheet_val_vnd == Decimal("0"):
+                reason = "INACTIVE_IN_MONTH"
+            else:
+                reason = "MISSING_ON_SHEET"
         elif has_per_row_sheet:
             if abs(diff) <= Decimal("1000"):
                 reason = "MATCHED"
@@ -437,12 +440,19 @@ def reconcile_customer_sheet_vs_meta(
             "reason": reason,
         })
 
-    # Đẩy các TKQC bị lệch lên đầu bảng
-    account_details.sort(key=lambda a: (0 if a["reason"] != "MATCHED" else 1, -float(a["abs_diff"])))
+    # Đẩy các TKQC bị lệch lên đầu bảng, tài khoản không dùng tháng này xuống cuối
+    account_details.sort(
+        key=lambda a: (
+            0 if a["reason"] not in ("MATCHED", "INACTIVE_IN_MONTH") else (1 if a["reason"] == "MATCHED" else 2),
+            -float(a["abs_diff"]),
+        )
+    )
 
-    crm_account_count = len(assigned_by_act)
+    crm_account_count = sum(
+        1 for a in account_details if a["assigned"] and a["reason"] != "INACTIVE_IN_MONTH"
+    )
     sheet_account_count = len(sheet_act_ids)
-    mismatched_accounts = [a for a in account_details if a["reason"] != "MATCHED"]
+    mismatched_accounts = [a for a in account_details if a["reason"] not in ("MATCHED", "INACTIVE_IN_MONTH")]
     mismatched_accounts_count = len(mismatched_accounts)
 
     if has_per_row_sheet or mismatched_accounts:

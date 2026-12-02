@@ -66,6 +66,7 @@ type UiPreferencesContextValue = {
   setCustomersCacheForMonth: (monthKey: string, rows: Customer[]) => void;
   customerReportCache: Record<string, unknown>;
   setCustomerReportCache: (cacheKey: string, report: unknown) => void;
+  invalidateCustomersCache: () => void;
 };
 
 const UiPreferencesContext = createContext<UiPreferencesContextValue>({
@@ -78,6 +79,7 @@ const UiPreferencesContext = createContext<UiPreferencesContextValue>({
   setCustomersCacheForMonth: () => {},
   customerReportCache: {},
   setCustomerReportCache: () => {},
+  invalidateCustomersCache: () => {},
 });
 
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
@@ -156,6 +158,11 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
     setCustomerReportCacheState((prev) => ({ ...prev, [cacheKey]: report }));
   }, []);
 
+  const invalidateCustomersCache = useCallback(() => {
+    setCustomersCacheByMonth({});
+    setCustomerReportCacheState({});
+  }, []);
+
   return (
     <UiPreferencesContext.Provider
       value={{
@@ -168,6 +175,7 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
         setCustomersCacheForMonth,
         customerReportCache,
         setCustomerReportCache,
+        invalidateCustomersCache,
       }}
     >
       {children}
