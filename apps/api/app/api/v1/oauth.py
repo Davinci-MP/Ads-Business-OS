@@ -298,6 +298,8 @@ async def facebook_callback(
             via.token_status = "ACTIVE"
             via.last_token_refresh = refreshed_at
             via.token_expires_at = expires_at
+            from app.services.meta_access_tier import save_oauth_token
+            save_oauth_token(db, via.id, long_token, expires_at)
         db.commit()
     except (httpx.HTTPError, RuntimeError):
         db.rollback()

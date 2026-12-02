@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy.orm import Session
 
@@ -129,6 +129,34 @@ def money(amount: Decimal, account: dict, *, minor_units: bool) -> str:
 @router.get("/health")
 def health(staff: Owner, db: DB) -> dict:
     return {**review_health(db), "writes_enabled": writes_enabled()}
+
+
+class TierRun(BaseModel):
+    calls: int = Field(default=520, ge=1, le=2000)
+    delay_seconds: int = Field(default=3, ge=2, le=60)
+
+
+@router.get("/access-tier")
+def access_tier_status(staff: Owner, db: DB) -> dict:
+    from app.services.meta_access_tier import status
+    return status(db)
+
+
+@router.post("/access-tier/start")
+def access_tier_start(payload: TierRun, background: BackgroundTasks, staff: Owner, db: DB) -> dict:
+    from app.services.meta_access_tier import start, run
+    try:
+        state = start(db, staff.id, payload.calls, payload.delay_seconds)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    background.add_task(run, state["run_id"])
+    return state
+
+
+@router.post("/access-tier/stop")
+def access_tier_stop(staff: Owner, db: DB) -> dict:
+    from app.services.meta_access_tier import stop
+    return stop(db)
 
 
 @router.get("/connection")

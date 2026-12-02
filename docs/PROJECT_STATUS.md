@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Access Tier Official OAuth và tách field Billing — 2026-12-03
+
+- Thêm bộ chạy nền chỉ GET trên `/config`: mặc định 520 calls, delay 3 giây, thống kê realtime và Stop; tự dừng dưới 90%, cooldown token/TKQC 24h bền vững qua DB. Chỉ OAuth có hạn dùng và TKQC LIVE xác nhận bằng `/me/adaccounts`; không lấy token nhập tay hoặc session backup.
+- Tách fallback từng field Billing khi 400; giữ core và các field bổ sung đọc thành công, field thiếu trả null. Ngưỡng đánh giá 500 calls Meta Review sửa thành >=85% theo yêu cầu. Giữ Decimal/ROUND_HALF_UP và VND offset 1.
+- Chuẩn hóa ID TKQC số thuần ở hiển thị cấu hình/Official Workspace và đầu ra bot; giữ callback và ID Graph bên trong. Không sửa file Extension, manual token hay API/TOKEN toggle.
+- Import ứng dụng và 112 test tập trung cuối cùng đạt, gồm OAuth, pilot staging bằng mock Graph, Billing, bot và quyền Official. TypeScript và build Next.js đạt (worker Windows lỗi một lần, chạy lại đạt). Full backend 922 đạt, 42 lỗi thuộc danh sách nền đã biết, giảm ba lỗi Billing so với trước. Log local `apps/api/access_tier_full_test.log`; hướng dẫn endpoint tại `docs/META_ACCESS_TIER.md`. Backup Railway ngoài repo đã kiểm tra trước phát hành; không chạy bộ 520 calls trên tài khoản thật trong kiểm thử.
+
 ## Official Marketing workflows — 2026-12-02
 
 - Bổ sung API share Partner BM (`business`/`permitted_tasks`), kiểm tra thành viên BM và cấp quyền TKQC (`user`/`tasks`), Spend Cap, đọc Saved Audiences có phân trang. Kết nối drawer `/adscheck`, trình tạo `/ads/create`, Billing Hub theo từng TKQC và modal Dư nợ/Ngưỡng dashboard.

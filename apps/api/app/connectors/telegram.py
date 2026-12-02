@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -33,6 +34,10 @@ class TelegramAPIError(Exception):
 
 class TelegramDeliveryPaused(TelegramAPIError):
     pass
+
+
+def _display_account_ids(text: str) -> str:
+    return re.sub(r"\bact_(\d+)\b", r"\1", text)
 
 
 class TelegramBotConnector:
@@ -87,6 +92,7 @@ class TelegramBotConnector:
         reply_markup: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Gửi tin nhắn Telegram tới chat_id cụ thể."""
+        text = _display_account_ids(text)
         cid_str = str(chat_id).strip()
         if self._use_mock:
             entry: dict[str, Any] = {"chat_id": cid_str, "text": text, "parse_mode": parse_mode}
@@ -151,6 +157,7 @@ class TelegramBotConnector:
         reply_markup: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Gửi ảnh (URL hoặc file_id) kèm caption tới chat_id."""
+        caption = _display_account_ids(caption) if caption else caption
         if self._use_mock:
             entry: dict[str, Any] = {"chat_id": chat_id, "photo": photo, "text": caption or ""}
             if reply_markup is not None:
@@ -187,6 +194,7 @@ class TelegramBotConnector:
         reply_markup: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Gửi file tài liệu (.zip, PDF...) hoặc file_id qua Telegram sendDocument."""
+        caption = _display_account_ids(caption) if caption else caption
         cid_str = str(chat_id).strip()
         doc_str = str(document)
         if self._use_mock:

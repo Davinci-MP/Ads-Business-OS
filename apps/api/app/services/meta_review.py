@@ -66,7 +66,8 @@ def review_health(db: Session) -> dict[str, Any]:
     ads_ok = sum(count for action, status, count in results if action == _ADS_CALL and status == "SUCCESS")
     total = sum(count for _, _, count in results)
     success = sum(count for _, status, count in results if status == "SUCCESS")
-    recent = db.scalars(select(StaffAuditLog.status).where(app, StaffAuditLog.action_type == _ADS_CALL)
+    recent = db.scalars(select(StaffAuditLog.status).where(app, StaffAuditLog.action_type == _ADS_CALL,
+                        StaffAuditLog.created_at >= utcnow() - timedelta(days=_WINDOW_DAYS))
                         .order_by(StaffAuditLog.id.desc()).limit(_TIER_CALLS)).all()
     recent_success = recent.count("SUCCESS")
     last = db.scalars(select(StaffAuditLog).where(calls, app, StaffAuditLog.status == "FAILED")
@@ -81,6 +82,6 @@ def review_health(db: Session) -> dict[str, Any]:
         "marketing": {"total": ads_total, "successful": ads_ok, "success_rate": percent(ads_ok, ads_total),
                       "recent": {"total": len(recent), "successful": recent_success,
                                  "success_rate": percent(recent_success, len(recent))},
-                      "target_met": ads_total >= _TIER_CALLS and recent_success * 100 > _TIER_CALLS * 85},
+                      "target_met": len(recent) >= _TIER_CALLS and recent_success * 100 >= _TIER_CALLS * 85},
         "last_error": {**json.loads(last.detail), "at": last.created_at.isoformat()} if last and last.detail else None,
     }
