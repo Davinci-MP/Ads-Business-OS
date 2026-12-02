@@ -162,6 +162,15 @@ export default function DashboardPage() {
   const [spendModalOpen, setSpendModalOpen] = useState(false);
   const [spendGroupMode, setSpendGroupMode] = useState<"account" | "customer">("customer");
   const [spendSearch, setSpendSearch] = useState("");
+
+  useEffect(() => {
+    if (!debtModalOpen && !spendModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [debtModalOpen, spendModalOpen]);
   const [data, setData] = useState<OperationalDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1057,15 +1066,15 @@ export default function DashboardPage() {
           className="admin-modal-wide"
           onClose={() => setDebtModalOpen(false)}
         >
-          <div className="space-y-3">
+          <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-hidden">
             <input
               type="search"
               placeholder="Tìm theo tên khách, ID TKQC hoặc tên TKQC..."
               value={debtSearch}
               onChange={(e) => setDebtSearch(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              className="shrink-0 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
             />
-            <div className="max-h-[60vh] overflow-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
               <table className="w-full text-xs">
                 <thead>
                   <tr>
@@ -1131,8 +1140,8 @@ export default function DashboardPage() {
           className="admin-modal-wide"
           onClose={() => setSpendModalOpen(false)}
         >
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-hidden">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
@@ -1166,7 +1175,7 @@ export default function DashboardPage() {
               />
             </div>
 
-            <div className="max-h-[60vh] overflow-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
               <table className="w-full text-xs">
                 <thead>
                   <tr>

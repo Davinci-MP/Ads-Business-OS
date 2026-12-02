@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 14) — Sửa DateRangePicker Portal, Khóa cuộn Modal & Parse ngày Sheet linh hoạt
+
+- `apps/web/components/DateRangePicker.tsx`: Render popup qua `createPortal(..., document.body)` với `position: fixed; z-index: 9999` tính tọa độ từ `getBoundingClientRect()` kẹp trong khung nhìn, tự đóng khi bấm ngoài hoặc nhấn `Esc`, đồng bộ màu nút trigger trên banner `/dashboard`.
+- `apps/web/components/admin-ui.tsx`, `apps/web/app/admin.css`, `apps/web/app/dashboard/page.tsx`: Khóa `document.body.style.overflow = "hidden"` khi Modal mở (khôi phục khi đóng/unmount); dùng `flex flex-col max-h-[85vh] overflow-hidden` cho `.admin-modal-wide` với header/search `shrink-0` và vùng bảng `flex-1 min-h-0 overflow-y-auto overscroll-contain`.
+- `apps/api/app/services/customer_sheets.py`, `sheets_report.py`, `dashboard.py`: Thêm `parse_flexible_sheet_date` hỗ trợ `1/12`, `01/12`, `1/12/2026`, `01/12/2026`, `1-12`, `2026-12-01` và serial date Google Sheets; áp dụng vào `_date_value` và lọc ngày `_sheet_spend_by_act_for_periods`.
+- Kiểm thử: `pytest` cho `test_import_smoke.py`, `test_dashboard_date_range_and_billing_fallback.py` (`5 passed`) và `test_customer_spend_reconciliation_and_backup.py` (`11 passed`); `npx.cmd tsc --noEmit` và `npm.cmd run build` đạt.
+
 ## Cập nhật 2026-12-02 (lần 13) — Nâng cấp /dashboard, DateRangePicker kiểu Meta, Modal Chi tiêu & Sidebar
 
 - `apps/api/app/connectors/meta.py` & `apps/api/app/services/via_manager.py`: Thêm `get_single_account_billing_cycle` và gọi fallback nhẹ trong `sync_assigned_live_accounts_batch_insights` cho các TKQC `LIVE` đã gán khách có `threshold_amount <= 0` (hỗ trợ `adspaymentcycle.data[0].threshold_amount` và `adspaymentcycle.threshold_amount`, `funding_source_details`, `is_prepay_account`).

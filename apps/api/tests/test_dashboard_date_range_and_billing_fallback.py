@@ -182,3 +182,16 @@ def test_sync_assigned_live_accounts_fetches_missing_threshold_fallback(db):
     assert synced.funding_source_summary == "VISA •••• 1234"
     assert synced.next_bill_date == "2026-12-10"
     assert synced.is_prepay is False
+
+
+def test_parse_flexible_sheet_date_variants():
+    from app.services.customer_sheets import parse_flexible_sheet_date
+
+    assert parse_flexible_sheet_date("2026-12-01") == "2026-12-01"
+    assert parse_flexible_sheet_date("1/12", default_year=2026) == "2026-12-01"
+    assert parse_flexible_sheet_date("01/12", default_year=2026) == "2026-12-01"
+    assert parse_flexible_sheet_date("1/12/2026") == "2026-12-01"
+    assert parse_flexible_sheet_date("01/12/2026") == "2026-12-01"
+    assert parse_flexible_sheet_date("1-12", default_year=2026) == "2026-12-01"
+    assert parse_flexible_sheet_date(46357) == "2026-12-01"
+    assert parse_flexible_sheet_date("46357") == "2026-12-01"
