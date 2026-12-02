@@ -235,6 +235,7 @@ export default function AccountsPage() {
   useEffect(() => {
     void loadData();
     const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get("share") === "bridge") setShowShareBmModal(true);
     const cid = urlParams.get("customerId");
     if (cid) setCustomerFilter(cid);
     const query = urlParams.get("q");

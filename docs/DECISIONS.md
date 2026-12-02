@@ -239,3 +239,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-070 | Chủ dự án duyệt tự động commit, push, merge PR và deploy cho phiên hiện tại và các phiên triển khai mã sau này trong Ads-Business-OS. Quy trình tại `AGENTS.md` giữ các bước kiểm thử, Vercel Preview, pilot staging, sao lưu trước production và xác minh triển khai. Tác vụ ghi Meta/Sheets, giao dịch và thay đổi dữ liệu thật vẫn theo phê duyệt riêng hiện hành. |
+
+## Đã duyệt — 2026-12-03: quy trình Share TKQC cho khách qua BM
+
+| Mã | Quyết định |
+|---|---|
+| D-071 | Chủ dự án yêu cầu bổ sung Email BM song song Partner BM ID: lưu lịch sử, mời EMPLOYEE nếu chưa có người/lời mời, kiểm tra Accept mỗi hai phút và hết hạn sau 72 giờ. Chỉ tự gán TKQC cho khách trong CRM sau khi Meta xác nhận cấp quyền; tái sử dụng quy tắc phí tháng hiện hành khi chưa có phí riêng. Có kiểm tra/thu hồi và thông báo Telegram cô lập theo khách. Giữ nguyên manual Token, API/TOKEN toggle, Extension và Access Tier. Phê duyệt triển khai mã không tự bật cờ ghi Meta/Sheets hay cho phép gửi lời mời thật khi kiểm thử. |

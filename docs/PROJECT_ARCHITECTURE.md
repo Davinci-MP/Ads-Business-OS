@@ -65,6 +65,7 @@ ads-business-os/
 | `sheet_mappings` | Mapping cấu trúc Google Sheets (sheet/cột → vai trò đối soát) — S6, module chỉ đọc (D-024/D-028); không đụng bảng thật |
 | `approvals` / `audit_log` | Phê duyệt + lịch sử audit cho mọi ghi tài chính |
 | `remote_via_commands` | Hàng đợi lệnh campaign cho Extension: PENDING → PROCESSING → COMPLETED/FAILED/CANCELLED; ID công khai UUID, payload và nhật ký kết quả |
+| `bm_share_requests` | Lịch sử share TKQC qua email BM/Partner BM: chờ Accept, cấp quyền, thu hồi, hết hạn 72h; khóa chống chạy chồng, checkpoint lời mời, liên kết phân công và Telegram outbox. Worker 2 phút, không tự bật cờ ghi Meta. |
 
 Tất cả bảng số mang **unique key chống ghi trùng** và **append-only** cho snapshot/flow (không update đè; ghi mốc mới).
 

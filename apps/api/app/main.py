@@ -21,6 +21,7 @@ from app.api.v1.integration_settings import router as integration_settings_route
 from app.api.v1.meta_mgmt import router as meta_mgmt_router
 from app.api.v1.meta_review import router as meta_review_router
 from app.api.v1.official_marketing import router as official_marketing_router
+from app.api.v1.bm_shares import router as bm_shares_router
 from app.api.v1.telegram_bot import router as telegram_bot_router
 from app.api.v1.pingpong_webhooks import router as pingpong_webhooks_router
 from app.api.v1.meta_risk import router as meta_risk_router
@@ -148,6 +149,7 @@ app.include_router(integration_settings_router, prefix="/api/v1")
 app.include_router(meta_mgmt_router, prefix="/api/v1")
 app.include_router(meta_review_router, prefix="/api/v1")
 app.include_router(official_marketing_router, prefix="/api/v1")
+app.include_router(bm_shares_router, prefix="/api/v1")
 app.include_router(telegram_bot_router, prefix="/api/v1")
 app.include_router(pingpong_webhooks_router, prefix="/api/v1")
 app.include_router(meta_risk_router, prefix="/api/v1")

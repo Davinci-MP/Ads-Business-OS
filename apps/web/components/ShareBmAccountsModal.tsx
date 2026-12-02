@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { MonoIcon } from "./mono-icon";
+import { Modal } from "./admin-ui";
+import { BmShareManager } from "./BmShareManager";
 import { shareBmAccounts, type ShareBmAccountsResult, type SyncedAdAccount } from "../lib/api";
 
 type CustomerRef = { id: number; name: string };
@@ -23,6 +25,8 @@ export default function ShareBmAccountsModal({
   initialAccountIds: string[];
 }) {
   const [bmId, setBmId] = useState("");
+  const [channel, setChannel] = useState<"official" | "bridge">("official");
+  useEffect(() => { if (open) setChannel(new URLSearchParams(window.location.search).get("share") === "bridge" ? "bridge" : "official"); }, [open]);
   const [emails, setEmails] = useState("");
   const [role, setRole] = useState("EMPLOYEE");
   const [tasks, setTasks] = useState<string[]>(["ADVERTISE", "ANALYZE"]);
@@ -72,6 +76,9 @@ export default function ShareBmAccountsModal({
   }, [open, initialAccountIds, bms]);
 
   if (!open) return null;
+  if (channel === "official") return <Modal title="Chia sẻ TKQC cho khách hàng" onClose={onClose}>
+    <BmShareManager accountIds={initialAccountIds} customers={customers} bms={bms} onBridge={() => setChannel("bridge")} />
+  </Modal>;
 
   const toggleTask = (task: string) => {
     setTasks((current) =>

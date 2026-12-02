@@ -1,0 +1,292 @@
+"""Mock Official Graph contracts and CRM invitation state transitions."""
+from contextlib import contextmanager
+from datetime import timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.api.v1.bm_shares import router
+from app.api.v1.official_marketing import operator
+from app.connectors.meta_bm_share import MetaBmShareConnector
+from app.connectors.meta_review import MetaReviewConnector
+from app.connectors.telegram import TelegramBotConnector
+from app.core.config import settings
+from app.db import get_db
+from app.models import AdAccount, AdAccountAssignment, Customer, SyncedAdAccount, TelegramOutbox, ViaProfile
+from app.models.bm_share import BmShareRequest
+from app.models.customer import utcnow
+from app.models.staff import StaffUser, StaffAuditLog
+from app.services import bm_shares as service
+from app.services.app_settings import set_customer_fee_for_month
+
+
+@pytest.fixture
+def flow(db, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "local")
+    monkeypatch.setattr(settings, "meta_writes_enabled", True)
+    tag = uuid4().hex[:10]
+    customer = Customer(name=f"Share-{tag}", telegram_chat_id=str(uuid4().int)[:14], telegram_username=f"share_{tag}", fee_rate=Decimal("0.04"))
+    other = Customer(name=f"Other-{tag}")
+    staff = StaffUser(username=f"share_{tag}", full_name="Fixture", password_hash="fixture", role="OWNER", is_active=True)
+    via = ViaProfile(uid=f"share-{tag}", profile_name="Fixture", profile_dir="fixture", user_agent="test", encrypted_credentials="")
+    db.add_all([customer, other, staff, via]); db.flush()
+    act = str(uuid4().int)[:15]
+    synced = SyncedAdAccount(act_id=act, name="Share account", via_profile_id=via.id, account_status=1, status_dot="LIVE", bm_id="456")
+    db.add(synced); db.commit()
+    state = {"member": True, "pending": False, "invite_count": 0, "denied": False, "revoke_denied": False}
+    calls = []
+    email = f"{tag}@example.test"
+
+    def handler(req):
+        from urllib.parse import parse_qs
+        body = parse_qs(req.content.decode()) if req.method == "POST" else dict(req.url.params)
+        calls.append((req.method, req.url.path, body))
+        assert req.url.path.startswith("/v26.0/")
+        if state["denied"] or (req.method == "DELETE" and state["revoke_denied"]):
+            return httpx.Response(403, json={"error": {"code": 200, "message": "fixture"}})
+        if req.url.path.endswith(f"/act_{act}"):
+            return httpx.Response(200, json={"id": f"act_{act}", "account_status": 1, "user_tasks": ["MANAGE"], "business": {"id": "456"}})
+        if req.url.path.endswith("/business_users"):
+            if req.method == "POST":
+                assert body["role"] == ["EMPLOYEE"]
+                assert body["email"] == [email]
+                state["invite_count"] += 1; state["pending"] = True
+                return httpx.Response(200, json={"id": "999"})
+            return httpx.Response(200, json={"data": [{"id": "789", "email": email.upper(), "role": "EMPLOYEE"}] if state["member"] else []})
+        if req.url.path.endswith("/pending_users"):
+            assert req.url.params["email"] == email
+            return httpx.Response(200, json={"data": [{"id": "999", "email": email, "invite_link": "https://business.facebook.com/invitation/?id=fixture"}] if state["pending"] else []})
+        return httpx.Response(200, json={"success": True})
+
+    @contextmanager
+    def connector(*args):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            yield MetaBmShareConnector(MetaReviewConnector("fixture-token", client, lambda *args: None))
+    monkeypatch.setattr(service, "share_connector", connector)
+    notifier = TelegramBotConnector(use_mock=True)
+    monkeypatch.setattr("app.services.telegram_bot.get_configured_telegram_connector", lambda db: notifier)
+    application = FastAPI(); application.include_router(router, prefix="/api/v1")
+    application.dependency_overrides[get_db] = lambda: db
+    application.dependency_overrides[operator] = lambda: staff
+    client = TestClient(application)
+    base = "/api/v1/ad-accounts/share-bm"
+    body = {"customer_id": customer.id, "ad_account_id": act, "business_id": "456", "share_mode": "email", "target_value": email}
+    yield {"db": db, "client": client, "base": base, "body": body, "state": state, "calls": calls,
+           "customer": customer, "other": other, "synced": synced, "connector": connector, "notifier": notifier}
+    rows = db.scalars(select(BmShareRequest).where(BmShareRequest.customer_id.in_([customer.id, other.id]))).all()
+    outbox_ids = [i for r in rows for i in (r.pending_outbox_id, r.assigned_outbox_id) if i]
+    account_ids = [r.ad_account_id for r in rows]
+    db.query(BmShareRequest).filter(BmShareRequest.customer_id.in_([customer.id, other.id])).delete(synchronize_session=False)
+    db.query(AdAccountAssignment).filter(AdAccountAssignment.ad_account_id.in_(account_ids)).delete(synchronize_session=False)
+    db.query(AdAccount).filter(AdAccount.id.in_(account_ids)).delete(synchronize_session=False)
+    db.query(TelegramOutbox).filter(TelegramOutbox.id.in_(outbox_ids)).delete(synchronize_session=False)
+    db.query(StaffAuditLog).filter(StaffAuditLog.staff_id == staff.id).delete(synchronize_session=False)
+    db.delete(synced); db.delete(customer); db.delete(other); db.delete(via); db.delete(staff); db.commit()
+
+
+def create(f, **changes):
+    response = f["client"].post(f["base"], json={**f["body"], **changes})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_existing_email_assigned_and_monthly_fee(flow):
+    f = flow
+    from zoneinfo import ZoneInfo
+    set_customer_fee_for_month(f["db"], f["customer"].id, utcnow().astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m"), Decimal("0.05"))
+    row = create(f)
+    assert row["status"] == "ASSIGNED" and row["business_user_id"] == "789"
+    f["db"].refresh(f["synced"])
+    assert f["synced"].customer_id == f["customer"].id and f["synced"].service_fee_rate == Decimal("0.0500")
+    assert f["state"]["invite_count"] == 0
+    assignment = next(c for c in f["calls"] if c[0] == "POST" and c[1].endswith("/assigned_users"))
+    assert assignment[2]["business"] == ["456"] and assignment[2]["user"] == ["789"]
+    assert len(f["db"].scalars(select(TelegramOutbox).where(TelegramOutbox.chat_id == f["customer"].telegram_chat_id)).all()) == 1
+    count = len(f["calls"])
+    assert create(f)["id"] == row["id"]
+    assert len(f["calls"]) == count
+
+
+def test_new_email_pending_accept_worker_assigns_once(flow):
+    f = flow; f["state"]["member"] = False
+    row = create(f)
+    assert row["status"] == "PENDING_ACCEPT" and row["invite_link"].startswith("https://business.facebook.com/")
+    assert f["synced"].customer_id is None and f["state"]["invite_count"] == 1
+    service.run_pending_shares(f["db"], connector_factory=f["connector"])
+    assert f["state"]["invite_count"] == 1
+    f["state"]["member"] = True
+    service.run_pending_shares(f["db"], connector_factory=f["connector"])
+    service.run_pending_shares(f["db"], connector_factory=f["connector"])
+    history = f["client"].get(f["base"], params={"customer_id": f["customer"].id, "status": "ASSIGNED"}).json()
+    assert len(history["items"]) == 1 and history["items"][0]["id"] == row["id"]
+    assert sum(c[0] == "POST" and c[1].endswith("/assigned_users") for c in f["calls"]) == 1
+    assert len(f["db"].scalars(select(TelegramOutbox).where(TelegramOutbox.chat_id == f["customer"].telegram_chat_id)).all()) == 2
+
+
+def test_existing_pending_does_not_invite_again(flow):
+    f = flow; f["state"].update(member=False, pending=True)
+    assert create(f)["status"] == "PENDING_ACCEPT"
+    assert f["state"]["invite_count"] == 0
+
+
+def test_permissions_error_is_persisted_without_assignment(flow):
+    f = flow; f["state"]["denied"] = True
+    row = create(f)
+    assert row["status"] == "FAILED" and row["error_code"] == "200"
+    assert "quyền" in row["error_message"]
+    assert f["synced"].customer_id is None
+    assert f["state"]["invite_count"] == 0
+
+
+@pytest.mark.parametrize("mode", ["email", "partner_bm"])
+def test_revoke_grant_updates_meta_and_closes_only_owned_assignment(flow, mode):
+    f = flow
+    row = create(f, share_mode=mode, target_value=f["body"]["target_value"] if mode == "email" else "555")
+    assert row["status"] == "ASSIGNED"
+    response = f["client"].post(f"{f['base']}/{row['id']}/revoke")
+    assert response.status_code == 200 and response.json()["status"] == "REVOKED", response.text
+    f["db"].refresh(f["synced"])
+    assert f["synced"].customer_id is None
+    assert any(c[0] == "DELETE" and c[1].endswith("/assigned_users" if mode == "email" else "/agencies") for c in f["calls"])
+    assert f["db"].scalar(select(AdAccountAssignment).where(AdAccountAssignment.ad_account_id == f["db"].get(BmShareRequest, row["id"]).ad_account_id)).valid_to is not None
+
+
+def test_revoke_denied_keeps_crm_assignment(flow):
+    f = flow; row = create(f); f["state"]["revoke_denied"] = True
+    result = f["client"].post(f"{f['base']}/{row['id']}/revoke").json()
+    assert result["status"] == "ASSIGNED" and result["error_code"] == "200"
+    assert f["synced"].customer_id == f["customer"].id
+
+
+def test_revoke_keeps_remote_grant_used_by_another_request(flow, monkeypatch):
+    f = flow; row = create(f)
+    monkeypatch.setattr(MetaBmShareConnector, "find_email", lambda *args, **kwargs: {"id": "789", "email": "changed@example.test"})
+    other = create(f, target_value="changed@example.test")
+    # Both accepted emails resolve to the same Business User after an email change.
+    assert other["business_user_id"] == row["business_user_id"]
+    result = f["client"].post(f"{f['base']}/{row['id']}/revoke").json()
+    assert result["status"] == "REVOKED"
+    assert not any(c[0] == "DELETE" for c in f["calls"])
+    assert f["synced"].customer_id == f["customer"].id
+
+
+def test_inactive_crm_account_does_not_grant_meta_access(flow):
+    f = flow
+    account = AdAccount(meta_ad_account_id=f"act_{f['body']['ad_account_id']}", name="Inactive", status="DEAD", timezone_name="Asia/Ho_Chi_Minh")
+    f["db"].add(account); f["db"].commit()
+    result = f["client"].post(f["base"], json=f["body"])
+    assert result.status_code == 409 and not f["calls"]
+    f["db"].delete(account); f["db"].commit()
+
+
+def test_revoke_preserves_preexisting_manual_assignment_and_explicit_fee(flow):
+    f = flow
+    account = AdAccount(meta_ad_account_id=f"act_{f['body']['ad_account_id']}", name="Manual", status="ACTIVE", timezone_name="Asia/Ho_Chi_Minh")
+    f["db"].add(account); f["db"].flush()
+    manual = AdAccountAssignment(ad_account_id=account.id, customer_id=f["customer"].id, valid_from=utcnow())
+    f["db"].add(manual)
+    f["synced"].customer_id = f["customer"].id; f["synced"].service_fee_rate = Decimal("0.07"); f["db"].commit()
+    row = create(f)
+    assert f["synced"].service_fee_rate == Decimal("0.07")
+    result = f["client"].post(f"{f['base']}/{row['id']}/revoke").json()
+    assert result["status"] == "REVOKED" and manual.valid_to is None
+    assert f["synced"].customer_id == f["customer"].id
+
+
+def test_request_claim_prevents_concurrent_graph_calls(flow):
+    f = flow; f["state"]["member"] = False; row = create(f)
+    record = f["db"].get(BmShareRequest, row["id"])
+    record.processing_at = utcnow(); f["db"].commit()
+    count = len(f["calls"])
+    f["client"].post(f"{f['base']}/{row['id']}/verify")
+    assert len(f["calls"]) == count
+
+
+def test_email_lock_prevents_parallel_invitation(flow):
+    f = flow; f["state"]["member"] = False
+    lock = service._email_lock(f["db"], "456", f["body"]["target_value"])
+    assert lock
+    row = create(f)
+    assert row["status"] == "PENDING_ACCEPT" and f["state"]["invite_count"] == 0
+
+
+def test_ambiguous_invitation_does_not_resend(flow, monkeypatch):
+    from app.connectors.meta import MetaAPIError
+    f = flow; f["state"]["member"] = False
+    def fail(*args):
+        raise MetaAPIError("fixture timeout")
+    with monkeypatch.context() as m:
+        m.setattr(MetaBmShareConnector, "invite", fail)
+        row = create(f)
+        assert row["status"] == "FAILED"
+    result = f["client"].post(f"{f['base']}/{row['id']}/verify").json()
+    assert result["status"] == "PENDING_ACCEPT" and f["state"]["invite_count"] == 0
+
+
+def test_other_customer_cannot_reserve_same_account_and_no_notifications_to_group(flow):
+    f = flow; f["state"]["member"] = False
+    f["customer"].telegram_chat_id = "-100123456"; f["db"].commit()
+    create(f)
+    response = f["client"].post(f["base"], json={**f["body"], "customer_id": f["other"].id, "target_value": "different@example.test"})
+    assert response.status_code == 409
+    assert f["db"].get(BmShareRequest, f["client"].get(f["base"]).json()["items"][0]["id"]).pending_outbox_id is None
+
+
+def test_pending_expires_without_graph_calls(flow):
+    f = flow; f["state"]["member"] = False; row = create(f)
+    record = f["db"].get(BmShareRequest, row["id"])
+    record.created_at = utcnow() - timedelta(hours=73); f["db"].commit()
+    count = len(f["calls"])
+    service.run_pending_shares(f["db"], connector_factory=f["connector"])
+    assert record.status == "EXPIRED" and len(f["calls"]) == count
+
+
+def test_staging_blocks_real_writes(flow, monkeypatch):
+    f = flow; monkeypatch.setattr(settings, "app_env", "staging")
+    assert f["client"].post(f["base"], json=f["body"]).status_code == 403
+    assert f["calls"] == [] and service.run_pending_shares(f["db"])["status"] == "READ_ONLY"
+
+
+def test_notifications_are_single_flight_and_revalidate_contact(flow):
+    f = flow; f["state"]["member"] = False
+    row = create(f)
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 1
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    assert f["notifier"].sent_messages[0]["chat_id"] == f["customer"].telegram_chat_id
+    f["state"]["member"] = True
+    f["client"].post(f"{f['base']}/{row['id']}/verify")
+    f["customer"].telegram_chat_id = "123456789000"; f["db"].commit()
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    assert len(f["notifier"].sent_messages) == 1
+
+
+def test_production_does_not_mark_mock_notifications_sent(flow, monkeypatch):
+    f = flow; row = create(f)
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    outbox = f["db"].get(TelegramOutbox, f["db"].get(BmShareRequest, row["id"]).assigned_outbox_id)
+    assert outbox.status == "BM_SHARE_PENDING"
+
+
+def test_notification_network_timeout_is_not_retried(flow, monkeypatch):
+    f = flow; row = create(f)
+    def fail(*args):
+        raise httpx.ReadTimeout("fixture")
+    monkeypatch.setattr(f["notifier"], "send_message", fail)
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    outbox = f["db"].get(TelegramOutbox, f["db"].get(BmShareRequest, row["id"]).assigned_outbox_id)
+    assert outbox.status == "FAILED" and outbox.attempts == 1
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+
+
+def test_routes_require_auth(db):
+    app = FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    client = TestClient(app)
+    assert client.get("/ad-accounts/share-bm").status_code == 401
+    assert client.post("/ad-accounts/share-bm", json={}).status_code == 401
