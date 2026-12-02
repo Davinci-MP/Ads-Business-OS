@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 11) — Thu hẹp quyền Extension MV3 & Dọn dependency thừa Frontend
+
+- `extensions/adsos-check-bridge/manifest.json`: Loại bỏ toàn bộ `<all_urls>` ở `host_permissions`, `content_scripts.matches` và `web_accessible_resources.matches`, giới hạn đúng các domain Facebook/Meta và ADS Business OS (`crm.vextech.vn`, `app.vextech.vn`, `ads.vextech.vn`, `api.vextech.vn`, Railway, `localhost:3000`); giữ lại `proxy`/`webRequest` vì `background.js` đang dùng thực tế; xuất lại `adsos-ads-extension.zip` (`275510 bytes`, `ZIP_OBFUSCATED_MV3_OK`).
+- `apps/web/package.json`: Gỡ bỏ dependency thừa `react-router-dom`; kiểm tra `tsc --noEmit` và `npm.cmd run build` đạt.
+
 ## Cập nhật 2026-12-02 (lần 10) — Vá bảo mật Auth/CORS, Tách user_key Preferences & Sửa Logic FX/N+1
 
 - Backend Auth & CORS: Gắn `Depends(get_current_staff)` cho các route nhạy cảm trong `dashboard.py`, `vcc_risk.py`, `usdt.py`, `sheets.py`, `reports.py`, `reviews.py`; tách `preferences/ui` theo `staff:{user.id}` và khóa cập nhật `fx_rates` chỉ cho `OWNER`/`ADMIN`; bỏ wildcard `chrome-extension://.*` khỏi CORS regex, thay bằng `ADSOS_ALLOWED_EXTENSION_IDS`.
