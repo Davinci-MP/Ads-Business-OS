@@ -160,6 +160,8 @@ export default function ConfigPage() {
         await updatePreferences({ fx_rates: nextRates });
       }
       setFxSavedMsg(`Đã lưu tỷ giá cho tháng ${fxMonth}.`);
+    } catch (err) {
+      setFxSavedMsg(err instanceof Error ? `Lỗi: ${err.message}` : "Không thể lưu tỷ giá.");
     } finally {
       setFxSaving(false);
     }

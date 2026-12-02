@@ -1100,6 +1100,16 @@ DEFAULT_FX_RATES: dict[str, float] = {
     "EUR": 27200,
     "GBP": 32100,
     "THB": 740,
+    "INR": 300,
+    "AUD": 16500,
+    "SGD": 18900,
+    "JPY": 168,
+    "CAD": 18100,
+    "MYR": 5700,
+    "IDR": 1.6,
+    "PHP": 435,
+    "KRW": 18.2,
+    "TWD": 780,
 }
 UI_PREFERENCES_KEY_PREFIX = "UI_PREFERENCES:"
 GLOBAL_FX_RATES_KEY = "UI_GLOBAL_FX_RATES"

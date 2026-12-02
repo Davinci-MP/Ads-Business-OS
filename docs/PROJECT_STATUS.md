@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 10) — Vá bảo mật Auth/CORS, Tách user_key Preferences & Sửa Logic FX/N+1
+
+- Backend Auth & CORS: Gắn `Depends(get_current_staff)` cho các route nhạy cảm trong `dashboard.py`, `vcc_risk.py`, `usdt.py`, `sheets.py`, `reports.py`, `reviews.py`; tách `preferences/ui` theo `staff:{user.id}` và khóa cập nhật `fx_rates` chỉ cho `OWNER`/`ADMIN`; bỏ wildcard `chrome-extension://.*` khỏi CORS regex, thay bằng `ADSOS_ALLOWED_EXTENSION_IDS`.
+- Logic & Hiệu năng: Thêm tỷ giá mặc định cho `INR`, `AUD`, `SGD`, `JPY`, `CAD`, `MYR`, `IDR`, `PHP`, `KRW`, `TWD` và bỏ fallback nhân `1` im lặng cho ngoại tệ lạ (`missing_fx_currencies` + `hasFxRate`); thay vòng lặp N+1 `SpendSnapshot` trong `operational_dashboard` bằng 1 query `SELECT DISTINCT`; bỏ nuốt lỗi trong `updatePreferences` và tự động `invalidateCustomersCache()` khi đổi tỷ giá/tiền tệ.
+
 ## Cập nhật 2026-12-02 (lần 9) — Chống lỗi `MetaAPIError` batch & đồng bộ theo đúng token VIA
 
 - `meta.py`: `get_batch_account_insights` bọc an toàn cả nhánh batch fallback và tự tách gọi từng `act_id` khi batch gặp lỗi 400/403, ghi nhận `errors` mà không làm hỏng các TKQC hợp lệ còn lại.

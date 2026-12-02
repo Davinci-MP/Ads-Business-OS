@@ -23,6 +23,7 @@ from app.models.finance import (
     UsdtWallet,
     UsdtWalletBalance,
 )
+from app.core.security import get_current_staff
 from app.services.usdt_wallet import (
     WalletConflict,
     WalletError,
@@ -33,7 +34,7 @@ from app.services.usdt_wallet import (
     verify_address,
 )
 
-router = APIRouter(tags=["usdt"])
+router = APIRouter(tags=["usdt"], dependencies=[Depends(get_current_staff)])
 
 DISCLAIMERS = [
     "Số dư là giá trị tại thời điểm đọc; không thuộc tháng/năm đang chọn trong báo cáo.",

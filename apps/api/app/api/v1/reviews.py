@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_staff
 from app.db import get_db
 from app.services import reviews
 
-router = APIRouter(prefix="/manual-reviews", tags=["manual-reviews"])
+router = APIRouter(prefix="/manual-reviews", tags=["manual-reviews"], dependencies=[Depends(get_current_staff)])
 
 
 class ReviewCreate(BaseModel):

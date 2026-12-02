@@ -117,7 +117,7 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updatePreferences = useCallback(async (patch: Partial<UiPreferences>) => {
-    let nextSnapshot: UiPreferences | null = null;
+    await putJson("/preferences/ui", patch);
     setPrefs((prev) => {
       const next: UiPreferences = {
         ...prev,
@@ -132,20 +132,17 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
         filters: patch.filters ? { ...prev.filters, ...patch.filters } : prev.filters,
       };
       writeLocalPrefs(next);
-      nextSnapshot = next;
       return next;
     });
-    try {
-      await putJson("/preferences/ui", patch);
-    } catch {
-      // Local preference is already persisted; ignore backend sync errors when offline
-      void nextSnapshot;
+    if (patch.fx_rates !== undefined || patch.display_currency !== undefined) {
+      setCustomersCacheByMonth({});
+      setCustomerReportCacheState({});
     }
   }, []);
 
   const setDisplayCurrency = useCallback(
     (currency: DisplayCurrency) => {
-      void updatePreferences({ display_currency: currency });
+      void updatePreferences({ display_currency: currency }).catch(() => null);
     },
     [updatePreferences],
   );

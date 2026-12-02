@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.core.local_admin import require_local_admin_or_owner
-from app.models import AdAccount, Approval, AuditLog, Customer
+from app.core.security import get_current_staff
+from app.models import AdAccount, Approval, AuditLog, Customer, StaffUser
 from app.connectors.sheets import parse_spreadsheet_url
 from app.services import accounts as account_service
 from app.services import dashboard as dashboard_service
@@ -34,12 +35,12 @@ def _lock_sqlite_assignments(db: Session) -> None:
 # --- dashboard (read-only) ---
 
 
-@router.get("/dashboard/overview")
+@router.get("/dashboard/overview", dependencies=[Depends(get_current_staff)])
 def dashboard_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
     return dashboard_service.overview(db)
 
 
-@router.get("/dashboard/operational")
+@router.get("/dashboard/operational", dependencies=[Depends(get_current_staff)])
 def dashboard_operational(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
@@ -56,7 +57,7 @@ def dashboard_operational(
     )
 
 
-@router.post("/dashboard/refresh-live-spend")
+@router.post("/dashboard/refresh-live-spend", dependencies=[Depends(get_current_staff)])
 def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Làm mới nhanh chi tiêu & ngưỡng thanh toán từ Meta cho các TKQC LIVE đã gán khách."""
     from app.services.meta_tokens import build_job_connector
@@ -88,23 +89,31 @@ class UiPreferencesUpdate(BaseModel):
 
 
 @router.get("/preferences/ui")
-def get_ui_preferences_endpoint(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_ui_preferences_endpoint(
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     from app.services.app_settings import get_ui_preferences
 
-    return get_ui_preferences(db)
+    return get_ui_preferences(db, user_key=f"staff:{current_staff.id}")
 
 
 @router.put("/preferences/ui")
 def update_ui_preferences_endpoint(
     payload: UiPreferencesUpdate,
+    current_staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     from app.services.app_settings import update_ui_preferences
 
+    patch = payload.model_dump(exclude_unset=True)
+    if patch.get("fx_rates") is not None and current_staff.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(status_code=403, detail="Chỉ OWNER hoặc ADMIN mới được cập nhật tỷ giá quy đổi.")
     return update_ui_preferences(
         db,
-        payload.model_dump(exclude_unset=True),
-        updated_by="ui",
+        patch,
+        user_key=f"staff:{current_staff.id}",
+        updated_by=current_staff.username,
     )
 
 
@@ -113,7 +122,7 @@ class MonthlyRatesUpdate(BaseModel):
     fx_rates: dict[str, float]
 
 
-@router.get("/preferences/monthly-rates")
+@router.get("/preferences/monthly-rates", dependencies=[Depends(get_current_staff)])
 def get_monthly_rates_endpoint(
     month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
@@ -129,11 +138,14 @@ def get_monthly_rates_endpoint(
 @router.put("/preferences/monthly-rates")
 def update_monthly_rates_endpoint(
     payload: MonthlyRatesUpdate,
+    current_staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     from app.services.app_settings import set_fx_rates_for_month
 
-    rates = set_fx_rates_for_month(db, payload.month, payload.fx_rates, updated_by="ui")
+    if current_staff.role not in ("OWNER", "ADMIN"):
+        raise HTTPException(status_code=403, detail="Chỉ OWNER hoặc ADMIN mới được cập nhật tỷ giá quy đổi.")
+    rates = set_fx_rates_for_month(db, payload.month, payload.fx_rates, updated_by=current_staff.username)
     return {"month": payload.month, "fx_rates": rates}
 
 
@@ -149,7 +161,7 @@ class BulkMonthlyFeeUpdate(BaseModel):
     also_update_default: bool = False
 
 
-@router.put("/customers/monthly-fee/bulk")
+@router.put("/customers/monthly-fee/bulk", dependencies=[Depends(get_current_staff)])
 def bulk_update_customer_monthly_fee_endpoint(
     payload: BulkMonthlyFeeUpdate,
     db: Session = Depends(get_db),
@@ -185,7 +197,7 @@ def bulk_update_customer_monthly_fee_endpoint(
     }
 
 
-@router.put("/customers/{customer_id}/monthly-fee")
+@router.put("/customers/{customer_id}/monthly-fee", dependencies=[Depends(get_current_staff)])
 def update_customer_monthly_fee_endpoint(
     customer_id: int,
     payload: MonthlyFeeUpdate,
@@ -207,12 +219,12 @@ def update_customer_monthly_fee_endpoint(
     return {"customer_id": customer_id, "month": payload.month, "fee_rate": str(saved)}
 
 
-@router.get("/dashboard/operations-overview")
+@router.get("/dashboard/operations-overview", dependencies=[Depends(get_current_staff)])
 def dashboard_operations_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
     return operations_service.operations_overview(db)
 
 
-@router.get("/dashboard/operations-overview/{metric}")
+@router.get("/dashboard/operations-overview/{metric}", dependencies=[Depends(get_current_staff)])
 def dashboard_operations_list(metric: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return operations_service.operations_list(db, metric)
@@ -220,23 +232,23 @@ def dashboard_operations_list(metric: str, db: Session = Depends(get_db)) -> dic
         raise HTTPException(404, "Chỉ số không tồn tại")
 
 
-@router.get("/dashboard/treasury-summary")
+@router.get("/dashboard/treasury-summary", dependencies=[Depends(get_current_staff)])
 def dashboard_treasury_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Tổng quan nguồn vốn & ngân quỹ hợp nhất (TRON USDT + Binance USDT + PingPong Balances & VCC)."""
     return treasury_service.get_treasury_summary(db)
 
 
-@router.get("/dashboard/campaigns")
+@router.get("/dashboard/campaigns", dependencies=[Depends(get_current_staff)])
 def dashboard_campaigns(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return dashboard_service.campaign_rows(db)
 
 
-@router.get("/dashboard/accounts")
+@router.get("/dashboard/accounts", dependencies=[Depends(get_db)])
 def dashboard_accounts(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return dashboard_service.account_rows(db)
 
 
-@router.get("/dashboard/system")
+@router.get("/dashboard/system", dependencies=[Depends(get_current_staff)])
 def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
     return dashboard_service.system_rows(db)
 
@@ -244,7 +256,7 @@ def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
 # --- danh sách tham chiếu cho form gắn account ---
 
 
-@router.get("/customers")
+@router.get("/customers", dependencies=[Depends(get_current_staff)])
 def list_customers(
     month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
@@ -292,7 +304,7 @@ def list_customers(
     ]
 
 
-@router.get("/ad-accounts")
+@router.get("/ad-accounts", dependencies=[Depends(get_current_staff)])
 def list_ad_accounts(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return [
         {
@@ -464,7 +476,7 @@ def update_customer_bot_inbox(
     return {"customer_id": cust.id, "allow_bot_inbox": bool(cust.allow_bot_inbox)}
 
 
-@router.patch("/customers/{customer_id}/budget-alert")
+@router.patch("/customers/{customer_id}/budget-alert", dependencies=[Depends(get_current_staff)])
 def update_budget_alert(customer_id: int, payload: BudgetAlertThresholdUpdate,
                         db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
@@ -612,7 +624,7 @@ def approve_customer_sheet_sync(customer_id: int, payload: SheetSyncApprovalRequ
     return {"status": "APPROVED", "customer_id": customer_id}
 
 
-@router.post("/ad-accounts")
+@router.post("/ad-accounts", dependencies=[Depends(get_current_staff)])
 def create_ad_account(payload: AdAccountCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         account = account_service.create_ad_account(
@@ -639,7 +651,7 @@ class AssignRequest(BaseModel):
     valid_from: Optional[datetime] = None
 
 
-@router.post("/accounts/assign")
+@router.post("/accounts/assign", dependencies=[Depends(get_current_staff)])
 def assign_account(payload: AssignRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         _lock_sqlite_assignments(db)
@@ -667,7 +679,7 @@ class TransferRequest(BaseModel):
     expected_assignment_id: int
 
 
-@router.post("/accounts/transfer")
+@router.post("/accounts/transfer", dependencies=[Depends(get_current_staff)])
 def transfer_account(payload: TransferRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         _lock_sqlite_assignments(db)
@@ -697,7 +709,7 @@ class ReplaceRequest(BaseModel):
     new_business_manager_id: Optional[str] = None
 
 
-@router.post("/accounts/replace")
+@router.post("/accounts/replace", dependencies=[Depends(get_current_staff)])
 def replace_restricted_account(payload: ReplaceRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         _lock_sqlite_assignments(db)
@@ -728,7 +740,7 @@ class PurchaseCostRequest(BaseModel):
     cost: Decimal = Field(gt=-1, description="Chi phí mua tài khoản")
 
 
-@router.post("/accounts/{account_id}/purchase-cost")
+@router.post("/accounts/{account_id}/purchase-cost", dependencies=[Depends(get_current_staff)])
 def set_purchase_cost(account_id: int, payload: PurchaseCostRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         account = account_service.set_purchase_cost(db, account_id, payload.cost)
@@ -744,7 +756,7 @@ class RestrictedRequest(BaseModel):
     note: Optional[str] = None
 
 
-@router.post("/accounts/{account_id}/restrict")
+@router.post("/accounts/{account_id}/restrict", dependencies=[Depends(get_current_staff)])
 def restrict_account(account_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         account = account_service.restrict_account(db, account_id)

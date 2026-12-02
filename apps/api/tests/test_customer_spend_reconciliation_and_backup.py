@@ -6,9 +6,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
+from app.core.security import get_current_staff
 from app.db import get_db
 from app.main import app
-from app.models import AdAccount, Campaign, SpendSnapshot
+from app.models import AdAccount, Campaign, SpendSnapshot, StaffUser
 from app.models.campaign import RECOGNITION_CONFIRMED
 from app.models.customer import Customer
 from app.models.spend import DATA_VERIFIED, SOURCE_META_API
@@ -109,6 +110,7 @@ def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypa
 
     # Kiểm tra /api/v1/customers và /api/v1/reports/customers/{id}
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         list_res = client.get("/api/v1/customers")
@@ -351,6 +353,7 @@ def test_reconcile_non_canceling_plus_10m_and_minus_10m_and_month_cache(db, monk
     assert recon_dec["mismatched_accounts_count"] == 0
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         res_nov = client.get("/api/v1/customers?month=2026-11")
@@ -517,6 +520,7 @@ def test_monthly_fx_and_fee_isolation_between_months(db, monkeypatch):
     )
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         assert client.put("/api/v1/preferences/monthly-rates", json={"month": "2026-12", "fx_rates": {"USD": 26000}}).status_code == 200
@@ -574,6 +578,7 @@ def test_bridge_sync_yesterday_snapshot_shows_on_dashboard_date(db):
 
     yesterday_iso = (datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=1)).isoformat()
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         dash = client.get(f"/api/v1/dashboard/operational?date={yesterday_iso}")
@@ -596,6 +601,7 @@ def test_bulk_monthly_fee_update_isolated_from_other_months(db):
     db.commit()
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         res = client.put(
@@ -624,6 +630,54 @@ def test_bulk_monthly_fee_update_isolated_from_other_months(db):
         client.close()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_unknown_foreign_currency_not_multiplied_by_one(db, monkeypatch):
+    via = ViaProfile(
+        uid="via_unknown_fx_01",
+        profile_name="VIA Unknown FX",
+        profile_dir="profiles/via_unknown_fx_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust Unknown FX",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/unknown_fx/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+
+    db.add(SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9944000001",
+        name="TK Exotic Currency",
+        status_dot="LIVE",
+        currency="ZZZ",
+        amount_spent=500.0,
+        total_spend=500.0,
+    ))
+    _seed_month_snapshot(db, cust.id, "9944000001", "ZZZ", 500.0, date(2026, 12, 1))
+    db.commit()
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, period=None, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "0"}},
+                "c4_act_ids": ["9944000001"],
+                "account_rows": [{"account_id": "9944000001", "spend_vnd": "0"}],
+            }
+        },
+    )
+
+    recon = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=False)
+    assert recon["meta_spend_vnd"] == "0"
+    assert recon["missing_fx_currencies"] == ["ZZZ"]
+    cust.is_active = False
+    db.commit()
 
 
 def test_inactive_die_accounts_from_prev_month_not_flagged_missing_on_sheet(db, monkeypatch):
@@ -745,6 +799,7 @@ def test_batch_insights_sync_today_yesterday_this_month_and_reconcile(db, monkey
     assert recon["discrepancy_status"] == "MATCHED"
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         d_today = client.get(f"/api/v1/dashboard/operational?date={vn_today.isoformat()}").json()

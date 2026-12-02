@@ -8,9 +8,10 @@ from sqlalchemy import select, delete, func, inspect as sa_inspect
 
 from app.api.v1.dashboard import router
 from app.connectors.meta import MetaAdsConnector
+from app.core.security import get_current_staff
 from app.main import app
 from app.db import get_db
-from app.models import AdAccount, AdAccountAssignment, AuditLog, Campaign, Customer, DriftRecord, SpendSnapshot
+from app.models import AdAccount, AdAccountAssignment, AuditLog, Campaign, Customer, DriftRecord, SpendSnapshot, StaffUser
 from app.services import accounts as accounts_service
 from app.services.meta_sync import run_meta_sync
 
@@ -162,6 +163,7 @@ def test_transfer_is_atomic_preserves_history_and_rejects_stale_retry(db):
     db.commit()
     payload = {"ad_account_id": account.id, "customer_id": bob.id, "expected_assignment_id": initial.id}
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         response = client.post("/api/v1/accounts/transfer", json=payload)
@@ -322,6 +324,7 @@ def test_dashboard_endpoints(db):
     seed(db, mock_connector())
     run_meta_sync(db, mock_connector(), now=utc(2026, 10, 26, 4, 0))
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         from fastapi.testclient import TestClient
 
@@ -344,6 +347,7 @@ def test_account_management_endpoints(db):
     acc_free = db.execute(select(AdAccount).where(AdAccount.meta_ad_account_id == "act_mock_9")).scalar_one()
     acc1 = db.execute(select(AdAccount).where(AdAccount.meta_ad_account_id == "act_mock_1")).scalar_one()
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         # assign khách Beta → account rảnh act_mock_9 (acc1 đang mở cho alpha)
@@ -391,6 +395,7 @@ def test_create_customer_and_account_endpoints(db):
     from fastapi.testclient import TestClient
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         resp = client.post("/api/v1/customers", json={"name": "KH Mới 2026", "telegram_chat_id": "555"})

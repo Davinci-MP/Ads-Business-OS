@@ -300,35 +300,23 @@ def operational_dashboard(
         for account in account_map.values()
     }
 
-    # Xác định tập TKQC có phát sinh chi tiêu (SpendSnapshot > 0) trong tháng của selected_date
-    month_active_ad_account_ids: set[int] = set()
-    month_campaigns = session.scalars(
-        select(Campaign).where(Campaign.recognition_status == RECOGNITION_CONFIRMED)
-    ).all()
-    camp_to_ad_acc = {c.id: c.ad_account_id for c in month_campaigns}
-    for c in month_campaigns:
-        if c.report_period_end and month_start_date <= c.report_period_end < month_end_date:
-            snap = session.scalar(
-                select(SpendSnapshot).where(
-                    SpendSnapshot.campaign_id == c.id,
-                    SpendSnapshot.data_status == DATA_VERIFIED,
-                    SpendSnapshot.spend_amount > 0,
-                ).limit(1)
+    # Xác định tập TKQC có phát sinh chi tiêu (SpendSnapshot > 0) trong tháng của selected_date bằng 1 query DISTINCT
+    month_active_ad_account_ids: set[int] = set(
+        session.scalars(
+            select(Campaign.ad_account_id)
+            .join(SpendSnapshot, SpendSnapshot.campaign_id == Campaign.id)
+            .where(
+                Campaign.recognition_status == RECOGNITION_CONFIRMED,
+                SpendSnapshot.data_status == DATA_VERIFIED,
+                SpendSnapshot.spend_amount > 0,
+                or_(
+                    (Campaign.report_period_end >= month_start_date) & (Campaign.report_period_end < month_end_date),
+                    (SpendSnapshot.snapshot_at >= month_start_utc) & (SpendSnapshot.snapshot_at < month_end_utc),
+                ),
             )
-            if snap is not None:
-                month_active_ad_account_ids.add(c.ad_account_id)
-
-    for snap in session.scalars(
-        select(SpendSnapshot).where(
-            SpendSnapshot.data_status == DATA_VERIFIED,
-            SpendSnapshot.spend_amount > 0,
-            SpendSnapshot.snapshot_at >= month_start_utc,
-            SpendSnapshot.snapshot_at < month_end_utc,
-        )
-    ).all():
-        ad_acc_id = camp_to_ad_acc.get(snap.campaign_id)
-        if ad_acc_id is not None:
-            month_active_ad_account_ids.add(ad_acc_id)
+            .distinct()
+        ).all()
+    )
 
     assigned_pairs: list[tuple[SyncedAdAccount, Customer]] = []
     for account, customer in all_assigned_pairs:
@@ -356,9 +344,11 @@ def operational_dashboard(
         if not currency:
             continue
         balance = Decimal(str(account.balance or 0))
-        add_money(threshold_by_currency, currency, balance)
+        if balance > 0:
+            add_money(threshold_by_currency, currency, balance)
         t_limit = Decimal(str(account.threshold_amount or account.threshold or 0))
-        add_money(threshold_limit_by_currency, currency, t_limit)
+        if t_limit > 0:
+            add_money(threshold_limit_by_currency, currency, t_limit)
         ratio = float(balance / t_limit) if t_limit > 0 else 0.0
         debt_threshold_accounts.append({
             "meta_ad_account_id": str(account.act_id or "").replace("act_", "").strip(),

@@ -211,12 +211,16 @@ def _extract_sheet_spend_from_tab(
     return None, per_row_spend, sheet_act_ids
 
 
-def _convert_to_vnd(amount: Decimal, currency: str, fx_rates: dict[str, float]) -> Decimal:
+def _convert_to_vnd(amount: Decimal, currency: str, fx_rates: dict[str, float]) -> tuple[Decimal, bool]:
     curr = (currency or "VND").strip().upper()
     if curr == "VND":
-        return _round_money(amount)
-    rate = Decimal(str(fx_rates.get(curr, 1)))
-    return _round_money(amount * rate)
+        return _round_money(amount), False
+    raw_rate = fx_rates.get(curr)
+    if raw_rate is None or float(raw_rate) <= 0:
+        # Không nhân ngầm với 1 cho ngoại tệ lạ chưa cấu hình tỷ giá
+        return Decimal("0"), True
+    rate = Decimal(str(raw_rate))
+    return _round_money(amount * rate), False
 
 
 def _meta_spend_for_accounts(
@@ -224,7 +228,7 @@ def _meta_spend_for_accounts(
     synced_accounts: list[SyncedAdAccount],
     period: str,
     fx_rates: dict[str, float],
-) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], dict[str, Decimal]]:
+) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], dict[str, Decimal], list[str]]:
     """Tổng hợp chi tiêu Meta CRM đúng trong tháng YYYY-MM quy đổi sang VND (không fallback amount_spent toàn đời)."""
     year, month = (int(p) for p in period.split("-", 1))
     now_vn = datetime.now(VN_TZ)
@@ -240,6 +244,7 @@ def _meta_spend_for_accounts(
     act_spend_native: dict[str, Decimal] = {}
     act_spend_vnd: dict[str, Decimal] = {}
     by_currency: dict[str, Decimal] = {}
+    missing_fx_currencies: set[str] = set()
     total_vnd = Decimal("0")
 
     act_candidates = list({
@@ -330,13 +335,15 @@ def _meta_spend_for_accounts(
                 val_dec += today_dec
 
         native_dec = val_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if curr != "VND" else _round_money(val_dec)
-        vnd_dec = _convert_to_vnd(val_dec, curr, fx_rates)
+        vnd_dec, is_missing_fx = _convert_to_vnd(val_dec, curr, fx_rates)
+        if is_missing_fx:
+            missing_fx_currencies.add(curr)
         act_spend_native[clean_act] = native_dec
         act_spend_vnd[clean_act] = vnd_dec
         by_currency[curr] = by_currency.get(curr, Decimal("0")) + native_dec
         total_vnd += vnd_dec
 
-    return _round_money(total_vnd), act_spend_vnd, act_spend_native, by_currency
+    return _round_money(total_vnd), act_spend_vnd, act_spend_native, by_currency, sorted(missing_fx_currencies)
 
 
 def reconcile_customer_sheet_vs_meta(
@@ -405,7 +412,7 @@ def reconcile_customer_sheet_vs_meta(
 
     fx_rates = get_fx_rates_for_month(session, target_period)
     fee_rate = get_customer_fee_for_month(session, cust.id, target_period, cust.fee_rate)
-    meta_total_vnd, act_spend_vnd_map, act_spend_native_map, by_currency = _meta_spend_for_accounts(
+    meta_total_vnd, act_spend_vnd_map, act_spend_native_map, by_currency, missing_fx_currencies = _meta_spend_for_accounts(
         session, assigned_accs, target_period, fx_rates
     )
 
@@ -536,6 +543,7 @@ def reconcile_customer_sheet_vs_meta(
         "fee_rate": str(fee_rate),
         "fee_amount_vnd": str(_round_money(meta_total_vnd * fee_rate)),
         "fx_rates": fx_rates,
+        "missing_fx_currencies": missing_fx_currencies,
         "spend_discrepancy": str(net_discrepancy) if net_discrepancy is not None else None,
         "net_discrepancy_vnd": str(net_discrepancy) if net_discrepancy is not None else None,
         "abs_discrepancy": str(_round_money(abs_total_discrepancy)),

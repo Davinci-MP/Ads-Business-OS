@@ -178,9 +178,10 @@ def test_operational_dashboard_selected_date_and_ui_preferences(db):
     from datetime import date, datetime, timezone
     from decimal import Decimal
     from fastapi.testclient import TestClient
+    from app.core.security import get_current_staff
     from app.db import get_db
     from app.main import app
-    from app.models import AdAccount, Campaign, SpendSnapshot
+    from app.models import AdAccount, Campaign, SpendSnapshot, StaffUser
     from app.models.campaign import RECOGNITION_CONFIRMED
     from app.models.spend import DATA_VERIFIED, SOURCE_META_API
     from app.models.via import SyncedAdAccount, ViaProfile
@@ -212,6 +213,7 @@ def test_operational_dashboard_selected_date_and_ui_preferences(db):
         account_status=1,
         status_dot="LIVE",
         currency="USD",
+        balance=Decimal("50.00"),
         spend_today=Decimal("99.00"),
         threshold_amount=Decimal("200.00"),
     )
@@ -239,6 +241,7 @@ def test_operational_dashboard_selected_date_and_ui_preferences(db):
     db.commit()
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         res = client.get("/api/v1/dashboard/operational?date=2026-11-28")
@@ -363,8 +366,10 @@ def test_threshold_preserved_when_fallback_zero_and_batch_updates_threshold(db, 
 def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_returns_200(db, monkeypatch):
     from fastapi.testclient import TestClient
     from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.core.security import get_current_staff
     from app.db import get_db
     from app.main import app
+    from app.models import StaffUser
     from app.models.via import SyncedAdAccount, ViaProfile
 
     via = ViaProfile(
@@ -401,6 +406,7 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
     monkeypatch.setattr("app.services.meta_tokens.build_job_connector", lambda s: conn)
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         res = client.post("/api/v1/dashboard/refresh-live-spend")
@@ -422,6 +428,40 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         a3.customer_id = None
         cust.is_active = False
         db.commit()
+
+
+def test_preferences_ui_auth_isolation_and_fx_owner_only(db):
+    from fastapi.testclient import TestClient
+    from app.core.security import get_current_staff
+    from app.db import get_db
+    from app.main import app
+    from app.models import StaffUser
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        # 1. Không có auth -> 401/403
+        unauth_res = client.put("/api/v1/preferences/ui", json={"customers_month": "2026-10"})
+        assert unauth_res.status_code in (401, 403)
+
+        # 2. 2 user khác nhau lưu customers_month không đè nhau
+        user_a = StaffUser(id=101, username="staff_a", role="STAFF", is_active=True)
+        user_b = StaffUser(id=102, username="staff_b", role="STAFF", is_active=True)
+
+        app.dependency_overrides[get_current_staff] = lambda: user_a
+        assert client.put("/api/v1/preferences/ui", json={"customers_month": "2026-11"}).status_code == 200
+        # Staff thường gửi fx_rates -> bị từ chối 403
+        assert client.put("/api/v1/preferences/ui", json={"fx_rates": {"USD": 99999}}).status_code == 403
+
+        app.dependency_overrides[get_current_staff] = lambda: user_b
+        assert client.put("/api/v1/preferences/ui", json={"customers_month": "2026-12"}).status_code == 200
+        assert client.get("/api/v1/preferences/ui").json()["customers_month"] == "2026-12"
+
+        app.dependency_overrides[get_current_staff] = lambda: user_a
+        assert client.get("/api/v1/preferences/ui").json()["customers_month"] == "2026-11"
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_extension_bridge_sync_to_operational_dashboard_today(db):
@@ -480,8 +520,10 @@ def test_extension_bridge_sync_to_operational_dashboard_today(db):
 def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_returns_200(db, monkeypatch):
     from fastapi.testclient import TestClient
     from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.core.security import get_current_staff
     from app.db import get_db
     from app.main import app
+    from app.models import StaffUser
     from app.models.via import SyncedAdAccount, ViaProfile
 
     via = ViaProfile(
@@ -518,6 +560,7 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
     monkeypatch.setattr("app.services.meta_tokens.build_job_connector", lambda s: conn)
 
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(id=1, username="test_owner", role="OWNER", is_active=True)
     try:
         client = TestClient(app)
         res = client.post("/api/v1/dashboard/refresh-live-spend")
@@ -539,3 +582,37 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         a3.customer_id = None
         cust.is_active = False
         db.commit()
+
+
+def test_preferences_ui_auth_isolation_and_fx_owner_only(db):
+    from fastapi.testclient import TestClient
+    from app.core.security import get_current_staff
+    from app.db import get_db
+    from app.main import app
+    from app.models import StaffUser
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        # 1. Không có auth -> 401/403
+        unauth_res = client.put("/api/v1/preferences/ui", json={"customers_month": "2026-10"})
+        assert unauth_res.status_code in (401, 403)
+
+        # 2. 2 user khác nhau lưu customers_month không đè nhau
+        user_a = StaffUser(id=101, username="staff_a", role="STAFF", is_active=True)
+        user_b = StaffUser(id=102, username="staff_b", role="STAFF", is_active=True)
+
+        app.dependency_overrides[get_current_staff] = lambda: user_a
+        assert client.put("/api/v1/preferences/ui", json={"customers_month": "2026-11"}).status_code == 200
+        # Staff thường gửi fx_rates -> bị từ chối 403
+        assert client.put("/api/v1/preferences/ui", json={"fx_rates": {"USD": 99999}}).status_code == 403
+
+        app.dependency_overrides[get_current_staff] = lambda: user_b
+        assert client.put("/api/v1/preferences/ui", json={"customers_month": "2026-12"}).status_code == 200
+        assert client.get("/api/v1/preferences/ui").json()["customers_month"] == "2026-12"
+
+        app.dependency_overrides[get_current_staff] = lambda: user_a
+        assert client.get("/api/v1/preferences/ui").json()["customers_month"] == "2026-11"
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
