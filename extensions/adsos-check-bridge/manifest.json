@@ -1,9 +1,9 @@
 {
     "name": "metaOs",
-    "version": "2.3.2",
+    "version": "2.3.3",
     "manifest_version": 3,
     "description": "metaOs — Công cụ hỗ trợ quản lý tài khoản và quảng cáo Meta",
-    "homepage_url": "https://ads.vextech.vn/adscheck?ext=1",
+    "homepage_url": "https://app.vextech.vn/adscheck?ext=1",
     "icons": {
         "16": "img/icon-16.png",
         "48": "img/icon-48.png",
@@ -18,7 +18,7 @@
         }
     },
     "content_security_policy": {
-        "extension_pages": "script-src 'self'; object-src 'self'; frame-src https://ads.vextech.vn http://localhost:* http://127.0.0.1:*"
+        "extension_pages": "script-src 'self'; object-src 'self'; frame-src https://app.vextech.vn https://crm.vextech.vn https://ads.vextech.vn http://localhost:* http://127.0.0.1:*"
     },
     "content_scripts": [
         {
@@ -70,6 +70,8 @@
                 "js/content_bridge.js"
             ],
             "matches": [
+                "https://app.vextech.vn/*",
+                "https://crm.vextech.vn/*",
                 "https://ads.vextech.vn/*",
                 "http://localhost:3000/*"
             ],
@@ -81,6 +83,8 @@
             ],
             "world": "MAIN",
             "matches": [
+                "https://app.vextech.vn/*",
+                "https://crm.vextech.vn/*",
                 "https://ads.vextech.vn/*",
                 "http://localhost:3000/*"
             ],

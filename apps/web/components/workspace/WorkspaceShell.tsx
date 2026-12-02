@@ -39,6 +39,13 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [openPanel, setOpenPanel] = useState<"apps" | "notifications" | "copilot" | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [isExtDomain, setIsExtDomain] = useState(false);
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hostname === "app.vextech.vn") {
+      setIsExtDomain(true);
+    }
+  }, []);
+  const effectiveExtensionMode = extensionMode || isExtDomain;
   const tabs = areas.filter((area) => officialReview ? area !== "CLONE" && area !== "GROUP" : audience === "staff" || area !== "CLONE");
   const apps = workspaceApps.filter((app) => tabs.includes(app.area) && (!officialReview || ["accounts", "bm", "pages"].includes(app.id)));
   const activeTab: WorkspaceArea = view === "group-content" ? "GROUP" : apps.find((app) => app.view === view)?.area ?? "HOME";
@@ -95,13 +102,13 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
           ))}
         </nav>
         <div className="ws-top-actions">
-          {extensionMode && (
+          {effectiveExtensionMode && (
             <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold">
               Extension · {staff.name}
             </span>
           )}
-          {!extensionMode && onReview && <button type="button" className="ws-back" onClick={onReview}>{officialReview ? "Thoát Review" : "Meta App Review"}</button>}
-          {!extensionMode && audience === "staff" && <Link href="/dashboard" className="ws-back">← Về CRM</Link>}
+          {!effectiveExtensionMode && onReview && <button type="button" className="ws-back" onClick={onReview}>{officialReview ? "Thoát Review" : "Meta App Review"}</button>}
+          {!effectiveExtensionMode && audience === "staff" && <Link href="/dashboard" className="ws-back">← Về CRM</Link>}
           <button type="button" className="ws-profile rounded-full" title={`${profile.name} · ${profile.detail}`}
             aria-label={`Hồ sơ VIA: ${profile.name}, ${profile.detail}`} onClick={() => navigate(officialReview ? "home" : "vias")}>
             <span className="ws-profile-avatar">{initials(profile.name)}</span>
@@ -129,7 +136,7 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
             </span>
             <span className="ws-sidebar-label"><strong>FBP ADS</strong><small>Phiên bản 2.5</small></span>
           </div>
-          {!extensionMode && (
+          {!effectiveExtensionMode && (
             <div className="ws-side-tools">
               <button type="button" className="ws-side-link ws-all-apps" onClick={() => setOpenPanel("apps")} title="Tất cả ứng dụng" aria-haspopup="dialog" aria-label="Tất cả ứng dụng">
                 <MonoIcon name="dashboard" /><span className="ws-sidebar-label">Tất cả ứng dụng</span>
@@ -148,7 +155,7 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
                 <MonoIcon name="campaign" data-tone="amber" /><span className="ws-sidebar-label">{content === "page-content" ? "Bài viết Fanpage" : "Bài viết nhóm"}</span>
               </button>
             </div>}
-            {audience === "staff" && !officialReview && !extensionMode && <div>
+            {audience === "staff" && !officialReview && !effectiveExtensionMode && <div>
               <div className="ws-side-group">TÀI KHOẢN</div>
               <Link href="/reports" className="ws-side-link" title="Số dư & Báo cáo"><MonoIcon name="analytics" data-tone="emerald" /><span className="ws-sidebar-label">Số dư &amp; Báo cáo</span></Link>
               <Link href="/balances" className="ws-side-link" title="Lịch sử nạp tiền"><MonoIcon name="account" data-tone="amber" /><span className="ws-sidebar-label">Lịch sử nạp tiền</span></Link>
@@ -156,8 +163,8 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
             </div>}
             {!officialReview && <div>
               <div className="ws-side-group">KHÁC</div>
-              {!extensionMode && <Link href="/telegram" className="ws-side-link" title="Kênh hỗ trợ"><MonoIcon name="link" data-tone="sky" /><span className="ws-sidebar-label">Kênh hỗ trợ</span></Link>}
-              {audience === "staff" && !extensionMode && <button type="button" className="ws-side-link" title="Trợ lý AI" onClick={() => setOpenPanel("copilot")}>
+              {!effectiveExtensionMode && <Link href="/telegram" className="ws-side-link" title="Kênh hỗ trợ"><MonoIcon name="link" data-tone="sky" /><span className="ws-sidebar-label">Kênh hỗ trợ</span></Link>}
+              {audience === "staff" && !effectiveExtensionMode && <button type="button" className="ws-side-link" title="Trợ lý AI" onClick={() => setOpenPanel("copilot")}>
                 <MonoIcon name="dashboard" data-tone="indigo" /><span className="ws-sidebar-label">Trợ lý AI</span>
               </button>}
               <button type="button" className="ws-side-link" title="Cài đặt" onClick={onSettings}>

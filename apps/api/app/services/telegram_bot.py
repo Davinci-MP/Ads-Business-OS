@@ -769,7 +769,7 @@ class TelegramBotAgent:
             f"<b>Hướng dẫn cài đặt nhanh (3 bước):</b>\n"
             f"1️⃣ Giải nén file <code>adsos-ads-extension.zip</code> bên dưới.\n"
             f"2️⃣ Mở Chrome → <code>chrome://extensions</code> → Bật <b>Chế độ nhà phát triển (Developer mode)</b> → <b>Load unpacked</b> chọn thư mục vừa giải nén.\n"
-            f"3️⃣ Bấm icon Extension trên trình duyệt (hoặc mở <code>https://ads.vextech.vn/adscheck?ext=1</code>) và dán Key trên (1 Key dùng cho mọi Chrome Profile)."
+            f"3️⃣ Bấm icon Extension trên trình duyệt (hoặc mở <code>https://app.vextech.vn/adscheck?ext=1</code>) và dán Key trên (1 Key dùng cho mọi Chrome Profile)."
         )
         self.telegram.send_message(chat_id, key_msg, reply_markup=reply_markup)
 

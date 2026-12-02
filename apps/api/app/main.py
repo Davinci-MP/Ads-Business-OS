@@ -98,7 +98,14 @@ async def safe_validation(request: Request, exc: RequestValidationError):
 # Dashboard chạy localhost/127.0.0.1 (mọi cổng dev :3000, :3001...) đọc API trực tiếp
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(set(["http://localhost:3000", "http://127.0.0.1:3000"] + [o.strip() for o in settings.exchange_ui_origins.split(",") if o.strip()])),
+    allow_origins=list(set([
+        "https://crm.vextech.vn",
+        "https://app.vextech.vn",
+        "https://ads.vextech.vn",
+        "https://ads-business-os.vercel.app",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ] + [o.strip() for o in settings.exchange_ui_origins.split(",") if o.strip()])),
     allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:[0-9]+)?|chrome-extension://.*)$",
     allow_credentials=True,
     allow_methods=["*"],

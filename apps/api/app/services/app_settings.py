@@ -1044,7 +1044,7 @@ def _read_manifest_bridge_version() -> str:
                     return ver
             except Exception:
                 pass
-    return "2.3.1"
+    return "2.3.3"
 
 
 def get_extension_distribution_config(session: Session) -> dict[str, Any]:
