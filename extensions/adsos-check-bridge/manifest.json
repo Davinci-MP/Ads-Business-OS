@@ -29,7 +29,14 @@
                 "css/smile.css"
             ],
             "matches": [
-                "<all_urls>"
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
             ],
             "run_at": "document_start",
             "all_frames": true
@@ -39,7 +46,14 @@
                 "js/login.js"
             ],
             "matches": [
-                "<all_urls>"
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
             ]
         },
         {
@@ -100,7 +114,14 @@
                 "img/icon-128.png"
             ],
             "matches": [
-                "<all_urls>"
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
             ]
         }
     ],
@@ -123,6 +144,13 @@
         "webRequestAuthProvider"
     ],
     "host_permissions": [
-        "<all_urls>"
+        "https://*.facebook.com/*",
+        "https://graph.facebook.com/*",
+        "https://crm.vextech.vn/*",
+        "https://app.vextech.vn/*",
+        "https://ads.vextech.vn/*",
+        "https://api.vextech.vn/*",
+        "https://ads-business-os-production.up.railway.app/*",
+        "http://localhost:3000/*"
     ]
 }
