@@ -15,7 +15,9 @@ import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
 import { API_BASE, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
-import { AccountFeeAction, ImportViaAction, ShareAccountsAction } from "./AdsCheckActions";
+import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
+import { OfficialAccountAction } from "./OfficialAccountAction";
+import { MetaBillingLink } from "../../components/MetaBillingLink";
 import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, filterAdAccounts, fmtDate, pageColumns, pageRow, pixelColumns,
   pixelRow, roleNames, scanLabel, viaColumns, viaRow, type Account, type CheckSummary, type ScanRow } from "./assets";
 
@@ -1029,8 +1031,12 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       staffOnly: true, content: <ImportViaAction report={reportAction} /> }] : []),
     ...(view === "accounts" && !isExt ? [{ id: "fee", label: "Phí dịch vụ", description: "Cập nhật phí riêng của tài khoản được chọn.", icon: "settings" as const,
       staffOnly: true, content: <AccountFeeAction account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> }] : []),
-    ...(view === "accounts" || view === "bm" ? [{ id: "share", label: "Chia sẻ BM và TKQC", description: "Xếp lệnh cấp quyền cho người nhận.", icon: "business" as const,
-      staffOnly: true, content: <ShareAccountsAction bmId={selectedBm || sameBm || undefined} selectedAccounts={view === "accounts" ? pickedRows : []} report={reportAction} /> }] : []),
+    ...(view === "accounts" || view === "bm" ? [{ id: "share", label: "Chia sẻ BM và TKQC", description: "Cấp quyền TKQC cho Partner BM qua Meta API.", icon: "business" as const,
+      staffOnly: true, content: <OfficialAccountAction mode="share" account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> }] : []),
+    ...(["add-user", "grant", "spend-cap"] as const).map(id => ({ id, label: id === "spend-cap" ? "Đặt Spend Cap" : "Cấp quyền TKQC", description: "Cập nhật bằng Official Meta API.", icon: "settings" as const, staffOnly: true,
+      content: <OfficialAccountAction mode={id === "spend-cap" ? "cap" : "user"} account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> })),
+    { id: "create-campaign", label: "Lên Camp", description: "Tạo chiến dịch PAUSED và lưu bản nháp CRM.", icon: "campaign", staffOnly: true,
+      content: <a href="/ads/create" className="ws-button ws-primary">Mở trình tạo chiến dịch ↗</a> },
     { id: "export", label: "Xuất CSV", description: "Tải danh sách tài khoản quảng cáo.", icon: "export", staffOnly: true,
       content: <div className="ws-action-form">
         <button type="button" className="ws-button" onClick={() => void exportCsv(false)} disabled={exporting}>{exporting ? "Đang xuất…" : "Xuất theo bộ lọc"}</button>
@@ -1296,6 +1302,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   >
                     + Limit
                   </button>
+                  <MetaBillingLink accountId={acc.act_id} />
                 </div>
               </div>
             );
@@ -1309,6 +1316,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
         {spendCapTarget && (
           <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
+            <MetaBillingLink accountId={spendCapTarget.act_id} />
             <form
               className="admin-form"
               onSubmit={async (e: FormEvent) => {
@@ -1498,6 +1506,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       <BridgeTokenModal open={bridgeTokenOpen} onClose={() => setBridgeTokenOpen(false)} />
       {spendCapTarget && (
         <Modal title={`Đặt giới hạn chi tiêu: ${spendCapTarget.name}`} onClose={() => { if (!savingSpendCap) setSpendCapTarget(null); }}>
+          <MetaBillingLink accountId={spendCapTarget.act_id} />
           <form
             className="admin-form"
             onSubmit={async (e: FormEvent) => {
@@ -1556,15 +1565,10 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   if (!res.ok) throw new Error(data.detail || "Không cập nhật được giới hạn chi tiêu.");
                   msg = data.message || msg;
                 } else {
-                  const res = await postJson<{ ok: boolean; message: string }>(
-                    `/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`,
-                    {
-                      spend_cap: val,
-                      source_mode: engineMode,
-                      access_token: engineMode === "token" ? manualFbToken.trim() || null : null,
-                    }
+                  await postJson(
+                    `/adscheck/accounts/${spendCapTarget.act_id.replace(/^act_/, "")}/settings?via_id=${spendCapTarget.via_profile_id}`,
+                    { spend_cap: raw || "0", confirm: true }
                   );
-                  msg = res.message || msg;
                 }
                 setSpendCapTarget(null);
                 reportAction(msg, true);

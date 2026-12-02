@@ -17,6 +17,7 @@ export type Campaign = {
 };
 
 export type AdSet = {
+  savedTargeting?: Record<string, unknown>;
   id: string; name: string;
   destination: Destination; msgApps: { messenger: boolean; instagram: boolean; whatsapp: boolean }; whatsappNumber: string;
   goal: string; billing: string; pageId: string; pixelId: string; pixelEvent: string; appId: string; appStoreUrl: string;
@@ -272,7 +273,7 @@ export function buildRequests(d: Draft, currency: string): Req[] {
     const adset: Record<string, unknown> = {
       name: a.name, campaign_id: "{campaign.id}", status: "PAUSED",
       optimization_goal: a.goal, billing_event: (BILLING_OPTIONS[a.goal] ?? ["IMPRESSIONS"]).includes(a.billing) ? a.billing : "IMPRESSIONS",
-      targeting, start_time: toMetaTime(a.start),
+      targeting: a.savedTargeting ?? targeting, start_time: toMetaTime(a.start),
     };
     const dt = destinationType(a);
     if (dt) adset.destination_type = dt;
