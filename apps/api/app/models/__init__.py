@@ -1,4 +1,5 @@
 from app.models.base import Base
+from app.models.bm_share import BmShareRequest
 from app.models.meta_risk import MetaAccountRisk
 from app.models.prepaid import ClientBalance, LedgerTransaction
 from app.models.customer import Customer, CustomerSheetSyncRun
@@ -56,6 +57,7 @@ from app.models.extension_remote import (
 from app.models.vcc import VccCard, VccTransaction
 
 __all__ = [
+    "BmShareRequest",
     "Base",
     "VccCard",
     "VccTransaction",

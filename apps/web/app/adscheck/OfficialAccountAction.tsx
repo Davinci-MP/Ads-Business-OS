@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { fetchJson, postJson } from "../../lib/api";
 import type { Account } from "./assets";
 import { MetaBillingLink } from "../../components/MetaBillingLink";
+import { BmShareManager } from "../../components/BmShareManager";
 
 type Member = { id: string; name?: string; role?: string };
 export function OfficialAccountAction({ account, mode, report }: {
@@ -18,6 +19,7 @@ export function OfficialAccountAction({ account, mode, report }: {
   const query = `?via_id=${account?.via_profile_id}`;
   useEffect(() => { setBm(account?.bm_id || ""); setMembers([]); setAfter(null); setError(""); }, [account?.act_id, account?.bm_id]);
   if (!account) return <p>Chọn đúng một TKQC để thao tác.</p>;
+  if (mode === "share") return <BmShareManager key={account.act_id} accountIds={[account.act_id]} sourceBm={account.bm_id || ""} />;
   async function loadMembers(next?: string) {
     setBusy(true); setError("");
     try {
@@ -44,7 +46,7 @@ export function OfficialAccountAction({ account, mode, report }: {
   return <form onSubmit={submit} key={`${mode}:${id}`}>
     <p>{account.name} · {id}</p><MetaBillingLink accountId={account.act_id} />
     {mode === "cap" ? <label>Spend Cap ({account.currency})<input name="cap" type="number" min="0" step="0.01" required defaultValue={account.spend_cap ?? ""} /></label> : <>
-      <label>{mode === "share" ? "Partner BM ID" : "BM sở hữu TKQC"}<input value={bm} onChange={e => { setBm(e.target.value); setMembers([]); }} pattern="[0-9]+" required /></label>
+      <label>BM sở hữu TKQC<input value={bm} onChange={e => { setBm(e.target.value); setMembers([]); }} pattern="[0-9]+" required /></label>
       {mode === "user" && <><button type="button" className="ws-button" disabled={busy || !/^\d+$/.test(bm)} onClick={() => void loadMembers()}>Tải Admin / Nhân viên</button>
         <select name="user" required aria-label="Thành viên BM">{members.map(member => <option key={member.id} value={member.id}>{member.name || member.id} · {member.role}</option>)}</select>
         {after && <button type="button" disabled={busy} onClick={() => void loadMembers(after)}>Tải thêm thành viên</button>}</>}

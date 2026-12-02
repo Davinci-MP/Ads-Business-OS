@@ -115,7 +115,17 @@ def test_scheduler_has_hourly_and_checkpoint_jobs_vn_tz():
         "prepaid_billing",
         "via_token_keepalive",
         "via_asset_sync",
+        "internal_sheet_daily_backup",
+        "realtime_campaign_monitor",
+        "daily_customer_broadcast",
+        "daily_customer_telegram_report",
+        "bm_share_accept_sync",
     }
+    share = by_id["bm_share_accept_sync"]
+    assert share.trigger.interval.total_seconds() == 120
+    assert share.max_instances == 1 and share.coalesce is True
+    assert share.func.__name__ == "run_pending_shares"
+    assert str(share.trigger.timezone) == "Asia/Ho_Chi_Minh"
     assert by_id["meta_risk_monitor"].trigger.interval.total_seconds() == 300
     assert by_id["prepaid_billing"].trigger.interval.total_seconds() == 60
     assert by_id["via_token_keepalive"].trigger.interval.total_seconds() == 6 * 60 * 60
