@@ -70,6 +70,7 @@ export type OperationalDashboard = {
     threshold_amount: string;
     funding_source_summary: string;
     account_status: number | null;
+    is_prepay_account?: boolean;
   }>;
   commands: Array<{ id: number; command: string; target_account: string; status: string; created_at: string | null }>;
   recent_telegram_messages?: {

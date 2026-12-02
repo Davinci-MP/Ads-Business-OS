@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 7) — Bảo toàn & đồng bộ ngưỡng thanh toán `adspaymentcycle` + Modal rộng `max-w-4xl`
+
+- Extension (`background.js` + `adsos-ads-extension.zip`): Hỗ trợ đọc cả `adspaymentcycle.data[0]` lẫn `adspaymentcycle` trực tiếp; bổ sung `adspaymentcycle{threshold_amount,next_billing_date},funding_source_details,is_prepay_account` vào batch `/?ids=...` và tách fallback từng TKQC `balance > 0` nếu batch gặp HTTP 400.
+- Backend (`via_manager.py`, `meta.py`): Không ghi đè `threshold_amount > 0` về `0` khi đồng bộ fallback thiếu `adspaymentcycle`; cập nhật `balance` và `threshold_amount` trong `sync_assigned_live_accounts_batch_insights` (Cron 5 phút).
+- Frontend (`dashboard/page.tsx`, `admin-ui.tsx`): Nới Modal chi tiết lên `max-w-4xl` tránh thanh cuộn ngang, hiển thị `—` kèm chú thích *Chưa lấy được ngưỡng* / *Trả trước* khi `threshold_amount <= 0 && balance > 0`.
+
 ## Cập nhật 2026-12-02 (lần 6) — Sửa dứt điểm spend_today/this_month & Nâng cấp thẻ Dư nợ / Ngưỡng thanh toán
 
 - Extension (`background.js` + `adsos-ads-extension.zip`): Bổ sung `insights.date_preset(this_month)` và gọi batch `/?ids=...` (lô 50 ID) cho toàn bộ TKQC `LIVE` bị thiếu `insights`, gửi đủ `spend_today`, `spend_yesterday`, `spend_this_month` lên `bridge-sync`.

@@ -4335,8 +4335,10 @@ def ingest_extension_payload(
             if raw_thresh is not None:
                 try:
                     t_val = float(raw_thresh)
-                    synced_acc.threshold = t_val
-                    synced_acc.threshold_amount = t_val
+                    existing_t = float(synced_acc.threshold_amount or synced_acc.threshold or 0)
+                    if t_val > 0 or existing_t <= 0:
+                        synced_acc.threshold = t_val
+                        synced_acc.threshold_amount = t_val
                 except (ValueError, TypeError):
                     pass
 
@@ -4884,6 +4886,12 @@ def sync_assigned_live_accounts_batch_insights(
             upsert_daily_account_snapshot(session, acc, vn_yesterday, row["spend_yesterday"], "daily_sync")
         if row.get("spend_this_month") is not None:
             upsert_daily_account_snapshot(session, acc, vn_today, row["spend_this_month"], "monthly_sync")
+        if row.get("balance") is not None:
+            acc.balance = float(row["balance"])
+        if row.get("threshold_amount") is not None and float(row["threshold_amount"]) > 0:
+            t_val = float(row["threshold_amount"])
+            acc.threshold = t_val
+            acc.threshold_amount = t_val
         updated += 1
     session.flush()
     return {"updated": updated}

@@ -3912,7 +3912,7 @@ function _adsosNormalizeAccount(raw) {
   const actId = String(raw.account_id || raw.id || "").replace(/^act_/, "").trim();
   const currency = String(raw.currency || "USD").toUpperCase();
   const cycleList = raw.adspaymentcycle && Array.isArray(raw.adspaymentcycle.data) ? raw.adspaymentcycle.data : [];
-  const cycle = cycleList[0] || {};
+  const cycle = cycleList[0] || (raw.adspaymentcycle && typeof raw.adspaymentcycle === "object" ? raw.adspaymentcycle : {});
   const thresholdAmount = _adsosToMajor(cycle.threshold_amount, currency);
   const nextBillingDate = cycle.next_billing_date ? String(cycle.next_billing_date) : null;
   let daysToDue = null;
@@ -3960,6 +3960,7 @@ function _adsosNormalizeAccount(raw) {
     spend_today: Number.isFinite(spendToday) ? spendToday : 0,
     spend_yesterday: spendYesterday !== null && Number.isFinite(spendYesterday) ? spendYesterday : null,
     spend_this_month: spendThisMonth !== null && Number.isFinite(spendThisMonth) ? spendThisMonth : null,
+    is_prepay_account: Boolean(raw.is_prepay_account),
     admin_count: adminCount,
     created_time_meta: raw.created_time || null,
     owner_bm_id: ownerBm.id ? String(ownerBm.id) : null,
@@ -4078,13 +4079,25 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
     }
   }
 
-  const liveMissingInsights = accRows.filter((r) => Number(r && r.account_status) === 1 && !(r && r.insights));
+  const liveMissingInsights = accRows.filter((r) => Number(r && r.account_status) === 1 && (!(r && r.insights) || !(r && r.adspaymentcycle)));
   if (liveMissingInsights.length > 0) {
     const insFields = [
       "insights.date_preset(today){spend}",
       "insights.date_preset(yesterday).as(insights_yesterday){spend}",
       "insights.date_preset(this_month).as(insights_month){spend}",
+      "adspaymentcycle{threshold_amount,next_billing_date}",
+      "funding_source_details{id,display_string,type}",
+      "is_prepay_account",
     ].join(",");
+    const mergeHit = (row, hit) => {
+      if (!hit || typeof hit !== "object") return;
+      if (hit.insights) row.insights = hit.insights;
+      if (hit.insights_yesterday) row.insights_yesterday = hit.insights_yesterday;
+      if (hit.insights_month) row.insights_month = hit.insights_month;
+      if (hit.adspaymentcycle) row.adspaymentcycle = hit.adspaymentcycle;
+      if (hit.funding_source_details) row.funding_source_details = hit.funding_source_details;
+      if (hit.is_prepay_account !== undefined) row.is_prepay_account = hit.is_prepay_account;
+    };
     for (let idx = 0; idx < liveMissingInsights.length; idx += 50) {
       const chunk = liveMissingInsights.slice(idx, idx + 50);
       const idsParam = chunk.map((r) => {
@@ -4099,16 +4112,23 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
           for (const row of chunk) {
             const rawId = String(row.id || row.account_id || "").trim();
             const actKey = rawId.startsWith("act_") ? rawId : `act_${rawId}`;
-            const hit = batchResp[actKey] || batchResp[rawId];
-            if (hit && typeof hit === "object") {
-              if (hit.insights) row.insights = hit.insights;
-              if (hit.insights_yesterday) row.insights_yesterday = hit.insights_yesterday;
-              if (hit.insights_month) row.insights_month = hit.insights_month;
-            }
+            mergeHit(row, batchResp[actKey] || batchResp[rawId]);
           }
         }
       } catch (_) {
-        // Bỏ qua lỗi batch bổ sung để không chặn danh sách TKQC
+        // Nếu batch 50 ID lỗi 400 do 1 tài khoản thiếu quyền billing, tách từng tài khoản có balance > 0
+        for (const row of chunk) {
+          if (!(Number(row.balance || 0) > 0)) continue;
+          const rawId = String(row.id || row.account_id || "").trim();
+          const actKey = rawId.startsWith("act_") ? rawId : `act_${rawId}`;
+          try {
+            const singleUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(actKey)}?fields=${encodeURIComponent(insFields)}&access_token=${encodeURIComponent(token)}`;
+            const singleResp = await fetchGraphJson(singleUrl);
+            mergeHit(row, singleResp);
+          } catch (_inner) {
+            // Bỏ qua tài khoản không có quyền đọc billing
+          }
+        }
       }
     }
   }

@@ -280,3 +280,81 @@ def test_operational_dashboard_selected_date_and_ui_preferences(db):
         db.delete(cust)
         db.delete(via)
         db.commit()
+
+
+def test_threshold_preserved_when_fallback_zero_and_batch_updates_threshold(db, monkeypatch):
+    from app.connectors.meta import MetaAdsConnector
+    from app.models.via import SyncedAdAccount, ViaProfile
+    from app.services.via_manager import ingest_extension_payload, sync_assigned_live_accounts_batch_insights
+
+    via = ViaProfile(
+        uid="via_thresh_01",
+        profile_name="VIA Thresh",
+        profile_dir="profiles/via_thresh_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust Thresh", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    acc = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9911000001",
+        name="TK Thresh",
+        account_status=1,
+        status_dot="LIVE",
+        currency="VND",
+        balance=1000000.0,
+        threshold=5346000.0,
+        threshold_amount=5346000.0,
+    )
+    db.add(acc)
+    db.commit()
+
+    # 1. Fallback payload với threshold=0 không được ghi đè mất 5346000
+    ingest_extension_payload(
+        db,
+        {
+            "uid": "via_thresh_01",
+            "ad_accounts": [
+                {
+                    "act_id": "9911000001",
+                    "name": "TK Thresh",
+                    "account_status": 1,
+                    "currency": "VND",
+                    "balance": 1200000.0,
+                    "threshold": 0,
+                    "threshold_amount": 0,
+                }
+            ],
+        },
+        default_customer_id=cust.id,
+    )
+    db.refresh(acc)
+    assert acc.threshold_amount == 5346000.0
+    assert acc.balance == 1200000.0
+
+    # 2. Batch insights trả về adspaymentcycle.data[0].threshold_amount -> cập nhật ngưỡng mới
+    conn = MetaAdsConnector(access_token="fake_tok", use_mock=False)
+    monkeypatch.setattr(
+        conn,
+        "_graph_get_object",
+        lambda path, params=None: {
+            "act_9911000001": {
+                "currency": "VND",
+                "balance": "1500000",
+                "adspaymentcycle": {"data": [{"threshold_amount": "7500000"}]},
+                "insights": {"data": [{"spend": "250000"}]},
+            }
+        },
+    )
+    sync_assigned_live_accounts_batch_insights(db, connector=conn)
+    db.refresh(acc)
+    assert acc.threshold_amount == 7500000.0
+    assert acc.balance == 1500000.0
+
+    acc.customer_id = None
+    cust.is_active = False
+    db.commit()

@@ -42,7 +42,7 @@ export function Pagination({ total, page, size, onPage, onSize }: { total: numbe
   const pages = Math.max(1, Math.ceil(total / size));
   return <div className="pagination"><span>{total ? (page - 1) * size + 1 : 0}–{Math.min(page * size, total)} trong {total} bản ghi</span><label>Số dòng <select aria-label="Số dòng mỗi trang" value={size} onChange={e => onSize(Number(e.target.value))}>{[10, 20, 50].map(n => <option key={n}>{n}</option>)}</select></label><div><button className="btn icon-btn" aria-label="Trang trước" disabled={page <= 1} onClick={() => onPage(page - 1)}><MonoIcon name="chevron-left" /></button><span>{page} / {pages}</span><button className="btn icon-btn" aria-label="Trang sau" disabled={page >= pages} onClick={() => onPage(page + 1)}><MonoIcon name="chevron-right" /></button></div></div>;
 }
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, className, children }: { title: string; onClose: () => void; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -53,5 +53,5 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     dialog?.addEventListener("cancel", cancel);
     return () => { dialog?.removeEventListener("cancel", cancel); dialog?.close(); };
   }, []);
-  return <dialog ref={ref} className="admin-modal" aria-labelledby="modal-title" onClick={e => { if (e.target === ref.current) onClose(); }}><div className="modal-heading"><h2 id="modal-title">{title}</h2><button className="btn icon-btn" type="button" aria-label="Đóng hộp thoại" onClick={onClose}><MonoIcon name="close" /></button></div>{children}</dialog>;
+  return <dialog ref={ref} className={`admin-modal ${className || ""}`.trim()} aria-labelledby="modal-title" onClick={e => { if (e.target === ref.current) onClose(); }}><div className="modal-heading"><h2 id="modal-title">{title}</h2><button className="btn icon-btn" type="button" aria-label="Đóng hộp thoại" onClick={onClose}><MonoIcon name="close" /></button></div>{children}</dialog>;
 }
