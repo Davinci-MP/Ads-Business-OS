@@ -16,7 +16,9 @@ import {
 } from "../../lib/api";
 import { Pagination, useToast } from "../../components/admin-ui";
 import { loadAllAccounts } from "../../components/admin-data";
+import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { assignedDebtTotals, csvCell } from "../../lib/admin-utils.mjs";
+import { convertAmount, formatMoney } from "../../lib/currency";
 import CustomerSpendReportModal from "@/components/CustomerSpendReportModal";
 import { MonoIcon } from "@/components/mono-icon";
 import ShareBmAccountsModal from "@/components/ShareBmAccountsModal";
@@ -69,6 +71,8 @@ export default function AccountsPage() {
   const [busy, setBusy] = useState(false);
 
   const notify = useToast();
+  const { displayCurrency, fxRates, getPageCache, setPageCache } = useUiPreferences();
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -107,9 +111,25 @@ export default function AccountsPage() {
     }, 4000);
   }, [notify]);
 
-  const loadData = useCallback(async () => {
-    try {
+  const loadData = useCallback(async (force = false) => {
+    const cacheKey = "accounts:all";
+    const cached = getPageCache<{
+      accounts: SyncedAdAccount[];
+      customers: CustomerRef[];
+      vias: ViaProfile[];
+      bms: SyncedBMRef[];
+    }>(cacheKey);
+    if (cached && !force) {
+      setAccounts(cached.data.accounts);
+      setCustomers(cached.data.customers);
+      setVias(cached.data.vias);
+      setBms(cached.data.bms);
+      setLoading(false);
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    } else if (!cached) {
       setLoading(true);
+    }
+    try {
       setError(null);
       const [adsRes, custRes, viaRes, bmRes] = await Promise.all([
         loadAllAccounts(),
@@ -118,11 +138,14 @@ export default function AccountsPage() {
         getAdsCheckData({ tab: "group", page_size: 200 }).then((r) => r.items).catch(() => []),
       ]);
 
-      setAccounts(adsRes);
-      setCustomers(ensureArray<CustomerRef>(custRes));
+      const custArr = ensureArray<CustomerRef>(custRes);
       const viaArray = ensureArray<ViaProfile>(viaRes);
+      const bmArr = ensureArray<SyncedBMRef>(bmRes);
+      setAccounts(adsRes);
+      setCustomers(custArr);
       setVias(viaArray);
-      setBms(ensureArray<SyncedBMRef>(bmRes));
+      setBms(bmArr);
+      setPageCache(cacheKey, { accounts: adsRes, customers: custArr, vias: viaArray, bms: bmArr });
 
       const otps: Record<number, { code: string; rem: number }> = {};
       viaArray.forEach((v) => {
@@ -136,7 +159,7 @@ export default function AccountsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [getPageCache, setPageCache]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -465,34 +488,7 @@ export default function AccountsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={() => setShowRawViaModal(true)}
-            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-sm transition"
-            title="Nạp định dạng VIA thô (uid|pass|2fa|mail...), giải 2FA TOTP và tự động quét sâu toàn bộ TKQC, BM, Fanpage"
-          >
-            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
-            Nạp Nguyên Liệu &amp; Quét Sâu
-          </button>
-
-          <button
-            onClick={() => setShowShareBmModal(true)}
-            className="flex items-center gap-2 bg-[#1f1f1f] hover:bg-[#282828] text-white border border-indigo-500/60 hover:border-indigo-400 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-sm transition"
-            title="Mở hộp thoại Chia sẻ quyền BM & Gán TKQC"
-          >
-            <svg className="w-4 h-4 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-            </svg>
-            Chia Sẻ Quyền BM &amp; Gán TKQC
-          </button>
-
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={async () => {
               setBusy(true);
@@ -504,7 +500,7 @@ export default function AccountsPage() {
                   total_conflicts: number;
                   errors?: Array<{ error: string }>;
                 }>("/adscheck/sync-c4-customers", {});
-                await loadData();
+                await loadData(true);
                 const errSuffix = res.errors?.length ? ` · ${res.errors.length} lỗi đọc Sheet` : "";
                 showToast(
                   `Đọc được ${res.total_c4_ids_found} ID từ C4:C · Đã tự gán ${res.total_auto_assigned} TKQC · Đã khớp ${res.total_already_matched} TKQC${errSuffix}`,
@@ -517,42 +513,77 @@ export default function AccountsPage() {
               }
             }}
             disabled={busy}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-sm transition disabled:opacity-50"
+            className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-sm transition disabled:opacity-50"
             title="Quét toàn bộ TKQC chưa có chủ và tự động gán theo cột C4:C của tất cả khách hàng"
           >
-            ↻ Tự động gán theo Sheet (C4:C)
+            ↻ Tự động gán C4:C
           </button>
 
           <button
-            onClick={loadData}
-            disabled={loading || busy}
-            className="flex items-center gap-2 bg-[#1f1f1f] hover:bg-[#282828] text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] border border-[#333333] transition"
+            onClick={() => setShowShareBmModal(true)}
+            className="flex items-center gap-1.5 bg-[#1f1f1f] hover:bg-[#282828] text-white border border-indigo-500/60 px-3.5 py-2 rounded-lg text-xs font-bold shadow-sm transition"
           >
-            <span className={loading ? "animate-spin" : ""}></span>
-            Làm mới
+            Chia sẻ BM / TKQC
+          </button>
+
+          <button
+            onClick={() => void loadData(true)}
+            disabled={loading || busy}
+            className="flex items-center gap-1.5 bg-[#1f1f1f] hover:bg-[#282828] text-white px-3.5 py-2 rounded-lg text-xs font-bold border border-[#333333] transition"
+          >
+            ↻ Làm mới
           </button>
 
           <button
             onClick={handleExportSMITCsv}
-            className="flex items-center gap-2 bg-[#0070f3] hover:bg-[#1fdf64] text-black px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-md transition"
+            className="flex items-center gap-1.5 bg-[#2563eb] hover:bg-blue-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow-md transition"
           >
-             Xuất danh sách CSV
+            Xuất CSV
           </button>
 
-          <button
-            onClick={() => setShowCustomerSpendModal(true)}
-            className="flex items-center gap-2 bg-[#1f1f1f] hover:bg-[#282828] text-[#38bdf8] border border-[#38bdf8]/40 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] shadow-sm transition"
-          >
-            <span></span>
-            Báo Cáo 4% Phí
-          </button>
-
-          <button
-            onClick={() => setShowLegacyTools(!showLegacyTools)}
-            className="flex items-center gap-2 bg-[#1f1f1f] hover:bg-[#282828] text-[#b3b3b3] hover:text-white px-4 py-2 rounded-full text-xs font-bold uppercase tracking-[1.4px] border border-[#333333] transition"
-          >
-             {showLegacyTools ? "Thu gọn công cụ" : "Thêm TK / Khách thủ công"}
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="flex items-center gap-1 bg-[#1f1f1f] hover:bg-[#282828] text-slate-200 px-3 py-2 rounded-lg text-xs font-bold border border-[#333333] transition"
+            >
+              Thao tác khác ▾
+            </button>
+            {moreMenuOpen && (
+              <div className="absolute right-0 z-50 mt-1.5 w-52 rounded-xl border border-[#333333] bg-[#181818] p-1.5 shadow-2xl space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowRawViaModal(true);
+                  }}
+                  className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-white hover:bg-[#282828]"
+                >
+                  Nạp Nguyên Liệu &amp; Quét Sâu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowCustomerSpendModal(true);
+                  }}
+                  className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-sky-300 hover:bg-[#282828]"
+                >
+                  Báo cáo 4% Phí
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowLegacyTools((v) => !v);
+                  }}
+                  className="w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-300 hover:bg-[#282828]"
+                >
+                  {showLegacyTools ? "Thu gọn thêm thủ công" : "Thêm TK / Khách thủ công"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -668,36 +699,36 @@ export default function AccountsPage() {
         </div>
       )}
 
-      {/* ZONE 2: KPI SUMMARY STRIP */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-        <div className="bg-[#181818] border border-[#282828] rounded-[8px] shadow-[0_8px_8px_rgba(0,0,0,0.3)] p-4 shadow-xl">
+      {/* ZONE 2: 5 KPI SUMMARY CARDS (đồng bộ VND | USD) */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-[#181818] border border-[#282828] rounded-[8px] p-4 shadow-sm">
           <span className="text-xs font-medium text-slate-400">Tổng TKQC</span>
-          <div className="text-2xl font-bold font-mono text-white mt-1">{kpis.total}</div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-white mt-1">{kpis.total}</div>
         </div>
-        <div className="bg-[#181818] border border-[#0070f3]/30 rounded-[8px] p-4 shadow-[0_8px_8px_rgba(0,0,0,0.3)]">
-          <span className="text-xs font-medium text-emerald-400"> Hoạt Động (Live)</span>
-          <div className="text-2xl font-bold font-mono text-emerald-300 mt-1">{kpis.live}</div>
+        <div className="bg-[#181818] border border-[#0070f3]/30 rounded-[8px] p-4 shadow-sm">
+          <span className="text-xs font-medium text-emerald-400">Hoạt động (LIVE)</span>
+          <div className="text-2xl font-bold font-mono tabular-nums text-emerald-300 mt-1">{kpis.live}</div>
         </div>
-        <div className="bg-[#181818] border border-[#f3727f]/30 rounded-[8px] p-4 shadow-[0_8px_8px_rgba(0,0,0,0.3)]">
-          <span className="text-xs font-medium text-rose-400"> Vô Hiệu Hóa (Die)</span>
-          <div className="text-2xl font-bold font-mono text-rose-300 mt-1">{kpis.die}</div>
+        <div className="bg-[#181818] border border-[#f3727f]/30 rounded-[8px] p-4 shadow-sm">
+          <span className="text-xs font-medium text-rose-400">Vô hiệu hóa (DIE)</span>
+          <div className="text-2xl font-bold font-mono tabular-nums text-rose-300 mt-1">
+            {kpis.die} <span className="text-xs font-normal text-amber-300">({kpis.debt} nợ)</span>
+          </div>
         </div>
-        <div className="bg-[#181818] border border-[#ffa42b]/30 rounded-[8px] p-4 shadow-[0_8px_8px_rgba(0,0,0,0.3)]">
-          <span className="text-xs font-medium text-amber-400"> Đang Nợ / Tạm Dừng</span>
-          <div className="text-2xl font-bold font-mono text-amber-300 mt-1">{kpis.debt}</div>
+        <div className="bg-[#181818] border border-[#539df5]/30 rounded-[8px] p-4 shadow-sm">
+          <span className="text-xs font-medium text-indigo-300">Đã gán / Chưa gán</span>
+          <div className="text-2xl font-bold font-mono tabular-nums text-indigo-300 mt-1">
+            {kpis.assigned} <span className="text-sm font-normal text-slate-400">/ {kpis.unassigned}</span>
+          </div>
         </div>
-        <div className="bg-[#181818] border border-[#282828] rounded-[8px] p-4 shadow-[0_8px_8px_rgba(0,0,0,0.3)]">
-          <span className="text-xs font-medium text-slate-300"> Chưa Gắn Khách</span>
-          <div className="text-2xl font-bold font-mono text-slate-200 mt-1">{kpis.unassigned}</div>
-        </div>
-        <div className="bg-[#181818] border border-[#539df5]/30 rounded-[8px] p-4 shadow-[0_8px_8px_rgba(0,0,0,0.3)]">
-          <span className="text-xs font-medium text-indigo-300"> Đã Gắn Khách</span>
-          <div className="text-2xl font-bold font-mono text-indigo-300 mt-1">{kpis.assigned}</div>
-        </div>
-        <div className="bg-[#181818] border border-[#282828] rounded-[8px] shadow-[0_8px_8px_rgba(0,0,0,0.3)] p-4 shadow-xl">
-          <span className="text-xs font-medium text-slate-400">Tổng Dư Nợ Meta (Đã Gán)</span>
-          <div className="text-sm font-bold font-mono text-rose-400 mt-2 whitespace-nowrap">
-            {formatDebtVND.format(kpis.totalDebtVND)} ₫ | {formatDebtUSD.format(kpis.totalDebtUSD)} $
+        <div className="bg-[#181818] border border-[#282828] rounded-[8px] p-4 shadow-sm col-span-2 lg:col-span-1">
+          <span className="text-xs font-medium text-slate-400">Tổng Dư nợ (Đã gán · {displayCurrency})</span>
+          <div className="text-lg font-bold font-mono tabular-nums text-rose-400 mt-1.5 whitespace-nowrap">
+            {formatMoney(
+              convertAmount(kpis.totalDebtVND, "VND", displayCurrency, fxRates) +
+                convertAmount(kpis.totalDebtUSD, "USD", displayCurrency, fxRates),
+              displayCurrency,
+            )}
           </div>
         </div>
       </div>

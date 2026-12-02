@@ -22,6 +22,7 @@ import {
 } from "../../lib/api";
 import { formatVnd } from "../../lib/vnd.mjs";
 import ViaSheetWritebackModal from "../../components/ViaSheetWritebackModal";
+import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import CustomerSetup from "./customer-setup";
 import LinkReview from "./link-review";
 
@@ -263,9 +264,10 @@ export default function SheetsPage() {
   const [savingSource, setSavingSource] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  // Zone 3 Workspace Navigation
-  const [activeTab, setActiveTab] = useState<"tabs" | "warnings" | "snapshots" | "history">("tabs");
-  const [subTab, setSubTab] = useState<"overview" | "analyzer" | "setup" | "review">("overview");
+  // Zone 3 Workspace Navigation (1 tầng tab duy nhất)
+  const { getPageCache, setPageCache } = useUiPreferences();
+  const [activeTab, setActiveTab] = useState<"overview" | "warnings" | "setup" | "snapshots">("overview");
+  const [setupSection, setSetupSection] = useState<"setup" | "analyzer" | "review">("setup");
   const [customerFilter, setCustomerFilter] = useState("");
   const [inspectedCustomer, setInspectedCustomer] = useState<SheetsSourceReportCustomer | null>(null);
 
@@ -307,15 +309,32 @@ export default function SheetsPage() {
   const suggestedName = month && /^\d{4}$/.test(year) ? `Báo cáo tháng ${month}/${year}` : "";
   const shownName = nameEdited ? name : suggestedName;
 
-  // Initial load
-  const refreshSources = useCallback(async () => {
+  // Initial load with RAM session cache
+  const refreshSources = useCallback(async (force = false) => {
+    const cacheKey = "sheets:sources";
+    const cached = getPageCache<{ sources: SavedSheetSource[]; autoBackupEnabled: boolean }>(cacheKey);
+    if (cached && !force) {
+      setAutoBackupEnabled(cached.data.autoBackupEnabled);
+      setSources(cached.data.sources);
+      setSelectedId((current) => {
+        if (current && cached.data.sources.some((s) => String(s.id) === current)) return current;
+        const defaultSource = cached.data.sources.find((s) => s.is_default);
+        if (defaultSource) return String(defaultSource.id);
+        const activeSource = cached.data.sources.find((s) => s.active);
+        if (activeSource) return String(activeSource.id);
+        return cached.data.sources[0] ? String(cached.data.sources[0].id) : "";
+      });
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    }
     try {
       const [data, autoCfg] = await Promise.all([
         fetchJson<{ sources: SavedSheetSource[] }>("/sheets/sources"),
         fetchJson<{ enabled: boolean }>("/sheets/sources/auto-backup-settings").catch(() => ({ enabled: false })),
       ]);
-      setAutoBackupEnabled(Boolean(autoCfg?.enabled));
+      const enabledFlag = Boolean(autoCfg?.enabled);
+      setAutoBackupEnabled(enabledFlag);
       setSources(data.sources);
+      setPageCache(cacheKey, { sources: data.sources, autoBackupEnabled: enabledFlag });
       setSelectedId((current) => {
         if (current && data.sources.some((s) => String(s.id) === current)) return current;
         const defaultSource = data.sources.find((s) => s.is_default);
@@ -327,27 +346,34 @@ export default function SheetsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [getPageCache, setPageCache]);
 
   useEffect(() => {
     setWorkbook(window.sessionStorage.getItem(SHEETS_REPORT_WORKBOOK_KEY) ?? "");
+    const custCached = getPageCache<Customer[]>("sheets:customers");
+    if (custCached) setCustomers(custCached.data);
     void Promise.all([
       refreshSources(),
-      fetchJson<Customer[]>("/customers").then(setCustomers),
+      !custCached || Date.now() - custCached.updatedAt > PAGE_CACHE_TTL_MS
+        ? fetchJson<Customer[]>("/customers").then((rows) => {
+            setCustomers(rows);
+            setPageCache("sheets:customers", rows);
+          })
+        : Promise.resolve(),
       fetchJson<SavedMapping[]>("/sheets/mappings").then(setMappings).catch(() => {}),
     ]);
-  }, [refreshSources]);
+  }, [refreshSources, getPageCache, setPageCache]);
 
   // Handle URL Hash navigation (#customer-setup, #link-review, #saved-sources)
   useEffect(() => {
     if (typeof window !== "undefined") {
       const hash = window.location.hash;
       if (hash === "#customer-setup") {
-        setActiveTab("tabs");
-        setSubTab("setup");
+        setActiveTab("setup");
+        setSetupSection("setup");
       } else if (hash === "#link-review") {
-        setActiveTab("tabs");
-        setSubTab("review");
+        setActiveTab("setup");
+        setSetupSection("review");
       }
     }
   }, []);
@@ -368,9 +394,22 @@ export default function SheetsPage() {
     }
   }, []);
 
-  // Refresh source details when selectedId changes
-  const refreshDetail = useCallback(async () => {
+  // Refresh source details when selectedId changes (with RAM cache)
+  const refreshDetail = useCallback(async (force = false) => {
     if (!selectedId) return;
+    const cacheKey = `sheets:detail:${selectedId}`;
+    const cached = getPageCache<{ snapshots: SavedSheetSnapshot[]; history: SheetSyncAttempt[]; links: LinkItem[] }>(cacheKey);
+    if (cached && !force) {
+      setSnapshots(cached.data.snapshots);
+      setHistory(cached.data.history);
+      setLinks(cached.data.links);
+      setSnapshotId((id) =>
+        cached.data.snapshots.some((version) => String(version.id) === id)
+          ? id
+          : String(cached.data.snapshots[0]?.id ?? ""),
+      );
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    }
     try {
       const [versions, attempts, savedLinks] = await Promise.all([
         fetchJson<SavedSheetSnapshotEnvelope>(`/sheets/sources/${selectedId}/snapshots`),
@@ -380,6 +419,7 @@ export default function SheetsPage() {
       setSnapshots(versions.snapshots);
       setHistory(attempts.history);
       setLinks(savedLinks);
+      setPageCache(cacheKey, { snapshots: versions.snapshots, history: attempts.history, links: savedLinks });
       setSnapshotId((id) =>
         versions.snapshots.some((version) => String(version.id) === id)
           ? id
@@ -388,36 +428,51 @@ export default function SheetsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [selectedId]);
+  }, [selectedId, getPageCache, setPageCache]);
 
   useEffect(() => {
-    setSnapshot(null);
-    setSnapshots([]);
-    setHistory([]);
-    setLinks([]);
-    setSnapshotId("");
+    const cachedDetail = selectedId ? getPageCache(`sheets:detail:${selectedId}`) : undefined;
+    if (!cachedDetail) {
+      setSnapshot(null);
+      setSnapshots([]);
+      setHistory([]);
+      setLinks([]);
+      setSnapshotId("");
+    }
     setRollover(null);
     setShowAllHistory(false);
     void refreshDetail();
-  }, [refreshDetail]);
+  }, [refreshDetail, selectedId, getPageCache]);
 
-  // Load snapshot report details when snapshotId changes
+  // Load snapshot report details when snapshotId changes (with RAM cache)
   useEffect(() => {
     let active = true;
-    setSnapshot(null);
     if (selectedId && snapshotId) {
+      const rKey = `sheets:report:${selectedId}:${snapshotId}`;
+      const cachedReport = getPageCache<SavedSheetSnapshot>(rKey);
+      if (cachedReport) {
+        setSnapshot(cachedReport.data);
+        if (Date.now() - cachedReport.updatedAt <= PAGE_CACHE_TTL_MS) return;
+      } else {
+        setSnapshot(null);
+      }
       fetchJson<SavedSheetSnapshot>(`/sheets/sources/${selectedId}/report?snapshot_id=${snapshotId}`)
         .then((value) => {
-          if (active) setSnapshot(value);
+          if (active) {
+            setSnapshot(value);
+            setPageCache(rKey, value);
+          }
         })
         .catch((err: unknown) => {
           if (active) setError(err instanceof Error ? err.message : String(err));
         });
+    } else {
+      setSnapshot(null);
     }
     return () => {
       active = false;
     };
-  }, [selectedId, snapshotId]);
+  }, [selectedId, snapshotId, getPageCache, setPageCache]);
 
   // Quick Action: Sync Now
   async function handleSyncNow() {
@@ -907,25 +962,25 @@ export default function SheetsPage() {
           <button
             type="button"
             onClick={() => setActiveTab("warnings")}
-            className="rounded-xl border border-[#282828] bg-slate-900/90 p-4 space-y-1.5 text-left hover:border-amber-500/50 hover:bg-slate-800/60 transition group cursor-pointer"
+            className="rounded-xl border border-amber-500/40 bg-slate-900 p-4 space-y-1.5 text-left hover:border-amber-400 hover:bg-slate-800/80 transition group cursor-pointer"
           >
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+            <div className="text-[11px] font-bold text-slate-200 uppercase tracking-wider flex items-center justify-between">
               <span>Cảnh Báo Nguồn</span>
-              <span className="text-[10px] text-amber-400 group-hover:underline">Chi tiết →</span>
+              <span className="text-[10px] font-bold text-amber-300 group-hover:underline">Chi tiết →</span>
             </div>
             <div
-              className={`text-2xl font-black font-mono ${
+              className={`text-2xl font-black font-mono tabular-nums ${
                 totalWarnings === 0
-                  ? "text-emerald-400"
+                  ? "text-emerald-300"
                   : totalWarnings > 5
-                    ? "text-rose-400"
-                    : "text-amber-400"
+                    ? "text-rose-300"
+                    : "text-amber-300"
               }`}
             >
               {totalWarnings}{" "}
-              <span className="text-xs font-normal text-slate-400">cảnh báo</span>
+              <span className="text-xs font-medium text-slate-200">cảnh báo</span>
             </div>
-            <div className="text-xs text-slate-500">
+            <div className="text-xs text-slate-300">
               {totalWarnings === 0 ? "Hoàn hảo · Không lỗi" : "Nhấn để xem chi tiết & phần thiếu"}
             </div>
           </button>
@@ -947,70 +1002,124 @@ export default function SheetsPage() {
       </section>
 
       {/* ------------------------------------------------------------- */}
-      {/* 2-COLUMN MAIN WORKSPACE (Zone 2 Left & Zone 3 Right)          */}
+      {/* FULL-WIDTH WORKSPACE (Thanh chọn kỳ ngang + 4 Tab 1 tầng)     */}
       {/* ------------------------------------------------------------- */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* =========================================================== */}
-        {/* ZONE 2: LEFT SIDEBAR / SELECTOR (lg:col-span-4)             */}
-        {/* =========================================================== */}
-        <aside className="lg:col-span-4 space-y-5">
-          {/* Collapsible: Add New Monthly Source Form */}
+      <div className="space-y-5">
+        {/* Thanh chọn kỳ ngang full-width */}
+        <div
+          id="saved-sources"
+          className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-4 shadow-xl backdrop-blur-md space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Nguồn kỳ ({sources.length}):
+              </span>
+              {sources.map((source) => {
+                const isCurrent = String(source.id) === selectedId;
+                return (
+                  <button
+                    key={source.id}
+                    type="button"
+                    onClick={() => setSelectedId(String(source.id))}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 ${
+                      isCurrent
+                        ? "bg-[#2563eb] text-white shadow"
+                        : "border border-[#333333] bg-slate-900/80 text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    <span className="font-mono">{source.period}</span>
+                    {source.is_default && <span title="Mặc định">⭐</span>}
+                    {source.sync_enabled && (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Auto
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selected && (
+                <>
+                  <button
+                    type="button"
+                    disabled={actionLoading === "sync" || !selected.active}
+                    onClick={() => void handleSyncNow()}
+                    className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-40"
+                  >
+                    {actionLoading === "sync" ? "Đang cập nhật…" : "↻ Cập nhật ngay"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selected.active || actionLoading === `sync-toggle-${selected.id}`}
+                    onClick={() => void handleToggleAutoSync(selected)}
+                    className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition disabled:opacity-40"
+                  >
+                    {selected.sync_enabled ? "Tắt sync 15p" : "Bật sync 15p"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selected.is_default || !selected.active || actionLoading === `default-${selected.id}`}
+                    onClick={() => void handleSetDefault(selected)}
+                    className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition disabled:opacity-40"
+                  >
+                    ⭐ Đặt mặc định
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAddSourceForm((v) => !v)}
+                className="rounded-lg border border-indigo-500/50 bg-indigo-600/20 hover:bg-indigo-600/30 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition"
+              >
+                {showAddSourceForm ? "Đóng form" : "+ Thêm nguồn"}
+              </button>
+            </div>
+          </div>
+
           {showAddSourceForm && (
-            <div className="rounded-[8px] border border-indigo-800/80 bg-[#181818]/95 p-5 shadow-2xl backdrop-blur-md space-y-4">
-              <div className="flex items-center justify-between border-b border-[#282828] pb-3">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span></span> Thêm Báo Cáo Tháng Mới
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowAddSourceForm(false)}
-                  className="text-xs text-slate-400 hover:text-slate-200"
-                >
-                  Đóng
-                </button>
-              </div>
+            <div className="border-t border-[#282828] pt-4">
+              <form onSubmit={(e) => void handleCreateSource(e)} noValidate className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                <label className="text-xs font-medium text-slate-300">
+                  Tháng (1..12)
+                  <select
+                    value={month}
+                    onChange={(e) => {
+                      setMonth(e.target.value);
+                      setConflict(false);
+                      setReplace(false);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                  >
+                    <option value="">Chọn…</option>
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => (
+                      <option key={m} value={m}>
+                        Tháng {m}
+                      </option>
+                    ))}
+                  </select>
+                  {formErrors.month && <span className="text-[11px] text-rose-400">{formErrors.month}</span>}
+                </label>
 
-              <form onSubmit={(e) => void handleCreateSource(e)} noValidate className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="text-xs font-medium text-slate-300">
-                    Tháng (1..12)
-                    <select
-                      value={month}
-                      onChange={(e) => {
-                        setMonth(e.target.value);
-                        setConflict(false);
-                        setReplace(false);
-                      }}
-                      className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
-                    >
-                      <option value="">Chọn…</option>
-                      {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => (
-                        <option key={m} value={m}>
-                          Tháng {m}
-                        </option>
-                      ))}
-                    </select>
-                    {formErrors.month && <span className="text-[11px] text-rose-400">{formErrors.month}</span>}
-                  </label>
+                <label className="text-xs font-medium text-slate-300">
+                  Năm (2026)
+                  <input
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={year}
+                    onChange={(e) => {
+                      setYear(e.target.value.replace(/\D/g, ""));
+                      setConflict(false);
+                      setReplace(false);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                  />
+                  {formErrors.year && <span className="text-[11px] text-rose-400">{formErrors.year}</span>}
+                </label>
 
-                  <label className="text-xs font-medium text-slate-300">
-                    Năm (2026)
-                    <input
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={year}
-                      onChange={(e) => {
-                        setYear(e.target.value.replace(/\D/g, ""));
-                        setConflict(false);
-                        setReplace(false);
-                      }}
-                      className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
-                    />
-                    {formErrors.year && <span className="text-[11px] text-rose-400">{formErrors.year}</span>}
-                  </label>
-                </div>
-
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="text-xs font-medium text-slate-300">
                   Link Google Sheets (URL hoặc ID)
                   <input
                     value={workbook}
@@ -1021,7 +1130,7 @@ export default function SheetsPage() {
                   {formErrors.workbook && <span className="text-[11px] text-rose-400">{formErrors.workbook}</span>}
                 </label>
 
-                <label className="block text-xs font-medium text-slate-300">
+                <label className="text-xs font-medium text-slate-300">
                   Tên báo cáo
                   <input
                     value={shownName}
@@ -1029,206 +1138,57 @@ export default function SheetsPage() {
                       setName(e.target.value);
                       setNameEdited(true);
                     }}
-                    placeholder="Báo cáo tháng 10/2026"
+                    placeholder="Báo cáo tháng 12/2026"
                     className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-[#0070f3] focus:outline-none"
                   />
                   {formErrors.name && <span className="text-[11px] text-rose-400">{formErrors.name}</span>}
                 </label>
 
-                <div className="space-y-2 pt-1 text-xs text-slate-300">
+                <div className="md:col-span-3 flex flex-wrap items-center gap-4 text-xs text-slate-300">
                   <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoSync}
-                      onChange={(e) => setAutoSync(e.target.checked)}
-                      className="accent-indigo-500 rounded"
-                    />
+                    <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} className="accent-indigo-500 rounded" />
                     Tự đồng bộ mỗi 15 phút
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={makeDefault}
-                      onChange={(e) => setMakeDefault(e.target.checked)}
-                      className="accent-indigo-500 rounded"
-                    />
+                    <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} className="accent-indigo-500 rounded" />
                     Đặt làm nguồn mặc định
                   </label>
                   {conflict && (
                     <label className="flex items-center gap-2 font-medium text-amber-400 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={replace}
-                        onChange={(e) => setReplace(e.target.checked)}
-                        className="accent-amber-500 rounded"
-                      />
-                      Xác nhận thay thế nguồn đang dùng của kỳ {periodValue}
+                      <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="accent-amber-500 rounded" />
+                      Xác nhận thay thế nguồn kỳ {periodValue}
                     </label>
                   )}
+                  {formErrors.form && <span className="text-rose-400">{formErrors.form}</span>}
                 </div>
-
-                {formErrors.form && (
-                  <div className="rounded-xl border border-rose-800 bg-rose-950/40 p-2.5 text-xs text-rose-300">
-                    {formErrors.form}
-                  </div>
-                )}
 
                 <button
                   type="submit"
                   disabled={savingSource}
-                  className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white transition shadow-lg shadow-indigo-600/20 disabled:opacity-50"
+                  className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50"
                 >
-                  {savingSource ? "Đang kiểm tra và đọc Sheets…" : " Kiểm Tra & Lưu Báo Cáo"}
+                  {savingSource ? "Đang lưu…" : "Kiểm Tra & Lưu Báo Cáo"}
                 </button>
               </form>
             </div>
           )}
-
-          {/* Obsidian Source Cards Selector */}
-          <div
-            id="saved-sources"
-            className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 shadow-xl backdrop-blur-md space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-[#282828] pb-3">
-              <div>
-                <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                  <span></span> Nguồn Đã Lưu ({sources.length})
-                </h2>
-                <p className="text-[11px] text-slate-400">Chọn nguồn để xem preview &amp; đối soát</p>
-              </div>
-
-              {/* Quick Dropdown */}
-              <select
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
-                className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-2.5 py-1 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
-                aria-label="Chọn nguồn báo cáo"
-              >
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.period} · {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Source Cards List */}
-            <div className="space-y-3 max-h-[620px] overflow-y-auto pr-1">
-              {sources.map((source) => {
-                const isCurrent = String(source.id) === selectedId;
-                return (
-                  <div
-                    key={source.id}
-                    onClick={() => setSelectedId(String(source.id))}
-                    className={`rounded-xl border p-4 transition-all duration-200 cursor-pointer space-y-3 ${
-                      isCurrent
-                        ? "border-[#0070f3] bg-[#eef4ff] ring-1 ring-indigo-500/40 shadow-lg shadow-indigo-500/10"
-                        : "border-[#282828]/80 bg-slate-900/60 hover:border-[#333333] hover:bg-slate-800/40"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-white">{source.period}</span>
-                          {source.is_default && (
-                            <span className="rounded-full bg-[#0070f3]/10 border border-[#0070f3]/30 px-2 py-0.2 text-[10px] font-semibold text-[#0070f3]">
-                              ⭐ Mặc định
-                            </span>
-                          )}
-                          {!source.active && (
-                            <span className="rounded-full bg-slate-800 border border-[#333333] px-2 py-0.2 text-[10px] font-semibold text-slate-400">
-                              Đã thay thế
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs font-medium text-slate-200 mt-0.5">{source.name}</div>
-                      </div>
-
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          source.last_attempt?.status === "SUCCESS"
-                            ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
-                            : source.last_attempt?.status === "PARTIAL"
-                              ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
-                              : source.last_attempt?.status === "ERROR"
-                                ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
-                                : "bg-slate-800 text-slate-400 border border-[#333333]"
-                        }`}
-                      >
-                        {source.last_attempt?.status ?? "CHƯA ĐỌC"}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                      <span>Mapping v{source.mapping_version}</span>
-                      <span>·</span>
-                      <span className={source.sync_enabled ? "text-emerald-400" : "text-slate-500"}>
-                        {source.sync_enabled ? " Tự đồng bộ 15p" : "Tự đồng bộ TẮT"}
-                      </span>
-                      {source.closure && (
-                        <>
-                          <span>·</span>
-                          <span className="text-sky-400"> Đã chốt</span>
-                        </>
-                      )}
-                    </div>
-
-                    {/* 1-Click Action Buttons Right on Card */}
-                    <div
-                      className="flex flex-wrap gap-1.5 pt-1 border-t border-[#282828]/60"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        disabled={actionLoading === "sync" || !source.active}
-                        onClick={() => void handleSyncNow()}
-                        className="rounded-lg bg-indigo-600/80 hover:bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition disabled:opacity-40"
-                      >
-                         Cập nhật ngay
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={source.is_default || !source.active || actionLoading === `default-${source.id}`}
-                        onClick={() => void handleSetDefault(source)}
-                        className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 transition disabled:opacity-40"
-                      >
-                        ⭐ Đặt mặc định
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!source.active || actionLoading === `sync-toggle-${source.id}`}
-                        onClick={() => void handleToggleAutoSync(source)}
-                        className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 transition disabled:opacity-40"
-                      >
-                        {source.sync_enabled ? "Tắt sync" : "Bật sync 15p"}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </aside>
+        </div>
 
         {/* =========================================================== */}
-        {/* ZONE 3: MAIN ORGANIZED TABBED WORKSPACE (lg:col-span-8)    */}
+        {/* FULL-WIDTH TABBED WORKSPACE (4 Tab 1 tầng)                  */}
         {/* =========================================================== */}
-        <section className="lg:col-span-8 space-y-5">
-          {/* Lucian-UXUI 039 Sliding Pill Navigation Tabs */}
+        <section className="space-y-5">
           <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 shadow-lg backdrop-blur-md">
             <button
               type="button"
-              onClick={() => setActiveTab("tabs")}
+              onClick={() => setActiveTab("overview")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
-                activeTab === "tabs"
-                  ? "bg-[#0070f3] text-black font-bold shadow-lg shadow-indigo-600/30 font-bold"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                activeTab === "overview"
+                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              <span></span>
-              <span>Dữ Liệu Tab Khách &amp; Phân Tích Cấu Trúc</span>
+              <span>Bảng đối soát khách ({customerTabs.length})</span>
             </button>
 
             <button
@@ -1236,14 +1196,13 @@ export default function SheetsPage() {
               onClick={() => setActiveTab("warnings")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
                 activeTab === "warnings"
-                  ? "bg-[#0070f3] text-black font-bold shadow-lg shadow-indigo-600/30 font-bold"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              <span></span>
-              <span>Cảnh Báo &amp; Phần Thiếu</span>
+              <span>Cảnh báo &amp; Thiếu dữ liệu</span>
               {totalWarnings > 0 && (
-                <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.2 text-[10px] font-bold">
+                <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold">
                   {totalWarnings}
                 </span>
               )}
@@ -1251,86 +1210,33 @@ export default function SheetsPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab("snapshots")}
+              onClick={() => setActiveTab("setup")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
-                activeTab === "snapshots"
-                  ? "bg-[#0070f3] text-black font-bold shadow-lg shadow-indigo-600/30 font-bold"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                activeTab === "setup"
+                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              <span></span>
-              <span>Bản Lưu &amp; Chốt Kỳ</span>
+              <span>Thiết lập &amp; Cấu trúc</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab("history")}
+              onClick={() => setActiveTab("snapshots")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
-                activeTab === "history"
-                  ? "bg-[#0070f3] text-black font-bold shadow-lg shadow-indigo-600/30 font-bold"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                activeTab === "snapshots"
+                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              <span></span>
-              <span>Lịch Sử Đồng Bộ</span>
+              <span>Bản lưu &amp; Lịch sử</span>
             </button>
           </div>
 
-          {/* --------------------------------------------------------- */}
-          {/* TAB 1: DỮ LIỆU TAB KHÁCH & PHÂN TÍCH CẤU TRÚC             */}
-          {/* --------------------------------------------------------- */}
-          {activeTab === "tabs" && (
+          {/* TAB 1: BẢNG ĐỐI SOÁT KHÁCH */}
+          {activeTab === "overview" && (
             <div className="space-y-5">
-              {/* Sub-view switcher */}
-              <div className="flex flex-wrap items-center gap-2 border-b border-[#282828] pb-3">
-                <button
-                  type="button"
-                  onClick={() => setSubTab("overview")}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                    subTab === "overview"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
-                  }`}
-                >
-                  Danh Sách Tab Khách ({customerTabs.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSubTab("analyzer")}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                    subTab === "analyzer"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
-                  }`}
-                >
-                  Phân Tích Cấu Trúc Trực Tiếp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSubTab("setup")}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                    subTab === "setup"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
-                  }`}
-                >
-                  Thiết Lập Khách Hàng (Customer Setup)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSubTab("review")}
-                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                    subTab === "review"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
-                  }`}
-                >
-                  Rà Soát Liên Kết Đa Kỳ
-                </button>
-              </div>
-
-              {/* Sub-view 1: Overview Customer Tabs */}
-              {subTab === "overview" && (
+              {true && (
                 <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 shadow-xl backdrop-blur-md space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
@@ -1427,7 +1333,13 @@ export default function SheetsPage() {
                                   {c.tab_source_totals?.fee?.formatted_value ?? "—"}
                                 </td>
 
-                                <td className="p-3 font-mono font-semibold text-white">
+                                <td
+                                  className={`p-3 font-mono tabular-nums font-semibold ${
+                                    Number(c.linked_summary_rows?.[0]?.closing_balance_value ?? 0) < 0
+                                      ? "text-rose-400"
+                                      : "text-white"
+                                  }`}
+                                >
                                   {c.linked_summary_rows?.[0]?.closing_balance_value != null
                                     ? `${formatVnd(c.linked_summary_rows[0].closing_balance_value)} đ`
                                     : "—"}
@@ -1470,9 +1382,53 @@ export default function SheetsPage() {
                   )}
                 </div>
               )}
+            </div>
+          )}
 
-              {/* Sub-view 2: Live Analyzer & Structure Proposals */}
-              {subTab === "analyzer" && (
+          {/* TAB 3: THIẾT LẬP & CẤU TRÚC */}
+          {activeTab === "setup" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center gap-2 border-b border-[#282828] pb-3">
+                <button
+                  type="button"
+                  onClick={() => setSetupSection("setup")}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    setupSection === "setup"
+                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                  }`}
+                >
+                  Thiết Lập Khách Hàng (Customer Setup)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSetupSection("analyzer")}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    setupSection === "analyzer"
+                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                  }`}
+                >
+                  Phân Tích Cấu Trúc Trực Tiếp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSetupSection("review")}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    setupSection === "review"
+                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                  }`}
+                >
+                  Rà Soát Liên Kết Đa Kỳ
+                </button>
+              </div>
+
+              {setupSection === "setup" && (
+                <CustomerSetup activeSourceId={selected ? selected.id : null} />
+              )}
+              {setupSection === "review" && <LinkReview />}
+              {setupSection === "analyzer" && (
                 <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 shadow-xl backdrop-blur-md space-y-5">
                   <div>
                     <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -1771,14 +1727,6 @@ export default function SheetsPage() {
                   )}
                 </div>
               )}
-
-              {/* Sub-view 3: Customer Setup */}
-              {subTab === "setup" && (
-                <CustomerSetup activeSourceId={selected ? selected.id : null} />
-              )}
-
-              {/* Sub-view 4: Link Review */}
-              {subTab === "review" && <LinkReview />}
             </div>
           )}
 
@@ -1895,8 +1843,8 @@ export default function SheetsPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setActiveTab("tabs");
-                                    setSubTab("setup");
+                                    setActiveTab("setup");
+                                    setSetupSection("setup");
                                   }}
                                   className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-300"
                                 >
@@ -2178,14 +2126,8 @@ export default function SheetsPage() {
                   </div>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* --------------------------------------------------------- */}
-          {/* TAB 4: LỊCH SỬ ĐỒNG BỘ (SYNC HISTORY)                     */}
-          {/* --------------------------------------------------------- */}
-          {activeTab === "history" && (
-            <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-4">
+              <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#282828] pb-3">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -2279,6 +2221,7 @@ export default function SheetsPage() {
                   )}
                 </div>
               )}
+            </div>
             </div>
           )}
         </section>

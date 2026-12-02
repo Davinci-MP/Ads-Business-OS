@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Empty, ErrorNotice, Metric, Modal, PageHeading } from "../../components/admin-ui";
 import { fetchJson, postJson } from "../../lib/api";
+import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 
 type StaffSummary = {
   active_staff_count: number;
@@ -50,6 +51,7 @@ function fmtMoney(val: string | number) {
 }
 
 export default function StaffCrmPage() {
+  const { getPageCache, setPageCache } = useUiPreferences();
   const [month, setMonth] = useState(currentMonthVn);
   const [data, setData] = useState<StaffOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,18 +70,27 @@ export default function StaffCrmPage() {
   const [baseSalary, setBaseSalary] = useState("0");
   const [note, setNote] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (force = false) => {
+    const cacheKey = `staff:${month}`;
+    const cached = getPageCache<StaffOverviewResponse>(cacheKey);
+    if (cached && !force) {
+      setData(cached.data);
+      setLoading(false);
+      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) return;
+    } else if (!cached) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await fetchJson<StaffOverviewResponse>(`/staff-crm?month=${encodeURIComponent(month)}`);
       setData(res);
+      setPageCache(cacheKey, res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể tải danh sách nhân viên.");
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [month, getPageCache, setPageCache]);
 
   useEffect(() => {
     void load();
