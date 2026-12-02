@@ -1,5 +1,9 @@
 """Tests cho SMIT Synced Ad Accounts, Customer Assignment (1-Click & Bulk) và 4 SMIT Load Modes."""
 
+from datetime import datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -14,6 +18,7 @@ from app.services.via_manager import (
     bulk_assign_ad_accounts_customer,
     get_ads_check_explorer_data,
 )
+from app.services.app_settings import set_customer_fee_for_month
 
 
 from app.models.extension_remote import CampaignDraft, RemoteViaCommand
@@ -219,6 +224,20 @@ def test_assign_single_customer_persists(db: Session, test_data):
     res_unassign = assign_ad_account_customer(session=db, act_id="101", customer_id=None)
     assert res_unassign["customer_id"] is None
     assert res_unassign["is_assigned"] is False
+
+
+def test_assign_uses_current_month_fee_override(db: Session, test_data):
+    """Phí tháng hiện tại (5%) thắng fee_rate mặc định của khách (4%) khi gán TKQC."""
+    customer = test_data["cust2"]
+    month = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+    assert customer.fee_rate == Decimal("0.0400")
+    set_customer_fee_for_month(db, customer.id, month, Decimal("0.05"), updated_by="test")
+
+    assign_ad_account_customer(session=db, act_id="101", customer_id=customer.id)
+    db_acc = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == "101"))
+
+    assert db_acc is not None
+    assert db_acc.service_fee_rate == Decimal("0.0500")
 
 
 def test_bulk_assign_customer(db: Session, test_data):

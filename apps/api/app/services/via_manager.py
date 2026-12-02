@@ -44,6 +44,7 @@ from app.models.customer import Customer, utcnow
 from app.models.extension_remote import ExtensionClientKey
 from app.models.via import AdAccountSnapshot, SyncedAdAccount, SyncedBM, SyncedPage, ViaProfile
 from app.services.auto_fulfillment import save_or_update_client_bm_preference
+from app.services.app_settings import get_customer_fee_for_month
 
 logger = logging.getLogger(__name__)
 
@@ -3083,6 +3084,10 @@ def assign_ad_account_customer(
         if not customer:
             raise ValueError(f"Không tìm thấy khách hàng ID {customer_id}")
         synced_acc.customer_id = customer.id
+        current_month_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+        synced_acc.service_fee_rate = get_customer_fee_for_month(
+            session, customer.id, current_month_vn, customer.fee_rate
+        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     else:
         synced_acc.customer_id = None
 

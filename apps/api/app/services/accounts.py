@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.models import Approval, AuditLog, AdAccount, AdAccountAssignment, Customer, SyncedAdAccount
 from app.models.ad_account import ACCOUNT_ACTIVE, ACCOUNT_REPLACED
 from app.models.customer import utcnow
+from app.services.app_settings import get_customer_fee_for_month
 
 
 class AccountError(Exception):
@@ -425,6 +427,10 @@ def set_customer_synced_accounts(
         if account.customer_id != customer_id:
             account.customer_id = customer_id
             mirror_assignment(account, customer_id)
+        current_month_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+        account.service_fee_rate = get_customer_fee_for_month(
+            session, customer.id, current_month_vn, customer.fee_rate
+        ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
     _audit(session, actor, "customer_accounts_replaced", "customer", str(customer_id), {
         "act_ids": clean_ids,
