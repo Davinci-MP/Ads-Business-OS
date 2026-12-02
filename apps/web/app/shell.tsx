@@ -164,8 +164,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                       fontWeight: 700,
                       border: "none",
                       cursor: "pointer",
-                      background: active ? "var(--text)" : "transparent",
-                      color: active ? "var(--surface)" : "var(--muted)",
+                      background: active ? "#2563eb" : "#f1f5f9",
+                      color: active ? "#ffffff" : "#334155",
                     }}
                   >
                     {curr}

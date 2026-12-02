@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Empty, ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
+import { DateRangePicker, todayInHCM } from "../../components/DateRangePicker";
 import { SpendChart } from "../../components/spend-chart";
 import { useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
@@ -136,17 +137,19 @@ function KpiCard({
 
 export default function DashboardPage() {
   const { prefs, displayCurrency, fxRates, updatePreferences } = useUiPreferences();
-  const [selectedDate, setSelectedDate] = useState<string>(() => prefs.dashboard_date || todayInVietnam());
+  const [dateFrom, setDateFrom] = useState<string>(() => prefs.dashboard_date_from || prefs.dashboard_date || todayInHCM());
+  const [dateTo, setDateTo] = useState<string>(() => prefs.dashboard_date_to || prefs.dashboard_date || todayInHCM());
   const [filter, setFilter] = useState<FilterKey>("last30");
   const [customFrom, setCustomFrom] = useState(todayInVietnam());
   const [customTo, setCustomTo] = useState(todayInVietnam());
   const [currency, setCurrency] = useState("USD");
 
   useEffect(() => {
-    if (prefs.dashboard_date && prefs.dashboard_date !== selectedDate) {
-      setSelectedDate(prefs.dashboard_date);
-    }
-  }, [prefs.dashboard_date]);
+    const nextFrom = prefs.dashboard_date_from || prefs.dashboard_date;
+    const nextTo = prefs.dashboard_date_to || prefs.dashboard_date;
+    if (nextFrom && nextFrom !== dateFrom) setDateFrom(nextFrom);
+    if (nextTo && nextTo !== dateTo) setDateTo(nextTo);
+  }, [prefs.dashboard_date, prefs.dashboard_date_from, prefs.dashboard_date_to]);
 
   useEffect(() => {
     setCurrency(displayCurrency);
@@ -156,6 +159,9 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [debtSearch, setDebtSearch] = useState("");
+  const [spendModalOpen, setSpendModalOpen] = useState(false);
+  const [spendGroupMode, setSpendGroupMode] = useState<"account" | "customer">("customer");
+  const [spendSearch, setSpendSearch] = useState("");
   const [data, setData] = useState<OperationalDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -185,9 +191,8 @@ export default function DashboardPage() {
     const controller = new AbortController();
     activeController.current = controller;
     const query = new URLSearchParams();
-    if (selectedDate) query.set("date", selectedDate);
-    if (range.date_from) query.set("date_from", range.date_from);
-    if (range.date_to) query.set("date_to", range.date_to);
+    if (dateFrom) query.set("date_from", dateFrom);
+    if (dateTo) query.set("date_to", dateTo);
     setLoading(true);
     setError(null);
     void fetchJson<OperationalDashboard>(`/dashboard/operational${query.size ? `?${query}` : ""}`, {
@@ -225,7 +230,7 @@ export default function DashboardPage() {
       .then((bills) => setPendingBills(bills || []))
       .catch(() => undefined);
     return controller;
-  }, [range.date_from, range.date_to, selectedDate]);
+  }, [dateFrom, dateTo]);
 
   useEffect(() => {
     const controller = reload();
@@ -320,21 +325,19 @@ export default function DashboardPage() {
         description="Số liệu DB-first theo TKQC đang gán cho khách hàng; giữ riêng từng tiền tệ."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-              <span>Ngày KPI:</span>
-              <input
-                type="date"
-                aria-label="Chọn ngày xem KPI"
-                value={selectedDate}
-                max={todayInVietnam()}
-                onChange={(e) => {
-                  const next = e.target.value || todayInVietnam();
-                  setSelectedDate(next);
-                  void updatePreferences({ dashboard_date: next });
-                }}
-                className="bg-transparent text-xs font-bold outline-none"
-              />
-            </label>
+            <DateRangePicker
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              onApply={(next) => {
+                setDateFrom(next.dateFrom);
+                setDateTo(next.dateTo);
+                void updatePreferences({
+                  dashboard_date_from: next.dateFrom,
+                  dashboard_date_to: next.dateTo,
+                  dashboard_date: next.dateTo,
+                });
+              }}
+            />
             {lastUpdatedAt && (
               <span className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 Cập nhật: {lastUpdatedAt}
@@ -376,29 +379,57 @@ export default function DashboardPage() {
 
       {/* Tầng 2: Hàng KPI lõi (5 thẻ gọn, tabular-nums) */}
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <KpiCard
-          label={selectedDate === todayInVietnam() ? "Chi tiêu hôm nay" : `Chi tiêu ngày ${selectedDate}`}
-          value={
-            initialLoading
-              ? "—"
-              : verified
-              ? formatMoney(sumConvertedAmounts(metrics?.today_spend_by_currency, displayCurrency, fxRates), displayCurrency)
-              : "Chưa xác minh"
-          }
-          note={`${selectedDate || data?.business_date || "—"} · ${displayCurrency} · ${verified ? "Meta Verified" : "Mock/Chưa live"}`}
-          tone={verified ? "emerald" : "amber"}
-        />
-        <KpiCard
-          label={selectedDate === todayInVietnam() ? "Phí dịch vụ hôm nay" : `Phí dịch vụ ${selectedDate}`}
-          value={
-            initialLoading
-              ? "—"
-              : verified
-              ? formatMoney(sumConvertedAmounts(metrics?.fee_by_currency, displayCurrency, fxRates), displayCurrency)
-              : "Chưa xác minh"
-          }
-          note={`Theo tỷ lệ phí từng khách · ${displayCurrency}`}
-        />
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setSpendModalOpen(true)}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSpendModalOpen(true); } }}
+          className="cursor-pointer transition hover:opacity-95"
+        >
+          <KpiCard
+            label={
+              dateFrom === dateTo
+                ? dateFrom === todayInVietnam()
+                  ? "Chi tiêu hôm nay"
+                  : `Chi tiêu ngày ${dateFrom}`
+                : `Chi tiêu (${dateFrom} → ${dateTo})`
+            }
+            value={
+              initialLoading
+                ? "—"
+                : verified
+                ? formatMoney(sumConvertedAmounts(metrics?.today_spend_by_currency, displayCurrency, fxRates), displayCurrency)
+                : "Chưa xác minh"
+            }
+            note={`${displayCurrency} · ${verified ? "Meta Verified" : "Mock/Chưa live"} · Bấm xem chi tiết →`}
+            tone={verified ? "emerald" : "amber"}
+          />
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setSpendModalOpen(true)}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSpendModalOpen(true); } }}
+          className="cursor-pointer transition hover:opacity-95"
+        >
+          <KpiCard
+            label={
+              dateFrom === dateTo
+                ? dateFrom === todayInVietnam()
+                  ? "Phí dịch vụ hôm nay"
+                  : `Phí dịch vụ ${dateFrom}`
+                : "Phí dịch vụ"
+            }
+            value={
+              initialLoading
+                ? "—"
+                : verified
+                ? formatMoney(sumConvertedAmounts(metrics?.fee_by_currency, displayCurrency, fxRates), displayCurrency)
+                : "Chưa xác minh"
+            }
+            note={`Theo tỷ lệ phí từng khách · ${displayCurrency} · Bấm xem chi tiết →`}
+          />
+        </div>
         <div
           role="button"
           tabIndex={0}
@@ -1023,7 +1054,7 @@ export default function DashboardPage() {
       {debtModalOpen && (
         <Modal
           title={`Chi tiết Dư nợ / Ngưỡng ${data?.debt_threshold_accounts?.length ?? metrics?.assigned_accounts ?? 0} TKQC hoạt động`}
-          className="w-full max-w-4xl"
+          className="admin-modal-wide"
           onClose={() => setDebtModalOpen(false)}
         >
           <div className="space-y-3">
@@ -1088,6 +1119,201 @@ export default function DashboardPage() {
                         </tr>
                       );
                     })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {spendModalOpen && (
+        <Modal
+          title={`Chi tiết Chi tiêu (${dateFrom} → ${dateTo})`}
+          className="admin-modal-wide"
+          onClose={() => setSpendModalOpen(false)}
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setSpendGroupMode("customer")}
+                  className={`rounded-md px-3 py-1 text-xs font-bold ${
+                    spendGroupMode === "customer"
+                      ? "bg-[#2563eb] text-white"
+                      : "text-slate-700 dark:text-slate-200"
+                  }`}
+                >
+                  Theo Khách hàng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSpendGroupMode("account")}
+                  className={`rounded-md px-3 py-1 text-xs font-bold ${
+                    spendGroupMode === "account"
+                      ? "bg-[#2563eb] text-white"
+                      : "text-slate-700 dark:text-slate-200"
+                  }`}
+                >
+                  Từng TKQC
+                </button>
+              </div>
+              <input
+                type="search"
+                placeholder="Tìm theo tên khách, ID TKQC hoặc tên TKQC..."
+                value={spendSearch}
+                onChange={(e) => setSpendSearch(e.target.value)}
+                className="min-w-[240px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div className="max-h-[60vh] overflow-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="text-left">Khách hàng</th>
+                    {spendGroupMode === "account" && <th className="text-left">ID &amp; Tên TKQC</th>}
+                    <th className="text-right">Chi tiêu Meta ({displayCurrency})</th>
+                    <th className="text-right">Phí dịch vụ ({displayCurrency})</th>
+                    <th className="text-right">Chi tiêu Sheet ({displayCurrency})</th>
+                    <th className="text-right">Chênh lệch ({displayCurrency})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(() => {
+                    const q = spendSearch.trim().toLowerCase();
+                    const plainQ = plainAccountId(q);
+                    const rawRows = (data?.spend_breakdown_accounts || []).filter((item) => {
+                      if (!q) return true;
+                      const hay = `${item.customer_name} ${plainAccountId(item.meta_ad_account_id)} ${item.account_name}`.toLowerCase();
+                      return hay.includes(q) || hay.includes(plainQ);
+                    });
+
+                    if (spendGroupMode === "customer") {
+                      const grouped = new Map<
+                        number,
+                        {
+                          customer_id: number;
+                          customer_name: string;
+                          account_count: number;
+                          spend_vnd: number;
+                          fee_vnd: number;
+                          sheet_vnd: number | null;
+                        }
+                      >();
+                      for (const item of rawRows) {
+                        const cur = grouped.get(item.customer_id) || {
+                          customer_id: item.customer_id,
+                          customer_name: item.customer_name,
+                          account_count: 0,
+                          spend_vnd: 0,
+                          fee_vnd: 0,
+                          sheet_vnd: null,
+                        };
+                        cur.account_count += 1;
+                        cur.spend_vnd += item.spend_vnd ? Number(item.spend_vnd) : convertAmount(item.spend_native, item.currency, "VND", fxRates);
+                        cur.fee_vnd += item.service_fee_vnd ? Number(item.service_fee_vnd) : 0;
+                        if (item.sheet_spend_vnd !== null) {
+                          cur.sheet_vnd = (cur.sheet_vnd ?? 0) + Number(item.sheet_spend_vnd);
+                        }
+                        grouped.set(item.customer_id, cur);
+                      }
+                      const list = [...grouped.values()].sort((a, b) => b.spend_vnd - a.spend_vnd);
+                      if (!list.length) {
+                        return (
+                          <tr>
+                            <td colSpan={5} className="py-6 text-center text-slate-500">
+                              Chưa có dữ liệu chi tiêu trong khoảng ngày đã chọn.
+                            </td>
+                          </tr>
+                        );
+                      }
+                      return list.map((row) => {
+                        const spendDisp = convertAmount(row.spend_vnd, "VND", displayCurrency, fxRates);
+                        const feeDisp = convertAmount(row.fee_vnd, "VND", displayCurrency, fxRates);
+                        const sheetDisp = row.sheet_vnd !== null ? convertAmount(row.sheet_vnd, "VND", displayCurrency, fxRates) : null;
+                        const diffDisp = sheetDisp !== null ? spendDisp - sheetDisp : null;
+                        return (
+                          <tr key={row.customer_id}>
+                            <td>
+                              <Link href={`/customers/${row.customer_id}`} className="font-semibold text-sky-600 hover:underline">
+                                {row.customer_name}
+                              </Link>
+                              <div className="text-[11px] text-slate-500">{row.account_count} TKQC</div>
+                            </td>
+                            <td className="mono text-right tabular-nums font-bold">{formatMoney(spendDisp, displayCurrency)}</td>
+                            <td className="mono text-right tabular-nums">{formatMoney(feeDisp, displayCurrency)}</td>
+                            <td className="mono text-right tabular-nums">
+                              {sheetDisp !== null ? formatMoney(sheetDisp, displayCurrency) : "—"}
+                            </td>
+                            <td
+                              className={`mono text-right tabular-nums font-bold ${
+                                diffDisp !== null && Math.abs(diffDisp) > 0
+                                  ? "text-rose-600"
+                                  : "text-emerald-600"
+                              }`}
+                            >
+                              {diffDisp !== null ? formatMoney(diffDisp, displayCurrency) : "—"}
+                            </td>
+                          </tr>
+                        );
+                      });
+                    }
+
+                    if (!rawRows.length) {
+                      return (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-slate-500">
+                            Chưa có dữ liệu chi tiêu trong khoảng ngày đã chọn.
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return rawRows.map((item) => {
+                      const spendDisp =
+                        item.spend_vnd !== null
+                          ? convertAmount(item.spend_vnd, "VND", displayCurrency, fxRates)
+                          : convertAmount(item.spend_native, item.currency, displayCurrency, fxRates);
+                      const feeDisp =
+                        item.service_fee_vnd !== null
+                          ? convertAmount(item.service_fee_vnd, "VND", displayCurrency, fxRates)
+                          : 0;
+                      const sheetDisp =
+                        item.sheet_spend_vnd !== null
+                          ? convertAmount(item.sheet_spend_vnd, "VND", displayCurrency, fxRates)
+                          : null;
+                      const diffDisp =
+                        item.diff_vnd !== null
+                          ? convertAmount(item.diff_vnd, "VND", displayCurrency, fxRates)
+                          : null;
+                      return (
+                        <tr key={`${item.customer_id}-${item.meta_ad_account_id}`}>
+                          <td>
+                            <Link href={`/customers/${item.customer_id}`} className="font-semibold text-sky-600 hover:underline">
+                              {item.customer_name}
+                            </Link>
+                          </td>
+                          <td>
+                            <div className="mono font-bold">{plainAccountId(item.meta_ad_account_id)}</div>
+                            <div className="text-[11px] text-slate-500 truncate max-w-[180px]">{item.account_name}</div>
+                          </td>
+                          <td className="mono text-right tabular-nums font-bold">{formatMoney(spendDisp, displayCurrency)}</td>
+                          <td className="mono text-right tabular-nums">{formatMoney(feeDisp, displayCurrency)}</td>
+                          <td className="mono text-right tabular-nums">
+                            {sheetDisp !== null ? formatMoney(sheetDisp, displayCurrency) : "—"}
+                          </td>
+                          <td
+                            className={`mono text-right tabular-nums font-bold ${
+                              diffDisp !== null && Math.abs(diffDisp) > 0
+                                ? "text-rose-600"
+                                : "text-emerald-600"
+                            }`}
+                          >
+                            {diffDisp !== null ? formatMoney(diffDisp, displayCurrency) : "—"}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
                 </tbody>
               </table>
             </div>

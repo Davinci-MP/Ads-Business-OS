@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 13) — Nâng cấp /dashboard, DateRangePicker kiểu Meta, Modal Chi tiêu & Sidebar
+
+- `apps/api/app/connectors/meta.py` & `apps/api/app/services/via_manager.py`: Thêm `get_single_account_billing_cycle` và gọi fallback nhẹ trong `sync_assigned_live_accounts_batch_insights` cho các TKQC `LIVE` đã gán khách có `threshold_amount <= 0` (hỗ trợ `adspaymentcycle.data[0].threshold_amount` và `adspaymentcycle.threshold_amount`, `funding_source_details`, `is_prepay_account`).
+- `apps/api/app/services/dashboard.py`: Mở rộng `operational_dashboard` hỗ trợ khoảng ngày `date_from` → `date_to` (tương thích ngược `date`), trả thêm `spend_breakdown_accounts` (`customer_id`, `customer_name`, `meta_ad_account_id` số thuần, `spend_native`, `spend_vnd`, `service_fee_vnd`, `fee_rate`, `sheet_spend_vnd`, `diff_vnd` dùng `Decimal` + `ROUND_HALF_UP`).
+- Frontend: Tạo `apps/web/components/DateRangePicker.tsx` kiểu Meta Ads Manager (2 tháng song song, preset nhanh, múi giờ TP.HCM, lưu `dashboard_date_from`/`dashboard_date_to` vào `ui_preferences`); nâng cấp `apps/web/app/dashboard/page.tsx` với thẻ Chi tiêu & Phí dịch vụ bấm được mở Modal chi tiết theo Khách hàng / từng TKQC; thêm `.admin-modal-wide` (`admin.css`) cho cả 2 Modal; sửa tương phản nút `VND | USD` ở `shell.tsx` và nhóm `sidebar.tsx` thành 4 nhóm rõ ràng.
+- Kiểm thử: `pytest` cho `test_import_smoke.py`, `test_dashboard_date_range_and_billing_fallback.py`, `test_dashboard_assigned_scope_and_multi_telegram.py` đạt; `npx.cmd tsc --noEmit` và `npm.cmd run build` đạt.
+
 ## Cập nhật 2026-12-02 (lần 12) — Nâng cấp AI Copilot đọc dữ liệu thật CRM & Fallback 429 Gemini
 
 - `apps/api/app/services/ai/tools/staff_tools.py`: Sửa `get_vias_status` và `get_system_overview` dùng đúng cột `ViaProfile` (`uid_live_status`, `token_status`, `profile_name`, `ad_account_count`, `bm_count`, `page_count`); nối `get_system_overview` và `get_ad_accounts` vào `SyncedAdAccount` (tổng `LIVE`/`DIE`/hạn chế, `spend_today`, `balance`, `threshold_amount` theo tiền tệ & VND qua `Decimal` + `ROUND_HALF_UP`, bỏ tiền tố `act_` qua `format_plain_account_id`); bổ sung `audit_crm_anomalies` (rà soát `spend_recon_summary:{month}` `MISMATCH`, VIA `DIE`/hết hạn token, Sheet `PARTIAL`/lỗi, `TopupSubmission` `PENDING`) và `read_customer_telegram_tasks` (`TelegramMessage` `INBOUND` chưa đọc với `allow_bot_inbox=True`).
