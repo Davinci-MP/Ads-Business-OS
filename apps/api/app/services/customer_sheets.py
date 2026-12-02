@@ -463,6 +463,73 @@ def sync_internal_sheet_links(
     }
 
 
+def parse_flexible_sheet_date(raw: Any, default_year: Optional[int] = None) -> Optional[str]:
+    """Parse linh hoạt các định dạng ngày trên Google Sheets: 1/12, 01/12, 1/12/2026, 01/12/2026, 1-12, 2026-12-01 và serial date."""
+    import re as _re
+    from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
+    from decimal import Decimal as _Decimal
+    from zoneinfo import ZoneInfo as _ZoneInfo
+
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, _date) and not isinstance(raw, _datetime):
+        return raw.isoformat()
+    if isinstance(raw, _datetime):
+        return raw.date().isoformat()
+    if isinstance(raw, (int, float, _Decimal)):
+        try:
+            serial = int(float(raw))
+            if 20000 <= serial <= 90000:
+                return (_datetime(1899, 12, 30) + _timedelta(days=serial)).date().isoformat()
+        except (OverflowError, ValueError):
+            return None
+        return None
+
+    text = str(raw).strip()
+    if not text:
+        return None
+
+    # Serial dạng chuỗi số thuần (vd "46357")
+    if _re.fullmatch(r"\d{5}(?:\.\d+)?", text):
+        try:
+            serial = int(float(text))
+            if 20000 <= serial <= 90000:
+                return (_datetime(1899, 12, 30) + _timedelta(days=serial)).date().isoformat()
+        except (OverflowError, ValueError):
+            pass
+
+    # ISO YYYY-MM-DD (hoặc YYYY/MM/DD)
+    m_iso = _re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$", text)
+    if m_iso:
+        try:
+            return _date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).isoformat()
+        except ValueError:
+            return None
+
+    # DD/MM/YYYY hoặc D/M/YYYY hoặc DD-MM-YYYY
+    m_dmy = _re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$", text)
+    if m_dmy:
+        d_val, m_val, y_val = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        if y_val < 100:
+            y_val += 2000
+        try:
+            return _date(y_val, m_val, d_val).isoformat()
+        except ValueError:
+            return None
+
+    # D/M, DD/MM, D-M, DD-MM (không có năm)
+    m_dm = _re.match(r"^(\d{1,2})[-/](\d{1,2})$", text)
+    if m_dm:
+        d_val, m_val = int(m_dm.group(1)), int(m_dm.group(2))
+        yr = default_year or _datetime.now(_ZoneInfo("Asia/Ho_Chi_Minh")).year
+        try:
+            return _date(yr, m_val, d_val).isoformat()
+        except ValueError:
+            return None
+
+    return None
+
+
 def format_plain_account_id(raw: Any) -> str:
     """Bỏ tiền tố act_ khi hiển thị ID TKQC cho người dùng."""
     text = str(raw or "").strip()

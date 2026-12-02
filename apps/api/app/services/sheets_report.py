@@ -108,6 +108,8 @@ def _exact_json(value: Any) -> Any:
 def _date_value(cell: dict[str, Any] | None) -> str | None:
     if not cell:
         return None
+    from app.services.customer_sheets import parse_flexible_sheet_date
+
     value = cell.get("value")
     if (
         isinstance(value, (int, float, Decimal))
@@ -118,12 +120,7 @@ def _date_value(cell: dict[str, Any] | None) -> str | None:
             return (datetime(1899, 12, 30) + timedelta(days=int(value))).date().isoformat()
         except (OverflowError, ValueError):
             return None
-    if isinstance(value, str):
-        try:
-            return date.fromisoformat(value.strip()).isoformat()
-        except ValueError:
-            return None
-    return None
+    return parse_flexible_sheet_date(value)
 
 
 def _source_cells(row: dict[str, Any]) -> dict[str, dict[str, Any]]:

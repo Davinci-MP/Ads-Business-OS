@@ -49,9 +49,15 @@ export function Modal({ title, onClose, className, children }: { title: string; 
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const cancel = (e: Event) => { e.preventDefault(); close.current(); };
     dialog?.addEventListener("cancel", cancel);
-    return () => { dialog?.removeEventListener("cancel", cancel); dialog?.close(); };
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      dialog?.removeEventListener("cancel", cancel);
+      dialog?.close();
+    };
   }, []);
-  return <dialog ref={ref} className={`admin-modal ${className || ""}`.trim()} aria-labelledby="modal-title" onClick={e => { if (e.target === ref.current) onClose(); }}><div className="modal-heading"><h2 id="modal-title">{title}</h2><button className="btn icon-btn" type="button" aria-label="Đóng hộp thoại" onClick={onClose}><MonoIcon name="close" /></button></div>{children}</dialog>;
+  return <dialog ref={ref} className={`admin-modal ${className || ""}`.trim()} aria-labelledby="modal-title" onClick={e => { if (e.target === ref.current) onClose(); }}><div className="modal-heading shrink-0"><h2 id="modal-title">{title}</h2><button className="btn icon-btn" type="button" aria-label="Đóng hộp thoại" onClick={onClose}><MonoIcon name="close" /></button></div>{children}</dialog>;
 }

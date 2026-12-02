@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type DateRangeValue = {
   dateFrom: string;
@@ -127,6 +128,7 @@ export function DateRangePicker({
 }) {
   const today = useMemo(() => todayInHCM(), []);
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [draftFrom, setDraftFrom] = useState(dateFrom || today);
   const [draftTo, setDraftTo] = useState(dateTo || today);
   const [pickingEnd, setPickingEnd] = useState(false);
@@ -136,7 +138,18 @@ export function DateRangePicker({
     const base = parseYM(dateTo || today);
     return addMonths(base, -1);
   });
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number }>({
+    top: 80,
+    left: 24,
+    width: 710,
+  });
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     setDraftFrom(dateFrom || today);
@@ -144,16 +157,62 @@ export function DateRangePicker({
     setActivePreset(detectPreset(dateFrom || today, dateTo || today, today));
   }, [dateFrom, dateTo, today]);
 
+  const updatePosition = useCallback(() => {
+    if (!triggerRef.current || typeof window === "undefined") return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const popupWidth = Math.min(710, vw - margin * 2);
+    const estHeight = popupRef.current?.offsetHeight || 420;
+
+    let left = rect.right - popupWidth;
+    if (left < margin) left = rect.left;
+    if (left + popupWidth > vw - margin) left = vw - popupWidth - margin;
+    if (left < margin) left = margin;
+
+    let top = rect.bottom + 8;
+    if (top + estHeight > vh - margin && rect.top - estHeight - 8 >= margin) {
+      top = rect.top - estHeight - 8;
+    } else if (top + estHeight > vh - margin) {
+      top = Math.max(margin, vh - estHeight - margin);
+    }
+
+    setCoords({ top, left, width: popupWidth });
+  }, []);
+
   useEffect(() => {
     if (!open) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popupRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [open]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const handleViewportChange = () => updatePosition();
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("scroll", handleViewportChange, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("scroll", handleViewportChange, true);
+    };
+  }, [open, updatePosition]);
 
   const rightYM = useMemo(() => addMonths(leftYM, 1), [leftYM]);
   const years = useMemo(() => {
@@ -205,7 +264,7 @@ export function DateRangePicker({
   const renderMonth = (ym: { year: number; month: number }, isLeft: boolean) => {
     const cells = buildMonthDays(ym.year, ym.month);
     return (
-      <div className="w-[244px]">
+      <div className="w-[236px]">
         <div className="mb-2 flex items-center justify-between gap-1">
           {isLeft ? (
             <button
@@ -299,19 +358,38 @@ export function DateRangePicker({
   };
 
   return (
-    <div ref={containerRef} className="relative inline-block">
+    <div className="relative inline-block">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+        className="btn flex items-center gap-2 text-xs font-bold"
+        style={{
+          background: "var(--surface-2)",
+          color: "var(--ink)",
+          borderColor: "var(--line)",
+        }}
       >
         <span aria-hidden="true">📅</span>
         <span className="tabular-nums">{buttonLabel}</span>
-        <span className="text-[10px] text-slate-500">▾</span>
+        <span className="text-[10px] opacity-70">▾</span>
       </button>
 
-      {open && (
-        <div className="absolute right-0 z-50 mt-2 w-[min(710px,calc(100vw-2rem))] rounded-xl border border-slate-300 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      {open && mounted && createPortal(
+        <div
+          ref={popupRef}
+          style={{
+            position: "fixed",
+            top: `${coords.top}px`,
+            left: `${coords.left}px`,
+            width: `${coords.width}px`,
+            zIndex: 9999,
+            background: "var(--surface)",
+            color: "var(--ink)",
+            borderColor: "var(--line)",
+          }}
+          className="max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border p-4 shadow-2xl"
+        >
           <div className="flex flex-col gap-4 md:flex-row">
             {/* Cột trái: Preset nhanh */}
             <div className="w-full shrink-0 border-b border-slate-200 pb-3 md:w-44 md:border-b-0 md:border-r md:pb-0 md:pr-3 dark:border-slate-800">
@@ -396,7 +474,8 @@ export function DateRangePicker({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
