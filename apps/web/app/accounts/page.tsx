@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   API_BASE,
   bulkAssignAccountsCustomer,
@@ -24,7 +25,14 @@ import { MonoIcon } from "@/components/mono-icon";
 import ShareBmAccountsModal from "@/components/ShareBmAccountsModal";
 import RawViaImportModal from "@/components/RawViaImportModal";
 
-type CustomerRef = { id: number; name: string; fee_rate?: string; telegram_chat_id?: string | null };
+type CustomerRef = {
+  id: number;
+  name: string;
+  fee_rate?: string;
+  monthly_fee_rate?: string;
+  effective_fee_rate?: string;
+  telegram_chat_id?: string | null;
+};
 type SyncedBMRef = { id: number; bm_id: string; name: string };
 
 const TIMEZONES = [
@@ -60,6 +68,20 @@ function ensureArray<T>(val: unknown): T[] {
   return [];
 }
 
+type AccountStatusKind = "LIVE" | "DEBT" | "DIE" | "OTHER";
+
+function getAccountStatusKind(account: Pick<SyncedAdAccount, "account_status" | "status_dot" | "disable_reason" | "balance">): AccountStatusKind {
+  const rawStatus = String(account.account_status ?? "").trim().toUpperCase();
+  const rawDot = String(account.status_dot ?? "").trim().toUpperCase();
+  const reason = String(account.disable_reason ?? "").trim().toUpperCase();
+  if (rawStatus === "3" || rawStatus === "UNSETTLED" || rawStatus === "DEBT" || rawDot === "UNSETTLED" || rawDot === "DEBT" || reason === "UNSETTLED" || reason === "RISK_PAYMENT" || Number(account.balance ?? 0) > 0) {
+    return "DEBT";
+  }
+  if (rawStatus === "2" || rawStatus === "DISABLED" || rawStatus === "DIE" || rawDot === "DIE") return "DIE";
+  if (rawStatus === "1" && rawDot !== "DIE") return "LIVE";
+  return "OTHER";
+}
+
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<SyncedAdAccount[]>([]);
   const [customers, setCustomers] = useState<CustomerRef[]>([]);
@@ -73,6 +95,9 @@ export default function AccountsPage() {
   const notify = useToast();
   const { displayCurrency, fxRates, getPageCache, setPageCache } = useUiPreferences();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [moreMenuPosition, setMoreMenuPosition] = useState({ top: 0, left: 0 });
+  const moreMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -241,6 +266,25 @@ export default function AccountsPage() {
     }
   };
 
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!moreMenuButtonRef.current?.contains(target) && !moreMenuRef.current?.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
+
   const handleInlineFee = async (account: SyncedAdAccount, value: string) => {
     const normalized = value.trim();
     const nextValue = normalized === "" ? null : Number(normalized);
@@ -358,11 +402,11 @@ export default function AccountsPage() {
     return accounts.filter((acc) => {
       // 1. Status Pill
       if (statusPill === "LIVE") {
-        if (!(acc.status_dot === "LIVE" || acc.account_status === 1)) return false;
+        if (getAccountStatusKind(acc) !== "LIVE") return false;
       } else if (statusPill === "DIE") {
-        if (!(acc.status_dot === "DIE" || acc.account_status === 2)) return false;
+        if (getAccountStatusKind(acc) !== "DIE") return false;
       } else if (statusPill === "UNSETTLED") {
-        if (!(acc.status_dot === "WARNING" || acc.account_status === 3 || (acc.balance || 0) > 0)) return false;
+        if (getAccountStatusKind(acc) !== "DEBT") return false;
       } else if (statusPill === "UNASSIGNED") {
         if (acc.customer_id != null) return false;
       } else if (statusPill === "ASSIGNED") {
@@ -410,9 +454,9 @@ export default function AccountsPage() {
   // Overall KPI counts
   const kpis = useMemo(() => {
     const total = accounts.length;
-    const live = accounts.filter((a) => a.status_dot === "LIVE" || a.account_status === 1).length;
-    const die = accounts.filter((a) => a.status_dot === "DIE" || a.account_status === 2).length;
-    const debt = accounts.filter((a) => a.status_dot === "WARNING" || a.account_status === 3 || (a.balance || 0) > 0).length;
+    const live = accounts.filter((a) => getAccountStatusKind(a) === "LIVE").length;
+    const die = accounts.filter((a) => getAccountStatusKind(a) === "DIE").length;
+    const debt = accounts.filter((a) => getAccountStatusKind(a) === "DEBT").length;
     const assignedAccounts = accounts.filter((a) => a.customer_id != null);
     const assigned = assignedAccounts.length;
     const unassigned = total - assigned;
@@ -544,13 +588,31 @@ export default function AccountsPage() {
           <div className="relative">
             <button
               type="button"
-              onClick={() => setMoreMenuOpen((v) => !v)}
+              ref={moreMenuButtonRef}
+              onClick={() => {
+                if (moreMenuOpen) {
+                  setMoreMenuOpen(false);
+                  return;
+                }
+                const rect = moreMenuButtonRef.current?.getBoundingClientRect();
+                if (rect) {
+                  setMoreMenuPosition({
+                    top: rect.bottom + 6,
+                    left: Math.max(8, rect.right - 208),
+                  });
+                }
+                setMoreMenuOpen(true);
+              }}
               className="flex items-center gap-1 bg-[#1f1f1f] hover:bg-[#282828] text-slate-200 px-3 py-2 rounded-lg text-xs font-bold border border-[#333333] transition"
             >
               Thao tác khác ▾
             </button>
-            {moreMenuOpen && (
-              <div className="absolute right-0 z-50 mt-1.5 w-52 rounded-xl border border-[#333333] bg-[#181818] p-1.5 shadow-2xl space-y-1">
+            {moreMenuOpen && typeof document !== "undefined" && createPortal(
+              <div
+                ref={moreMenuRef}
+                className="fixed z-[9999] w-52 rounded-xl border border-[#333333] bg-[#181818] p-1.5 shadow-2xl space-y-1"
+                style={{ top: moreMenuPosition.top, left: moreMenuPosition.left }}
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -581,7 +643,8 @@ export default function AccountsPage() {
                 >
                   {showLegacyTools ? "Thu gọn thêm thủ công" : "Thêm TK / Khách thủ công"}
                 </button>
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
         </div>
@@ -1007,9 +1070,8 @@ export default function AccountsPage() {
               ) : (
                 pageRows.map((acc, index) => {
                   const isChecked = selectedIds.includes(acc.act_id);
-                  const isLive = acc.status_dot === "LIVE" || acc.account_status === 1;
-                  const isDie = acc.status_dot === "DIE" || acc.account_status === 2;
-                  const hasDebt = (acc.balance || 0) > 0;
+                  const statusKind = getAccountStatusKind(acc);
+                  const hasDebt = statusKind === "DEBT";
 
                   return (
                     <tr
@@ -1035,25 +1097,25 @@ export default function AccountsPage() {
 
                       {/* 3. Trạng Thái Badge */}
                       <td className="py-3 px-3 whitespace-nowrap">
-                        {isLive ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/40 text-emerald-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        {statusKind === "DEBT" ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                            Cần thanh toán
+                          </span>
+                        ) : statusKind === "LIVE" ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             Hoạt động
                           </span>
-                        ) : isDie ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-950/80 border border-rose-500/40 text-rose-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                            Vô hiệu hóa
+                        ) : statusKind === "DIE" ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                            Die
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950/80 border border-amber-500/40 text-amber-400">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-700">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                             Tạm dừng
-                          </span>
-                        )}
-                        {hasDebt && (
-                          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                            NỢ
                           </span>
                         )}
                       </td>
@@ -1107,7 +1169,8 @@ export default function AccountsPage() {
                           max="100"
                           step="0.01"
                           disabled={busy}
-                          defaultValue={acc.service_fee_percent ?? (acc.customer_id ? Number(customers.find((customer) => customer.id === acc.customer_id)?.fee_rate || 0) * 100 : "")}
+                          key={`${acc.act_id}:${acc.customer_id ?? "unassigned"}:${acc.service_fee_percent ?? ""}`}
+                          defaultValue={acc.service_fee_percent ?? (acc.customer_id ? Number(customers.find((customer) => customer.id === acc.customer_id)?.monthly_fee_rate ?? customers.find((customer) => customer.id === acc.customer_id)?.effective_fee_rate ?? customers.find((customer) => customer.id === acc.customer_id)?.fee_rate ?? 0) * 100 : "")}
                           onBlur={(event) => void handleInlineFee(acc, event.target.value)}
                           className="w-24 rounded-lg border border-[#333333] bg-[#1f1f1f] px-2 py-1 text-right font-mono text-xs text-white"
                           aria-label={`Phí dịch vụ ${String(acc.act_id).replace(/^act_/, "")}`}

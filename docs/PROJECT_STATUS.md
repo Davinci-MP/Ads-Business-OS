@@ -2275,3 +2275,9 @@ Xem bảng lệnh trong `AGENTS.md` (đã kiểm chứng: uvicorn reload, pytest
 - Ghi Google Sheets thật có guard: lịch phải được phê duyệt, `APP_ENV=production`, `ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED=true`, có backup nội dung tab, đọc lại xác minh và audit. Local/staging chỉ tạo preview. Ngoại tệ giữ `NEEDS_CONFIRMATION` vì Q-014 chưa duyệt cách phân tách lifetime spend theo kỳ tỷ giá; không tự nhân tỷ giá hiện hành và không ghi production trong phiên này.
 - `/dashboard` hiển thị chi tiêu hôm nay, số dư/ngưỡng dư nợ TKQC đã gán, số LIVE, số chuyển DIE hôm nay, phí theo hồ sơ khách, Binance USDT và PingPong USD; tiền tệ tách riêng. Có đủ 12 lựa chọn thời gian theo yêu cầu, Date Range Picker, biểu đồ chi tiêu/phí, top TKQC hôm nay và hàng đợi lệnh từ xa. Backend kiểm thử riêng xác nhận account chưa gán không lọt vào tổng.
 - Xác minh cuối: 606/606 backend tests PASS trong 125.58s với basetemp trong workspace; `npm.cmd run build` PASS, typecheck strict và 30 route; migration round-trip PASS. Không dùng khóa thật, không gọi Meta/Sheets/Binance/PingPong thật và không ghi Google Sheets.
+
+## Chuẩn hóa trạng thái và phí tháng TKQC — 2026-12-02
+
+- `/accounts` dùng một badge duy nhất theo thứ tự ưu tiên Cần thanh toán → Hoạt động → Die; menu Thao tác khác hiển thị bằng portal cố định để không bị banner cắt và tự đóng khi click ngoài/Esc.
+- Khi gán TKQC qua Ads Check, VIA hoặc CRM, phí tháng hiện tại của khách được lấy từ `get_customer_fee_for_month` và chỉ fallback về `Customer.fee_rate`; danh sách khách trả `monthly_fee_rate` để UI điền đúng mức phí.
+- Test hồi quy phí 4% mặc định/5% theo tháng đạt; `npx.cmd tsc --noEmit` và `npm.cmd run build` đạt. Full pytest trên DB riêng có 45 lỗi nền ở các module khác, không liên quan diff này; 900 test còn lại đạt.

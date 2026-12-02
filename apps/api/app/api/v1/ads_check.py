@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -32,6 +34,7 @@ from app.models.extension_remote import (
 from app.models.staff import StaffUser
 from app.models.via import SyncedAdAccount, SyncedBM, ViaProfile
 from app.services.via_manager import serialize_synced_ad_account
+from app.services.app_settings import get_customer_fee_for_month
 from app.services.workflow_presets import BUILTIN_WORKFLOW_PRESETS, seed_workflow_presets
 
 logger = logging.getLogger(__name__)
@@ -150,6 +153,11 @@ def update_account_assignment(
         if req.customer_id and customer is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng.")
         account.customer_id = customer.id if customer else None
+        if customer is not None and "service_fee_percent" not in req.model_fields_set:
+            current_month_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+            account.service_fee_rate = get_customer_fee_for_month(
+                db, customer.id, current_month_vn, customer.fee_rate
+            ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
     if "service_fee_percent" in req.model_fields_set:
         account.service_fee_rate = (
