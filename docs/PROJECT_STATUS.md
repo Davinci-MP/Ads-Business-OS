@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 2) — Chi tiêu Meta theo đúng tháng, đồng bộ spend_yesterday & Tỷ giá/Phí theo tháng
+
+- `spend_reconciliation.py`: Bỏ hoàn toàn fallback sang `SyncedAdAccount.amount_spent` toàn đời; chỉ tính tổng `SpendSnapshot` (`VERIFIED`) trong đúng tháng `YYYY-MM` (cộng thêm `spend_today` nếu đang xem tháng hiện tại và hôm nay chưa có snapshot) để sang T12 không bị dính số liệu của T11.
+- Extension (`background.js` + `adsos-ads-extension.zip`), `meta.py` và `via_manager.py` (`ingest_extension_payload`): Lấy thêm `insights.date_preset(yesterday)` (`spend_yesterday`) và upsert `SpendSnapshot` (`DATA_VERIFIED`) cho cả ngày hôm nay và ngày hôm qua (`today - 1 day`) để `/dashboard?date=...` hiển thị đúng chi tiêu từng ngày.
+- `app_settings.py`, `api/v1/dashboard.py`, `services/dashboard.py`, `services/reports.py`: Thêm lưu trữ & áp dụng **Tỷ giá theo tháng (`GET/PUT /api/v1/preferences/monthly-rates`)** và **Phí dịch vụ khách hàng theo tháng (`PUT /api/v1/customers/{customer_id}/monthly-fee`)**; cập nhật UI ở `/config`, `/customers` và `/customers/[id]`.
+- Kiểm thử: `import app.main`, `tsc --noEmit`, `npm.cmd run build` (36 trang/routes) và 85 bài kiểm thử pytest tập trung đều đạt.
+
 ## Cập nhật 2026-12-02 — Tối ưu hiển thị Dashboard, Tiền tệ VND/USD, Đối soát đa ngoại tệ & Lưu trạng thái UI
 
 - `/dashboard`: Thêm bộ chọn ngày cụ thể (`YYYY-MM-DD`, mặc định hôm nay VN) cho 3 thẻ KPI (`Chi tiêu`, `Phí dịch vụ`, `Ngưỡng dư nợ TKQC`), lọc chỉ tổng hợp từ `SyncedAdAccount` đã gán cho khách hàng hoạt động và đang hoạt động trong tháng của ngày chọn (`LIVE` / có chi tiêu phát sinh).

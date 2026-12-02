@@ -1,15 +1,55 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
 from fastapi.testclient import TestClient
 
 from app.db import get_db
 from app.main import app
+from app.models import AdAccount, Campaign, SpendSnapshot
+from app.models.campaign import RECOGNITION_CONFIRMED
 from app.models.customer import Customer
+from app.models.spend import DATA_VERIFIED, SOURCE_META_API
 from app.models.via import SyncedAdAccount, ViaProfile
 from app.services.spend_reconciliation import (
     backup_customer_spend_to_internal_sheet,
     reconcile_customer_sheet_vs_meta,
 )
+
+
+def _seed_month_snapshot(db, customer_id: int, act_id: str, currency: str, amount: float | str, snap_date: date) -> None:
+    from sqlalchemy import select
+    ad_acc = db.scalar(select(AdAccount).where(AdAccount.meta_ad_account_id == f"act_{act_id}"))
+    if ad_acc is None:
+        ad_acc = AdAccount(
+            meta_ad_account_id=f"act_{act_id}",
+            name=f"TK {act_id}",
+            timezone_name="Asia/Ho_Chi_Minh",
+        )
+        db.add(ad_acc)
+        db.flush()
+    camp = Campaign(
+        meta_campaign_id=f"camp_{act_id}_{snap_date.isoformat()}",
+        name=f"Camp {act_id} {snap_date.isoformat()}",
+        ad_account_id=ad_acc.id,
+        customer_id=customer_id,
+        recognition_status=RECOGNITION_CONFIRMED,
+        report_period_start=snap_date,
+        report_period_end=snap_date,
+    )
+    db.add(camp)
+    db.flush()
+    snap_at = datetime(snap_date.year, snap_date.month, snap_date.day, 12, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh")).astimezone(timezone.utc)
+    db.add(SpendSnapshot(
+        campaign_id=camp.id,
+        snapshot_at=snap_at,
+        currency=currency,
+        spend_amount=Decimal(str(amount)),
+        source=SOURCE_META_API,
+        data_status=DATA_VERIFIED,
+    ))
 
 
 def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypatch):
@@ -44,6 +84,7 @@ def test_customer_spend_reconciliation_mismatch_and_internal_backup(db, monkeypa
         total_spend=11500000.0,
     )
     db.add(acc)
+    _seed_month_snapshot(db, cust.id, "8800112233", "VND", 11500000, date(2026, 12, 1))
     db.commit()
 
     def fake_direct_tab(customer, **kwargs):
@@ -179,16 +220,18 @@ def test_reconcile_14_vs_13_missing_on_sheet(db, monkeypatch):
     # 14 TKQC Meta: 13 cái đầu tổng 40tr, cái thứ 14 là 10tr -> tổng 50tr
     for idx in range(1, 14):
         amt = 10000000.0 if idx == 1 else 2500000.0
+        act_id = f"91000000{idx:02d}"
         db.add(SyncedAdAccount(
             via_profile_id=via.id,
             customer_id=cust.id,
-            act_id=f"91000000{idx:02d}",
+            act_id=act_id,
             name=f"TK {idx}",
             status_dot="LIVE",
             currency="VND",
             amount_spent=amt,
             total_spend=amt,
         ))
+        _seed_month_snapshot(db, cust.id, act_id, "VND", amt, date(2026, 11, 15))
     db.add(SyncedAdAccount(
         via_profile_id=via.id,
         customer_id=cust.id,
@@ -199,6 +242,7 @@ def test_reconcile_14_vs_13_missing_on_sheet(db, monkeypatch):
         amount_spent=10000000.0,
         total_spend=10000000.0,
     ))
+    _seed_month_snapshot(db, cust.id, "9100000014", "VND", 10000000.0, date(2026, 11, 15))
     db.commit()
 
     account_rows = [
@@ -259,6 +303,10 @@ def test_reconcile_non_canceling_plus_10m_and_minus_10m_and_month_cache(db, monk
             name="TK B", status_dot="LIVE", currency="VND", amount_spent=60000000.0, total_spend=60000000.0,
         ),
     ])
+    _seed_month_snapshot(db, cust.id, "9200000001", "VND", 60000000.0, date(2026, 11, 20))
+    _seed_month_snapshot(db, cust.id, "9200000002", "VND", 60000000.0, date(2026, 11, 20))
+    _seed_month_snapshot(db, cust.id, "9200000001", "VND", 60000000.0, date(2026, 12, 1))
+    _seed_month_snapshot(db, cust.id, "9200000002", "VND", 60000000.0, date(2026, 12, 1))
     db.commit()
 
     def fake_tab(c, period=None, **kw):
@@ -352,6 +400,8 @@ def test_fx_conversion_and_no_act_prefix_in_reconciliation(db, monkeypatch):
             name="TK GBP", status_dot="LIVE", currency="GBP", amount_spent=10.0, total_spend=10.0,
         ),
     ])
+    _seed_month_snapshot(db, cust.id, "9400000001", "USD", 100.0, date(2026, 12, 1))
+    _seed_month_snapshot(db, cust.id, "9400000002", "GBP", 10.0, date(2026, 12, 1))
     db.commit()
 
     def fake_tab(c, period=None, **kw):
@@ -375,4 +425,165 @@ def test_fx_conversion_and_no_act_prefix_in_reconciliation(db, monkeypatch):
     assert recon["discrepancy_status"] == "MISMATCH"
     assert "act_" not in (recon.get("discrepancy_summary") or "")
     assert "000002" in (recon.get("discrepancy_summary") or "")
+
+
+def test_lifetime_amount_spent_from_november_not_leaked_to_december(db, monkeypatch):
+    via = ViaProfile(
+        uid="via_nov_leak_01",
+        profile_name="VIA Nov Leak",
+        profile_dir="profiles/via_nov_leak_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust No Leak",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/noleak/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+    db.add(SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9500000001",
+        name="TK T11",
+        status_dot="LIVE",
+        currency="VND",
+        amount_spent=50000000.0,
+        total_spend=50000000.0,
+        spend_today=0.0,
+    ))
+    _seed_month_snapshot(db, cust.id, "9500000001", "VND", 50000000.0, date(2026, 11, 25))
+    db.commit()
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, period=None, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "50000000" if period == "2026-11" else "0"}},
+                "c4_act_ids": ["9500000001"],
+                "account_rows": [{"account_id": "9500000001", "spend_vnd": "50000000" if period == "2026-11" else "0"}],
+            }
+        },
+    )
+
+    recon_nov = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-11", save_cache=False)
+    recon_dec = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=False)
+    assert recon_nov["meta_spend_vnd"] == "50000000"
+    assert recon_dec["meta_spend_vnd"] == "0"
+    assert recon_dec["discrepancy_status"] == "MATCHED"
+
+
+def test_monthly_fx_and_fee_isolation_between_months(db, monkeypatch):
+    via = ViaProfile(
+        uid="via_month_iso_01",
+        profile_name="VIA Month Iso",
+        profile_dir="profiles/via_month_iso_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(
+        name="Cust Month Iso",
+        fee_rate=Decimal("0.04"),
+        is_active=True,
+        public_sheet_url="https://docs.google.com/spreadsheets/d/month_iso/edit#gid=0",
+    )
+    db.add_all([via, cust])
+    db.flush()
+    db.add(SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="9600000001",
+        name="TK USD Iso",
+        status_dot="LIVE",
+        currency="USD",
+        amount_spent=200.0,
+        total_spend=200.0,
+    ))
+    _seed_month_snapshot(db, cust.id, "9600000001", "USD", 100.0, date(2026, 11, 20))
+    _seed_month_snapshot(db, cust.id, "9600000001", "USD", 100.0, date(2026, 12, 1))
+    db.commit()
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab",
+        lambda c, period=None, **kw: {
+            "tab": {
+                "tab_source_totals": {"spend_vnd": {"value": "2545000"}},
+                "c4_act_ids": ["9600000001"],
+                "account_rows": [{"account_id": "9600000001", "spend_vnd": "2545000"}],
+            }
+        },
+    )
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        assert client.put("/api/v1/preferences/monthly-rates", json={"month": "2026-12", "fx_rates": {"USD": 26000}}).status_code == 200
+        assert client.put(f"/api/v1/customers/{cust.id}/monthly-fee", json={"month": "2026-12", "fee_rate": 0.06}).status_code == 200
+
+        recon_nov = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-11", save_cache=False)
+        recon_dec = reconcile_customer_sheet_vs_meta(db, cust.id, period="2026-12", save_cache=False)
+        assert recon_nov["meta_spend_vnd"] == "2545000"
+        assert recon_nov["fee_rate"] == "0.04"
+        assert recon_dec["meta_spend_vnd"] == "2600000"
+        assert recon_dec["fee_rate"] == "0.06"
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_bridge_sync_yesterday_snapshot_shows_on_dashboard_date(db):
+    from datetime import timedelta
+    from app.services.via_manager import ingest_extension_payload
+
+    via = ViaProfile(
+        uid="via_bridge_yday",
+        profile_name="VIA Bridge Yday",
+        profile_dir="profiles/via_bridge_yday",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust Bridge Yday", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.commit()
+
+    res = ingest_extension_payload(
+        db,
+        {
+            "uid": "via_bridge_yday",
+            "ad_accounts": [
+                {
+                    "act_id": "9700000001",
+                    "name": "TK Bridge Yday",
+                    "account_status": 1,
+                    "currency": "USD",
+                    "amount_spent": 75.0,
+                    "spend_today": 25.0,
+                    "spend_yesterday": 50.0,
+                }
+            ],
+        },
+        default_customer_id=cust.id,
+    )
+    assert res.get("success") is True
+    acc = db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "9700000001").first()
+    assert acc is not None
+    acc.customer_id = cust.id
+    db.commit()
+
+    yesterday_iso = (datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=1)).isoformat()
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        dash = client.get(f"/api/v1/dashboard/operational?date={yesterday_iso}")
+        assert dash.status_code == 200
+        body = dash.json()
+        assert body["selected_date"] == yesterday_iso
+        row_97 = next((r for r in body["top_accounts"] if r["act_id"] == "9700000001"), None)
+        assert row_97 is not None
+        assert Decimal(row_97["spend"]) == Decimal("50.00")
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
 

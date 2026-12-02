@@ -30,6 +30,7 @@ function CustomersContent() {
   const [chat, setChat] = useState("");
   const [extraTelegrams, setExtraTelegrams] = useState<Array<{ chat_id: string; username: string }>>([]);
   const [fee, setFee] = useState("4");
+  const [monthlyFee, setMonthlyFee] = useState("4");
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetTab, setSheetTab] = useState("");
   const [syncTime, setSyncTime] = useState("");
@@ -108,6 +109,7 @@ function CustomersContent() {
     let defaultFee = "4";
     try { defaultFee = localStorage.getItem("adsos.new-customer-fee") || "4"; } catch { /* trình duyệt chặn lưu cục bộ */ }
     setFee(customer === "new" ? defaultFee : String(Number(customer.fee_rate) * 100));
+    setMonthlyFee(customer === "new" ? defaultFee : String(Number(customer.monthly_fee_rate ?? customer.fee_rate) * 100));
     setSheetUrl(customer === "new" ? "" : customer.sheet_url || "");
     setSheetTab(customer === "new" ? "" : customer.sheet_tab_name || "");
     setSyncTime(customer === "new" ? "" : customer.sync_time || "");
@@ -144,6 +146,16 @@ function CustomersContent() {
       const result = editing === "new"
         ? await postJson<SavedCustomer>("/customers", body, { detailedErrors: true })
         : await patchJson<SavedCustomer>(`/customers/${editing.id}`, body, { detailedErrors: true });
+      const normMonthly = monthlyFee.trim();
+      if (/^\d{1,3}(\.\d{1,2})?$/.test(normMonthly) && Number(normMonthly) <= 100) {
+        const [mw, mf = ""] = normMonthly.split(".");
+        const mUnits = BigInt(mw) * 100n + BigInt(mf.padEnd(2, "0"));
+        const mRateNum = Number(mUnits) / 10000;
+        await putJson(`/customers/${result.customer_id}/monthly-fee`, {
+          month: selectedMonth,
+          fee_rate: mRateNum,
+        });
+      }
       profileSaved = true;
       const retained: Customer = {
         ...body,
@@ -275,7 +287,7 @@ function CustomersContent() {
         const diffVnd = Number(customer.net_discrepancy_vnd ?? customer.spend_discrepancy ?? 0);
         const absDiffVnd = Number(customer.abs_discrepancy_vnd ?? customer.abs_discrepancy ?? Math.abs(diffVnd));
         const diffSign = diffVnd > 0 ? "+" : diffVnd < 0 ? "-" : "";
-        return <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountsFor(customer.id).length}</td><td className="mono tabular-nums">{formatVndInDisplay(metaVnd)}</td><td className="mono tabular-nums">{formatVndInDisplay(sheetVnd)}</td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · Lệch {diffSign}{formatMoney(convertAmount(absDiffVnd, "VND", displayCurrency, fxRates), displayCurrency)}</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td>{Number(customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>;
+        return <tr key={customer.id}><td><Link href={`/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`}><strong>{customer.name}</strong></Link><small className="table-muted">Mã khách #{customer.id}</small></td><td>{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa cấu hình"}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountsFor(customer.id).length}</td><td className="mono tabular-nums">{formatVndInDisplay(metaVnd)}</td><td className="mono tabular-nums">{formatVndInDisplay(sheetVnd)}</td><td>{customer.discrepancy_status === "MATCHED" ? <div><span className="pill good">✅ {monthShortLabel} · {customer.sheet_account_count ?? 0}/{customer.crm_account_count ?? 0} TKQC · Khớp</span></div> : customer.discrepancy_status === "MISMATCH" ? <div><span className="pill warn">⚠ {monthShortLabel} · Lệch {diffSign}{formatMoney(convertAmount(absDiffVnd, "VND", displayCurrency, fxRates), displayCurrency)}</span>{customer.discrepancy_summary && <small className="table-muted block mt-0.5">{customer.discrepancy_summary}</small>}</div> : <span className="table-muted">— Chưa có số</span>}</td><td>{Number(customer.monthly_fee_rate ?? customer.fee_rate) * 100}%</td><td>{customer.internal_sheet_tab_name || customer.sheet_tab_name || "Chưa cấu hình"}<div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">{customer.internal_sheet_url && <a href={customer.internal_sheet_url} target="_blank" rel="noopener noreferrer" className="text-sky-600 hover:underline font-semibold" title={customer.internal_sheet_tab_name || "Sheet Nội bộ"}>Nội bộ ↗</a>}{customer.public_sheet_url && <a href={customer.public_sheet_url} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline font-semibold" title="Link Sheet Khách xem (Public/Team)">Khách xem ↗</a>}</div><small className="table-muted">{customer.sync_time ? `${customer.sync_time} · ${approvalLabel(customer.sheet_sync_approval_status)}` : "Chưa đặt giờ"}</small></td><td><span className={`pill ${customer.is_active ? "good" : "warn"}`}>{customer.is_active ? "Hoạt động" : "Đã vô hiệu hóa"}</span></td><td><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Sửa</button>{customer.sheet_sync_approval_status === "PENDING" && <button className="btn" onClick={() => void approve(customer)}>Phê duyệt lịch</button>}<button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></td></tr>;
       })}</tbody></table></div> : <div className="customer-grid panel-body">{rows.slice((page - 1) * size, page * size).map(customer => <article className="customer-card" key={customer.id}><header><div className="admin-avatar">{customer.name.slice(0, 2).toUpperCase()}</div><div><h3>{customer.name}</h3><small className="muted">#{customer.id} · {customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || "Chưa gắn Telegram"}</small></div></header><dl><div><dt>TKQC đang gán</dt><dd>{accountsFor(customer.id).length}</dd></div><div><dt>Mức phí dịch vụ</dt><dd>{Number(customer.fee_rate) * 100}%</dd></div><div><dt>Giờ đồng bộ</dt><dd>{customer.sync_time || "Chưa đặt"}</dd></div><div><dt>Tab Sheets</dt><dd>{customer.sheet_tab_name || "Chưa cấu hình"}</dd></div></dl><div className="page-actions"><button className="btn" disabled={!customer.is_active} onClick={() => open(customer)}>Chỉnh sửa</button><button className="btn danger" disabled={!customer.is_active} onClick={() => setDeleting(customer)}>Xóa</button></div></article>)}</div>}
       <Pagination total={rows.length} page={page} size={size} onPage={setPage} onSize={setSize}/>
     </section>
@@ -320,9 +332,14 @@ function CustomersContent() {
             + Thêm Telegram
           </button>
         </div>
-        <label>Phí dịch vụ đã thỏa thuận (%)<input required type="number" min="0" max="100" step="0.01" value={fee} onChange={event => setFee(event.target.value)}/>
-          <small>Phí là khoản riêng, không gộp vào chi tiêu Meta.</small>
-        </label>
+        <div className="form-grid">
+          <label>Phí dịch vụ mặc định (%)<input required type="number" min="0" max="100" step="0.01" value={fee} onChange={event => setFee(event.target.value)}/>
+            <small>Phí là khoản riêng, không gộp vào chi tiêu Meta.</small>
+          </label>
+          <label>Phí riêng tháng {selectedMonth} (%)<input required type="number" min="0" max="100" step="0.01" value={monthlyFee} onChange={event => setMonthlyFee(event.target.value)}/>
+            <small>Chỉ áp dụng cho tháng {selectedMonth}, không đổi các tháng cũ.</small>
+          </label>
+        </div>
         <label>URL Google Sheets<input type="url" maxLength={1024} placeholder="https://docs.google.com/spreadsheets/d/…" value={sheetUrl} onChange={event => setSheetUrl(event.target.value)}/></label>
         <div className="form-grid">
           <label>Tên tab Sheets<input maxLength={255} placeholder="JOKER" value={sheetTab} onChange={event => setSheetTab(event.target.value)}/></label>

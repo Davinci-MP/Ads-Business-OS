@@ -86,6 +86,62 @@ def update_ui_preferences_endpoint(
     )
 
 
+class MonthlyRatesUpdate(BaseModel):
+    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    fx_rates: dict[str, float]
+
+
+@router.get("/preferences/monthly-rates")
+def get_monthly_rates_endpoint(
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.services.app_settings import get_fx_rates_for_month
+
+    target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+    return {"month": target_month, "fx_rates": get_fx_rates_for_month(db, target_month)}
+
+
+@router.put("/preferences/monthly-rates")
+def update_monthly_rates_endpoint(
+    payload: MonthlyRatesUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.app_settings import set_fx_rates_for_month
+
+    rates = set_fx_rates_for_month(db, payload.month, payload.fx_rates, updated_by="ui")
+    return {"month": payload.month, "fx_rates": rates}
+
+
+class MonthlyFeeUpdate(BaseModel):
+    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    fee_rate: float = Field(..., ge=0, le=1)
+
+
+@router.put("/customers/{customer_id}/monthly-fee")
+def update_customer_monthly_fee_endpoint(
+    customer_id: int,
+    payload: MonthlyFeeUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from decimal import Decimal
+    from app.services.app_settings import set_customer_fee_for_month
+
+    cust = db.get(Customer, customer_id)
+    if cust is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khách hàng")
+    saved = set_customer_fee_for_month(
+        db,
+        customer_id,
+        payload.month,
+        Decimal(str(payload.fee_rate)),
+        updated_by="ui",
+    )
+    return {"customer_id": customer_id, "month": payload.month, "fee_rate": str(saved)}
+
+
 @router.get("/dashboard/operations-overview")
 def dashboard_operations_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
     return operations_service.operations_overview(db)
@@ -131,6 +187,7 @@ def list_customers(
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from app.models.customer import parse_extra_telegram_contacts
+    from app.services.app_settings import get_customer_fee_for_month
     from app.services.spend_reconciliation import get_spend_recon_cache
 
     target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
@@ -143,6 +200,7 @@ def list_customers(
     recon_cache = get_spend_recon_cache(db, month=target_month)
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
+         "monthly_fee_rate": str(get_customer_fee_for_month(db, c.id, target_month, c.fee_rate)),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
          "extra_telegram_contacts": parse_extra_telegram_contacts(c.extra_telegram_contacts_json),
          "allow_bot_inbox": bool(c.allow_bot_inbox),

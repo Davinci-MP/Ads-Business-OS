@@ -25,11 +25,12 @@ import re
 import struct
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet
 import httpx
@@ -4143,6 +4144,78 @@ def ingest_extension_payload(
             _, parent_bm_id = classify_account_type(account)
             _merge_payload_account(account, parent_bm_id)
 
+    def _upsert_daily_account_snapshot(
+        db_session: Session,
+        synced_acc: SyncedAdAccount,
+        target_date: date,
+        spend_dec: Decimal,
+    ) -> None:
+        from app.models.ad_account import AdAccount
+        from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
+        from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
+
+        clean_act = str(synced_acc.act_id or "").replace("act_", "").strip()
+        if not clean_act:
+            return
+        ad_acc = db_session.scalar(
+            select(AdAccount).where(AdAccount.meta_ad_account_id.in_([f"act_{clean_act}", clean_act]))
+        )
+        if ad_acc is None:
+            ad_acc = AdAccount(
+                meta_ad_account_id=f"act_{clean_act}",
+                name=(synced_acc.name or f"TKQC {clean_act}")[:255],
+                timezone_name=(synced_acc.timezone_name or "Asia/Ho_Chi_Minh")[:64],
+            )
+            db_session.add(ad_acc)
+            db_session.flush()
+
+        daily_camp_id = f"daily_sync_{clean_act}_{target_date.isoformat()}"
+        camp = db_session.scalar(
+            select(Campaign).where(Campaign.meta_campaign_id == daily_camp_id)
+        )
+        if camp is None:
+            camp = Campaign(
+                meta_campaign_id=daily_camp_id,
+                name=f"Daily sync {clean_act} ({target_date.isoformat()})",
+                ad_account_id=ad_acc.id,
+                customer_id=synced_acc.customer_id,
+                recognition_status=RECOGNITION_CONFIRMED,
+                report_period_start=target_date,
+                report_period_end=target_date,
+            )
+            db_session.add(camp)
+            db_session.flush()
+        elif synced_acc.customer_id is not None and camp.customer_id != synced_acc.customer_id:
+            camp.customer_id = synced_acc.customer_id
+
+        snap_at = datetime(
+            target_date.year, target_date.month, target_date.day,
+            23, 55, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"),
+        ).astimezone(timezone.utc)
+        curr = (synced_acc.currency or "VND").upper()[:8]
+        existing_snap = db_session.scalar(
+            select(SpendSnapshot).where(
+                SpendSnapshot.campaign_id == camp.id,
+                SpendSnapshot.snapshot_at == snap_at,
+            )
+        )
+        if existing_snap is None:
+            if spend_dec > 0:
+                db_session.add(
+                    SpendSnapshot(
+                        campaign_id=camp.id,
+                        snapshot_at=snap_at,
+                        currency=curr,
+                        spend_amount=spend_dec,
+                        source=SOURCE_META_API,
+                        data_status=DATA_VERIFIED,
+                    )
+                )
+        else:
+            existing_snap.spend_amount = spend_dec
+            existing_snap.currency = curr
+            existing_snap.data_status = DATA_VERIFIED
+
     def _clip_str(val: Any, max_len: int) -> Optional[str]:
         if val is None:
             return None
@@ -4289,6 +4362,20 @@ def ingest_extension_payload(
                     synced_acc.spend_today = float(acc["spend_today"])
                 except (ValueError, TypeError):
                     pass
+
+            _vn_today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+            _vn_yesterday = _vn_today - timedelta(days=1)
+            for _field, _tdate in (("spend_today", _vn_today), ("spend_yesterday", _vn_yesterday)):
+                _raw_daily = acc.get(_field)
+                if _raw_daily is None:
+                    continue
+                try:
+                    _daily_dec = Decimal(str(_raw_daily))
+                except Exception:
+                    continue
+                if _daily_dec < 0:
+                    continue
+                _upsert_daily_account_snapshot(session, synced_acc, _tdate, _daily_dec)
 
             if acc.get("admin_count") is not None:
                 try:

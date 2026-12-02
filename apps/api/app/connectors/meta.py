@@ -680,7 +680,7 @@ class MetaAdsConnector:
             payload = self._graph_get_object(
                 path,
                 {
-                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},users.summary(true)",
+                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},insights.date_preset(yesterday).as(insights_yesterday){{spend}},users.summary(true)",
                     "access_token": token,
                 },
             )
@@ -779,6 +779,14 @@ class MetaAdsConnector:
             except InvalidOperation:
                 spend_today_dec = Decimal("0")
 
+        spend_yesterday_dec: Optional[Decimal] = None
+        insights_yday = payload.get("insights_yesterday") or {}
+        if isinstance(insights_yday, dict) and isinstance(insights_yday.get("data"), list) and insights_yday["data"]:
+            try:
+                spend_yesterday_dec = Decimal(str(insights_yday["data"][0].get("spend") or "0"))
+            except InvalidOperation:
+                spend_yesterday_dec = None
+
         funding = payload.get("funding_source_details") or {}
         card_display: Optional[str] = None
         if isinstance(funding, dict):
@@ -799,6 +807,8 @@ class MetaAdsConnector:
             "amount_spent_str": str(spent_dec),
             "spend_today": float(spend_today_dec),
             "spend_today_str": str(spend_today_dec),
+            "spend_yesterday": float(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
+            "spend_yesterday_str": str(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
             "balance": float(balance_dec),
             "balance_str": str(balance_dec),
             "spend_cap": float(spend_cap_dec) if spend_cap_dec is not None else None,

@@ -40,7 +40,7 @@ from app.models.finance import AuditLog
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.spend import SpendSnapshot
 from app.models.via import SyncedAdAccount
-from app.services.app_settings import get_fx_rates
+from app.services.app_settings import get_customer_fee_for_month, get_fx_rates, get_fx_rates_for_month
 from app.services.customer_sheets import (
     _extract_gid_from_url,
     _resolve_active_source,
@@ -225,8 +225,12 @@ def _meta_spend_for_accounts(
     period: str,
     fx_rates: dict[str, float],
 ) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], dict[str, Decimal]]:
-    """Tổng hợp chi tiêu Meta CRM quy đổi sang VND theo từng act_id và theo tiền tệ gốc."""
+    """Tổng hợp chi tiêu Meta CRM đúng trong tháng YYYY-MM quy đổi sang VND (không fallback amount_spent toàn đời)."""
     year, month = (int(p) for p in period.split("-", 1))
+    now_vn = datetime.now(VN_TZ)
+    current_month = now_vn.strftime("%Y-%m")
+    today_vn = now_vn.date()
+    today_start_utc = datetime(today_vn.year, today_vn.month, today_vn.day, 0, 0, 0, tzinfo=VN_TZ).astimezone(timezone.utc)
     period_start = datetime(year, month, 1, 0, 0, 0, tzinfo=VN_TZ).astimezone(timezone.utc)
     if month == 12:
         period_end = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=VN_TZ).astimezone(timezone.utc)
@@ -254,7 +258,8 @@ def _meta_spend_for_accounts(
     for acc in synced_accounts:
         clean_act = format_plain_account_id(acc.act_id)
         curr = (acc.currency or "VND").upper()
-        val_dec: Optional[Decimal] = None
+        val_dec = Decimal("0")
+        has_today_snapshot = False
 
         ad_acc = ad_acc_by_meta.get(clean_act)
         if ad_acc is not None:
@@ -275,13 +280,19 @@ def _meta_spend_for_accounts(
                 latest_by_camp: dict[int, SpendSnapshot] = {}
                 for s in snaps:
                     latest_by_camp.setdefault(s.campaign_id, s)
+                    snap_at = s.snapshot_at
+                    if snap_at.tzinfo is None:
+                        snap_at = snap_at.replace(tzinfo=timezone.utc)
+                    if snap_at >= today_start_utc:
+                        has_today_snapshot = True
                 if latest_by_camp:
                     val_dec = sum((Decimal(str(s.spend_amount)) for s in latest_by_camp.values()), Decimal("0"))
 
-        if val_dec is None:
-            raw_amt = acc.amount_spent if acc.amount_spent is not None else acc.total_spend
-            parsed = _to_decimal(raw_amt)
-            val_dec = parsed if parsed is not None else Decimal("0")
+        # Chỉ cộng thêm spend_today nếu đang xem tháng hiện tại và hôm nay chưa có SpendSnapshot
+        if period == current_month and not has_today_snapshot:
+            today_dec = _to_decimal(getattr(acc, "spend_today", None))
+            if today_dec is not None and today_dec > 0:
+                val_dec += today_dec
 
         native_dec = val_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if curr != "VND" else _round_money(val_dec)
         vnd_dec = _convert_to_vnd(val_dec, curr, fx_rates)
@@ -357,7 +368,8 @@ def reconcile_customer_sheet_vs_meta(
     )
     extra_by_act = {a.act_id.replace("act_", "").strip(): a for a in extra_accs}
 
-    fx_rates = get_fx_rates(session)
+    fx_rates = get_fx_rates_for_month(session, target_period)
+    fee_rate = get_customer_fee_for_month(session, cust.id, target_period, cust.fee_rate)
     meta_total_vnd, act_spend_vnd_map, act_spend_native_map, by_currency = _meta_spend_for_accounts(
         session, assigned_accs, target_period, fx_rates
     )
@@ -476,6 +488,9 @@ def reconcile_customer_sheet_vs_meta(
         "sheet_spend_vnd": str(sheet_spend) if sheet_spend is not None else None,
         "meta_spend": str(meta_total_vnd),
         "meta_spend_vnd": str(meta_total_vnd),
+        "fee_rate": str(fee_rate),
+        "fee_amount_vnd": str(_round_money(meta_total_vnd * fee_rate)),
+        "fx_rates": fx_rates,
         "spend_discrepancy": str(net_discrepancy) if net_discrepancy is not None else None,
         "net_discrepancy_vnd": str(net_discrepancy) if net_discrepancy is not None else None,
         "abs_discrepancy": str(_round_money(abs_total_discrepancy)),

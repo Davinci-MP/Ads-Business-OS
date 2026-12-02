@@ -188,7 +188,9 @@ def daily_spend_rows(
         entry = days[key]
         customer = customer_map.get(entry["customer_id"]) if entry["customer_id"] else None
         if customer is not None:
-            fee_rate = Decimal(customer.fee_rate or 0)
+            from app.services.app_settings import get_customer_fee_for_month
+            row_month = str(key[0])[:7]
+            fee_rate = get_customer_fee_for_month(db, customer.id, row_month, customer.fee_rate or 0)
             # fee/billing tính RIÊNG theo từng currency — không quy đổi khi thiếu tỷ giá (D-042)
             currencies = set(entry["meta_by_currency"]) | set(entry["manual_by_currency"])
             for cur in currencies:
@@ -485,6 +487,10 @@ def customer_report(
     from app.models.realtime_monitor import CustomerAdHabitProfile
     from app.services.realtime_monitor import format_usual_hours_summary
 
+    from zoneinfo import ZoneInfo
+    from app.services.app_settings import get_customer_fee_for_month
+    target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+    effective_fee_rate = get_customer_fee_for_month(db, customer.id, target_month, customer.fee_rate)
     habit = db.scalar(
         select(CustomerAdHabitProfile).where(CustomerAdHabitProfile.customer_id == customer_id)
     )
@@ -493,6 +499,7 @@ def customer_report(
             "id": customer.id,
             "name": customer.name,
             "fee_rate": str(customer.fee_rate),
+            "monthly_fee_rate": str(effective_fee_rate),
             "recon_mode": customer.recon_mode,
             "profit_share_enabled": customer.profit_share_enabled,
             "budget_alert_threshold_vnd": (

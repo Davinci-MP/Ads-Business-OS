@@ -7,6 +7,7 @@ export type Customer = {
   extra_telegram_contacts?: Array<{ chat_id: string; username: string }>;
   allow_bot_inbox?: boolean;
   fee_rate: string;
+  monthly_fee_rate?: string | null;
   recon_mode: string;
   is_active: boolean;
   sheet_url: string | null;

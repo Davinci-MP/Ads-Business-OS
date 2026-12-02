@@ -3926,6 +3926,8 @@ function _adsosNormalizeAccount(raw) {
   const fundingSummary = String(fsd.display_string || "").trim();
   const spendTodayData = raw.insights && Array.isArray(raw.insights.data) ? raw.insights.data[0] : null;
   const spendToday = spendTodayData && spendTodayData.spend !== undefined ? Number(spendTodayData.spend) : 0;
+  const spendYesterdayData = raw.insights_yesterday && Array.isArray(raw.insights_yesterday.data) ? raw.insights_yesterday.data[0] : null;
+  const spendYesterday = spendYesterdayData && spendYesterdayData.spend !== undefined ? Number(spendYesterdayData.spend) : null;
   const usersSummary = raw.users && raw.users.summary ? raw.users.summary : {};
   const adminCount = usersSummary.total_count !== undefined ? Number(usersSummary.total_count) : null;
   const ownerBm = raw.owner_business && typeof raw.owner_business === "object" ? raw.owner_business : {};
@@ -3954,6 +3956,7 @@ function _adsosNormalizeAccount(raw) {
     days_to_due: daysToDue,
     funding_source_summary: fundingSummary || "Chưa gắn thẻ",
     spend_today: Number.isFinite(spendToday) ? spendToday : 0,
+    spend_yesterday: spendYesterday !== null && Number.isFinite(spendYesterday) ? spendYesterday : null,
     admin_count: adminCount,
     created_time_meta: raw.created_time || null,
     owner_bm_id: ownerBm.id ? String(ownerBm.id) : null,
@@ -4038,6 +4041,7 @@ async function adsosBridgeScanExtension(manualToken, _retried = false) {
     "created_time", "business_country_code", "users.summary(true)", "owner_business{id,name}",
     "business{id,name}", "disable_reason", "timezone_name", "timezone_offset_hours_utc",
     "insights.date_preset(today){spend}",
+    "insights.date_preset(yesterday).as(insights_yesterday){spend}",
   ].join(",");
   const tier2Fields = [
     "id", "account_id", "name", "account_status", "currency", "amount_spent", "balance", "spend_cap",

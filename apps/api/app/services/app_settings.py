@@ -18,6 +18,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+from decimal import Decimal
 import os
 import re
 import secrets
@@ -1211,3 +1212,115 @@ def update_ui_preferences(
         row.updated_by = updated_by
     session.commit()
     return current
+
+
+FX_RATES_BY_MONTH_KEY = "UI_FX_RATES_BY_MONTH"
+CUSTOMER_FEE_BY_MONTH_KEY = "UI_CUSTOMER_FEE_BY_MONTH"
+
+
+def _load_monthly_dict(session: Session, key: str) -> dict[str, dict[str, Any]]:
+    row = session.get(AppSetting, key)
+    if row is not None and row.encrypted_value:
+        try:
+            loaded = json.loads(_decrypt(row.encrypted_value))
+            if isinstance(loaded, dict):
+                return {str(k): v for k, v in loaded.items() if isinstance(v, dict)}
+        except Exception:
+            pass
+    return {}
+
+
+def _save_monthly_dict(session: Session, key: str, payload: dict[str, dict[str, Any]], updated_by: str = "admin") -> None:
+    token = _encrypt(json.dumps(payload))
+    row = session.get(AppSetting, key)
+    if row is None:
+        session.add(AppSetting(key=key, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.commit()
+
+
+def get_fx_rates_for_month(session: Session, month: str) -> dict[str, float]:
+    """Đọc tỷ giá quy đổi cho tháng YYYY-MM (fallback tỷ giá toàn cục/mặc định)."""
+    rates = get_fx_rates(session)
+    by_month = _load_monthly_dict(session, FX_RATES_BY_MONTH_KEY)
+    month_entry = by_month.get(str(month or "").strip())
+    if isinstance(month_entry, dict):
+        for k, v in month_entry.items():
+            code = str(k or "").strip().upper()
+            if not code or code == "VND":
+                continue
+            try:
+                num = float(v)
+                if num > 0:
+                    rates[code] = num
+            except (ValueError, TypeError):
+                pass
+    return rates
+
+
+def set_fx_rates_for_month(
+    session: Session,
+    month: str,
+    rates: dict[str, Any],
+    *,
+    updated_by: str = "admin",
+) -> dict[str, float]:
+    """Lưu tỷ giá quy đổi riêng cho tháng YYYY-MM mà không ảnh hưởng các tháng khác."""
+    clean_month = str(month or "").strip()
+    by_month = _load_monthly_dict(session, FX_RATES_BY_MONTH_KEY)
+    base = get_fx_rates_for_month(session, clean_month)
+    for k, v in rates.items():
+        code = str(k or "").strip().upper()
+        if not code or code == "VND":
+            continue
+        try:
+            num = float(v)
+            if num > 0:
+                base[code] = num
+        except (ValueError, TypeError):
+            pass
+    by_month[clean_month] = base
+    _save_monthly_dict(session, FX_RATES_BY_MONTH_KEY, by_month, updated_by=updated_by)
+    return base
+
+
+def get_customer_fee_for_month(
+    session: Session,
+    customer_id: int,
+    month: str,
+    default_fee_rate: Any = "0.04",
+) -> Decimal:
+    """Đọc % phí dịch vụ của khách hàng trong tháng YYYY-MM (fallback Customer.fee_rate)."""
+    by_month = _load_monthly_dict(session, CUSTOMER_FEE_BY_MONTH_KEY)
+    month_entry = by_month.get(str(month or "").strip())
+    if isinstance(month_entry, dict):
+        raw = month_entry.get(str(customer_id))
+        if raw is not None:
+            try:
+                return Decimal(str(raw))
+            except Exception:
+                pass
+    try:
+        return Decimal(str(default_fee_rate if default_fee_rate is not None else "0.04"))
+    except Exception:
+        return Decimal("0.04")
+
+
+def set_customer_fee_for_month(
+    session: Session,
+    customer_id: int,
+    month: str,
+    fee_rate: Decimal,
+    *,
+    updated_by: str = "admin",
+) -> Decimal:
+    """Lưu % phí dịch vụ riêng cho khách hàng trong tháng YYYY-MM."""
+    clean_month = str(month or "").strip()
+    by_month = _load_monthly_dict(session, CUSTOMER_FEE_BY_MONTH_KEY)
+    month_entry = dict(by_month.get(clean_month) or {})
+    month_entry[str(customer_id)] = str(fee_rate)
+    by_month[clean_month] = month_entry
+    _save_monthly_dict(session, CUSTOMER_FEE_BY_MONTH_KEY, by_month, updated_by=updated_by)
+    return fee_rate

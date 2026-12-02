@@ -391,9 +391,14 @@ def operational_dashboard(
         ).order_by(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()).limit(1))
         if snapshot is None:
             continue
+        from app.services.app_settings import get_customer_fee_for_month
         currency = (snapshot.currency or synced.currency or "").upper()
         spend = Decimal(snapshot.spend_amount)
-        fee_rate = Decimal(str(synced.service_fee_rate)) if synced.service_fee_rate is not None else Decimal(customer.fee_rate)
+        fee_rate = (
+            Decimal(str(synced.service_fee_rate))
+            if synced.service_fee_rate is not None
+            else get_customer_fee_for_month(session, customer.id, selected_date.strftime("%Y-%m"), customer.fee_rate)
+        )
         fee = spend * fee_rate
         business_date = campaign.report_period_end.isoformat()
         day = chart.setdefault(business_date, {"spend": {}, "fee": {}})
@@ -423,10 +428,11 @@ def operational_dashboard(
             if spend_today_dec <= 0:
                 continue
             currency = (synced.currency or "VND").upper()
+            from app.services.app_settings import get_customer_fee_for_month
             fee_rate = (
                 Decimal(str(synced.service_fee_rate))
                 if synced.service_fee_rate is not None
-                else Decimal(str(customer.fee_rate if customer.fee_rate is not None else "0.04"))
+                else get_customer_fee_for_month(session, customer.id, selected_date.strftime("%Y-%m"), customer.fee_rate)
             )
             fee_dec = spend_today_dec * fee_rate
             add_money(today_spend, currency, spend_today_dec)
