@@ -11,14 +11,14 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    // Check if already logged in
+    const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+    const targetUrl = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
     const storedToken = localStorage.getItem("adsos_auth_token");
     const storedUser = localStorage.getItem("adsos_auth_user");
     if (storedToken && storedUser) {
-      // Already authenticated, redirect to accounts
       setTimeout(() => {
-        window.location.href = "/accounts";
-      }, 500);
+        window.location.href = targetUrl;
+      }, 300);
     }
   }, []);
 
@@ -37,7 +37,8 @@ export default function LoginPage() {
       if (res.ok) {
         localStorage.setItem("adsos_auth_token", data.access_token);
         localStorage.setItem("adsos_auth_user", JSON.stringify(data.user));
-        window.location.href = "/accounts";
+        const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+        window.location.href = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
       } else {
         setError(data.detail || "Đăng nhập thất bại");
       }

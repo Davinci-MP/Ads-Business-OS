@@ -109,6 +109,24 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const navEntries = window.performance?.getEntriesByType?.("navigation") as PerformanceNavigationTiming[] | undefined;
+      const isReload = navEntries?.[0]?.type === "reload";
+      if (isReload) {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+          const k = window.sessionStorage.key(i);
+          if (k && k.startsWith("adsos.page_cache.dashboard:")) {
+            window.sessionStorage.removeItem(k);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
     mountedRef.current = true;
     const controller = new AbortController();
     fetchJson<Partial<UiPreferences>>("/preferences/ui", { signal: controller.signal })
@@ -188,11 +206,35 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const getPageCache = useCallback(<T,>(key: string): PageCacheEntry<T> | undefined => {
-    return pageCacheRef.current[key] as PageCacheEntry<T> | undefined;
+    const inMem = pageCacheRef.current[key] as PageCacheEntry<T> | undefined;
+    if (inMem) return inMem;
+    if (typeof window !== "undefined" && key.startsWith("dashboard:")) {
+      try {
+        const raw = window.sessionStorage.getItem(`adsos.page_cache.${key}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as PageCacheEntry<T>;
+          if (parsed && parsed.data) {
+            pageCacheRef.current[key] = parsed;
+            return parsed;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return undefined;
   }, []);
 
   const setPageCache = useCallback(<T,>(key: string, data: T) => {
-    pageCacheRef.current[key] = { data, updatedAt: Date.now() };
+    const entry = { data, updatedAt: Date.now() };
+    pageCacheRef.current[key] = entry;
+    if (typeof window !== "undefined" && key.startsWith("dashboard:")) {
+      try {
+        window.sessionStorage.setItem(`adsos.page_cache.${key}`, JSON.stringify(entry));
+      } catch {
+        // ignore quota errors
+      }
+    }
   }, []);
 
   const invalidatePageCache = useCallback((prefix?: string) => {

@@ -241,3 +241,78 @@ def test_sync_assigned_accounts_includes_recently_die_account_spend(db):
     assert summary["updated"] == 1
     db.refresh(die_acc)
     assert die_acc.spend_today == 750000.0
+
+
+def test_operational_dashboard_freezes_past_date_and_supports_force_refresh(db):
+    via = ViaProfile(
+        uid="90004",
+        profile_name="VIA Freeze",
+        profile_dir="profiles/90004",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials=encrypt_via_credentials({"access_token": "tok_freeze"}),
+        uid_live_status="LIVE",
+        token_status="ACTIVE",
+    )
+    cust = Customer(name="Khách Freeze", telegram_chat_id="777004", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    ad_acc = AdAccount(meta_ad_account_id="act_321321321", name="TK Freeze", timezone_name="Asia/Ho_Chi_Minh")
+    synced = SyncedAdAccount(
+        via_profile_id=via.id,
+        customer_id=cust.id,
+        act_id="act_321321321",
+        name="TK Freeze",
+        status_dot="LIVE",
+        account_status=1,
+        currency="VND",
+    )
+    db.add_all([ad_acc, synced])
+    db.flush()
+
+    camp = Campaign(
+        meta_campaign_id="cmp_freeze_1",
+        ad_account_id=ad_acc.id,
+        customer_id=cust.id,
+        name="Camp Freeze 1",
+        recognition_status=RECOGNITION_CONFIRMED,
+        report_period_end=date(2026, 11, 25),
+    )
+    db.add(camp)
+    db.flush()
+
+    snap = SpendSnapshot(
+        campaign_id=camp.id,
+        snapshot_at=datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc),
+        spend_amount=Decimal("1000000"),
+        currency="VND",
+        data_status=DATA_VERIFIED,
+        source=SOURCE_META_API,
+    )
+    db.add(snap)
+    db.commit()
+
+    vn_now = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+
+    # Lần 1: Tính toán và đóng băng ngày quá khứ 2026-11-25
+    r1 = operational_dashboard(db, date_from=date(2026, 11, 25), date_to=date(2026, 11, 25), now=vn_now)
+    assert r1["frozen_cache"] is False
+    assert Decimal(r1["metrics"]["today_spend_by_currency"]["VND"]) == Decimal("1000000")
+
+    # Thay đổi snapshot trong DB -> lần 2 phải trả về từ bản đóng băng (vẫn 1000000)
+    snap.spend_amount = Decimal("2200000")
+    db.commit()
+
+    r2 = operational_dashboard(db, date_from=date(2026, 11, 25), date_to=date(2026, 11, 25), now=vn_now)
+    assert r2["frozen_cache"] is True
+    assert Decimal(r2["metrics"]["today_spend_by_currency"]["VND"]) == Decimal("1000000")
+
+    # Lần 3 với force_refresh=True -> tính lại và cập nhật bản đóng băng (2200000)
+    r3 = operational_dashboard(db, date_from=date(2026, 11, 25), date_to=date(2026, 11, 25), now=vn_now, force_refresh=True)
+    assert r3["frozen_cache"] is False
+    assert Decimal(r3["metrics"]["today_spend_by_currency"]["VND"]) == Decimal("2200000")
+
+    # Lần 4 đọc lại -> bản đóng băng đã được cập nhật thành 2200000
+    r4 = operational_dashboard(db, date_from=date(2026, 11, 25), date_to=date(2026, 11, 25), now=vn_now)
+    assert r4["frozen_cache"] is True
+    assert Decimal(r4["metrics"]["today_spend_by_currency"]["VND"]) == Decimal("2200000")

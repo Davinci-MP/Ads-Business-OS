@@ -380,8 +380,9 @@ def operational_dashboard(
     date_to: date | None = None,
     target_date: date | None = None,
     now: datetime | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
-    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và hoạt động trong khoảng ngày chọn."""
+    """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và đóng băng ngày quá khứ."""
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
@@ -393,6 +394,15 @@ def operational_dashboard(
     range_start = date_from or target_date or date_to or today
     if range_start > range_end:
         range_start, range_end = range_end, range_start
+
+    is_past_range = range_end < today
+    frozen_key = f"dashboard_frozen:{range_start.isoformat()}:{range_end.isoformat()}"
+    if is_past_range and not force_refresh:
+        from app.services.spend_reconciliation import _load_json_setting
+
+        frozen = _load_json_setting(session, frozen_key, None)
+        if isinstance(frozen, dict) and "metrics" in frozen:
+            return {**frozen, "frozen_cache": True}
     includes_today = range_start <= today <= range_end
     is_today_month = (range_start.year, range_start.month) <= (today.year, today.month) <= (range_end.year, range_end.month)
     start = date_from
@@ -757,11 +767,12 @@ def operational_dashboard(
 
     unread_count = sum(unread_by_cust.values())
 
-    return {
+    result = {
         "business_date": selected_date.isoformat(),
         "selected_date": selected_date.isoformat(),
         "date_from": range_start.isoformat(),
         "date_to": range_end.isoformat(),
+        "frozen_cache": False,
         "meta_mode": meta_mode,
         "metrics": {
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},
@@ -813,3 +824,8 @@ def operational_dashboard(
             "items": grouped_items,
         },
     }
+    if is_past_range:
+        from app.services.spend_reconciliation import _save_json_setting
+
+        _save_json_setting(session, frozen_key, result, actor="dashboard_freeze")
+    return result
