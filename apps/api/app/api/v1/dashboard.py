@@ -120,6 +120,49 @@ class MonthlyFeeUpdate(BaseModel):
     fee_rate: float = Field(..., ge=0, le=1)
 
 
+class BulkMonthlyFeeUpdate(BaseModel):
+    customer_ids: list[int] = Field(..., min_length=1)
+    month: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    fee_rate: float = Field(..., ge=0, le=1)
+    also_update_default: bool = False
+
+
+@router.put("/customers/monthly-fee/bulk")
+def bulk_update_customer_monthly_fee_endpoint(
+    payload: BulkMonthlyFeeUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from decimal import Decimal
+    from app.services.app_settings import set_customer_fee_for_month
+
+    rate_dec = Decimal(str(payload.fee_rate))
+    updated_ids: list[int] = []
+    for cid in payload.customer_ids:
+        cust = db.get(Customer, cid)
+        if cust is None:
+            continue
+        set_customer_fee_for_month(
+            db,
+            cid,
+            payload.month,
+            rate_dec,
+            updated_by="ui",
+        )
+        if payload.also_update_default:
+            cust.fee_rate = rate_dec
+            db.add(cust)
+        updated_ids.append(cid)
+    if payload.also_update_default and updated_ids:
+        db.commit()
+    return {
+        "updated_count": len(updated_ids),
+        "customer_ids": updated_ids,
+        "month": payload.month,
+        "fee_rate": str(rate_dec),
+        "also_update_default": payload.also_update_default,
+    }
+
+
 @router.put("/customers/{customer_id}/monthly-fee")
 def update_customer_monthly_fee_endpoint(
     customer_id: int,
