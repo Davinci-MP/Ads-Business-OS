@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeading } from "../../components/admin-ui";
 import { useUiPreferences } from "../../components/ui-preferences";
+import { AiProvidersPanel } from "../../components/AiProvidersPanel";
 import { fetchJson, postJson, putJson } from "../../lib/api";
 import { DEFAULT_FX_RATES } from "../../lib/currency";
 import {
@@ -71,7 +72,7 @@ type MetaAccountItem =
       currency?: string;
     };
 
-type ConfigTab = "meta_sheets" | "payments" | "cron" | "system";
+type ConfigTab = "meta_sheets" | "payments" | "cron" | "system" | "ai_providers";
 
 function formatMetaAccount(acc: MetaAccountItem): string {
   if (typeof acc === "string") return acc;
@@ -412,6 +413,7 @@ export default function ConfigPage() {
             { id: "payments", label: "2. Thanh toán & Ví Sàn" },
             { id: "cron", label: "3. Cron & Giám sát Realtime" },
             { id: "system", label: "4. Hệ thống & Lưu ý" },
+            { id: "ai_providers", label: "5. AI Copilot & API Keys" },
           ] as Array<{ id: ConfigTab; label: string }>
         ).map((tab) => (
           <button
@@ -680,6 +682,8 @@ export default function ConfigPage() {
           </section>
         </div>
       )}
+
+      {activeTab === "ai_providers" && <AiProvidersPanel />}
     </div>
   );
 }

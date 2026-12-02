@@ -29,14 +29,43 @@ from app.services.task_dispatcher import get_verified_customer
 logger = logging.getLogger(__name__)
 
 
-def get_llm_provider(override_name: Optional[str] = None) -> BaseLLMProvider:
-    """Khởi tạo LLM Provider dựa trên biến môi trường LLM_PROVIDER hoặc tham số ghi đè."""
+def get_llm_provider(override_name: Optional[str] = None, db: Optional[Session] = None) -> BaseLLMProvider:
+    """Khởi tạo LLM Provider dựa trên cấu hình Multi-AI DB (ưu tiên) hoặc biến môi trường LLM_PROVIDER."""
     provider_name = (override_name or settings.llm_provider or "gemini").strip().lower()
 
     if provider_name == "ollama":
         return OllamaProvider()
     if provider_name == "mock":
         return MockLLMProvider()
+
+    if db is not None and not override_name:
+        try:
+            from app.services.ai.providers.multi import MultiKeyProvider
+            from app.services.app_settings import get_ai_providers_config
+
+            db_profiles = get_ai_providers_config(db, include_secrets=True)
+            enabled_profiles = [
+                p for p in db_profiles
+                if p.get("enabled", True) and str(p.get("api_key") or "").strip()
+            ]
+            if enabled_profiles:
+                # Bổ sung fallback env GEMINI_API_KEY ở cuối nếu chưa có trong danh sách
+                if settings.gemini_api_key and not any(
+                    p.get("provider") == "gemini" and p.get("api_key") == settings.gemini_api_key
+                    for p in enabled_profiles
+                ):
+                    enabled_profiles.append({
+                        "id": "env_gemini",
+                        "label": "Env Gemini Fallback",
+                        "provider": "gemini",
+                        "model": settings.gemini_model,
+                        "api_key": settings.gemini_api_key,
+                        "enabled": True,
+                        "priority": 9999,
+                    })
+                return MultiKeyProvider(enabled_profiles)
+        except Exception as exc:
+            logger.warning("Không thể đọc ai_providers_config từ DB, fallback sang env: %s", exc)
 
     # Mặc định: Google Gemini API
     return GeminiProvider()
@@ -46,6 +75,7 @@ class AIOrchestrator:
     """Bộ điều phối AI dùng chung kết nối LLM với các công cụ nghiệp vụ an toàn."""
 
     def __init__(self, provider: Optional[BaseLLMProvider] = None) -> None:
+        self._explicit_provider = provider
         self.provider = provider or get_llm_provider()
 
     def get_system_prompt(self, role: str, context: ToolContext) -> str:
@@ -172,9 +202,10 @@ class AIOrchestrator:
         turn = 0
 
         # 4. Agentic Tool Calling Loop
+        active_provider = self._explicit_provider or get_llm_provider(db=db)
         while turn < max_turns:
             turn += 1
-            response = self.provider.chat(
+            response = active_provider.chat(
                 messages=messages,
                 tools=tools_list,
                 system_instruction=system_instruction,
@@ -185,7 +216,7 @@ class AIOrchestrator:
                     "reply": response.text,
                     "tools_used": tools_used,
                     "status": "success",
-                    "provider": getattr(self.provider, "model", type(self.provider).__name__),
+                    "provider": getattr(active_provider, "active_model_label", "") or getattr(active_provider, "model", type(active_provider).__name__),
                 }
 
             # Nạp lượt phản hồi của model vào lịch sử

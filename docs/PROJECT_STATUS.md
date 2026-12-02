@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 16) — Forward-fill ngày merge Sheet, ưu tiên cột F (VND), Nút Copilot kéo thả & Multi-AI Provider
+
+- `apps/api/app/services/sheets_report.py` & `dashboard.py`: Bổ sung forward-fill cột ngày (`A4:A7`) khi ô ngày bị merge/trống trên dòng có `ID TK`; sửa lỗi ưu tiên cột `E (USD)` trước `F (VND)` trong `_sheet_spend_by_act_for_periods` (luôn ưu tiên `spend_vnd` / `F` trước, chỉ fallback `E` khi `F` trống và nhân tỷ giá sang VND).
+- `apps/api/app/services/app_settings.py`, `apps/api/app/services/ai/providers/` (`openai_compat.py`, `anthropic_provider.py`, `multi.py`, `gemini.py`), `orchestrator.py`, `api/v1/copilot.py`, `main.py`: Lưu `ai_providers_config` mã hóa Fernet trong `app_settings`; hỗ trợ Gemini, OpenAI, Anthropic Claude và DeepSeek/Custom OpenAI; tự động xoay key/model theo `priority` khi gặp `429`/`401`/`403`/`503`; bổ sung API `GET/PUT /api/v1/ai/providers` và `POST /api/v1/ai/providers/{id}/test` (chỉ `OWNER`/`ADMIN`, che raw `api_key`).
+- `apps/web/components/DraggableCopilotButton.tsx` & `apps/web/app/shell.tsx`: Đổi nút AI Copilot thành nút tròn nổi (`w-12 h-12 rounded-full`) có thể kéo thả khắp màn hình (kẹp trong viewport, phân biệt kéo > 5px với click, lưu tọa độ vào `localStorage`).
+- `apps/web/components/AiProvidersPanel.tsx` & `apps/web/app/config/page.tsx`: Thêm tab **"5. AI Copilot & API Keys"** quản lý nhiều API Key / Model, thứ tự ưu tiên, bật/tắt và kiểm tra kết nối từng key.
+- Kiểm thử: `.venv\Scripts\python.exe -c "import app.main; print('OK')"` đạt; `pytest -q tests\test_import_smoke.py tests\test_sheet_merge_vnd_and_multi_ai.py tests\test_ai_copilot_tools.py tests\test_ai_orchestrator.py tests\test_dashboard_date_range_and_billing_fallback.py` đạt `20 passed`; `npx.cmd tsc --noEmit` và `npm.cmd run build` đạt.
+
 ## Cập nhật 2026-12-02 (lần 15) — Quét insights cho cả TKQC mới DIE/Hạn chế (chống mất chi tiêu ngày)
 
 - `apps/api/app/services/via_manager.py`: Mở rộng `sync_assigned_live_accounts_batch_insights` để quét `insights` (`today`, `yesterday`, `this_month`) cho toàn bộ `SyncedAdAccount` đã gán khách hàng active (`status_dot == "LIVE"` hoặc `account_status == 1` hoặc cập nhật trong 30 ngày gần nhất), không bỏ sót chi tiêu của TKQC vừa chạy xong rồi `DIE` trong ngày.

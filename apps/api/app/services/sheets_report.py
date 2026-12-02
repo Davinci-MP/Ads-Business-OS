@@ -498,7 +498,10 @@ def _build_customer_report(
         })
     source_row_numbers: list[int] = []
     read_scope = detail.get("read_scope")
-    for source_row in preview.get("rows") or []:
+    current_date: str | None = None
+    header_cutoff = (analysis.get("header_row_index") or 0) + 1
+    sorted_preview_rows = sorted(preview.get("rows") or [], key=lambda r: int(r.get("row_number") or 0))
+    for source_row in sorted_preview_rows:
         row_number = int(source_row["row_number"])
         cells = _source_cells(source_row)
         for cell in source_row.get("cells") or []:
@@ -521,13 +524,27 @@ def _build_customer_report(
                             "message": "Công thức có tham chiếu ngoài phạm vi đọc; giữ kết quả do Sheets trả về nhưng chưa kiểm tra phụ thuộc.",
                         }
                     )
-        if row_number <= (analysis.get("header_row_index") or 0) + 1:
+        if row_number <= header_cutoff:
             continue
         account_id_cell = cells.get(account_id_column) if account_id_column else None
         account_id = account_id_cell.get("value") if account_id_cell else None
         if account_id not in (None, ""):
             source_row_numbers.append(row_number)
-        source_date = dates_by_row.get(row_number)
+
+        raw_date_val = dates_by_row.get(row_number) or _date_value(cells.get(date_column or "A"))
+        row_labels = " ".join(_norm(cell.get("value")) for column, cell in cells.items() if column in {"A", "B", "C", "D"})
+        is_summary_row = bool(re.search(r"\b(tong|total|subtotal)\b", row_labels))
+        has_any_cell_val = any(c.get("value") not in (None, "") for c in cells.values())
+        if raw_date_val:
+            current_date = raw_date_val
+            source_date = raw_date_val
+        elif not has_any_cell_val or is_summary_row:
+            current_date = None
+            source_date = None
+        elif account_id not in (None, ""):
+            source_date = current_date
+        else:
+            source_date = None
         row_index = row_number - 1
 
         receipt_columns: set[str] = set()

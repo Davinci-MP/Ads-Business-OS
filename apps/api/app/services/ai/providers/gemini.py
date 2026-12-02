@@ -13,6 +13,7 @@ import httpx
 
 from app.core.config import settings
 from app.services.ai.providers.base import BaseLLMProvider, LLMMessage, LLMResponse, ToolCall
+from app.services.ai.providers.openai_compat import RetryableProviderError
 from app.services.ai.tools.base import ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -26,10 +27,12 @@ class GeminiProvider(BaseLLMProvider):
         api_key: Optional[str] = None,
         model: Optional[str] = None,
         timeout: float = 60.0,
+        raise_on_retryable: bool = False,
     ) -> None:
         self.api_key = (api_key or settings.gemini_api_key or "").strip()
         self.model = (model or settings.gemini_model or "gemini-3-flash-preview").strip()
         self.timeout = timeout
+        self.raise_on_retryable = raise_on_retryable
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
@@ -144,6 +147,8 @@ class GeminiProvider(BaseLLMProvider):
 
         if res is None or res.status_code != 200:
             logger.error("Toàn bộ yêu cầu tới Google Gemini API thất bại (%s): %s", last_status_code, last_error)
+            if self.raise_on_retryable and (saw_429 or last_status_code in (401, 403, 429, 503, None)):
+                raise RetryableProviderError(last_status_code or 503, last_error or "Gemini error")
             if saw_429 or last_status_code == 429:
                 return LLMResponse(
                     text="⚠️ Hệ thống AI đang tạm thời quá tải hạn mức (429). Vui lòng thử lại sau ít phút."

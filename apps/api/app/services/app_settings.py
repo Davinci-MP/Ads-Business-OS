@@ -1334,3 +1334,101 @@ def set_customer_fee_for_month(
     by_month[clean_month] = month_entry
     _save_monthly_dict(session, CUSTOMER_FEE_BY_MONTH_KEY, by_month, updated_by=updated_by)
     return fee_rate
+
+
+AI_PROVIDERS_CONFIG_KEY = "ai_providers_config"
+SUPPORTED_AI_PROVIDERS = ("gemini", "openai", "anthropic", "openai_compatible")
+
+
+def mask_api_key(raw_key: Any) -> str:
+    text = str(raw_key or "").strip()
+    if not text:
+        return ""
+    if len(text) <= 8:
+        return "*" * len(text)
+    return f"{text[:4]}...{text[-4:]}"
+
+
+def get_ai_providers_config(session: Session, *, include_secrets: bool = False) -> list[dict[str, Any]]:
+    """Đọc danh sách cấu hình Multi-AI Provider từ app_settings (mã hóa Fernet)."""
+    row = session.get(AppSetting, AI_PROVIDERS_CONFIG_KEY)
+    items: list[dict[str, Any]] = []
+    if row is not None and row.encrypted_value:
+        try:
+            loaded = json.loads(_decrypt(row.encrypted_value))
+            if isinstance(loaded, list):
+                items = [x for x in loaded if isinstance(x, dict)]
+        except Exception:
+            items = []
+
+    normalized: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        raw_key = str(item.get("api_key") or "").strip()
+        entry: dict[str, Any] = {
+            "id": str(item.get("id") or f"ai_{idx + 1}"),
+            "label": str(item.get("label") or item.get("model") or item.get("provider") or f"AI #{idx + 1}").strip(),
+            "provider": str(item.get("provider") or "gemini").strip().lower(),
+            "model": str(item.get("model") or "").strip(),
+            "base_url": str(item.get("base_url") or "").strip(),
+            "enabled": bool(item.get("enabled", True)),
+            "priority": int(item.get("priority", idx + 1)),
+            "has_api_key": bool(raw_key),
+            "api_key_masked": mask_api_key(raw_key),
+        }
+        if include_secrets:
+            entry["api_key"] = raw_key
+        normalized.append(entry)
+
+    normalized.sort(key=lambda x: (x["priority"], x["id"]))
+    return normalized
+
+
+def set_ai_providers_config(
+    session: Session,
+    profiles: list[dict[str, Any]],
+    *,
+    updated_by: str = "admin",
+) -> list[dict[str, Any]]:
+    """Lưu danh sách cấu hình Multi-AI Provider mã hóa Fernet, giữ nguyên key cũ nếu UI gửi bản mask/trống."""
+    import uuid
+
+    existing_by_id = {
+        item["id"]: item
+        for item in get_ai_providers_config(session, include_secrets=True)
+    }
+    to_save: list[dict[str, Any]] = []
+    for idx, item in enumerate(profiles):
+        if not isinstance(item, dict):
+            continue
+        p_type = str(item.get("provider") or "gemini").strip().lower()
+        if p_type not in SUPPORTED_AI_PROVIDERS:
+            raise AppSettingsError(f"Nhà cung cấp AI không hợp lệ: {p_type}")
+        pid = str(item.get("id") or "").strip() or f"ai_{uuid.uuid4().hex[:8]}"
+        incoming_key = str(item.get("api_key") or "").strip()
+        prev_key = str((existing_by_id.get(pid) or {}).get("api_key") or "").strip()
+        # Nếu UI gửi rỗng hoặc bản mask ("..."), giữ nguyên key đã lưu trước đó
+        if not incoming_key or ("..." in incoming_key and prev_key and incoming_key == mask_api_key(prev_key)):
+            resolved_key = prev_key
+        else:
+            resolved_key = incoming_key
+
+        to_save.append({
+            "id": pid,
+            "label": str(item.get("label") or item.get("model") or p_type).strip()[:100],
+            "provider": p_type,
+            "model": str(item.get("model") or "").strip()[:120],
+            "api_key": resolved_key,
+            "base_url": str(item.get("base_url") or "").strip()[:300],
+            "enabled": bool(item.get("enabled", True)),
+            "priority": int(item.get("priority", idx + 1)),
+        })
+
+    token = _encrypt(json.dumps(to_save, ensure_ascii=False))
+    row = session.get(AppSetting, AI_PROVIDERS_CONFIG_KEY)
+    if row is None:
+        session.add(AppSetting(key=AI_PROVIDERS_CONFIG_KEY, encrypted_value=token, updated_by=updated_by))
+    else:
+        row.encrypted_value = token
+        row.updated_by = updated_by
+    session.commit()
+    return get_ai_providers_config(session, include_secrets=False)

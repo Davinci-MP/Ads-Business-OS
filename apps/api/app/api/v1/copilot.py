@@ -13,9 +13,17 @@ from app.core.security import get_current_staff
 from app.db import get_db
 from app.models.staff import StaffUser
 from app.services.ai.orchestrator import AIOrchestrator
+from app.services.ai.providers.multi import test_ai_provider_profile
 from app.services.ai.tools.staff_tools import STAFF_TOOLS
+from app.services.app_settings import AppSettingsError, get_ai_providers_config, set_ai_providers_config
 
 router = APIRouter(prefix="/copilot", tags=["ai-copilot"])
+ai_router = APIRouter(prefix="/ai", tags=["ai-providers"])
+
+
+def _require_owner_or_admin(current_staff: StaffUser) -> None:
+    if (current_staff.role or "").strip().upper() not in ("OWNER", "ADMIN"):
+        raise HTTPException(status_code=403, detail="Chỉ OWNER hoặc ADMIN mới có quyền quản lý API Key AI.")
 
 
 class CopilotChatRequest(BaseModel):
@@ -88,3 +96,62 @@ def copilot_chat_endpoint(
         "provider": res.get("provider", settings.llm_provider),
         "status": res.get("status", "success"),
     }
+
+
+class AIProviderProfileIn(BaseModel):
+    id: Optional[str] = None
+    label: str = Field(..., min_length=1, max_length=100)
+    provider: str = Field(..., description="gemini | openai | anthropic | openai_compatible")
+    model: str = Field(default="", max_length=120)
+    api_key: str = Field(default="", max_length=500)
+    base_url: str = Field(default="", max_length=300)
+    enabled: bool = True
+    priority: int = 1
+
+
+class AIProvidersUpdateRequest(BaseModel):
+    profiles: list[AIProviderProfileIn] = Field(default_factory=list)
+
+
+@ai_router.get("/providers")
+def list_ai_providers(
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Lấy danh sách cấu hình Multi-AI Provider (đã che API Key, chỉ OWNER/ADMIN)."""
+    _require_owner_or_admin(current_staff)
+    return {"profiles": get_ai_providers_config(db, include_secrets=False)}
+
+
+@ai_router.put("/providers")
+def update_ai_providers(
+    req: AIProvidersUpdateRequest,
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Lưu danh sách cấu hình Multi-AI Provider mã hóa Fernet (chỉ OWNER/ADMIN)."""
+    _require_owner_or_admin(current_staff)
+    try:
+        saved = set_ai_providers_config(
+            db,
+            [p.model_dump() for p in req.profiles],
+            updated_by=current_staff.username,
+        )
+    except AppSettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"profiles": saved}
+
+
+@ai_router.post("/providers/{profile_id}/test")
+def test_ai_provider_endpoint(
+    profile_id: str,
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Kiểm tra kết nối nhanh 1 profile AI theo id (không trả raw api_key)."""
+    _require_owner_or_admin(current_staff)
+    profiles = get_ai_providers_config(db, include_secrets=True)
+    target = next((p for p in profiles if p["id"] == profile_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy profile AI.")
+    return test_ai_provider_profile(target)

@@ -268,8 +268,10 @@ def _sheet_spend_by_act_for_periods(
     periods: list[str],
     range_start: date | None = None,
     range_end: date | None = None,
+    fx_rates: dict[str, float] | None = None,
 ) -> dict[str, Decimal]:
-    """Đọc nhanh chi tiêu theo từng act_id (số thuần) từ SheetReportSnapshot đã lưu trong DB, hỗ trợ lọc theo ngày."""
+    """Đọc nhanh chi tiêu VND theo từng act_id (số thuần) từ SheetReportSnapshot, hỗ trợ forward-fill ngày merge & ưu tiên cột F (VND)."""
+    import re as _re
     from app.models.sheet_reports import SheetReportSnapshot, SheetReportSource
     from app.services.customer_sheets import extract_act_ids_from_cell, parse_flexible_sheet_date
     from app.services.spend_reconciliation import _extract_sheet_spend_from_tab, _to_decimal
@@ -277,6 +279,37 @@ def _sheet_spend_by_act_for_periods(
     out: dict[str, Decimal] = {}
     start_iso = range_start.isoformat() if range_start else None
     end_iso = range_end.isoformat() if range_end else None
+    rates = fx_rates or {}
+
+    def _row_spend_vnd(r: dict[str, Any], col_map: dict[str, Any]) -> Decimal | None:
+        direct_vnd = _to_decimal(r.get("spend_vnd"))
+        if direct_vnd is not None:
+            return direct_vnd
+        cell_by_col: dict[str, Any] = {}
+        for cell in r.get("cells") or []:
+            addr = str(cell.get("address") or "")
+            m_col = _re.match(r"^([A-Z]+)", addr)
+            if m_col:
+                cell_by_col[m_col.group(1).upper()] = cell.get("value")
+
+        # Ưu tiên cột VND (mapping hoặc cột F) trước cột USD (E)
+        vnd_col = str(col_map.get("spend_vnd") or "F").upper()
+        for col in (vnd_col, "F", "G"):
+            cand = _to_decimal(cell_by_col.get(col))
+            if cand is not None:
+                return cand
+
+        # Chỉ fallback sang cột USD (E) hoặc spend_original khi cột VND trống, và nhân tỷ giá sang VND
+        usd_col = str(col_map.get("spend_original") or "E").upper()
+        usd_cand = _to_decimal(r.get("spend")) or _to_decimal(cell_by_col.get(usd_col))
+        if usd_cand is not None:
+            curr = str(r.get("account_currency") or cell_by_col.get("B") or "USD").strip().upper()
+            if curr == "VND":
+                return usd_cand
+            rate = rates.get(curr)
+            if rate is not None and Decimal(str(rate)) > 0:
+                return usd_cand * Decimal(str(rate))
+        return None
 
     for period in periods:
         default_year = int(period[:4]) if len(period) >= 4 and period[:4].isdigit() else None
@@ -299,31 +332,39 @@ def _sheet_spend_by_act_for_periods(
         for tab in snap.report.get("customers") or []:
             if not isinstance(tab, dict):
                 continue
-            rows = tab.get("account_rows") or []
-            has_dated_rows = any(
-                parse_flexible_sheet_date(r.get("business_date"), default_year=default_year) is not None
-                for r in rows
-                if isinstance(r, dict)
-            )
+            col_map = tab.get("column_mapping") or {}
+            raw_rows = [r for r in (tab.get("account_rows") or []) if isinstance(r, dict)]
+            rows = sorted(raw_rows, key=lambda r: int(r.get("row_number") or 0))
+
+            # Forward-fill ngày bị merge (A4:A7) nếu snapshot cũ chưa fill sẵn business_date
+            current_date: str | None = None
+            resolved_rows: list[tuple[str | None, dict[str, Any]]] = []
+            for r in rows:
+                cell_a = None
+                for cell in r.get("cells") or []:
+                    if str(cell.get("address") or "").upper().startswith("A") and str(cell.get("address") or "")[1:].isdigit():
+                        cell_a = cell.get("value")
+                        break
+                parsed_d = parse_flexible_sheet_date(r.get("business_date") or cell_a, default_year=default_year)
+                row_acts = extract_act_ids_from_cell(r.get("account_id"))
+                if parsed_d:
+                    current_date = parsed_d
+                    resolved_rows.append((parsed_d, r))
+                elif row_acts:
+                    resolved_rows.append((current_date, r))
+                else:
+                    current_date = None
+                    resolved_rows.append((None, r))
+
+            has_dated_rows = any(d is not None for d, _ in resolved_rows)
             if has_dated_rows and start_iso and end_iso:
-                for r in rows:
-                    if not isinstance(r, dict):
-                        continue
-                    row_iso = parse_flexible_sheet_date(r.get("business_date"), default_year=default_year)
+                for row_iso, r in resolved_rows:
                     if not row_iso or row_iso < start_iso or row_iso > end_iso:
                         continue
                     row_acts = extract_act_ids_from_cell(r.get("account_id"))
                     if not row_acts:
                         continue
-                    val = _to_decimal(r.get("spend_vnd")) or _to_decimal(r.get("spend"))
-                    if val is None:
-                        for cell in r.get("cells") or []:
-                            addr = str(cell.get("address") or "")
-                            if addr[:1].upper() in ("F", "E", "G", "D"):
-                                cand = _to_decimal(cell.get("value"))
-                                if cand is not None:
-                                    val = cand
-                                    break
+                    val = _row_spend_vnd(r, col_map)
                     if val is not None and len(row_acts) == 1:
                         out[row_acts[0]] = out.get(row_acts[0], Decimal("0")) + _round_money(val)
             else:
@@ -577,7 +618,13 @@ def operational_dashboard(
         else:
             cur_m += 1
     fx_rates = get_fx_rates_for_month(session, range_end.strftime("%Y-%m"))
-    sheet_by_act = _sheet_spend_by_act_for_periods(session, periods, range_start=range_start, range_end=range_end)
+    sheet_by_act = _sheet_spend_by_act_for_periods(
+        session,
+        periods,
+        range_start=range_start,
+        range_end=range_end,
+        fx_rates=fx_rates,
+    )
 
     spend_breakdown_accounts: list[dict[str, Any]] = []
     for b_row in breakdown_map.values():
