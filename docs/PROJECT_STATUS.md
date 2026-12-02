@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Official Marketing workflows — 2026-12-02
+
+- Bổ sung API share Partner BM (`business`/`permitted_tasks`), kiểm tra thành viên BM và cấp quyền TKQC (`user`/`tasks`), Spend Cap, đọc Saved Audiences có phân trang. Kết nối drawer `/adscheck`, trình tạo `/ads/create`, Billing Hub theo từng TKQC và modal Dư nợ/Ngưỡng dashboard.
+- Tái sử dụng `saved_ad_assets` cho mẫu đối tượng CRM và bản nháp chiến dịch, không migration. Gửi campaign/adset PAUSED có claim chống trùng; lưu ID đã tạo để đối chiếu khi lỗi một phần. Cấu hình ghi Meta/staging giữ nguyên.
+- Giới hạn xác minh từ tài liệu Meta: POST Saved Audience không được hỗ trợ, API trả 405 và UI lưu mẫu CRM riêng. Luồng gửi hỗ trợ ngân sách campaign ngày, AUCTION, LOWEST_COST_WITHOUT_CAP; creative/quảng cáo được lưu trong nháp. Xem `docs/OFFICIAL_MARKETING_WORKFLOWS.md`.
+- Import ứng dụng, TypeScript, build Next.js và 31 bài kiểm thử tập trung đạt (gồm pilot staging với Graph giả lập). Kiểm tra targeting đã chọn/reset đạt. Extension 2.3.4 dựng lại ZIP, kiểm tra 18 tệp, launcher và loại tệp nhạy cảm. Full pytest: 905 đạt, cùng 45 tên test lỗi đã ghi nhận ở bản nền trước phiên này; log local `apps/api/official_marketing_test.log`. Backup Railway trước phát hành đã xác minh header/end marker ngoài repo.
+
 ## Cập nhật 2026-12-02 (lần 18) — Đóng băng ngày quá khứ Dashboard, Redirect /dashboard, Đồng bộ nút /sheets & Báo cáo ngày /telegram
 
 - `apps/api/app/services/dashboard.py` & `api/v1/dashboard.py`: Bổ sung đóng băng snapshot cho khoảng ngày quá khứ (`date_to < today_vn`) vào `app_settings` (`dashboard_frozen:{date_from}:{date_to}`), trả về ngay lập tức ở các lần đọc sau; hỗ trợ `force_refresh=true` và xóa cache đóng băng khi chạy `POST /dashboard/refresh-live-spend`.

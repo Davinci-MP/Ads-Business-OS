@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "../admin-ui";
+import { MetaBillingLink } from "../MetaBillingLink";
 import { MonoIcon } from "../mono-icon";
 import { deleteJson, fetchJson, getVias, postJson, type ViaProfile } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
@@ -174,6 +175,8 @@ function AccountModules({ via, account, writes, onWrite }: { via: string; accoun
   return <>
     <section className="ws-review-card">
       <h2>{account.name || account.id} · {currency}</h2>
+      <MetaBillingLink accountId={account.account_id || account.id} />
+      <a className="ws-button" href="/ads/create">Bản nháp / Đối tượng chiến dịch ↗</a>
       {!valid && <p role="status">TKQC không hoạt động hoặc chưa xác nhận quyền. Đã bỏ qua các truy vấn chi tiết.</p>}
       <div className="ws-review-actions">
         {(["insights", "campaigns", "adsets", "account", "assigned-users"] as const).map((name) =>

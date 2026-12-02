@@ -15,6 +15,7 @@ from app.core.meta_proof import with_appsecret_proof
 VERSION = "v26.0"
 ACCOUNT_FIELDS = "id,account_id,name,account_status,currency,user_tasks,business{id,name}"
 READS = {
+    "saved-audiences": ("act_{id}/saved_audiences", "id,name,targeting"),
     "accounts": ("me/adaccounts", ACCOUNT_FIELDS),
     "campaigns": ("act_{id}/campaigns", "id,name,objective,status,daily_budget"),
     "adsets": ("act_{id}/adsets", "id,name,campaign_id,status,daily_budget"),
@@ -29,7 +30,7 @@ READS = {
 }
 MARKETING = frozenset({"accounts", "account", "campaigns", "adsets", "insights", "campaign", "owned-accounts",
                       "create-campaign", "update-campaign", "update-account", "assign-user", "remove-user",
-                      "assigned-users"})
+                      "assigned-users", "share-bm", "saved-audiences", "create-adset"})
 Observation = Callable[[str, bool, int | None, int | None], None]
 
 
@@ -131,3 +132,7 @@ class MetaReviewConnector:
             fields["tasks"] = json.dumps(tasks)
         return self.request("assign-user" if tasks is not None else "remove-user", f"act_{account}/assigned_users",
                             method="POST" if tasks is not None else "DELETE", fields=fields, shape="write")
+
+    def share_business(self, account: str, business: str, tasks: list[str]) -> dict[str, Any]:
+        return self.request("share-bm", f"act_{account}/agencies", method="POST",
+                            fields={"business": business, "permitted_tasks": json.dumps(tasks)}, shape="write")

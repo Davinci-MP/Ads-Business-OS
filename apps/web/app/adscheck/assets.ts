@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from "react";
+import { MetaBillingLink } from "../../components/MetaBillingLink";
 import type { AssetRow } from "../../components/workspace/AssetTable";
 import type { AdsCheckSummary, PixelItem, ScannedAccountFields, ScanResult, SyncedAdAccount, SyncedBM, SyncedPageItem, ViaProfile } from "../../lib/api";
 import { moneyText } from "../../lib/admin-utils.mjs";
@@ -28,6 +29,7 @@ const disableReasons: Record<string, string> = {
 export const roleNames: Record<string, string> = { ADMIN: "Quản trị", ADVERTISER: "Nhà quảng cáo", ANALYST: "Nhà phân tích" };
 
 export const accountColumns = [
+  { id: "billing", label: "Thanh toán" },
   { id: "type", label: "Loại TK" },
   { id: "bm1", label: "BM (Dòng 1)" },
   { id: "bm2", label: "BM (Dòng 2)" },
@@ -125,6 +127,7 @@ export function accountRow(account: Account, onOpenSpendCap?: (account: Account)
     log: snapshotLog(account.last_scanned_at || account.updated_at, status.detail),
     spend: currency && amount != null ? { currency, amount } : undefined,
     cells: {
+      billing: createElement(MetaBillingLink, { accountId: account.act_id }),
       type: isBm ? "Business" : "Cá nhân",
       bm1,
       bm2,

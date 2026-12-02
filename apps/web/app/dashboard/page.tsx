@@ -1,4 +1,5 @@
 "use client";
+import { MetaBillingLink } from "../../components/MetaBillingLink";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -1103,6 +1104,7 @@ export default function DashboardPage() {
                           <td>
                             <div className="mono font-bold">{plainAccountId(item.meta_ad_account_id)}</div>
                             <div className="text-[11px] text-slate-500 truncate max-w-[180px]">{item.name}</div>
+                            <MetaBillingLink accountId={item.meta_ad_account_id} />
                           </td>
                           <td className="mono text-right tabular-nums font-bold">{formatMoney(balDisp, displayCurrency)}</td>
                           <td className="mono text-right tabular-nums">{formatMoney(thrDisp, displayCurrency)}</td>

@@ -10,6 +10,7 @@ import { CTAS_BY_DESTINATION, CTA_VI, DESTINATIONS_BY_OBJECTIVE, DESTINATION_LAB
 import { AdForm, AdSetForm, Assets, CampaignForm } from "./forms";
 import { Ad, AdSet, Campaign, Draft, Sel, buildRequests, countUploads, formatMoney, newAd, newAdSet, newDraft, serializeDraft, uid, validate } from "./model";
 import "./adcreate.css";
+import { OfficialCampaignTools } from "./OfficialCampaignTools";
 
 const DRAFT_KEY = "adsos.adcreate.draft.v2";
 
@@ -231,6 +232,7 @@ export default function AdCreatePage() {
         </div>
       </div>
 
+      <OfficialCampaignTools draft={d} viaId={account?.via_profile_id} currency={currency} live={dataSource === "live"} setDraft={setD} />
       <div className="amc-body">
         {/* ---------- Cây ---------- */}
         <aside className="amc-tree">
