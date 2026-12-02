@@ -279,6 +279,8 @@ def deliver_share_notices(db, notifier=None):
     if telegram_delivery_paused(db):
         return 0
     notifier = notifier or get_configured_telegram_connector(db)
+    if notifier.mode == "mock" and settings.app_env != "local":
+        return 0
     sent = 0
     rows = db.scalars(select(TelegramOutbox).where(TelegramOutbox.status == "BM_SHARE_PENDING")
                       .order_by(TelegramOutbox.id).limit(5)).all()
@@ -302,7 +304,7 @@ def deliver_share_notices(db, notifier=None):
         except TelegramDeliveryPaused:
             outbox.status = "BM_SHARE_PENDING"
             db.commit(); break
-        except TelegramAPIError:
+        except (TelegramAPIError, httpx.HTTPError):
             outbox.status = "FAILED"; outbox.attempts += 1
             outbox.last_error = "Telegram chưa xác nhận nhận tin; không tự gửi lặp để tránh spam."
         db.commit()

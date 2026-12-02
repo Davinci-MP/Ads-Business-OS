@@ -62,7 +62,7 @@ Không cấp mới khi TKQC CRM không ACTIVE, tài khoản Meta không LIVE, kh
 
 ## Telegram và phát hành
 
-Tái sử dụng `TelegramOutbox` với trạng thái riêng `BM_SHARE_PENDING` để không cạnh tranh với flusher cũ. Mỗi yêu cầu tối đa một nhắc Accept và một thông báo cấp xong. Trước khi xếp và gửi, kiểm tra khách active, Chat ID cá nhân dương và username khớp duy nhất qua `get_verified_customer`; kiểm tra lại request/contact trước gửi và hủy tin đã lỗi thời. Tôn trọng công tắc ngưng gửi toàn cục. Khi Telegram chưa xác nhận nhận tin, không tự gửi lặp để tránh spam.
+Tái sử dụng `TelegramOutbox` với trạng thái riêng `BM_SHARE_PENDING` để không cạnh tranh với flusher cũ. Mỗi yêu cầu tối đa một nhắc Accept và một thông báo cấp xong. Trước khi xếp và gửi, kiểm tra khách active, Chat ID cá nhân dương và username khớp duy nhất qua `get_verified_customer`; kiểm tra lại request/contact trước gửi và hủy tin đã lỗi thời. Tôn trọng công tắc ngưng gửi toàn cục. Khi Telegram chưa xác nhận nhận tin, không tự gửi lặp để tránh spam. Ngoài local, connector Telegram mock không được đánh dấu đã gửi thật.
 
 Giữ nguyên `APP_ENV` và `ADSOS_META_WRITES_ENABLED`. Deploy không tự bật ghi thật. Kiểm thử dùng Graph/Telegram giả lập, không gửi mail mời hoặc thao tác tài khoản thật. Migration đã thử upgrade/downgrade/upgrade trên SQLite riêng và PostgreSQL riêng sao chép schema, không dữ liệu khách; sao lưu PostgreSQL trước phát hành đặt ngoài repo.
 

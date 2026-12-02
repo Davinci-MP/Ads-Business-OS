@@ -265,6 +265,25 @@ def test_notifications_are_single_flight_and_revalidate_contact(flow):
     assert len(f["notifier"].sent_messages) == 1
 
 
+def test_production_does_not_mark_mock_notifications_sent(flow, monkeypatch):
+    f = flow; row = create(f)
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    outbox = f["db"].get(TelegramOutbox, f["db"].get(BmShareRequest, row["id"]).assigned_outbox_id)
+    assert outbox.status == "BM_SHARE_PENDING"
+
+
+def test_notification_network_timeout_is_not_retried(flow, monkeypatch):
+    f = flow; row = create(f)
+    def fail(*args):
+        raise httpx.ReadTimeout("fixture")
+    monkeypatch.setattr(f["notifier"], "send_message", fail)
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+    outbox = f["db"].get(TelegramOutbox, f["db"].get(BmShareRequest, row["id"]).assigned_outbox_id)
+    assert outbox.status == "FAILED" and outbox.attempts == 1
+    assert service.deliver_share_notices(f["db"], f["notifier"]) == 0
+
+
 def test_routes_require_auth(db):
     app = FastAPI(); app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
