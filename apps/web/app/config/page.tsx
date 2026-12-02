@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AccessTierPanel } from "./access-tier-panel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeading } from "../../components/admin-ui";
 import { useUiPreferences } from "../../components/ui-preferences";
@@ -75,9 +76,9 @@ type MetaAccountItem =
 type ConfigTab = "meta_sheets" | "payments" | "cron" | "system" | "ai_providers";
 
 function formatMetaAccount(acc: MetaAccountItem): string {
-  if (typeof acc === "string") return acc;
+  if (typeof acc === "string") return acc.replace(/\bact_(\d+)/g, "$1");
   if (!acc || typeof acc !== "object") return String(acc ?? "");
-  const id = String(acc.meta_ad_account_id || "");
+  const id = String(acc.meta_ad_account_id || "").replace(/^act_/, "");
   const name = acc.name ? `${String(acc.name)} (${id})` : id;
   const meta = [acc.currency, acc.timezone_name].filter(Boolean).map(String).join(" · ");
   return meta ? `${name} — ${meta}` : name;
@@ -430,6 +431,7 @@ export default function ConfigPage() {
       {/* TAB 1: Meta & Google Sheets */}
       {activeTab === "meta_sheets" && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <AccessTierPanel />
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="m-0 text-base font-bold">Kiểm tra quyền Meta Marketing API</h2>

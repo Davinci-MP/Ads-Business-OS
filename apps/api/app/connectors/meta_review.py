@@ -30,7 +30,7 @@ READS = {
 }
 MARKETING = frozenset({"accounts", "account", "campaigns", "adsets", "insights", "campaign", "owned-accounts",
                       "create-campaign", "update-campaign", "update-account", "assign-user", "remove-user",
-                      "assigned-users", "share-bm", "saved-audiences", "create-adset"})
+                      "assigned-users", "share-bm", "saved-audiences", "create-adset", "ads"})
 Observation = Callable[[str, bool, int | None, int | None], None]
 
 

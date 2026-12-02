@@ -93,7 +93,7 @@ def test_meta_connector_batch_and_billing_mock():
 
 
 @pytest.mark.parametrize("balance", ["0", "500", None])
-def test_billing_read_retries_without_optional_field_only_if_no_debt(balance):
+def test_billing_read_preserves_core_when_optional_field_fails(balance):
     fields = []
 
     def handler(request):
@@ -103,12 +103,15 @@ def test_billing_read_retries_without_optional_field_only_if_no_debt(balance):
         return httpx.Response(200, json={"account_status": 1, "balance": balance, "currency": "USD"})
 
     with MetaAdsConnector(access_token="fixture", transport=httpx.MockTransport(handler)) as connector:
-        if balance == "0":
-            assert connector.get_ad_account_billing_health("act_123")["balance"] == 0
-        else:
+        if balance is None:
             with pytest.raises(MetaAPIError):
                 connector.get_ad_account_billing_health("act_123")
-    assert len(fields) == 2 and "adspaymentcycle" not in fields[1]
+        else:
+            result = connector.get_ad_account_billing_health("act_123")
+            assert result["billing_threshold"] is None
+            assert "adspaymentcycle" in result["unavailable_fields"]
+            assert result["balance"] == (5 if balance == "500" else 0)
+    assert "adspaymentcycle" not in fields[1] and "funding_source_details" not in fields[1]
 
 
 def test_graph_get_paginated_cursor():

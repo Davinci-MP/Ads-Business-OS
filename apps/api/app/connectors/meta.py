@@ -851,35 +851,44 @@ class MetaAdsConnector:
             "id,account_id,name,account_status,disable_reason,currency,"
             "amount_spent,balance,spend_cap,adtrust_dsl,created_time,"
             "business_country_code,timezone_name,timezone_offset_hours_utc,"
-            "owner_business{id,name},business{id,name},"
-            "funding_source_details{id,display_string,type}"
+            "owner_business{id,name},business{id,name}"
         )
         path = meta_ad_account_id.lstrip("/")
         try:
             payload = self._graph_get_object(
                 path,
                 {
-                    "fields": f"{fields},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},insights.date_preset(yesterday).as(insights_yesterday){{spend}},insights.date_preset(this_month).as(insights_month){{spend}},users.summary(true)",
+                    "fields": f"{fields},funding_source_details{{id,display_string,type}},adspaymentcycle{{threshold_amount,next_billing_date}},insights.date_preset(today){{spend}},insights.date_preset(yesterday).as(insights_yesterday){{spend}},insights.date_preset(this_month).as(insights_month){{spend}},users.summary(true)",
                     "access_token": token,
                 },
             )
         except MetaAPIError as exc:
             if exc.status_code != 400:
                 raise
-            # Fallback an toàn: bỏ nhóm billing/insights/users nếu 1 sub-field bị từ chối, giữ nguyên các trường lõi
-            try:
-                payload = self._graph_get_object(
-                    path,
-                    {
-                        "fields": f"{fields},adspaymentcycle{{threshold_amount}}",
-                        "access_token": token,
-                    },
-                )
-            except MetaAPIError as exc2:
-                if exc2.status_code != 400:
-                    raise
-                payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
+            payload = self._graph_get_object(path, {"fields": fields, "access_token": token})
+            # Read independent optional fields so one permission failure cannot discard the others.
+            unavailable = []
+            for optional in (
+                "funding_source_details{id,display_string,type}",
+                "adspaymentcycle{threshold_amount,next_billing_date}",
+                "insights.date_preset(today){spend}",
+                "insights.date_preset(yesterday).as(insights_yesterday){spend}",
+                "insights.date_preset(this_month).as(insights_month){spend}",
+                "users.summary(true)",
+            ):
+                try:
+                    extra = self._graph_get_object(path, {"fields": optional, "access_token": token})
+                    key = "insights_yesterday" if ".as(insights_yesterday)" in optional else "insights_month" if ".as(insights_month)" in optional else optional.split(".")[0].split("{")[0]
+                    if key in extra:
+                        payload[key] = extra[key]
+                except MetaAPIError as optional_error:
+                    if optional_error.error_code == 190 or optional_error.status_code not in {400, 403}:
+                        raise
+                    unavailable.append(optional.split("{")[0])
+            payload["unavailable_fields"] = unavailable
 
+        if payload.get("balance") in (None, ""):
+            raise MetaAPIError("Meta chưa trả dư nợ đã xác minh; giữ dữ liệu trước đó.")
         status_code = int(payload.get("account_status", 1))
         disable_reason_code = int(payload.get("disable_reason", 0))
         currency = str(payload.get("currency") or "USD").strip().upper()
@@ -950,13 +959,13 @@ class MetaAdsConnector:
             linked_bm_name = None
         account_type = "BUSINESS" if owner_bm_id else "PERSONAL"
 
-        spend_today_dec = Decimal("0")
+        spend_today_dec: Optional[Decimal] = None
         insights_data = payload.get("insights") or {}
         if isinstance(insights_data, dict) and isinstance(insights_data.get("data"), list) and insights_data["data"]:
             try:
                 spend_today_dec = Decimal(str(insights_data["data"][0].get("spend") or "0"))
             except InvalidOperation:
-                spend_today_dec = Decimal("0")
+                spend_today_dec = None
 
         spend_yesterday_dec: Optional[Decimal] = None
         insights_yday = payload.get("insights_yesterday") or {}
@@ -992,8 +1001,9 @@ class MetaAdsConnector:
             "currency": currency,
             "amount_spent": float(spent_dec),
             "amount_spent_str": str(spent_dec),
-            "spend_today": float(spend_today_dec),
-            "spend_today_str": str(spend_today_dec),
+            "spend_today": float(spend_today_dec) if spend_today_dec is not None else None,
+            "spend_today_str": str(spend_today_dec) if spend_today_dec is not None else None,
+            "unavailable_fields": payload.get("unavailable_fields", []),
             "spend_yesterday": float(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
             "spend_yesterday_str": str(spend_yesterday_dec) if spend_yesterday_dec is not None else None,
             "spend_this_month": float(spend_month_dec) if spend_month_dec is not None else None,

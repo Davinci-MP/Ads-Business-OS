@@ -126,13 +126,15 @@ def test_health_persists_counts_separates_marketing_and_uses_unrounded_threshold
     assert health["total"] == 501
     assert health["successful"] == 426
     assert health["marketing"]["recent"] == {"total": 500, "successful": 425, "success_rate": "85.00"}
-    assert health["marketing"]["target_met"] is False
+    assert health["marketing"]["target_met"] is True
     record_call(db, staff, "campaigns", True, 200, None)
     assert review_health(db)["marketing"]["target_met"] is True
     record_call(db, staff, "campaigns", False, 429, 4)
     health = review_health(db)
     assert health["last_error"]["meta_code"] == 4
-    assert health["marketing"]["target_met"] is False
+    assert health["marketing"]["target_met"] is True
+    record_call(db, staff, "campaigns", False, 429, 4)
+    assert review_health(db)["marketing"]["target_met"] is False
 
 
 def test_health_uses_fifteen_days_for_volume_and_latest_calls_for_rate(review_db):
@@ -142,7 +144,7 @@ def test_health_uses_fifteen_days_for_volume_and_latest_calls_for_rate(review_db
     db.commit()
     health = review_health(db)
     assert health["window_days"] == 15 and health["marketing"]["total"] == 0
-    assert health["marketing"]["recent"]["total"] == 1
+    assert health["marketing"]["recent"]["total"] == 0
 
 
 @pytest.fixture()

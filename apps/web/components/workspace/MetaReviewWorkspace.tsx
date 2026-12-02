@@ -87,9 +87,9 @@ function ReviewList({ subject, path, revision, onSelect, selected, additionalCol
     {data.data && (data.data.items.length ? <div className="ws-review-table"><table>
       <thead><tr><th scope="col">{subject === "insights" ? "Ngày" : "Tên / ID"}</th>{fields.map((field) => <th key={field.title} scope="col">{field.title}</th>)}</tr></thead>
       <tbody>{data.data.items.map((row, index) => <tr key={row.id ?? row.date_start ?? index} data-selected={selected === row.id}>
-        <td>{onSelect ? <button type="button" className="ws-review-select" aria-pressed={selected === row.id} onClick={() => onSelect(row)}>{row.name || row.id}</button>
-          : <strong>{row.name || row.date_start || row.id}</strong>}
-          {!!row.name && <small>{row.id}</small>}
+        <td>{onSelect ? <button type="button" className="ws-review-select" aria-pressed={selected === row.id} onClick={() => onSelect(row)}>{row.name || row.id?.replace(/^act_/, "")}</button>
+          : <strong>{row.name || row.date_start || row.id?.replace(/^act_/, "")}</strong>}
+          {!!row.name && <small>{row.id?.replace(/^act_/, "")}</small>}
         </td>
         {fields.map((field) => <td key={field.title}>{field.render(row) ?? "—"}</td>)}
       </tr>)}</tbody>
@@ -174,7 +174,7 @@ function AccountModules({ via, account, writes, onWrite }: { via: string; accoun
   }
   return <>
     <section className="ws-review-card">
-      <h2>{account.name || account.id} · {currency}</h2>
+      <h2>{account.name || account.id.replace(/^act_/, "")} · {currency}</h2>
       <MetaBillingLink accountId={account.account_id || account.id} />
       <a className="ws-button" href="/ads/create">Bản nháp / Đối tượng chiến dịch ↗</a>
       {!valid && <p role="status">TKQC không hoạt động hoặc chưa xác nhận quyền. Đã bỏ qua các truy vấn chi tiết.</p>}
