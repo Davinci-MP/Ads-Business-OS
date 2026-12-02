@@ -664,6 +664,7 @@ class MetaAdsConnector:
         act_ids: list[str],
         *,
         access_token: Optional[str] = None,
+        errors: Optional[list[str]] = None,
     ) -> dict[str, dict[str, Any]]:
         """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
         clean_ids = [
@@ -692,6 +693,7 @@ class MetaAdsConnector:
         ])
         fallback_fields = ",".join([
             "currency",
+            "amount_spent",
             "balance",
             "insights.date_preset(today){spend}",
             "insights.date_preset(yesterday).as(insights_yesterday){spend}",
@@ -700,12 +702,35 @@ class MetaAdsConnector:
         out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(clean_ids), 50):
             chunk = clean_ids[i : i + 50]
+            payload: Optional[dict[str, Any]] = None
             try:
                 payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": full_fields, "access_token": tok})
             except Exception:
-                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
+                try:
+                    payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
+                except Exception:
+                    payload = None
+
             if not isinstance(payload, dict):
-                continue
+                # Fallback gọi từng tài khoản riêng lẻ để 1 TKQC lỗi không làm chết cả batch
+                payload = {}
+                for single_id in chunk:
+                    try:
+                        single_obj = self._graph_get_object(single_id, {"fields": full_fields, "access_token": tok})
+                        if isinstance(single_obj, dict):
+                            payload[single_id] = single_obj
+                            continue
+                    except Exception:
+                        pass
+                    try:
+                        single_obj = self._graph_get_object(single_id, {"fields": fallback_fields, "access_token": tok})
+                        if isinstance(single_obj, dict):
+                            payload[single_id] = single_obj
+                    except Exception as exc:
+                        logger.warning("get_batch_account_insights skip %s: %s", single_id, exc)
+                        if errors is not None:
+                            errors.append(f"{single_id.removeprefix('act_')}: {exc}")
+
             for raw_key, item in payload.items():
                 if not isinstance(item, dict):
                     continue
@@ -1148,6 +1173,7 @@ class MockMetaConnector:
         act_ids: list[str],
         *,
         access_token: Optional[str] = None,
+        errors: Optional[list[str]] = None,
     ) -> dict[str, dict[str, Any]]:
         """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
         clean_ids = [
@@ -1176,6 +1202,7 @@ class MockMetaConnector:
         ])
         fallback_fields = ",".join([
             "currency",
+            "amount_spent",
             "balance",
             "insights.date_preset(today){spend}",
             "insights.date_preset(yesterday).as(insights_yesterday){spend}",
@@ -1184,12 +1211,35 @@ class MockMetaConnector:
         out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(clean_ids), 50):
             chunk = clean_ids[i : i + 50]
+            payload: Optional[dict[str, Any]] = None
             try:
                 payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": full_fields, "access_token": tok})
             except Exception:
-                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
+                try:
+                    payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
+                except Exception:
+                    payload = None
+
             if not isinstance(payload, dict):
-                continue
+                # Fallback gọi từng tài khoản riêng lẻ để 1 TKQC lỗi không làm chết cả batch
+                payload = {}
+                for single_id in chunk:
+                    try:
+                        single_obj = self._graph_get_object(single_id, {"fields": full_fields, "access_token": tok})
+                        if isinstance(single_obj, dict):
+                            payload[single_id] = single_obj
+                            continue
+                    except Exception:
+                        pass
+                    try:
+                        single_obj = self._graph_get_object(single_id, {"fields": fallback_fields, "access_token": tok})
+                        if isinstance(single_obj, dict):
+                            payload[single_id] = single_obj
+                    except Exception as exc:
+                        logger.warning("get_batch_account_insights skip %s: %s", single_id, exc)
+                        if errors is not None:
+                            errors.append(f"{single_id.removeprefix('act_')}: {exc}")
+
             for raw_key, item in payload.items():
                 if not isinstance(item, dict):
                     continue

@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 9) — Chống lỗi `MetaAPIError` batch & đồng bộ theo đúng token VIA
+
+- `meta.py`: `get_batch_account_insights` bọc an toàn cả nhánh batch fallback và tự tách gọi từng `act_id` khi batch gặp lỗi 400/403, ghi nhận `errors` mà không làm hỏng các TKQC hợp lệ còn lại.
+- `via_manager.py` & `api/v1/dashboard.py`: `sync_assigned_live_accounts_batch_insights` gom nhóm TKQC theo đúng token của VIA đang cầm (ưu tiên VIA `LIVE`, gồm `holder_via_ids_json`); `POST /api/v1/dashboard/refresh-live-spend` luôn trả `200 OK` kèm `{ updated_count, failed_count, errors }`.
+
 ## Cập nhật 2026-12-02 (lần 8) — Sửa thông suốt chuỗi truyền `spend_today` & nút Làm mới chi tiêu ngày
 
 - `adscheck/page.tsx`: Gửi kèm `cookie`, `access_token`, `eaag_token`, `eaab_token` ở lô đầu `bridge-sync` để VIA được đánh dấu LIVE và lưu token cho đồng bộ nền.
