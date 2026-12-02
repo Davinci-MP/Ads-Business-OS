@@ -392,7 +392,7 @@ def operational_dashboard(
     today_spend: dict[str, Decimal] = {}
     today_fee: dict[str, Decimal] = {}
     top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
-    acts_with_snapshot_today: set[str] = set()
+    snapshot_today_by_act: dict[str, Decimal] = {}
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
         if str(campaign.meta_campaign_id or "").startswith("monthly_sync_"):
             continue
@@ -427,7 +427,7 @@ def operational_dashboard(
         add_money(day["spend"], currency, spend)
         add_money(day["fee"], currency, fee)
         if campaign.report_period_end == selected_date:
-            acts_with_snapshot_today.add(clean_act)
+            snapshot_today_by_act[clean_act] = snapshot_today_by_act.get(clean_act, Decimal("0")) + spend
             add_money(today_spend, currency, spend)
             add_money(today_fee, currency, fee)
             key = (clean_act, currency)
@@ -440,14 +440,14 @@ def operational_dashboard(
             })
             row["spend"] += spend
 
-    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today (chỉ áp dụng khi selected_date == today)
+    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today: lấy max(spend_today, snapshot_today)
     if is_today:
         for synced, customer in assigned_pairs:
             clean_act = synced.act_id.replace("act_", "").strip()
-            if clean_act in acts_with_snapshot_today:
-                continue
+            snap_today_dec = snapshot_today_by_act.get(clean_act, Decimal("0"))
             spend_today_dec = Decimal(str(synced.spend_today or 0))
-            if spend_today_dec <= 0:
+            delta_today = spend_today_dec - snap_today_dec
+            if delta_today <= 0:
                 continue
             currency = (synced.currency or "VND").upper()
             from app.services.app_settings import get_customer_fee_for_month
@@ -456,12 +456,12 @@ def operational_dashboard(
                 if synced.service_fee_rate is not None
                 else get_customer_fee_for_month(session, customer.id, selected_date.strftime("%Y-%m"), customer.fee_rate)
             )
-            fee_dec = spend_today_dec * fee_rate
-            add_money(today_spend, currency, spend_today_dec)
+            fee_dec = delta_today * fee_rate
+            add_money(today_spend, currency, delta_today)
             add_money(today_fee, currency, fee_dec)
             today_iso = selected_date.isoformat()
             day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
-            add_money(day["spend"], currency, spend_today_dec)
+            add_money(day["spend"], currency, delta_today)
             add_money(day["fee"], currency, fee_dec)
             key = (clean_act, currency)
             row = top_accounts.setdefault(key, {
@@ -471,7 +471,7 @@ def operational_dashboard(
                 "currency": currency,
                 "spend": Decimal("0"),
             })
-            row["spend"] += spend_today_dec
+            row["spend"] += delta_today
 
     day_start_vn = datetime.combine(today, time.min, tzinfo=vn_tz)
     day_end_vn = datetime.combine(today, time.max, tzinfo=vn_tz)

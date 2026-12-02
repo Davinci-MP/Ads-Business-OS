@@ -357,7 +357,15 @@ export default function DashboardPage() {
             <Link className="btn" href="/customers/finance">
               Tổng tài chính ↗
             </Link>
-            <button className="btn primary" disabled={loading} onClick={() => reload()}>
+            <button
+              className="btn primary"
+              disabled={loading}
+              onClick={() => {
+                void postJson("/dashboard/refresh-live-spend", {})
+                  .catch(() => null)
+                  .finally(() => { reload(); });
+              }}
+            >
               {refreshing ? "↻ Đang cập nhật…" : "↻ Làm mới"}
             </button>
           </div>

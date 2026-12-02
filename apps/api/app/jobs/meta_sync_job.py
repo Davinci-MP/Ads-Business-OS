@@ -215,6 +215,13 @@ def realtime_campaign_monitor_job(
         from zoneinfo import ZoneInfo
         from app.services.app_settings import get_realtime_monitor_config
 
+        try:
+            from app.services.via_manager import sync_assigned_live_accounts_batch_insights
+            sync_assigned_live_accounts_batch_insights(session, connector=connector)
+            session.commit()
+        except Exception:
+            pass
+
         cfg = get_realtime_monitor_config(session)
         if not cfg.get("cron_enabled", True):
             return {"status": "DISABLED"}
@@ -230,11 +237,6 @@ def realtime_campaign_monitor_job(
             return {"status": "OUTSIDE_ACTIVE_HOURS", "vn_time": vn_hhmm}
 
         flush_outbox(session, notifier)
-        try:
-            from app.services.via_manager import sync_assigned_live_accounts_batch_insights
-            sync_assigned_live_accounts_batch_insights(session, connector=connector)
-        except Exception:
-            pass
         result = run_realtime_campaign_monitor(session, connector, now=now, notifier=notifier)
         session.commit()
         return result

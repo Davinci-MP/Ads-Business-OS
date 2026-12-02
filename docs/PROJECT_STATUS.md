@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 8) — Sửa thông suốt chuỗi truyền `spend_today` & nút Làm mới chi tiêu ngày
+
+- `adscheck/page.tsx`: Gửi kèm `cookie`, `access_token`, `eaag_token`, `eaab_token` ở lô đầu `bridge-sync` để VIA được đánh dấu LIVE và lưu token cho đồng bộ nền.
+- `dashboard.py`: Sửa `operational_dashboard` lấy `max(spend_today, snapshot_today)` thay vì bỏ qua `SyncedAdAccount.spend_today` khi đã tồn tại snapshot ngày; thêm `POST /api/v1/dashboard/refresh-live-spend` gọi `sync_assigned_live_accounts_batch_insights` khi bấm `↻ Làm mới`.
+- `meta_sync_job.py`: Chạy `sync_assigned_live_accounts_batch_insights` độc lập với cờ bật/tắt cảnh báo `cron_enabled`.
+
 ## Cập nhật 2026-12-02 (lần 7) — Bảo toàn & đồng bộ ngưỡng thanh toán `adspaymentcycle` + Modal rộng `max-w-4xl`
 
 - Extension (`background.js` + `adsos-ads-extension.zip`): Hỗ trợ đọc cả `adspaymentcycle.data[0]` lẫn `adspaymentcycle` trực tiếp; bổ sung `adspaymentcycle{threshold_amount,next_billing_date},funding_source_details,is_prepay_account` vào batch `/?ids=...` và tách fallback từng TKQC `balance > 0` nếu batch gặp HTTP 400.
