@@ -107,12 +107,14 @@ class GeminiProvider(BaseLLMProvider):
             }]
 
         models_to_try = [self.model]
-        for fallback in ("gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"):
-            if fallback not in models_to_try:
+        for fallback in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            if fallback and fallback not in models_to_try:
                 models_to_try.append(fallback)
 
         res = None
         last_error = ""
+        last_status_code: Optional[int] = None
+        saw_429 = False
 
         with httpx.Client(timeout=self.timeout) as client:
             for current_model in models_to_try:
@@ -126,21 +128,28 @@ class GeminiProvider(BaseLLMProvider):
                     )
                     if res.status_code == 200:
                         break
-                    last_error = f"HTTP {res.status_code}: {res.text}"
-                    # Nếu gặp lỗi 503 (quá tải) hoặc 404 (mô hình không hỗ trợ), tự động thử mô hình tiếp theo
-                    if res.status_code in (503, 404):
+                    last_status_code = res.status_code
+                    last_error = f"HTTP {res.status_code}"
+                    if res.status_code == 429:
+                        saw_429 = True
+                    # Nếu gặp lỗi 429 (hết quota), 503 (quá tải) hoặc 404 (mô hình không hỗ trợ), tự động thử mô hình dự phòng tiếp theo
+                    if res.status_code in (429, 503, 404):
                         logger.warning("Mô hình %s trả về %s, đang thử model dự phòng...", current_model, res.status_code)
                         continue
                     break
                 except Exception as exc:
-                    last_error = f"{type(exc).__name__}: {str(exc)}"
+                    last_error = f"{type(exc).__name__}"
                     logger.warning("Lỗi kết nối model %s: %s", current_model, exc)
                     continue
 
         if res is None or res.status_code != 200:
-            logger.error("Toàn bộ yêu cầu tới Google Gemini API thất bại: %s", last_error)
+            logger.error("Toàn bộ yêu cầu tới Google Gemini API thất bại (%s): %s", last_status_code, last_error)
+            if saw_429 or last_status_code == 429:
+                return LLMResponse(
+                    text="⚠️ Hệ thống AI đang tạm thời quá tải hạn mức (429). Vui lòng thử lại sau ít phút."
+                )
             return LLMResponse(
-                text=f"❌ Không thể nhận phản hồi từ Google Gemini API ({last_error}). Vui lòng thử lại sau giây lát."
+                text=f"❌ Không thể nhận phản hồi từ Google Gemini API ({last_error or 'lỗi kết nối'}). Vui lòng thử lại sau giây lát."
             )
 
         data = res.json()

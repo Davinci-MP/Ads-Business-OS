@@ -75,6 +75,12 @@ def copilot_chat_endpoint(
         history=req.history,
         staff_user_id=current_staff.id,
         staff_username=current_staff.username,
+        staff_role=current_staff.role,
+        allowed_customer_ids=(
+            current_staff.assigned_customer_ids
+            if current_staff.role not in ("OWNER", "ADMIN") and current_staff.assigned_customer_ids is not None
+            else None
+        ),
     )
     return {
         "reply": res.get("reply", "Không có nội dung phản hồi."),

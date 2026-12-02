@@ -7,8 +7,9 @@ Mọi dữ liệu trả về đều phải được lọc qua Data Sanitizer tr�
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
@@ -17,14 +18,109 @@ from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.campaign import Campaign
 from app.models.customer import Customer
 from app.models.prepaid import ClientBalance
+from app.models.sheet_reports import SheetReportSnapshot, SheetReportSource, SheetReportSyncAttempt
 from app.models.spend import DriftRecord, SpendSnapshot
-from app.models.telegram import TelegramActivityLog
-from app.models.via import ViaProfile
+from app.models.telegram import TelegramActivityLog, TelegramMessage, TopupSubmission
+from app.models.via import SyncedAdAccount, ViaProfile
 from app.services.ai.tools.base import ToolContext, ToolDefinition
+from app.services.app_settings import get_fx_rates
+from app.services.customer_sheets import format_plain_account_id
+from app.services.spend_reconciliation import get_spend_recon_cache
+
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def _round_money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _to_decimal(value: Any) -> Decimal:
+    if value is None:
+        return Decimal("0")
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return Decimal("0")
+
+
+def _is_owner_or_admin(context: ToolContext) -> bool:
+    role = (context.staff_role or "").strip().upper()
+    return role in ("OWNER", "ADMIN")
+
+
+def _summarize_synced_accounts(
+    db: Session,
+    accounts: list[SyncedAdAccount],
+) -> dict[str, Any]:
+    """Tổng hợp thống kê LIVE/DIE/Hạn chế, spend_today, balance, threshold_amount theo tiền tệ & VND."""
+    fx_rates = get_fx_rates(db)
+    live_count = 0
+    die_count = 0
+    restricted_count = 0
+    assigned_count = 0
+
+    spend_today_by_currency: dict[str, Decimal] = {}
+    balance_by_currency: dict[str, Decimal] = {}
+    threshold_by_currency: dict[str, Decimal] = {}
+    missing_fx_currencies: set[str] = set()
+
+    for acc in accounts:
+        dot = (acc.status_dot or "").strip().upper()
+        acct_status = acc.account_status if acc.account_status is not None else 1
+        if dot == "DIE" or acct_status == 2:
+            die_count += 1
+        elif dot in ("WARNING", "RESTRICTED") or acct_status not in (1, 2):
+            restricted_count += 1
+        else:
+            live_count += 1
+
+        if acc.customer_id is not None:
+            assigned_count += 1
+
+        curr = (acc.currency or "VND").strip().upper() or "VND"
+        s_today = _to_decimal(acc.spend_today)
+        bal = _to_decimal(acc.balance)
+        thresh = _to_decimal(acc.threshold_amount if acc.threshold_amount else acc.threshold)
+
+        spend_today_by_currency[curr] = spend_today_by_currency.get(curr, Decimal("0")) + s_today
+        balance_by_currency[curr] = balance_by_currency.get(curr, Decimal("0")) + bal
+        threshold_by_currency[curr] = threshold_by_currency.get(curr, Decimal("0")) + thresh
+
+    def _convert_map_to_vnd(bucket: dict[str, Decimal]) -> Decimal:
+        total_vnd = Decimal("0")
+        for curr, amt in bucket.items():
+            if curr == "VND":
+                total_vnd += amt
+            else:
+                rate = fx_rates.get(curr)
+                if rate is not None and Decimal(str(rate)) > 0:
+                    total_vnd += amt * Decimal(str(rate))
+                elif amt != 0:
+                    missing_fx_currencies.add(curr)
+        return _round_money(total_vnd)
+
+    total_spend_today_vnd = _convert_map_to_vnd(spend_today_by_currency)
+    total_balance_vnd = _convert_map_to_vnd(balance_by_currency)
+    total_threshold_vnd = _convert_map_to_vnd(threshold_by_currency)
+
+    return {
+        "total_ad_accounts": len(accounts),
+        "live_ad_accounts": live_count,
+        "die_ad_accounts": die_count,
+        "restricted_ad_accounts": restricted_count,
+        "assigned_ad_accounts": assigned_count,
+        "spend_today_by_currency": {k: str(v) for k, v in sorted(spend_today_by_currency.items())},
+        "balance_by_currency": {k: str(v) for k, v in sorted(balance_by_currency.items())},
+        "threshold_by_currency": {k: str(v) for k, v in sorted(threshold_by_currency.items())},
+        "total_spend_today_vnd": float(total_spend_today_vnd),
+        "total_balance_vnd": float(total_balance_vnd),
+        "total_threshold_vnd": float(total_threshold_vnd),
+        "missing_fx_currencies": sorted(missing_fx_currencies),
+    }
 
 
 def staff_get_system_overview(db: Session, context: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    """Lấy tổng quan tình hình toàn hệ thống: chi tiêu hôm nay, số chiến dịch, tài khoản và dàn VIA."""
+    """Lấy tổng quan tình hình toàn hệ thống từ SyncedAdAccount, Campaign và ViaProfile."""
     if context.allowed_customer_ids is not None:
         if not context.allowed_customer_ids:
             return {"status": "restricted", "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
@@ -37,78 +133,53 @@ def staff_get_system_overview(db: Session, context: ToolContext, **kwargs: Any) 
                 Campaign.meta_status == "ACTIVE",
             )
         ) or 0
-        total_accounts = db.scalar(
-            select(func.count(AdAccountAssignment.ad_account_id)).where(
-                AdAccountAssignment.customer_id.in_(context.allowed_customer_ids),
-                AdAccountAssignment.valid_to == None,
-            )
-        ) or 0
         total_customers = db.scalar(
             select(func.count(Customer.id)).where(
                 Customer.is_active == True,
                 Customer.id.in_(context.allowed_customer_ids),
             )
         ) or 0
+        synced_accounts = db.scalars(
+            select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(context.allowed_customer_ids))
+        ).all()
+        acc_summary = _summarize_synced_accounts(db, list(synced_accounts))
         return {
             "status": "success",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(VN_TZ).isoformat(),
             "total_campaigns": total_campaigns,
             "active_campaigns": active_campaigns,
-            "total_ad_accounts": total_accounts,
             "active_customers": total_customers,
             "scoped_customer_ids": context.allowed_customer_ids,
+            **acc_summary,
         }
 
     total_campaigns = db.scalar(select(func.count(Campaign.id))) or 0
     active_campaigns = db.scalar(select(func.count(Campaign.id)).where(Campaign.meta_status == "ACTIVE")) or 0
-    total_accounts = db.scalar(select(func.count(AdAccount.id))) or 0
-    active_accounts = db.scalar(select(func.count(AdAccount.id)).where(AdAccount.status == "ACTIVE")) or 0
     total_customers = db.scalar(select(func.count(Customer.id)).where(Customer.is_active == True)) or 0
 
-    # Thống kê VIA theo trạng thái (chỉ đếm số lượng, tuyệt đối không đọc mật khẩu/cookie)
+    synced_accounts = db.scalars(select(SyncedAdAccount)).all()
+    acc_summary = _summarize_synced_accounts(db, list(synced_accounts))
+
+    # Thống kê VIA theo uid_live_status (chỉ đếm số lượng, tuyệt đối không đọc mật khẩu/cookie)
     via_stats: dict[str, int] = {}
     try:
-        rows = db.execute(select(ViaProfile.status, func.count(ViaProfile.id)).group_by(ViaProfile.status)).all()
+        rows = db.execute(
+            select(ViaProfile.uid_live_status, func.count(ViaProfile.id)).group_by(ViaProfile.uid_live_status)
+        ).all()
         for st, cnt in rows:
             via_stats[str(st or "UNKNOWN")] = cnt
     except Exception:
-        via_stats = {"total": 0}
-
-    # Chi tiêu tích lũy mới nhất từ snapshot
-    latest_spend_sum = Decimal("0")
-    try:
-        subq = (
-            select(
-                SpendSnapshot.campaign_id,
-                func.max(SpendSnapshot.snapshot_at).label("max_snap"),
-            )
-            .group_by(SpendSnapshot.campaign_id)
-            .subquery()
-        )
-        stmt = (
-            select(func.sum(SpendSnapshot.spend_amount))
-            .join(
-                subq,
-                (SpendSnapshot.campaign_id == subq.c.campaign_id)
-                & (SpendSnapshot.snapshot_at == subq.c.max_snap),
-            )
-        )
-        res = db.scalar(stmt)
-        if res is not None:
-            latest_spend_sum = Decimal(str(res))
-    except Exception:
-        pass
+        via_stats = {}
 
     return {
         "status": "success",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(VN_TZ).isoformat(),
         "total_campaigns": total_campaigns,
         "active_campaigns": active_campaigns,
-        "total_ad_accounts": total_accounts,
-        "active_ad_accounts": active_accounts,
         "active_customers": total_customers,
-        "total_verified_spend_vnd": float(latest_spend_sum),
         "via_profile_counts": via_stats,
+        "company_funds_access": "allowed" if _is_owner_or_admin(context) else "restricted_owner_only",
+        **acc_summary,
     }
 
 
@@ -136,7 +207,6 @@ def staff_search_campaigns(
 
     results = []
     for c in campaigns:
-        # Lấy snapshot chi tiêu mới nhất
         latest_snap = db.execute(
             select(SpendSnapshot)
             .where(SpendSnapshot.campaign_id == c.id)
@@ -179,6 +249,8 @@ def staff_get_campaign_details(
     c = db.get(Campaign, campaign_id)
     if not c:
         return {"status": "error", "message": f"Không tìm thấy chiến dịch id={campaign_id}"}
+    if context.allowed_customer_ids is not None and c.customer_id not in context.allowed_customer_ids:
+        return {"status": "restricted", "message": "Bạn không có quyền xem chiến dịch này."}
 
     customer_name = None
     if c.customer_id:
@@ -228,7 +300,7 @@ def staff_get_customers_summary(
     limit: int = 15,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Xem danh sách khách hàng, tỷ lệ phí dịch vụ, và số dư ví tạm ứng."""
+    """Xem danh sách khách hàng, tỷ lệ phí dịch vụ, số dư ví tạm ứng và số TKQC đang gán."""
     limit_val = min(max(1, limit), 50)
     query = select(Customer).where(Customer.is_active == True)
     if context.allowed_customer_ids is not None:
@@ -244,8 +316,10 @@ def staff_get_customers_summary(
         balances = db.scalars(select(ClientBalance).where(ClientBalance.customer_id == cust.id)).all()
         bal_dict = {b.currency: float(b.amount) for b in balances}
 
-        # Đếm số TKQC đang gán
-        acc_count = db.scalar(
+        synced_count = db.scalar(
+            select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.customer_id == cust.id)
+        ) or 0
+        legacy_count = db.scalar(
             select(func.count(AdAccountAssignment.id)).where(
                 AdAccountAssignment.customer_id == cust.id,
                 AdAccountAssignment.valid_to == None,
@@ -258,7 +332,9 @@ def staff_get_customers_summary(
             "telegram_username": cust.telegram_username,
             "fee_rate_pct": float(cust.fee_rate * 100),
             "balances": bal_dict,
-            "assigned_accounts_count": acc_count,
+            "assigned_accounts_count": synced_count if synced_count > 0 else legacy_count,
+            "has_public_sheet": bool((cust.public_sheet_url or "").strip()),
+            "has_internal_sheet": bool((cust.internal_sheet_url or "").strip()),
         })
 
     return {
@@ -272,24 +348,29 @@ def staff_get_ad_accounts(
     db: Session,
     context: ToolContext,
     status: str = "",
-    limit: int = 15,
+    limit: int = 20,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Tra cứu danh sách tài khoản quảng cáo và Business Manager."""
-    query = select(AdAccount)
+    """Tra cứu danh sách tài khoản quảng cáo từ SyncedAdAccount (bỏ tiền tố act_)."""
+    query = select(SyncedAdAccount)
     if context.allowed_customer_ids is not None:
         if not context.allowed_customer_ids:
             return {"status": "restricted", "count": 0, "ad_accounts": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
-        assigned_ids = select(AdAccountAssignment.ad_account_id).where(
-            AdAccountAssignment.customer_id.in_(context.allowed_customer_ids),
-            AdAccountAssignment.valid_to == None,
-        )
-        query = query.where(AdAccount.id.in_(assigned_ids))
+        query = query.where(SyncedAdAccount.customer_id.in_(context.allowed_customer_ids))
+
     if status and status.strip():
-        query = query.where(AdAccount.status == status.strip().upper())
+        st_upper = status.strip().upper()
+        if st_upper in ("ACTIVE", "LIVE"):
+            query = query.where(SyncedAdAccount.status_dot == "LIVE")
+        elif st_upper in ("DIE", "DISABLED"):
+            query = query.where(SyncedAdAccount.status_dot == "DIE")
+        elif st_upper in ("WARNING", "RESTRICTED"):
+            query = query.where(SyncedAdAccount.status_dot == "WARNING")
+        else:
+            query = query.where(SyncedAdAccount.status_dot == st_upper)
 
     limit_val = min(max(1, limit), 50)
-    accounts = db.scalars(query.order_by(desc(AdAccount.id)).limit(limit_val)).all()
+    accounts = db.scalars(query.order_by(desc(SyncedAdAccount.spend_today), desc(SyncedAdAccount.id)).limit(limit_val)).all()
 
     return {
         "status": "success",
@@ -297,31 +378,284 @@ def staff_get_ad_accounts(
         "ad_accounts": [
             {
                 "id": a.id,
-                "meta_ad_account_id": a.meta_ad_account_id,
+                "act_id": format_plain_account_id(a.act_id),
                 "name": a.name,
-                "business_manager_id": a.business_manager_id,
+                "bm_id": a.bm_id or a.owner_bm_id,
+                "customer_id": a.customer_id,
+                "status_dot": a.status_dot,
+                "account_status": a.account_status,
+                "currency": a.currency,
+                "spend_today": float(a.spend_today or 0.0),
+                "balance": float(a.balance or 0.0),
+                "threshold_amount": float(a.threshold_amount or a.threshold or 0.0),
+                "total_spend": float(a.total_spend or 0.0),
                 "timezone": a.timezone_name,
-                "status": a.status,
             }
             for a in accounts
         ],
     }
 
 
-def staff_get_vias_status(db: Session, context: ToolContext, **kwargs: Any) -> dict[str, Any]:
-    """Tra cứu tình trạng dàn VIA Farm (an toàn: KHÔNG lộ mật khẩu, 2FA, token, hay cookie)."""
+def staff_get_vias_status(
+    db: Session,
+    context: ToolContext,
+    limit: int = 50,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Tra cứu tình trạng dàn VIA Farm theo các cột thật của ViaProfile (KHÔNG lộ mật khẩu, 2FA, token, cookie)."""
     try:
-        rows = db.execute(select(ViaProfile.status, func.count(ViaProfile.id)).group_by(ViaProfile.status)).all()
-        stats = {str(st or "UNKNOWN"): cnt for st, cnt in rows}
-        total = sum(stats.values())
+        limit_val = min(max(1, limit), 100)
+        all_vias = db.scalars(select(ViaProfile).order_by(desc(ViaProfile.id))).all()
+
+        by_uid_status: dict[str, int] = {}
+        by_token_status: dict[str, int] = {}
+        live_count = 0
+        die_count = 0
+        unchecked_count = 0
+        total_ad_accounts = 0
+        total_bms = 0
+        total_pages = 0
+
+        via_items: list[dict[str, Any]] = []
+        for idx, v in enumerate(all_vias):
+            uid_status = (v.uid_live_status or "UNKNOWN").strip().upper() or "UNKNOWN"
+            tok_status = (v.token_status or "NONE").strip().upper() or "NONE"
+            by_uid_status[uid_status] = by_uid_status.get(uid_status, 0) + 1
+            by_token_status[tok_status] = by_token_status.get(tok_status, 0) + 1
+
+            if uid_status == "LIVE":
+                live_count += 1
+            elif uid_status == "DIE":
+                die_count += 1
+            else:
+                unchecked_count += 1
+
+            ad_cnt = int(v.ad_account_count or 0)
+            bm_cnt = int(v.bm_count or 0)
+            page_cnt = int(v.page_count or 0)
+            total_ad_accounts += ad_cnt
+            total_bms += bm_cnt
+            total_pages += page_cnt
+
+            if idx < limit_val:
+                via_items.append({
+                    "id": v.id,
+                    "name": v.profile_name,
+                    "fb_uid": v.fb_uid,
+                    "uid_live_status": uid_status,
+                    "token_status": tok_status,
+                    "ad_account_count": ad_cnt,
+                    "bm_count": bm_cnt,
+                    "page_count": page_cnt,
+                    "last_synced_at": v.last_synced_at.isoformat() if v.last_synced_at else None,
+                })
+
         return {
             "status": "success",
-            "total_profiles": total,
-            "by_status": stats,
+            "total_profiles": len(all_vias),
+            "live_count": live_count,
+            "die_count": die_count,
+            "unchecked_count": unchecked_count,
+            "by_uid_status": by_uid_status,
+            "by_token_status": by_token_status,
+            "total_assets": {
+                "ad_accounts": total_ad_accounts,
+                "bms": total_bms,
+                "pages": total_pages,
+            },
+            "vias": via_items,
             "security_note": "Tất cả credentials, mật khẩu và cookies đã được bảo vệ hoàn toàn.",
         }
     except Exception as exc:
         return {"status": "error", "message": f"Không thể đọc danh sách VIA: {str(exc)}"}
+
+
+def staff_audit_crm_anomalies(
+    db: Session,
+    context: ToolContext,
+    month: str = "",
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Rà soát bất thường toàn CRM: đối soát MISMATCH, VIA DIE/hết hạn token, Sheet lỗi/PARTIAL và bill PENDING."""
+    target_month = (month or "").strip() or datetime.now(VN_TZ).strftime("%Y-%m")
+    if context.allowed_customer_ids is not None and not context.allowed_customer_ids:
+        return {"status": "restricted", "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+
+    # 1. Đối soát chi tiêu từ cache spend_recon_summary:{month}
+    recon_cache = get_spend_recon_cache(db, month=target_month)
+    mismatched_customers: list[dict[str, Any]] = []
+    customer_ids_in_cache = list(recon_cache.keys())
+    cust_name_map: dict[int, str] = {}
+    if customer_ids_in_cache:
+        for c in db.scalars(select(Customer).where(Customer.id.in_(customer_ids_in_cache))).all():
+            cust_name_map[c.id] = c.name
+
+    for cid, entry in recon_cache.items():
+        if context.allowed_customer_ids is not None and cid not in context.allowed_customer_ids:
+            continue
+        if (entry.get("discrepancy_status") or "").upper() != "MISMATCH":
+            continue
+
+        raw_accounts = entry.get("accounts") or []
+        mismatch_ids: list[str] = []
+        for acc_item in raw_accounts:
+            if isinstance(acc_item, dict):
+                reason = (acc_item.get("reason") or "").upper()
+                if reason not in ("MATCHED", "INACTIVE_IN_MONTH"):
+                    plain = format_plain_account_id(acc_item.get("act_id"))
+                    if plain:
+                        mismatch_ids.append(plain)
+        for raw_id in entry.get("mismatched_act_ids") or []:
+            plain = format_plain_account_id(raw_id)
+            if plain and plain not in mismatch_ids:
+                mismatch_ids.append(plain)
+
+        if not mismatch_ids:
+            assigned_acts = db.scalars(
+                select(SyncedAdAccount.act_id).where(SyncedAdAccount.customer_id == cid)
+            ).all()
+            mismatch_ids = [format_plain_account_id(a) for a in assigned_acts if format_plain_account_id(a)]
+
+        mismatched_customers.append({
+            "customer_id": cid,
+            "customer_name": cust_name_map.get(cid) or f"Khách #{cid}",
+            "net_discrepancy_vnd": entry.get("net_discrepancy_vnd") or entry.get("spend_discrepancy") or "0",
+            "abs_discrepancy_vnd": entry.get("abs_discrepancy_vnd") or entry.get("abs_discrepancy") or "0",
+            "mismatched_accounts_count": int(entry.get("mismatched_accounts_count") or len(mismatch_ids)),
+            "mismatched_account_ids": mismatch_ids,
+            "discrepancy_summary": entry.get("discrepancy_summary") or "",
+        })
+
+    # 2. Dàn VIA đang DIE hoặc hết hạn token (chỉ xem khi không bị giới hạn hoặc nhân sự vận hành)
+    via_issues: list[dict[str, Any]] = []
+    if context.allowed_customer_ids is None:
+        bad_vias = db.scalars(
+            select(ViaProfile).where(
+                (ViaProfile.uid_live_status == "DIE")
+                | (ViaProfile.token_status.in_(["EXPIRED", "CHECKPOINT"]))
+            ).order_by(desc(ViaProfile.id)).limit(30)
+        ).all()
+        for v in bad_vias:
+            via_issues.append({
+                "id": v.id,
+                "name": v.profile_name,
+                "fb_uid": v.fb_uid,
+                "uid_live_status": v.uid_live_status,
+                "token_status": v.token_status,
+            })
+
+    # 3. Nguồn Sheet bị PARTIAL hoặc lỗi sync gần nhất
+    sheet_issues: list[dict[str, Any]] = []
+    active_sources = db.scalars(select(SheetReportSource).where(SheetReportSource.active == True)).all()
+    for src in active_sources:
+        snap = db.scalar(
+            select(SheetReportSnapshot)
+            .where(SheetReportSnapshot.source_id == src.id)
+            .order_by(desc(SheetReportSnapshot.id))
+            .limit(1)
+        )
+        attempt = db.scalar(
+            select(SheetReportSyncAttempt)
+            .where(SheetReportSyncAttempt.source_id == src.id)
+            .order_by(desc(SheetReportSyncAttempt.id))
+            .limit(1)
+        )
+        snap_quality = (snap.quality or "").upper() if snap else "MISSING"
+        attempt_status = (attempt.status or "").upper() if attempt else "NONE"
+        if snap_quality == "PARTIAL" or attempt_status in ("ERROR", "FAILED", "PARTIAL"):
+            sheet_issues.append({
+                "source_id": src.id,
+                "period": src.period,
+                "name": src.name,
+                "snapshot_quality": snap_quality,
+                "last_attempt_status": attempt_status,
+                "last_error": attempt.error if attempt else None,
+            })
+
+    # 4. Bill chuyển khoản Leader Team đang PENDING chờ duyệt
+    topup_stmt = select(TopupSubmission).where(TopupSubmission.status == "PENDING")
+    if context.allowed_customer_ids is not None:
+        topup_stmt = topup_stmt.where(TopupSubmission.customer_id.in_(context.allowed_customer_ids))
+    pending_topups_rows = db.scalars(topup_stmt.order_by(desc(TopupSubmission.id)).limit(30)).all()
+
+    topup_cust_ids = {t.customer_id for t in pending_topups_rows if t.customer_id is not None}
+    if topup_cust_ids:
+        for c in db.scalars(select(Customer).where(Customer.id.in_(topup_cust_ids))).all():
+            cust_name_map[c.id] = c.name
+
+    pending_topups = [
+        {
+            "id": t.id,
+            "customer_id": t.customer_id,
+            "customer_name": cust_name_map.get(t.customer_id) if t.customer_id else None,
+            "team_id": t.team_id,
+            "sender_username": t.sender_username,
+            "txid": t.txid,
+            "caption": t.caption,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+        }
+        for t in pending_topups_rows
+    ]
+
+    return {
+        "status": "success",
+        "month": target_month,
+        "mismatched_customers_count": len(mismatched_customers),
+        "mismatched_customers": mismatched_customers,
+        "via_issues_count": len(via_issues),
+        "via_issues": via_issues,
+        "sheet_issues_count": len(sheet_issues),
+        "sheet_issues": sheet_issues,
+        "pending_topups_count": len(pending_topups),
+        "pending_topups": pending_topups,
+    }
+
+
+def staff_read_customer_telegram_tasks(
+    db: Session,
+    context: ToolContext,
+    limit: int = 20,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Đọc tin nhắn Telegram chưa đọc (INBOUND) từ khách hàng có allow_bot_inbox == True."""
+    if context.allowed_customer_ids is not None and not context.allowed_customer_ids:
+        return {"status": "restricted", "count": 0, "tasks": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
+
+    limit_val = min(max(1, limit), 50)
+    stmt = (
+        select(TelegramMessage, Customer)
+        .join(Customer, TelegramMessage.customer_id == Customer.id)
+        .where(
+            TelegramMessage.direction == "INBOUND",
+            TelegramMessage.is_read == False,
+            Customer.allow_bot_inbox == True,
+        )
+    )
+    if context.allowed_customer_ids is not None:
+        stmt = stmt.where(Customer.id.in_(context.allowed_customer_ids))
+
+    rows = db.execute(
+        stmt.order_by(desc(TelegramMessage.created_at), desc(TelegramMessage.id)).limit(limit_val)
+    ).all()
+
+    tasks = [
+        {
+            "message_id": msg.id,
+            "customer_id": cust.id,
+            "customer_name": cust.name,
+            "chat_id": msg.chat_id,
+            "username": msg.username or cust.telegram_username,
+            "text": msg.text,
+            "created_at": msg.created_at.isoformat() if msg.created_at else None,
+        }
+        for msg, cust in rows
+    ]
+
+    return {
+        "status": "success",
+        "count": len(tasks),
+        "tasks": tasks,
+    }
 
 
 def staff_get_recent_activity_logs(
@@ -357,7 +691,7 @@ def staff_get_recent_activity_logs(
 STAFF_TOOLS: dict[str, ToolDefinition] = {
     "get_system_overview": ToolDefinition(
         name="get_system_overview",
-        description="Lấy báo cáo tổng quan toàn hệ thống gồm chi tiêu hôm nay, số chiến dịch đang chạy, tài khoản và tình trạng dàn VIA.",
+        description="Lấy báo cáo tổng quan hệ thống từ SyncedAdAccount (tổng TKQC LIVE/DIE/Hạn chế, TKQC đã gán, spend_today, balance, threshold_amount theo tiền tệ & VND) và tình trạng dàn VIA.",
         parameters={"type": "object", "properties": {}},
         handler=staff_get_system_overview,
     ),
@@ -399,11 +733,11 @@ STAFF_TOOLS: dict[str, ToolDefinition] = {
     ),
     "get_ad_accounts": ToolDefinition(
         name="get_ad_accounts",
-        description="Tra cứu danh sách các tài khoản quảng cáo Meta và Business Manager tương ứng.",
+        description="Tra cứu danh sách các tài khoản quảng cáo từ SyncedAdAccount (chỉ hiển thị ID thuần không có act_, kèm spend_today, balance, threshold_amount).",
         parameters={
             "type": "object",
             "properties": {
-                "status": {"type": "string", "description": "Lọc theo trạng thái tài khoản (ACTIVE, RESTRICTED)"},
+                "status": {"type": "string", "description": "Lọc theo trạng thái (LIVE, DIE, WARNING)"},
                 "limit": {"type": "integer", "description": "Số lượng tài khoản tối đa"},
             },
         },
@@ -411,9 +745,36 @@ STAFF_TOOLS: dict[str, ToolDefinition] = {
     ),
     "get_vias_status": ToolDefinition(
         name="get_vias_status",
-        description="Xem thống kê tổng quan dàn VIA profiles theo các trạng thái (LIVE, CHECKPOINT, RESTRICTED). Không bao giờ lộ mật khẩu hay cookie.",
-        parameters={"type": "object", "properties": {}},
+        description="Xem thống kê và danh sách trạng thái dàn VIA profiles (LIVE, DIE, Chưa kiểm tra, token_status, tổng tài sản). Không bao giờ lộ mật khẩu hay cookie.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Số VIA tối đa trong danh sách chi tiết (mặc định 50)"},
+            },
+        },
         handler=staff_get_vias_status,
+    ),
+    "audit_crm_anomalies": ToolDefinition(
+        name="audit_crm_anomalies",
+        description="Tự rà soát bất thường toàn hệ thống: khách hàng lệch đối soát MISMATCH (kèm số tiền lệch VND và ID TKQC lệch), VIA DIE/hết hạn token, nguồn Sheet PARTIAL/lỗi và bill nạp tiền TopupSubmission đang PENDING.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "month": {"type": "string", "description": "Tháng đối soát định dạng YYYY-MM (mặc định tháng hiện tại)"},
+            },
+        },
+        handler=staff_audit_crm_anomalies,
+    ),
+    "read_customer_telegram_tasks": ToolDefinition(
+        name="read_customer_telegram_tasks",
+        description="Đọc danh sách tin nhắn/task Telegram chưa đọc từ khách hàng có allow_bot_inbox=True để nắm ngữ cảnh và đề xuất phương án xử lý/trả lời.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Số lượng tin nhắn chưa đọc tối đa (mặc định 20)"},
+            },
+        },
+        handler=staff_read_customer_telegram_tasks,
     ),
     "get_recent_activity_logs": ToolDefinition(
         name="get_recent_activity_logs",
