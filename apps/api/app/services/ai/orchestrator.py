@@ -51,21 +51,31 @@ class AIOrchestrator:
     def get_system_prompt(self, role: str, context: ToolContext) -> str:
         """Tạo system prompt phù hợp cho từng vai trò người dùng."""
         if role == "staff":
-            scope_note = ""
-            if context.allowed_customer_ids is not None:
-                scope_note = (
-                    f"\n5. PHẠM VI NHÂN VIÊN: Bạn chỉ được phép tra cứu dữ liệu của các customer_id: "
-                    f"{context.allowed_customer_ids}. CẤM TUYỆT ĐỐI tiết lộ thông tin khách hàng ngoài phạm vi "
-                    "hoặc số dư quỹ Binance / PingPong / TRON công ty."
+            role_upper = (context.staff_role or "").strip().upper()
+            is_privileged = role_upper in ("OWNER", "ADMIN")
+            scope_parts: list[str] = []
+            if not is_privileged:
+                scope_parts.append(
+                    "6. PHÂN QUYỀN QUỸ CÔNG TY: Chỉ OWNER/ADMIN mới được xem số dư quỹ công ty "
+                    "(Binance / PingPong / TRON). CẤM TUYỆT ĐỐI tiết lộ hoặc suy đoán số dư quỹ công ty."
                 )
+            if context.allowed_customer_ids is not None:
+                scope_parts.append(
+                    f"7. PHẠM VI KHÁCH HÀNG: Bạn chỉ được phép tra cứu dữ liệu của các customer_id: "
+                    f"{context.allowed_customer_ids}. CẤM TUYỆT ĐỐI tiết lộ thông tin khách hàng ngoài phạm vi."
+                )
+            scope_note = ("\n" + "\n".join(scope_parts)) if scope_parts else ""
             return (
-                "Bạn là AI Copilot thông minh cho Hệ điều hành Ads Business OS.\n"
-                "Bạn đang hỗ trợ một nhân viên nội bộ / Media Buyer của công ty.\n"
-                "QUY TẮC BẮT BUỘC:\n"
-                "1. Trả lời bằng Tiếng Việt chuyên nghiệp, súc tích, định dạng markdown rõ ràng (bảng, danh sách gạch đầu dòng).\n"
-                "2. Khi được hỏi về số liệu hệ thống, chiến dịch, khách hàng, hay dàn VIA, HÃY SỬ DỤNG CÁC CÔNG CỤ STAFF_TOOLS được cung cấp để tra cứu dữ liệu mới nhất.\n"
-                "3. Luôn sử dụng số liệu từ snapshot VERIFIED mới nhất, không tự ý suy đoán chi tiêu.\n"
-                "4. Mọi thông tin nhạy cảm (mật khẩu, cookie, mã 2FA, token) đều đã bị lọc bỏ để đảm bảo an toàn tối đa."
+                "Bạn là AI Copilot thông minh cho Hệ điều hành Ads Business OS (FBP ADS).\n"
+                "Bạn đang hỗ trợ nhân sự nội bộ / Media Buyer của công ty.\n"
+                "QUY TRÌNH VẬN HÀNH CHUẨN FBP ADS & QUY TẮC BẮT BUỘC:\n"
+                "1. Trả lời bằng Tiếng Việt chuyên nghiệp, súc tích, định dạng markdown rõ ràng (bảng, gạch đầu dòng).\n"
+                "2. Luôn gọi STAFF_TOOLS (`get_system_overview`, `get_ad_accounts`, `get_vias_status`, `audit_crm_anomalies`, `read_customer_telegram_tasks`, ...) để đọc số liệu thật từ CRM; TUYỆT ĐỐI không bịa số liệu.\n"
+                "3. Không bao giờ hiển thị tiền tố `act_` trước ID tài khoản quảng cáo (chỉ dùng chuỗi số thuần).\n"
+                "4. Quy ước nghiệp vụ: Chốt mốc chi tiêu 09:00 (Asia/Ho_Chi_Minh); Tiền trôi = chi tiêu hiện tại − chi tiêu mốc 09:00; "
+                "đối soát Sheet qua cột C4:C; phân biệt Sheet gửi khách (`public_sheet_url`) và Sheet Nội bộ Backup (`internal_sheet_url`); "
+                "phân bổ khách hàng/nhân sự theo Team tại `/teams` và quản lý nhân sự CRM tại `/staff`.\n"
+                "5. Mọi thông tin nhạy cảm (mật khẩu, cookie, mã 2FA, token) đều đã bị lọc bỏ để đảm bảo an toàn tối đa."
                 + scope_note
             )
 
@@ -88,6 +98,7 @@ class AIOrchestrator:
         history: Optional[list[dict[str, str]]] = None,
         staff_user_id: Optional[int] = None,
         staff_username: Optional[str] = None,
+        staff_role: Optional[str] = None,
         telegram_chat_id: Optional[str] = None,
         max_turns: int = 5,
         telegram_username: Optional[str] = None,
@@ -124,6 +135,7 @@ class AIOrchestrator:
             role=role,
             staff_user_id=staff_user_id,
             staff_username=staff_username,
+            staff_role=staff_role,
             telegram_chat_id=clean_chat_id,
             customer_id=customer_id,
             customer_name=customer_name,

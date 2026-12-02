@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 12) — Nâng cấp AI Copilot đọc dữ liệu thật CRM & Fallback 429 Gemini
+
+- `apps/api/app/services/ai/tools/staff_tools.py`: Sửa `get_vias_status` và `get_system_overview` dùng đúng cột `ViaProfile` (`uid_live_status`, `token_status`, `profile_name`, `ad_account_count`, `bm_count`, `page_count`); nối `get_system_overview` và `get_ad_accounts` vào `SyncedAdAccount` (tổng `LIVE`/`DIE`/hạn chế, `spend_today`, `balance`, `threshold_amount` theo tiền tệ & VND qua `Decimal` + `ROUND_HALF_UP`, bỏ tiền tố `act_` qua `format_plain_account_id`); bổ sung `audit_crm_anomalies` (rà soát `spend_recon_summary:{month}` `MISMATCH`, VIA `DIE`/hết hạn token, Sheet `PARTIAL`/lỗi, `TopupSubmission` `PENDING`) và `read_customer_telegram_tasks` (`TelegramMessage` `INBOUND` chưa đọc với `allow_bot_inbox=True`).
+- `apps/api/app/services/ai/orchestrator.py`, `tools/base.py`, `api/v1/copilot.py`: Truyền `staff_role` và `allowed_customer_ids` vào `ToolContext` để khóa quyền quỹ công ty chỉ cho `OWNER`/`ADMIN`; nạp quy trình vận hành FBP ADS (chốt `09:00`, tiền trôi, `C4:C`, `public_sheet_url` vs `internal_sheet_url`, `/teams`, `/staff`, cấm `act_`) vào system prompt.
+- `apps/api/app/services/ai/providers/gemini.py`: Tự động fallback tuần tự sang `gemini-2.5-flash` và `gemini-2.0-flash` khi gặp HTTP `429 RESOURCE_EXHAUSTED` (cũng như `503`/`404`); trả thông báo tiếng Việt gọn khi toàn bộ model chạm quota `429` (không lộ JSON thô).
+- Kiểm thử: `.venv\Scripts\python.exe -c "import app.main; print('OK')"` đạt; `pytest -q tests\test_import_smoke.py tests\test_ai_copilot_tools.py tests\test_ai_orchestrator.py tests\test_ai_sanitizer.py tests\test_copilot_api.py` đạt `19 passed`.
+
 ## Cập nhật 2026-12-02 (lần 11) — Thu hẹp quyền Extension MV3 & Dọn dependency thừa Frontend
 
 - `extensions/adsos-check-bridge/manifest.json`: Loại bỏ toàn bộ `<all_urls>` ở `host_permissions`, `content_scripts.matches` và `web_accessible_resources.matches`, giới hạn đúng các domain Facebook/Meta và ADS Business OS (`crm.vextech.vn`, `app.vextech.vn`, `ads.vextech.vn`, `api.vextech.vn`, Railway, `localhost:3000`); giữ lại `proxy`/`webRequest` vì `background.js` đang dùng thực tế; xuất lại `adsos-ads-extension.zip` (`275510 bytes`, `ZIP_OBFUSCATED_MV3_OK`).

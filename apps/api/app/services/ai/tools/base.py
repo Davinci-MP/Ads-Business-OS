@@ -13,6 +13,7 @@ class ToolContext:
     role: str  # "staff" hoặc "customer"
     staff_user_id: Optional[int] = None
     staff_username: Optional[str] = None
+    staff_role: Optional[str] = None
     telegram_chat_id: Optional[str] = None
     customer_id: Optional[int] = None
     customer_name: Optional[str] = None
