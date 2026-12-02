@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 5) — Tách subdomain `crm.vextech.vn` & `app.vextech.vn` + Extension v2.3.3
+
+- Backend (`main.py`, `app_settings.py`, `telegram_bot.py`): Bổ sung `https://crm.vextech.vn` và `https://app.vextech.vn` vào CORS `allow_origins` mặc định (giữ tương thích ngược `https://ads.vextech.vn`), nâng `latest_bridge_version` mặc định lên `2.3.3` và trỏ link `/ext` sang `https://app.vextech.vn/adscheck?ext=1`.
+- Frontend (`apps/web/middleware.ts`, `adscheck/page.tsx`, `WorkspaceShell.tsx`): Chặn route nội bộ CRM trên host `app.vextech.vn` (redirect về `/adscheck?ext=1`) và tự động bật Extension Workspace Mode khi hostname là `app.vextech.vn`.
+- Extension (`extensions/adsos-check-bridge/`): Nâng phiên bản lên `2.3.3`, đổi `PLATFORM_ANCHOR` & `homepage_url` sang `https://app.vextech.vn`, cấp `content_scripts.matches` cho cả `app.vextech.vn`, `crm.vextech.vn` và `ads.vextech.vn`; xuất lại `extensions/dist/adsos-ads-extension.zip` (10 file JS pass `node --check`, 0 file `.map`).
+
 ## Cập nhật 2026-12-02 (lần 4) — Trạng thái INACTIVE_IN_MONTH & Đồng bộ cache /teams → /customers
 
 - `spend_reconciliation.py`: TKQC cũ không có trong `C4:C` tháng đang xem và `meta_spend == 0` (cùng `sheet_spend == 0`) được gắn `INACTIVE_IN_MONTH` thay vì `MISSING_ON_SHEET`, không tính vào `mismatched_accounts_count` hay `crm_account_count`; trường hợp `0 đ ↔ 0 đ` trả `MATCHED`.

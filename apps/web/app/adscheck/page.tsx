@@ -227,7 +227,9 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
 
   // Chế độ Extension (?ext=1) + Thin Bridge (window.AdsosExtensionBridge)
   const [extMode] = useState(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ext") === "1"
+    typeof window !== "undefined" &&
+    (new URLSearchParams(window.location.search).get("ext") === "1" ||
+      window.location.hostname === "app.vextech.vn")
   );
   const [popupMode] = useState(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("popup") === "1"

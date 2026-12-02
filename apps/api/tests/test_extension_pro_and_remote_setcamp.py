@@ -48,7 +48,7 @@ def test_download_extension_zip(client):
         manifest_data = json.loads(zf.read("manifest.json").decode("utf-8"))
         assert manifest_data["manifest_version"] == 3
         assert manifest_data["name"] == "metaOs"
-        assert manifest_data["homepage_url"] == "https://ads.vextech.vn/adscheck?ext=1"
+        assert manifest_data["homepage_url"] == "https://app.vextech.vn/adscheck?ext=1"
 
 
 def test_extension_client_keys_crud(client, db):

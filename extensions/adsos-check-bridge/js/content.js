@@ -16,7 +16,7 @@
    * getApiBase() — địa chỉ giao diện của đại lý, đọc từ storage. Hôm nay bằng
    *   chính điểm neo nên hành vi không đổi.
    */
-  const PLATFORM_ANCHOR = "https://ads.vextech.vn";
+  const PLATFORM_ANCHOR = "https://app.vextech.vn";
   let _apiBase = PLATFORM_ANCHOR;
   try {
     chrome.storage &&

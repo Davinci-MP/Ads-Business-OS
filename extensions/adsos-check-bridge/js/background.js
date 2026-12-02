@@ -230,7 +230,7 @@ try {
  * tách cấu trúc để bản extension đang phát hành đã sẵn cơ chế, vì client cập
  * nhật rất chậm.
  */
-const PLATFORM_ANCHOR = "https://ads.vextech.vn";
+const PLATFORM_ANCHOR = "https://app.vextech.vn";
 let apiBase = PLATFORM_ANCHOR;
 
 // Nạp apiBase đã lưu. Chỉ nhận https + đúng dạng domain để không bị trỏ bậy.
@@ -532,7 +532,7 @@ let _clickSynced = false;
 
 chrome.action.onClicked.addListener(async () => {
   const stored = await chrome.storage.local.get(["adsosTargetOrigin"]);
-  const origin = String(stored.adsosTargetOrigin || "https://ads.vextech.vn").replace(/\/+$/, "");
+  const origin = String(stored.adsosTargetOrigin || "https://app.vextech.vn").replace(/\/+$/, "");
   const targetUrl = `${origin}/adscheck?ext=1`;
   const existing = await chrome.tabs.query({ url: `${origin}/adscheck*` });
   if (existing && existing.length > 0 && existing[0].id != null) {
