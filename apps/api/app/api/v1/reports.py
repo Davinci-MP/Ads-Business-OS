@@ -8,10 +8,11 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_staff
 from app.db import get_db
 from app.services import reports
 
-router = APIRouter(tags=["reports"])
+router = APIRouter(tags=["reports"], dependencies=[Depends(get_current_staff)])
 
 
 def _parse_date(value: Optional[str], name: str) -> Optional[date]:

@@ -8,7 +8,24 @@ export const DEFAULT_FX_RATES: FxRates = {
   EUR: 27200,
   GBP: 32100,
   THB: 740,
+  INR: 300,
+  AUD: 16500,
+  SGD: 18900,
+  JPY: 168,
+  CAD: 18100,
+  MYR: 5700,
+  IDR: 1.6,
+  PHP: 435,
+  KRW: 18.2,
+  TWD: 780,
 };
+
+export function hasFxRate(currency: string | null | undefined, fxRates?: FxRates | null): boolean {
+  const src = (currency || "VND").trim().toUpperCase();
+  if (src === "VND") return true;
+  const rates = normalizeFxRates(fxRates);
+  return typeof rates[src] === "number" && Number.isFinite(rates[src]) && rates[src] > 0;
+}
 
 export function plainAccountId(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -41,7 +58,11 @@ export function convertAmount(
   const src = (fromCurrency || "VND").trim().toUpperCase();
   if (src === toCurrency) return numeric;
   const rates = normalizeFxRates(fxRates);
-  const srcToVnd = src === "VND" ? 1 : rates[src] ?? (src === "USD" ? DEFAULT_FX_RATES.USD : 1);
+  const srcToVnd = src === "VND" ? 1 : rates[src];
+  if (srcToVnd === undefined || !Number.isFinite(srcToVnd) || srcToVnd <= 0) {
+    // Không nhân ngầm với 1 khi thiếu tỷ giá
+    return 0;
+  }
   const inVnd = numeric * srcToVnd;
   if (toCurrency === "VND") {
     return Math.round(inVnd);

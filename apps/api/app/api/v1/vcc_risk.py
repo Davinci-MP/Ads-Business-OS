@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_staff
 from app.db import get_db
 from app.services.risk_engine import RiskManagementEngine
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_staff)])
 
 
 class ThresholdUpdatePayload(BaseModel):

@@ -29,6 +29,7 @@ from app.connectors.sheets import (
     parse_spreadsheet_url,
     service_account_configured,
 )
+from app.core.security import get_current_staff
 from app.db import get_db
 from app.models.sheets import SheetMapping
 from app.services import sheets_compare
@@ -88,7 +89,7 @@ def sheets_mode() -> dict[str, Any]:
     }
 
 
-@router.get("/structure")
+@router.get("/structure", dependencies=[Depends(get_current_staff)])
 def sheets_structure_analysis(spreadsheet: Optional[str] = Query(None)) -> dict[str, Any]:
     """Phân tích cấu trúc workbook (mặc định mock khi chưa cấu hình — D-028)."""
     connector = _connector_for(spreadsheet)
@@ -99,7 +100,7 @@ def sheets_structure_analysis(spreadsheet: Optional[str] = Query(None)) -> dict[
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
-@router.get("/structure/proposal")
+@router.get("/structure/proposal", dependencies=[Depends(get_current_staff)])
 def sheets_mapping_proposal(spreadsheet: Optional[str] = Query(None)) -> list[dict[str, Any]]:
     """Đề xuất mapping từ cấu trúc đã phân tích (PROPOSED — chưa xác nhận)."""
     connector = _connector_for(spreadsheet)
@@ -111,7 +112,7 @@ def sheets_mapping_proposal(spreadsheet: Optional[str] = Query(None)) -> list[di
     return sheets_structure.propose_mapping(structure)
 
 
-@router.post("/analyze")
+@router.post("/analyze", dependencies=[Depends(get_current_staff)])
 def sheets_analyze(request: AnalyzeRequest = Body(...)) -> dict[str, Any]:
     """Phân tích URL/ID nhập tay → preview cấu trúc + mapping (KHÔNG lưu gì)."""
     connector = _connector_for(request.spreadsheet)
@@ -128,7 +129,7 @@ def sheets_analyze(request: AnalyzeRequest = Body(...)) -> dict[str, Any]:
     }
 
 
-@router.post("/preview")
+@router.post("/preview", dependencies=[Depends(get_current_staff)])
 def sheets_preview(request: PreviewRequest = Body(...)) -> dict[str, Any]:
     """Đọc giá trị/formula của đúng tab theo sheetId và trả địa chỉ ô nguồn — không ghi DB."""
     connector = _connector_for(request.spreadsheet)
@@ -152,7 +153,7 @@ def sheets_preview(request: PreviewRequest = Body(...)) -> dict[str, Any]:
     }
 
 
-@router.post("/report")
+@router.post("/report", dependencies=[Depends(get_current_staff)])
 def sheets_source_report(request: SourceReportRequest = Body(...)) -> dict[str, Any]:
     """Đọc summary và các tab khách được summary tham chiếu; không ghi Sheets/DB."""
     connector = _connector_for(request.spreadsheet)
@@ -163,7 +164,7 @@ def sheets_source_report(request: SourceReportRequest = Body(...)) -> dict[str, 
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
-@router.post("/mappings/proposal")
+@router.post("/mappings/proposal", dependencies=[Depends(get_current_staff)])
 def sheets_save_proposal(
     actor: str = Query("owner", description="Ai duyệt lưu proposal (audit log)"),
     spreadsheet: Optional[str] = Query(None, description="URL hoặc Spreadsheet ID (mặc định theo env/mock)"),
@@ -183,7 +184,7 @@ def sheets_save_proposal(
     return {"spreadsheet_key": structure["spreadsheet_key"], **result}
 
 
-@router.post("/mappings/confirm")
+@router.post("/mappings/confirm", dependencies=[Depends(get_current_staff)])
 def sheets_confirm_mapping(
     sheet_name: str = Query(..., description="Tên sheet cần xác nhận mapping"),
     actor: str = Query("owner", description="Ai xác nhận (audit log)"),
@@ -200,7 +201,7 @@ def sheets_confirm_mapping(
     return {"sheet_name": sheet_name, **result}
 
 
-@router.get("/compare")
+@router.get("/compare", dependencies=[Depends(get_current_staff)])
 def sheets_compare_with_db(
     sheet_name: str = Query(..., description="Tên sheet khách cần đối chiếu"),
     sheet: Optional[str] = Query(None, alias="sheet", description="Bí danh của sheet_name"),
@@ -220,7 +221,7 @@ def sheets_compare_with_db(
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
-@router.get("/mappings")
+@router.get("/mappings", dependencies=[Depends(get_current_staff)])
 def sheets_list_mappings(
     sheet_name: Optional[str] = Query(None, description="Lọc theo tên sheet"),
     db: Session = Depends(get_db),
@@ -254,7 +255,7 @@ class ViaSheetWritebackPayload(BaseModel):
     auto_create_borders: bool = True
 
 
-@router.post("/writeback-from-vias")
+@router.post("/writeback-from-vias", dependencies=[Depends(get_current_staff)])
 def writeback_from_vias_direct(
     body: ViaSheetWritebackPayload,
     db: Session = Depends(get_db),
