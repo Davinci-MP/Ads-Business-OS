@@ -62,10 +62,20 @@ def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any
     from app.services.meta_tokens import build_job_connector
     from app.services.via_manager import sync_assigned_live_accounts_batch_insights
 
-    connector = build_job_connector(db)
-    res = sync_assigned_live_accounts_batch_insights(db, connector=connector)
-    db.commit()
-    return {"ok": True, **res}
+    try:
+        connector = build_job_connector(db)
+        res = sync_assigned_live_accounts_batch_insights(db, connector=connector)
+        db.commit()
+        return {"ok": True, **res}
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        return {
+            "ok": False,
+            "updated": 0,
+            "updated_count": 0,
+            "failed_count": 1,
+            "errors": [f"{type(exc).__name__}: {exc}"],
+        }
 
 
 class UiPreferencesUpdate(BaseModel):

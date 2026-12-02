@@ -4854,9 +4854,9 @@ def sync_assigned_live_accounts_batch_insights(
     session: Session,
     connector: Optional[Any] = None,
 ) -> dict[str, Any]:
-    """Đồng bộ batch insights today/yesterday/this_month cho tập TKQC đã gán khách & đang LIVE."""
+    """Đồng bộ batch insights today/yesterday/this_month cho tập TKQC đã gán khách & đang LIVE theo đúng token VIA."""
     if connector is None or not hasattr(connector, "get_batch_account_insights"):
-        return {"updated": 0, "skipped": "no_connector"}
+        return {"updated": 0, "updated_count": 0, "failed_count": 0, "errors": [], "skipped": "no_connector"}
     live_accounts = session.scalars(
         select(SyncedAdAccount).where(
             SyncedAdAccount.customer_id.isnot(None),
@@ -4864,12 +4864,58 @@ def sync_assigned_live_accounts_batch_insights(
         )
     ).all()
     if not live_accounts:
-        return {"updated": 0}
+        return {"updated": 0, "updated_count": 0, "failed_count": 0, "errors": []}
 
-    act_ids = [str(a.act_id).replace("act_", "").strip() for a in live_accounts if a.act_id]
-    batch_data = connector.get_batch_account_insights(act_ids)
+    # Tải sẵn các VIA liên quan để dùng đúng token của VIA đang cầm TKQC (kể cả VIA backup còn LIVE)
+    needed_via_ids: set[int] = set()
+    for acc in live_accounts:
+        for vid in parse_holder_via_ids(getattr(acc, "holder_via_ids_json", None), acc.via_profile_id):
+            needed_via_ids.add(vid)
+    via_token_by_id: dict[int, str] = {}
+    if needed_via_ids:
+        vias = session.scalars(select(ViaProfile).where(ViaProfile.id.in_(list(needed_via_ids)))).all()
+        # Ưu tiên VIA còn LIVE trước
+        for v in sorted(vias, key=lambda x: 0 if str(getattr(x, "uid_live_status", "") or "").upper() == "LIVE" else 1):
+            creds = decrypt_via_credentials(v.encrypted_credentials) if v.encrypted_credentials else {}
+            tok = clean_meta_token(
+                creds.get("eaag_token") or creds.get("access_token") or creds.get("eaab_token")
+            )
+            if tok:
+                via_token_by_id[v.id] = tok
+
+    accounts_by_token: dict[str, list[SyncedAdAccount]] = {}
+    for acc in live_accounts:
+        chosen_tok = ""
+        holder_ids = parse_holder_via_ids(getattr(acc, "holder_via_ids_json", None), acc.via_profile_id)
+        for vid in holder_ids:
+            if vid in via_token_by_id:
+                chosen_tok = via_token_by_id[vid]
+                break
+        accounts_by_token.setdefault(chosen_tok, []).append(acc)
+
+    batch_data: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    for tok, group_accs in accounts_by_token.items():
+        group_ids = [str(a.act_id).replace("act_", "").strip() for a in group_accs if a.act_id]
+        if not group_ids:
+            continue
+        try:
+            res_map = connector.get_batch_account_insights(
+                group_ids,
+                access_token=tok or None,
+                errors=errors,
+            )
+        except TypeError:
+            # Hỗ trợ fake connector trong unit test chỉ nhận (act_ids)
+            res_map = connector.get_batch_account_insights(group_ids)
+        except Exception as exc:
+            errors.append(str(exc))
+            res_map = {}
+        if isinstance(res_map, dict):
+            batch_data.update(res_map)
+
     if not batch_data:
-        return {"updated": 0}
+        return {"updated": 0, "updated_count": 0, "failed_count": len(errors), "errors": errors[:20]}
 
     vn_today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
     vn_yesterday = vn_today - timedelta(days=1)
@@ -4894,5 +4940,10 @@ def sync_assigned_live_accounts_batch_insights(
             acc.threshold_amount = t_val
         updated += 1
     session.flush()
-    return {"updated": updated}
+    return {
+        "updated": updated,
+        "updated_count": updated,
+        "failed_count": len(errors),
+        "errors": errors[:20],
+    }
 

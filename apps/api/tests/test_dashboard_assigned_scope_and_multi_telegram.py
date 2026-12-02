@@ -360,6 +360,70 @@ def test_threshold_preserved_when_fallback_zero_and_batch_updates_threshold(db, 
     db.commit()
 
 
+def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_returns_200(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.db import get_db
+    from app.main import app
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    via = ViaProfile(
+        uid="via_resilient_01",
+        profile_name="VIA Resilient",
+        profile_dir="profiles/via_resilient_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust Resilient", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    a1 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000001", name="TK OK 1", account_status=1, status_dot="LIVE", currency="VND")
+    a2 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000002", name="TK ERR 2", account_status=1, status_dot="LIVE", currency="VND")
+    a3 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000003", name="TK OK 3", account_status=1, status_dot="LIVE", currency="VND")
+    db.add_all([a1, a2, a3])
+    db.commit()
+
+    conn = MetaAdsConnector(access_token="fake_tok", use_mock=False)
+
+    def fake_graph_get_object(path, params=None):
+        if path == "":
+            raise MetaAPIError("Batch failed", status_code=400, error_code=100)
+        if path == "act_9933000002":
+            raise MetaAPIError("No permission", status_code=400, error_code=200)
+        if path == "act_9933000001":
+            return {"currency": "VND", "balance": "50000", "insights": {"data": [{"spend": "120000"}]}}
+        if path == "act_9933000003":
+            return {"currency": "VND", "balance": "70000", "insights": {"data": [{"spend": "230000"}]}}
+        return {}
+
+    monkeypatch.setattr(conn, "_graph_get_object", fake_graph_get_object)
+    monkeypatch.setattr("app.services.meta_tokens.build_job_connector", lambda s: conn)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.post("/api/v1/dashboard/refresh-live-spend")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        assert body["updated_count"] >= 2
+        assert body["failed_count"] >= 1
+
+        db.refresh(a1)
+        db.refresh(a3)
+        assert a1.spend_today == 120000.0
+        assert a3.spend_today == 230000.0
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        a1.customer_id = None
+        a2.customer_id = None
+        a3.customer_id = None
+        cust.is_active = False
+        db.commit()
+
+
 def test_extension_bridge_sync_to_operational_dashboard_today(db):
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -411,3 +475,67 @@ def test_extension_bridge_sync_to_operational_dashboard_today(db):
     acc.customer_id = None
     cust.is_active = False
     db.commit()
+
+
+def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_returns_200(db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.db import get_db
+    from app.main import app
+    from app.models.via import SyncedAdAccount, ViaProfile
+
+    via = ViaProfile(
+        uid="via_resilient_01",
+        profile_name="VIA Resilient",
+        profile_dir="profiles/via_resilient_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust Resilient", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.flush()
+
+    a1 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000001", name="TK OK 1", account_status=1, status_dot="LIVE", currency="VND")
+    a2 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000002", name="TK ERR 2", account_status=1, status_dot="LIVE", currency="VND")
+    a3 = SyncedAdAccount(via_profile_id=via.id, customer_id=cust.id, act_id="9933000003", name="TK OK 3", account_status=1, status_dot="LIVE", currency="VND")
+    db.add_all([a1, a2, a3])
+    db.commit()
+
+    conn = MetaAdsConnector(access_token="fake_tok", use_mock=False)
+
+    def fake_graph_get_object(path, params=None):
+        if path == "":
+            raise MetaAPIError("Batch failed", status_code=400, error_code=100)
+        if path == "act_9933000002":
+            raise MetaAPIError("No permission", status_code=400, error_code=200)
+        if path == "act_9933000001":
+            return {"currency": "VND", "balance": "50000", "insights": {"data": [{"spend": "120000"}]}}
+        if path == "act_9933000003":
+            return {"currency": "VND", "balance": "70000", "insights": {"data": [{"spend": "230000"}]}}
+        return {}
+
+    monkeypatch.setattr(conn, "_graph_get_object", fake_graph_get_object)
+    monkeypatch.setattr("app.services.meta_tokens.build_job_connector", lambda s: conn)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.post("/api/v1/dashboard/refresh-live-spend")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        assert body["updated_count"] >= 2
+        assert body["failed_count"] >= 1
+
+        db.refresh(a1)
+        db.refresh(a3)
+        assert a1.spend_today == 120000.0
+        assert a3.spend_today == 230000.0
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        a1.customer_id = None
+        a2.customer_id = None
+        a3.customer_id = None
+        cust.is_active = False
+        db.commit()
