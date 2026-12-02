@@ -27,6 +27,7 @@ type CustomerReport = {
     id: number;
     name: string;
     fee_rate: string;
+    monthly_fee_rate?: string | null;
     recon_mode: string;
     profit_share_enabled: boolean;
     budget_alert_threshold_vnd?: string | null;
@@ -204,6 +205,7 @@ export default function CustomerDetailPage() {
   const [editTgChat, setEditTgChat] = useState("");
   const [editExtraTelegrams, setEditExtraTelegrams] = useState<Array<{ chat_id: string; username: string }>>([]);
   const [editFee, setEditFee] = useState("4");
+  const [editMonthlyFee, setEditMonthlyFee] = useState("4");
   const [editSheetUrl, setEditSheetUrl] = useState("");
   const [editSheetTab, setEditSheetTab] = useState("");
   const [editSyncTime, setEditSyncTime] = useState("");
@@ -350,6 +352,7 @@ export default function CustomerDetailPage() {
     setEditTgChat(profile?.telegram_chat_id || "");
     setEditExtraTelegrams((profile?.extra_telegram_contacts ?? c.extra_telegram_contacts ?? []).map((x) => ({ ...x })));
     setEditFee(String(Number(profile?.fee_rate ?? c.fee_rate) * 100));
+    setEditMonthlyFee(String(Number(c.monthly_fee_rate ?? profile?.monthly_fee_rate ?? c.fee_rate) * 100));
     setEditSheetUrl(profile?.sheet_url || "");
     setEditSheetTab(profile?.sheet_tab_name || "");
     setEditSyncTime(profile?.sync_time || "");
@@ -388,6 +391,15 @@ export default function CustomerDetailPage() {
         public_sheet_url: editPublicSheetUrl.trim() || null,
         sync_time: editSyncTime || null,
       });
+      const normMonthly = editMonthlyFee.trim();
+      if (/^\d{1,3}(\.\d{1,2})?$/.test(normMonthly) && Number(normMonthly) <= 100) {
+        const [mw, mf = ""] = normMonthly.split(".");
+        const mUnits = BigInt(mw) * 100n + BigInt(mf.padEnd(2, "0"));
+        await putJson(`/customers/${id}/monthly-fee`, {
+          month: selectedMonth,
+          fee_rate: Number(mUnits) / 10000,
+        });
+      }
       setShowEditModal(false);
       await loadAll();
     } catch (err) {
@@ -1459,10 +1471,16 @@ export default function CustomerDetailPage() {
                 + Thêm Telegram
               </button>
             </div>
-            <label>
-              Phí dịch vụ (%)
-              <input required type="number" min="0" max="100" step="0.01" value={editFee} onChange={(e) => setEditFee(e.target.value)} />
-            </label>
+            <div className="form-grid">
+              <label>
+                Phí dịch vụ mặc định (%)
+                <input required type="number" min="0" max="100" step="0.01" value={editFee} onChange={(e) => setEditFee(e.target.value)} />
+              </label>
+              <label>
+                Phí riêng tháng {selectedMonth} (%)
+                <input required type="number" min="0" max="100" step="0.01" value={editMonthlyFee} onChange={(e) => setEditMonthlyFee(e.target.value)} />
+              </label>
+            </div>
             <label>
               URL Google Sheets
               <input type="url" maxLength={1024} value={editSheetUrl} onChange={(e) => setEditSheetUrl(e.target.value)} />

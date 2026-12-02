@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeading } from "../../components/admin-ui";
 import { useUiPreferences } from "../../components/ui-preferences";
-import { fetchJson, postJson } from "../../lib/api";
+import { fetchJson, postJson, putJson } from "../../lib/api";
 import { DEFAULT_FX_RATES } from "../../lib/currency";
 import {
   EMPTY_REALTIME_CONFIG,
@@ -111,6 +111,7 @@ function normalizeMetaCheckResponse(raw: unknown): MetaCheck {
 
 export default function ConfigPage() {
   const { fxRates, updatePreferences } = useUiPreferences();
+  const [fxMonth, setFxMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
   const [fxDraft, setFxDraft] = useState<Record<string, string>>({
     USD: String(fxRates.USD ?? DEFAULT_FX_RATES.USD),
     GBP: String(fxRates.GBP ?? DEFAULT_FX_RATES.GBP),
@@ -121,13 +122,28 @@ export default function ConfigPage() {
   const [fxSavedMsg, setFxSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    setFxDraft({
-      USD: String(fxRates.USD ?? DEFAULT_FX_RATES.USD),
-      GBP: String(fxRates.GBP ?? DEFAULT_FX_RATES.GBP),
-      EUR: String(fxRates.EUR ?? DEFAULT_FX_RATES.EUR),
-      THB: String(fxRates.THB ?? DEFAULT_FX_RATES.THB),
-    });
-  }, [fxRates]);
+    let active = true;
+    fetchJson<{ month: string; fx_rates: Record<string, number> }>(`/preferences/monthly-rates?month=${encodeURIComponent(fxMonth)}`)
+      .then((res) => {
+        if (!active || !res?.fx_rates) return;
+        setFxDraft({
+          USD: String(res.fx_rates.USD ?? DEFAULT_FX_RATES.USD),
+          GBP: String(res.fx_rates.GBP ?? DEFAULT_FX_RATES.GBP),
+          EUR: String(res.fx_rates.EUR ?? DEFAULT_FX_RATES.EUR),
+          THB: String(res.fx_rates.THB ?? DEFAULT_FX_RATES.THB),
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setFxDraft({
+          USD: String(fxRates.USD ?? DEFAULT_FX_RATES.USD),
+          GBP: String(fxRates.GBP ?? DEFAULT_FX_RATES.GBP),
+          EUR: String(fxRates.EUR ?? DEFAULT_FX_RATES.EUR),
+          THB: String(fxRates.THB ?? DEFAULT_FX_RATES.THB),
+        });
+      });
+    return () => { active = false; };
+  }, [fxMonth, fxRates]);
 
   async function saveFxRates() {
     setFxSaving(true);
@@ -138,8 +154,12 @@ export default function ConfigPage() {
         const parsed = Number(fxDraft[code]);
         nextRates[code] = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_FX_RATES[code];
       }
-      await updatePreferences({ fx_rates: nextRates });
-      setFxSavedMsg("Đã lưu tỷ giá quy đổi.");
+      await putJson("/preferences/monthly-rates", { month: fxMonth, fx_rates: nextRates });
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      if (fxMonth === currentMonth) {
+        await updatePreferences({ fx_rates: nextRates });
+      }
+      setFxSavedMsg(`Đã lưu tỷ giá cho tháng ${fxMonth}.`);
     } finally {
       setFxSaving(false);
     }
@@ -607,9 +627,20 @@ export default function ConfigPage() {
           </section>
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-            <h2 className="m-0 text-base font-bold">Tỷ giá quy đổi tiền tệ (→ VND)</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-base font-bold">Tỷ giá quy đổi tiền tệ (→ VND)</h2>
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <span>Tháng áp dụng:</span>
+                <input
+                  type="month"
+                  value={fxMonth}
+                  onChange={(e) => { if (e.target.value) setFxMonth(e.target.value); }}
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-800"
+                />
+              </label>
+            </div>
             <p className="mt-1 text-xs text-slate-500">
-              Áp dụng khi chuyển đổi hiển thị VND ↔ USD trên toàn hệ thống và khi đối soát TKQC ngoại tệ (USD, GBP, EUR, THB).
+              Cấu hình riêng cho từng tháng (đổi tỷ giá tháng mới không làm lệch số liệu đã chốt của các tháng trước).
             </p>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {(["USD", "GBP", "EUR", "THB"] as const).map((code) => (
