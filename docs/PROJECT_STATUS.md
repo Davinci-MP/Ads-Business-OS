@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 4) — Trạng thái INACTIVE_IN_MONTH & Đồng bộ cache /teams → /customers
+
+- `spend_reconciliation.py`: TKQC cũ không có trong `C4:C` tháng đang xem và `meta_spend == 0` (cùng `sheet_spend == 0`) được gắn `INACTIVE_IN_MONTH` thay vì `MISSING_ON_SHEET`, không tính vào `mismatched_accounts_count` hay `crm_account_count`; trường hợp `0 đ ↔ 0 đ` trả `MATCHED`.
+- `apps/web/app/customers/[id]/page.tsx`: Hiển thị pill xám `Không dùng tháng này (0 đ)` cho `INACTIVE_IN_MONTH` và chỉ hiện banner cảnh báo khi `discrepancy_status === "MISMATCH"`.
+- `apps/web/components/ui-preferences.tsx` & `apps/web/app/teams/page.tsx`: Thêm `invalidateCustomersCache()` để xóa cache tháng khi tạo/gán/gỡ khách ở `/teams`, giúp `/customers` cập nhật ngay không cần F5.
+- Kiểm thử: `import app.main`, pytest tập trung (kèm `test_inactive_die_accounts_from_prev_month_not_flagged_missing_on_sheet`), `tsc --noEmit` và `npm.cmd run build`.
+
 ## Cập nhật 2026-12-02 (lần 3) — Rút gọn cột Đối soát & Cập nhật phí hàng loạt trên /customers
 
 - `/customers`: Rút gọn cột `ĐỐI SOÁT (T{tháng})` chỉ hiển thị 1 badge gọn có link tới `/customers/[id]?month=...` (`✅ Khớp`, `⚠ Lệch +X đ`, `— Chưa có số`), xóa đoạn liệt kê từng ID TKQC gây tràn bảng; bỏ fallback `total_spend` toàn đời ở frontend.

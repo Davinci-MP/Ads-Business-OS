@@ -1054,18 +1054,20 @@ export default function CustomerDetailPage() {
                           const sheetVnd = acc.sheet_row_spend_vnd ?? acc.sheet_row_spend;
                           const diffVnd = Number(acc.diff_vnd ?? acc.diff ?? 0);
                           const reasonLabel =
+                            reason === "INACTIVE_IN_MONTH" ? "Không dùng tháng này (0 đ)" :
                             reason === "MISSING_ON_SHEET" ? "Thiếu ID trên Sheet" :
                             reason === "SHEET_UNDER" ? "Sheet nhập thiếu" :
                             reason === "SHEET_OVER" ? "Sheet nhập thừa" :
                             reason === "MISSING_IN_CRM" ? "Thiếu trên CRM" :
                             "Khớp";
+                          const isMismatch = reason !== "MATCHED" && reason !== "INACTIVE_IN_MONTH";
                           return (
                             <tr key={acc.act_id}>
                               <td>
                                 <div className="mono font-semibold">{plainAccountId(acc.act_id)}</div>
                                 <small className="table-muted">{acc.name}</small>
                               </td>
-                              <td>{acc.in_c4 ? "✓ Có" : "✕ Thiếu"}</td>
+                              <td>{acc.in_c4 ? "✓ Có" : reason === "INACTIVE_IN_MONTH" ? "— Không dùng" : "✕ Thiếu"}</td>
                               <td className="mono text-right tabular-nums">
                                 {formatMoney(convertAmount(metaVnd, "VND", displayCurrency, fxRates), displayCurrency)}
                                 {acc.meta_spend_native && acc.currency && acc.currency.toUpperCase() !== "VND" ? (
@@ -1077,13 +1079,19 @@ export default function CustomerDetailPage() {
                               <td className="mono text-right tabular-nums">
                                 {sheetVnd !== null ? formatMoney(convertAmount(sheetVnd, "VND", displayCurrency, fxRates), displayCurrency) : "—"}
                               </td>
-                              <td className={`mono text-right font-bold tabular-nums ${reason !== "MATCHED" ? "text-rose-600" : ""}`}>
+                              <td className={`mono text-right font-bold tabular-nums ${isMismatch ? "text-rose-600" : ""}`}>
                                 {diffVnd > 0 ? "+" : ""}{formatMoney(convertAmount(diffVnd, "VND", displayCurrency, fxRates), displayCurrency)}
                               </td>
                               <td>
-                                <span className={`pill ${reason === "MATCHED" ? "good" : "warn"}`}>
-                                  {reason === "MATCHED" ? `✅ ${reasonLabel}` : `⚠️ ${reasonLabel}`}
-                                </span>
+                                {reason === "INACTIVE_IN_MONTH" ? (
+                                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                    {reasonLabel}
+                                  </span>
+                                ) : (
+                                  <span className={`pill ${reason === "MATCHED" ? "good" : "warn"}`}>
+                                    {reason === "MATCHED" ? `✅ ${reasonLabel}` : `⚠️ ${reasonLabel}`}
+                                  </span>
+                                )}
                               </td>
                             </tr>
                           );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
+import { useUiPreferences } from "../../components/ui-preferences";
 import { deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
 import type { Customer } from "../../types/admin";
 
@@ -80,6 +81,7 @@ export default function TeamsPage() {
   const [editLeaderIds, setEditLeaderIds] = useState("");
 
   // Assign Customers modal
+  const { invalidateCustomersCache } = useUiPreferences();
   const [showAssign, setShowAssign] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -266,6 +268,7 @@ export default function TeamsPage() {
     setNotice(null);
     try {
       await deleteJson(`/teams/${selectedId}/customers/${cust.id}`);
+      invalidateCustomersCache();
       setNotice(`Đã gỡ khách hàng ${cust.name} khỏi Team & cập nhật phạm vi Telegram.`);
       await loadTeams();
       await loadDetail(selectedId);
@@ -291,6 +294,7 @@ export default function TeamsPage() {
       });
       const nextIds = Array.from(new Set([...detail.customers.map((c) => c.id), created.customer_id]));
       await putJson(`/teams/${selectedId}/customers`, { customer_ids: nextIds });
+      invalidateCustomersCache();
       setNotice(`Đã tạo nhanh khách "${tab.parsed_name}" (#${created.customer_id}), gán vào Team & đồng bộ link tab.`);
       setSyncDiagnostic((prev) =>
         prev
@@ -314,6 +318,7 @@ export default function TeamsPage() {
     if (!selectedId) return;
     try {
       await putJson(`/teams/${selectedId}/customers`, { customer_ids: selectedCustomerIds });
+      invalidateCustomersCache();
       setShowAssign(false);
       setNotice("Đã cập nhật danh sách khách hàng của Team & tự động đồng bộ phạm vi Telegram.");
       await loadTeams();
