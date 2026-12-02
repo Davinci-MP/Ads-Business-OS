@@ -45,6 +45,9 @@ export type OperationalDashboard = {
   metrics: {
     today_spend_by_currency: Record<string, string>;
     debt_threshold_by_currency: Record<string, string>;
+    threshold_limit_by_currency?: Record<string, string>;
+    total_balance_by_currency?: Record<string, string>;
+    total_threshold_by_currency?: Record<string, string>;
     active_accounts: number;
     disabled_today: number;
     fee_by_currency: Record<string, string>;
@@ -57,6 +60,17 @@ export type OperationalDashboard = {
   };
   chart: DailyReport;
   top_accounts: Array<{ act_id: string; account_name: string; customer_name: string; currency: string; spend: string }>;
+  debt_threshold_accounts?: Array<{
+    meta_ad_account_id: string;
+    name: string;
+    customer_id: number;
+    customer_name: string;
+    currency: string;
+    balance: string;
+    threshold_amount: string;
+    funding_source_summary: string;
+    account_status: number | null;
+  }>;
   commands: Array<{ id: number; command: string; target_account: string; status: string; created_at: string | null }>;
   recent_telegram_messages?: {
     unread_count: number;

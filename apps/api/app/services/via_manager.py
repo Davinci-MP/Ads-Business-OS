@@ -4149,6 +4149,7 @@ def ingest_extension_payload(
         synced_acc: SyncedAdAccount,
         target_date: date,
         spend_dec: Decimal,
+        camp_prefix: str = "daily_sync",
     ) -> None:
         from app.models.ad_account import AdAccount
         from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
@@ -4169,18 +4170,23 @@ def ingest_extension_payload(
             db_session.add(ad_acc)
             db_session.flush()
 
-        daily_camp_id = f"daily_sync_{clean_act}_{target_date.isoformat()}"
+        if camp_prefix == "monthly_sync":
+            daily_camp_id = f"monthly_sync_{clean_act}_{target_date.strftime('%Y-%m')}"
+            period_start_d = target_date.replace(day=1)
+        else:
+            daily_camp_id = f"daily_sync_{clean_act}_{target_date.isoformat()}"
+            period_start_d = target_date
         camp = db_session.scalar(
             select(Campaign).where(Campaign.meta_campaign_id == daily_camp_id)
         )
         if camp is None:
             camp = Campaign(
                 meta_campaign_id=daily_camp_id,
-                name=f"Daily sync {clean_act} ({target_date.isoformat()})",
+                name=f"{camp_prefix} {clean_act} ({target_date.isoformat()})",
                 ad_account_id=ad_acc.id,
                 customer_id=synced_acc.customer_id,
                 recognition_status=RECOGNITION_CONFIRMED,
-                report_period_start=target_date,
+                report_period_start=period_start_d,
                 report_period_end=target_date,
             )
             db_session.add(camp)
@@ -4307,6 +4313,8 @@ def ingest_extension_payload(
             if c_brand:
                 synced_acc.payment_card_brand = str(c_brand).strip()
 
+            prev_amount_spent = synced_acc.amount_spent
+            prev_updated_at = getattr(synced_acc, "updated_at", None)
             raw_spent = acc.get("amount_spent") if acc.get("amount_spent") is not None else acc.get("total_spend")
             if raw_spent is not None:
                 try:
@@ -4365,7 +4373,24 @@ def ingest_extension_payload(
 
             _vn_today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
             _vn_yesterday = _vn_today - timedelta(days=1)
-            for _field, _tdate in (("spend_today", _vn_today), ("spend_yesterday", _vn_yesterday)):
+
+            # Dự phòng theo độ lệch amount_spent nếu cùng ngày VN tăng thêm nhưng spend_today == 0
+            cur_today_num = float(synced_acc.spend_today or 0)
+            if cur_today_num <= 0 and not is_new_acc and prev_amount_spent is not None and prev_updated_at is not None:
+                prev_dt_utc = prev_updated_at if prev_updated_at.tzinfo is not None else prev_updated_at.replace(tzinfo=timezone.utc)
+                if prev_dt_utc.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).date() == _vn_today:
+                    cur_amt = float(synced_acc.amount_spent or 0)
+                    if cur_amt > float(prev_amount_spent):
+                        delta_dec = Decimal(str(cur_amt)) - Decimal(str(prev_amount_spent))
+                        if delta_dec > 0:
+                            synced_acc.spend_today = float(delta_dec)
+                            _upsert_daily_account_snapshot(session, synced_acc, _vn_today, delta_dec)
+
+            for _field, _tdate, _prefix in (
+                ("spend_today", _vn_today, "daily_sync"),
+                ("spend_yesterday", _vn_yesterday, "daily_sync"),
+                ("spend_this_month", _vn_today, "monthly_sync"),
+            ):
                 _raw_daily = acc.get(_field)
                 if _raw_daily is None:
                     continue
@@ -4375,7 +4400,7 @@ def ingest_extension_payload(
                     continue
                 if _daily_dec < 0:
                     continue
-                _upsert_daily_account_snapshot(session, synced_acc, _tdate, _daily_dec)
+                _upsert_daily_account_snapshot(session, synced_acc, _tdate, _daily_dec, camp_prefix=_prefix)
 
             if acc.get("admin_count") is not None:
                 try:
@@ -4743,4 +4768,123 @@ def ingest_extension_payload(
         "message": f"Đã đồng bộ thành công VIA {via.uid} cùng {len(serialized_accounts)} TKQC và {len(serialized_bms)} BM!",
         "via": serialize_via_profile(via),
     }
+
+
+def upsert_daily_account_snapshot(
+    session: Session,
+    synced_acc: SyncedAdAccount,
+    target_date: date,
+    spend_dec: Decimal,
+    camp_prefix: str = "daily_sync",
+) -> None:
+    """Lưu hoặc cập nhật SpendSnapshot VERIFIED cho một TKQC theo ngày hoặc tháng."""
+    from app.models.ad_account import AdAccount
+    from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
+    from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
+
+    clean_act = str(synced_acc.act_id or "").replace("act_", "").strip()
+    if not clean_act:
+        return
+    ad_acc = session.scalar(
+        select(AdAccount).where(AdAccount.meta_ad_account_id.in_([f"act_{clean_act}", clean_act]))
+    )
+    if ad_acc is None:
+        ad_acc = AdAccount(
+            meta_ad_account_id=f"act_{clean_act}",
+            name=(synced_acc.name or f"TKQC {clean_act}")[:255],
+            timezone_name=(synced_acc.timezone_name or "Asia/Ho_Chi_Minh")[:64],
+        )
+        session.add(ad_acc)
+        session.flush()
+
+    if camp_prefix == "monthly_sync":
+        daily_camp_id = f"monthly_sync_{clean_act}_{target_date.strftime('%Y-%m')}"
+        period_start_d = target_date.replace(day=1)
+    else:
+        daily_camp_id = f"daily_sync_{clean_act}_{target_date.isoformat()}"
+        period_start_d = target_date
+    camp = session.scalar(select(Campaign).where(Campaign.meta_campaign_id == daily_camp_id))
+    if camp is None:
+        camp = Campaign(
+            meta_campaign_id=daily_camp_id,
+            name=f"{camp_prefix} {clean_act} ({target_date.isoformat()})",
+            ad_account_id=ad_acc.id,
+            customer_id=synced_acc.customer_id,
+            recognition_status=RECOGNITION_CONFIRMED,
+            report_period_start=period_start_d,
+            report_period_end=target_date,
+        )
+        session.add(camp)
+        session.flush()
+    elif synced_acc.customer_id is not None and camp.customer_id != synced_acc.customer_id:
+        camp.customer_id = synced_acc.customer_id
+
+    snap_at = datetime(
+        target_date.year, target_date.month, target_date.day,
+        23, 55, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"),
+    ).astimezone(timezone.utc)
+    curr = (synced_acc.currency or "VND").upper()[:8]
+    existing_snap = session.scalar(
+        select(SpendSnapshot).where(
+            SpendSnapshot.campaign_id == camp.id,
+            SpendSnapshot.snapshot_at == snap_at,
+        )
+    )
+    if existing_snap is None:
+        if spend_dec > 0:
+            session.add(
+                SpendSnapshot(
+                    campaign_id=camp.id,
+                    snapshot_at=snap_at,
+                    currency=curr,
+                    spend_amount=spend_dec,
+                    source=SOURCE_META_API,
+                    data_status=DATA_VERIFIED,
+                )
+            )
+    else:
+        existing_snap.spend_amount = spend_dec
+        existing_snap.currency = curr
+        existing_snap.data_status = DATA_VERIFIED
+
+
+def sync_assigned_live_accounts_batch_insights(
+    session: Session,
+    connector: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Đồng bộ batch insights today/yesterday/this_month cho tập TKQC đã gán khách & đang LIVE."""
+    if connector is None or not hasattr(connector, "get_batch_account_insights"):
+        return {"updated": 0, "skipped": "no_connector"}
+    live_accounts = session.scalars(
+        select(SyncedAdAccount).where(
+            SyncedAdAccount.customer_id.isnot(None),
+            SyncedAdAccount.status_dot == "LIVE",
+        )
+    ).all()
+    if not live_accounts:
+        return {"updated": 0}
+
+    act_ids = [str(a.act_id).replace("act_", "").strip() for a in live_accounts if a.act_id]
+    batch_data = connector.get_batch_account_insights(act_ids)
+    if not batch_data:
+        return {"updated": 0}
+
+    vn_today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+    vn_yesterday = vn_today - timedelta(days=1)
+    updated = 0
+    for acc in live_accounts:
+        clean = str(acc.act_id).replace("act_", "").strip()
+        row = batch_data.get(clean)
+        if not row:
+            continue
+        if row.get("spend_today") is not None:
+            acc.spend_today = float(row["spend_today"])
+            upsert_daily_account_snapshot(session, acc, vn_today, row["spend_today"], "daily_sync")
+        if row.get("spend_yesterday") is not None:
+            upsert_daily_account_snapshot(session, acc, vn_yesterday, row["spend_yesterday"], "daily_sync")
+        if row.get("spend_this_month") is not None:
+            upsert_daily_account_snapshot(session, acc, vn_today, row["spend_this_month"], "monthly_sync")
+        updated += 1
+    session.flush()
+    return {"updated": updated}
 

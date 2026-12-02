@@ -246,6 +246,12 @@ def test_operational_dashboard_selected_date_and_ui_preferences(db):
         body = res.json()
         assert body["selected_date"] == "2026-11-28"
         assert Decimal(body["metrics"]["today_spend_by_currency"]["USD"]) == Decimal("15.00")
+        assert "USD" in body["metrics"]["total_balance_by_currency"]
+        assert "USD" in body["metrics"]["total_threshold_by_currency"]
+        debt_row = next((r for r in body["debt_threshold_accounts"] if r["meta_ad_account_id"] == "9300000001"), None)
+        assert debt_row is not None
+        assert "act_" not in debt_row["meta_ad_account_id"]
+        assert Decimal(debt_row["threshold_amount"]) == Decimal("200.00")
 
         put_res = client.put(
             "/api/v1/preferences/ui",
