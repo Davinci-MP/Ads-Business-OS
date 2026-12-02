@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 3) — Rút gọn cột Đối soát & Cập nhật phí hàng loạt trên /customers
+
+- `/customers`: Rút gọn cột `ĐỐI SOÁT (T{tháng})` chỉ hiển thị 1 badge gọn có link tới `/customers/[id]?month=...` (`✅ Khớp`, `⚠ Lệch +X đ`, `— Chưa có số`), xóa đoạn liệt kê từng ID TKQC gây tràn bảng; bỏ fallback `total_spend` toàn đời ở frontend.
+- `spend_reconciliation.py`: Chỉ tổng hợp `SpendSnapshot` thuộc `daily_sync_*` hoặc campaign có `report_period_start/end` nằm trong đúng tháng `YYYY-MM` để loại trừ hoàn toàn campaign lũy kế toàn đời từ T11.
+- Thêm `PUT /api/v1/customers/monthly-fee/bulk` và giao diện chọn nhiều khách hàng + thanh công cụ cập nhật `%` phí dịch vụ hàng loạt (riêng tháng đang chọn hoặc kèm phí mặc định) trên `/customers`.
+- Kiểm thử: `import app.main`, 33 bài pytest tập trung, `tsc --noEmit` và `npm.cmd run build` đều đạt.
+
 ## Cập nhật 2026-12-02 (lần 2) — Chi tiêu Meta theo đúng tháng, đồng bộ spend_yesterday & Tỷ giá/Phí theo tháng
 
 - `spend_reconciliation.py`: Bỏ hoàn toàn fallback sang `SyncedAdAccount.amount_spent` toàn đời; chỉ tính tổng `SpendSnapshot` (`VERIFIED`) trong đúng tháng `YYYY-MM` (cộng thêm `spend_today` nếu đang xem tháng hiện tại và hôm nay chưa có snapshot) để sang T12 không bị dính số liệu của T11.

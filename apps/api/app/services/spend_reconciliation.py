@@ -263,9 +263,27 @@ def _meta_spend_for_accounts(
 
         ad_acc = ad_acc_by_meta.get(clean_act)
         if ad_acc is not None:
-            camp_ids = session.scalars(
-                select(Campaign.id).where(Campaign.ad_account_id == ad_acc.id)
+            from datetime import date as _date
+            period_start_date = _date(year, month, 1)
+            if month == 12:
+                period_end_date = _date(year + 1, 1, 1)
+            else:
+                period_end_date = _date(year, month + 1, 1)
+            camps = session.scalars(
+                select(Campaign).where(Campaign.ad_account_id == ad_acc.id)
             ).all()
+            scoped_camps = [
+                c for c in camps
+                if str(c.meta_campaign_id or "").startswith("daily_sync_")
+                or (
+                    c.report_period_start is not None
+                    and c.report_period_end is not None
+                    and c.report_period_start >= period_start_date
+                    and c.report_period_end < period_end_date
+                )
+            ]
+            daily_camps = [c for c in scoped_camps if str(c.meta_campaign_id or "").startswith("daily_sync_")]
+            camp_ids = [c.id for c in (daily_camps if daily_camps else scoped_camps)]
             if camp_ids:
                 snaps = session.scalars(
                     select(SpendSnapshot)

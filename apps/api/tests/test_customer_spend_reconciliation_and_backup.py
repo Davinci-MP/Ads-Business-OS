@@ -587,3 +587,41 @@ def test_bridge_sync_yesterday_snapshot_shows_on_dashboard_date(db):
     finally:
         app.dependency_overrides.clear()
 
+
+def test_bulk_monthly_fee_update_isolated_from_other_months(db):
+    c1 = Customer(name="Bulk Fee 1", fee_rate=Decimal("0.04"), is_active=True)
+    c2 = Customer(name="Bulk Fee 2", fee_rate=Decimal("0.04"), is_active=True)
+    c3 = Customer(name="Bulk Fee 3", fee_rate=Decimal("0.05"), is_active=True)
+    db.add_all([c1, c2, c3])
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+        res = client.put(
+            "/api/v1/customers/monthly-fee/bulk",
+            json={
+                "customer_ids": [c1.id, c2.id, c3.id],
+                "month": "2026-12",
+                "fee_rate": 0.07,
+                "also_update_default": False,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["updated_count"] == 3
+
+        nov_list = client.get("/api/v1/customers?month=2026-11").json()
+        dec_list = client.get("/api/v1/customers?month=2026-12").json()
+        nov_by_id = {x["id"]: x for x in nov_list}
+        dec_by_id = {x["id"]: x for x in dec_list}
+
+        assert nov_by_id[c1.id]["monthly_fee_rate"] == "0.04"
+        assert nov_by_id[c3.id]["monthly_fee_rate"] == "0.05"
+        assert Decimal(dec_by_id[c1.id]["monthly_fee_rate"]) == Decimal("0.07")
+        assert Decimal(dec_by_id[c2.id]["monthly_fee_rate"]) == Decimal("0.07")
+        assert Decimal(dec_by_id[c3.id]["monthly_fee_rate"]) == Decimal("0.07")
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+
