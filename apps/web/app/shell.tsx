@@ -6,6 +6,7 @@ import { API_BASE } from "../lib/api";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
+import { DraggableCopilotButton } from "../components/DraggableCopilotButton";
 import { UiPreferencesProvider, useUiPreferences } from "../components/ui-preferences";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -202,18 +203,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <main id="noi-dung-chinh" className="app-content min-w-0 w-full">{children}</main>
         <footer className="admin-footer"><span>Ads Business OS</span><span>Vận hành tại múi giờ Asia/Ho_Chi_Minh</span></footer>
 
-        {/* Nút nổi Copilot ở góc dưới bên phải */}
+        {/* Nút tròn nổi Copilot có thể kéo thả */}
         {!copilotOpen && (
-          <button
-            className="copilot-fab"
-            onClick={() => setCopilotOpen(true)}
-            aria-label="Mở trợ lý AI Copilot"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
-            </svg>
-            <span>AI Copilot</span>
-          </button>
+          <DraggableCopilotButton onOpen={() => setCopilotOpen(true)} />
         )}
 
         <AiCopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
