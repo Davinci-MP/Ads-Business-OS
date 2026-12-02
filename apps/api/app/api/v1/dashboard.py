@@ -56,6 +56,18 @@ def dashboard_operational(
     )
 
 
+@router.post("/dashboard/refresh-live-spend")
+def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Làm mới nhanh chi tiêu & ngưỡng thanh toán từ Meta cho các TKQC LIVE đã gán khách."""
+    from app.services.meta_tokens import build_job_connector
+    from app.services.via_manager import sync_assigned_live_accounts_batch_insights
+
+    connector = build_job_connector(db)
+    res = sync_assigned_live_accounts_batch_insights(db, connector=connector)
+    db.commit()
+    return {"ok": True, **res}
+
+
 class UiPreferencesUpdate(BaseModel):
     display_currency: Optional[str] = Field(None, pattern=r"^(VND|USD)$")
     fx_rates: Optional[dict[str, float]] = None

@@ -744,6 +744,10 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           body: JSON.stringify({
             fb_uid: sess.uid,
             profile_name: sess.profile_name || `VIA ${sess.uid}`,
+            cookie: idx === 0 ? (sess.cookie || undefined) : undefined,
+            access_token: idx === 0 ? (sess.access_token || sess.eaag_token || sess.eaab_token || undefined) : undefined,
+            eaag_token: idx === 0 ? (sess.eaag_token || undefined) : undefined,
+            eaab_token: idx === 0 ? (sess.eaab_token || undefined) : undefined,
             ad_accounts: batch,
             businesses: idx === 0 ? allBms : [],
             pages: idx === 0 ? allPages : [],

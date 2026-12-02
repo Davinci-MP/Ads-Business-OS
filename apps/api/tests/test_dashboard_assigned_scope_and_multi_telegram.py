@@ -358,3 +358,56 @@ def test_threshold_preserved_when_fallback_zero_and_batch_updates_threshold(db, 
     acc.customer_id = None
     cust.is_active = False
     db.commit()
+
+
+def test_extension_bridge_sync_to_operational_dashboard_today(db):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.models.via import SyncedAdAccount, ViaProfile
+    from app.services.via_manager import ingest_extension_payload
+
+    via = ViaProfile(
+        uid="via_e2e_today_01",
+        profile_name="VIA E2E Today",
+        profile_dir="profiles/via_e2e_today_01",
+        user_agent="Mozilla/5.0",
+        encrypted_credentials="",
+    )
+    cust = Customer(name="Cust E2E Today", fee_rate=Decimal("0.04"), is_active=True)
+    db.add_all([via, cust])
+    db.commit()
+
+    ingest_extension_payload(
+        db,
+        {
+            "fb_uid": "via_e2e_today_01",
+            "ad_accounts": [
+                {
+                    "act_id": "9922000001",
+                    "name": "TK E2E Today",
+                    "account_status": 1,
+                    "currency": "VND",
+                    "spend_today": 350000.0,
+                    "balance": 100000.0,
+                    "threshold_amount": 500000.0,
+                }
+            ],
+        },
+        default_customer_id=cust.id,
+    )
+    acc = db.query(SyncedAdAccount).filter(SyncedAdAccount.act_id == "9922000001").first()
+    assert acc is not None
+    assert acc.spend_today == 350000.0
+    db.commit()
+
+    today_vn = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+    res = operational_dashboard(db, target_date=today_vn)
+    assert Decimal(res["metrics"]["today_spend_by_currency"]["VND"]) >= Decimal("350000")
+    row = next((r for r in res["top_accounts"] if r["act_id"] == "9922000001"), None)
+    assert row is not None
+    assert Decimal(row["spend"]) == Decimal("350000")
+    assert Decimal(res["metrics"]["fee_by_currency"]["VND"]) >= Decimal("14000")
+
+    acc.customer_id = None
+    cust.is_active = False
+    db.commit()
