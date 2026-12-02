@@ -45,27 +45,35 @@ def dashboard_operational(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     target_date: Optional[date] = Query(None, alias="date"),
+    force_refresh: bool = False,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status_code=400, detail="Ngày bắt đầu phải trước hoặc bằng ngày kết thúc")
-    return dashboard_service.operational_dashboard(
+    res = dashboard_service.operational_dashboard(
         db,
         date_from=date_from,
         date_to=date_to,
         target_date=target_date,
+        force_refresh=force_refresh,
     )
+    if not res.get("frozen_cache"):
+        db.commit()
+    return res
 
 
 @router.post("/dashboard/refresh-live-spend", dependencies=[Depends(get_current_staff)])
 def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Làm mới nhanh chi tiêu & ngưỡng thanh toán từ Meta cho các TKQC LIVE đã gán khách."""
+    from sqlalchemy import delete
+    from app.models.app_setting import AppSetting
     from app.services.meta_tokens import build_job_connector
     from app.services.via_manager import sync_assigned_live_accounts_batch_insights
 
     try:
         connector = build_job_connector(db)
         res = sync_assigned_live_accounts_batch_insights(db, connector=connector)
+        db.execute(delete(AppSetting).where(AppSetting.key.like("dashboard_frozen:%")))
         db.commit()
         return {"ok": True, **res}
     except Exception as exc:  # noqa: BLE001

@@ -1101,6 +1101,138 @@ export default function TelegramManagementPage() {
       {/* TAB 3: BÁO CÁO & TỰ ĐỘNG HÓA */}
       {activeTab === "automation" && (
         <div className="space-y-6">
+      {/* Tự động gửi báo cáo chi tiêu hàng ngày cho Khách hàng */}
+      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+          <div>
+            <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}>
+              Tự động gửi báo cáo chi tiêu hàng ngày cho Khách hàng
+            </h2>
+            <p style={{ margin: 0, color: "#666666", fontSize: 12 }}>
+              Tự động đọc số liệu từ Google Sheet và gửi mỗi ngày 1 lần cho khách đã có đủ Telegram Chat ID &amp; @username.
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={dailyEnabled}
+                onChange={(e) => setDailyEnabled(e.target.checked)}
+              />
+              <span>{dailyEnabled ? `Đang BẬT (gửi lúc ${dailyTime} hàng ngày)` : "Đang TẮT"}</span>
+            </label>
+            <input
+              type="time"
+              step="60"
+              aria-label="Giờ gửi báo cáo hàng ngày"
+              value={dailyTime}
+              onChange={(e) => setDailyTime(e.target.value)}
+              style={{ border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 13, fontFamily: "monospace" }}
+            />
+            <button
+              type="button"
+              disabled={savingDaily}
+              onClick={() => void handleSaveDailyConfig()}
+              style={{ background: "#0070f3", color: "#fff", border: 0, borderRadius: 6, padding: "7px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+            >
+              {savingDaily ? "Đang lưu…" : "Lưu lịch gửi"}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+              Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
+              {eligibleCustomers.some((c) => c.missing_sheet_link) && (
+                <span style={{ marginLeft: 8, color: "#dc2626", fontWeight: 700 }}>
+                  ⚠️ Có khách thiếu link bảng sheet!
+                </span>
+              )}
+            </div>
+            {eligibleCustomers.length === 0 ? (
+              <div style={{ fontSize: 12, color: "#666666" }}>
+                Chưa có khách hàng nào có đủ cả Telegram Chat ID và @username.
+              </div>
+            ) : (
+              <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                {eligibleCustomers.map((c) => (
+                  <div
+                    key={c.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 6,
+                      fontSize: 12,
+                      background: c.missing_sheet_link ? "#fef2f2" : "#fff",
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      border: c.missing_sheet_link ? "1px solid #fca5a5" : "1px solid rgba(0,0,0,0.06)",
+                    }}
+                  >
+                    <strong>
+                      #{c.id} {c.name}{" "}
+                      {c.missing_sheet_link && (
+                        <span style={{ color: "#dc2626", fontSize: 11 }}>(⚠️ Thiếu link sheet)</span>
+                      )}
+                    </strong>
+                    <span style={{ fontFamily: "monospace", color: "#555" }}>
+                      @{c.telegram_username} · {c.telegram_chat_id}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+              Xem trước &amp; Gửi test ngay
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+              <select
+                value={selectedTestCustomerId}
+                onChange={(e) => setSelectedTestCustomerId(Number(e.target.value))}
+                style={{ flex: 1, minWidth: 160, background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 8px", fontSize: 12 }}
+              >
+                <option value={0}>-- Chọn khách hàng --</option>
+                {eligibleCustomers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.id} {c.name} (@{c.telegram_username})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={testingDaily || !selectedTestCustomerId}
+                onClick={() => void handlePreviewDailyReport()}
+                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >
+                Xem trước (Preview)
+              </button>
+              <button
+                type="button"
+                disabled={testingDaily || !selectedTestCustomerId}
+                onClick={() => void handleSendTestDailyReport()}
+                style={{ background: "#10b981", color: "#fff", border: 0, borderRadius: 6, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >
+                Gửi test cho 1 khách
+              </button>
+            </div>
+            {dailyPreviewHtml && (
+              <div
+                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.1)", borderRadius: 6, padding: 10, fontSize: 12, whiteSpace: "pre-wrap", lineHeight: 1.5 }}
+                dangerouslySetInnerHTML={{ __html: dailyPreviewHtml }}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+
+      <DailyBroadcastPanel />
+
           {/* PHẦN 1: BẢNG QUY TẮC TỰ ĐỘNG HÓA (Automation Rules Builder) */}
           <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
           <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 16 }}>
@@ -1267,137 +1399,6 @@ export default function TelegramManagementPage() {
             </table>
           </div>
         </div>
-
-      {/* Báo cáo ngân sách tự động hàng ngày cho Khách hàng */}
-      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
-          <div>
-            <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}>
-              Báo cáo ngân sách tự động hàng ngày cho Khách hàng
-            </h2>
-            <p style={{ margin: 0, color: "#666666", fontSize: 12 }}>
-              Tự động đọc số liệu từ Google Sheet và gửi mỗi ngày 1 lần cho khách đã có đủ Telegram Chat ID &amp; @username.
-            </p>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={dailyEnabled}
-                onChange={(e) => setDailyEnabled(e.target.checked)}
-              />
-              <span>{dailyEnabled ? "Đang BẬT tự động gửi" : "Đang TẮT"}</span>
-            </label>
-            <input
-              type="time"
-              step="60"
-              aria-label="Giờ gửi báo cáo hàng ngày"
-              value={dailyTime}
-              onChange={(e) => setDailyTime(e.target.value)}
-              style={{ border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 13, fontFamily: "monospace" }}
-            />
-            <button
-              type="button"
-              disabled={savingDaily}
-              onClick={() => void handleSaveDailyConfig()}
-              style={{ background: "#0070f3", color: "#fff", border: 0, borderRadius: 6, padding: "7px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-            >
-              {savingDaily ? "Đang lưu…" : "Lưu lịch gửi"}
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
-              Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
-              {eligibleCustomers.some((c) => c.missing_sheet_link) && (
-                <span style={{ marginLeft: 8, color: "#dc2626", fontWeight: 700 }}>
-                  ⚠️ Có khách thiếu link bảng sheet!
-                </span>
-              )}
-            </div>
-            {eligibleCustomers.length === 0 ? (
-              <div style={{ fontSize: 12, color: "#666666" }}>
-                Chưa có khách hàng nào có đủ cả Telegram Chat ID và @username.
-              </div>
-            ) : (
-              <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
-                {eligibleCustomers.map((c) => (
-                  <div
-                    key={c.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: 6,
-                      fontSize: 12,
-                      background: c.missing_sheet_link ? "#fef2f2" : "#fff",
-                      padding: "6px 8px",
-                      borderRadius: 6,
-                      border: c.missing_sheet_link ? "1px solid #fca5a5" : "1px solid rgba(0,0,0,0.06)",
-                    }}
-                  >
-                    <strong>
-                      #{c.id} {c.name}{" "}
-                      {c.missing_sheet_link && (
-                        <span style={{ color: "#dc2626", fontSize: 11 }}>(⚠️ Thiếu link sheet)</span>
-                      )}
-                    </strong>
-                    <span style={{ fontFamily: "monospace", color: "#555" }}>
-                      @{c.telegram_username} · {c.telegram_chat_id}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
-              Xem trước &amp; Gửi test ngay
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-              <select
-                value={selectedTestCustomerId}
-                onChange={(e) => setSelectedTestCustomerId(Number(e.target.value))}
-                style={{ flex: 1, minWidth: 160, background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 8px", fontSize: 12 }}
-              >
-                <option value={0}>-- Chọn khách hàng --</option>
-                {eligibleCustomers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    #{c.id} {c.name} (@{c.telegram_username})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={testingDaily || !selectedTestCustomerId}
-                onClick={() => void handlePreviewDailyReport()}
-                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-              >
-                Xem trước (Preview)
-              </button>
-              <button
-                type="button"
-                disabled={testingDaily || !selectedTestCustomerId}
-                onClick={() => void handleSendTestDailyReport()}
-                style={{ background: "#10b981", color: "#fff", border: 0, borderRadius: 6, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-              >
-                Gửi test cho 1 khách
-              </button>
-            </div>
-            {dailyPreviewHtml && (
-              <div
-                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.1)", borderRadius: 6, padding: 10, fontSize: 12, whiteSpace: "pre-wrap", lineHeight: 1.5 }}
-                dangerouslySetInnerHTML={{ __html: dailyPreviewHtml }}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-
-      <DailyBroadcastPanel />
         </div>
       )}
 

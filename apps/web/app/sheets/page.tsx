@@ -785,13 +785,13 @@ export default function SheetsPage() {
             <button
               type="button"
               onClick={() => setShowAddSourceForm((v) => !v)}
-              className={`rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition flex items-center gap-2 shadow-lg ${
+              className={`rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition flex items-center gap-2 shadow-sm ${
                 showAddSourceForm
-                  ? "bg-slate-800 text-slate-200 border border-[#333333] hover:bg-slate-700"
-                  : "bg-[#0070f3] text-black font-bold hover:bg-indigo-500 shadow-indigo-600/20"
+                  ? "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  : "bg-[#2563eb] text-white hover:bg-blue-700"
               }`}
             >
-              <span>{showAddSourceForm ? " Đóng Form Thêm" : " Thêm Sheet Tháng Mới"}</span>
+              <span>{showAddSourceForm ? "Đóng Form Thêm" : "+ Thêm Sheet Tháng Mới"}</span>
             </button>
 
             {/* Primary Action 2: Immediate Sync */}
@@ -799,7 +799,7 @@ export default function SheetsPage() {
               type="button"
               disabled={!selected || !selected.active || actionLoading === "sync"}
               onClick={() => void handleSyncNow()}
-              className="rounded-xl border border-[#333333] bg-slate-800 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-slate-700 transition disabled:opacity-40 flex items-center gap-2"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition disabled:opacity-40 flex items-center gap-2"
             >
               <span className={actionLoading === "sync" ? "animate-spin" : ""}></span>
               <span>{actionLoading === "sync" ? "Đang đồng bộ..." : "Cập Nhật / Đồng Bộ Ngay"}</span>
@@ -809,9 +809,8 @@ export default function SheetsPage() {
             <button
               type="button"
               onClick={() => setShowWritebackModal(true)}
-              className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-xs sm:text-sm font-semibold transition shadow-lg shadow-emerald-600/20 flex items-center gap-2"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition flex items-center gap-2"
             >
-              <span></span>
               <span>Kẻ &amp; Ghi Báo Cáo Từ VIA Lên Sheet</span>
             </button>
 
@@ -1047,7 +1046,7 @@ export default function SheetsPage() {
                     type="button"
                     disabled={actionLoading === "sync" || !selected.active}
                     onClick={() => void handleSyncNow()}
-                    className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-40"
+                    className="rounded-lg bg-[#2563eb] hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-40"
                   >
                     {actionLoading === "sync" ? "Đang cập nhật…" : "↻ Cập nhật ngay"}
                   </button>
@@ -1055,7 +1054,7 @@ export default function SheetsPage() {
                     type="button"
                     disabled={!selected.active || actionLoading === `sync-toggle-${selected.id}`}
                     onClick={() => void handleToggleAutoSync(selected)}
-                    className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition disabled:opacity-40"
+                    className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition disabled:opacity-40"
                   >
                     {selected.sync_enabled ? "Tắt sync 15p" : "Bật sync 15p"}
                   </button>
@@ -1063,7 +1062,7 @@ export default function SheetsPage() {
                     type="button"
                     disabled={selected.is_default || !selected.active || actionLoading === `default-${selected.id}`}
                     onClick={() => void handleSetDefault(selected)}
-                    className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition disabled:opacity-40"
+                    className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition disabled:opacity-40"
                   >
                     ⭐ Đặt mặc định
                   </button>
@@ -1072,7 +1071,7 @@ export default function SheetsPage() {
               <button
                 type="button"
                 onClick={() => setShowAddSourceForm((v) => !v)}
-                className="rounded-lg border border-indigo-500/50 bg-indigo-600/20 hover:bg-indigo-600/30 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition"
+                className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition"
               >
                 {showAddSourceForm ? "Đóng form" : "+ Thêm nguồn"}
               </button>
@@ -1165,7 +1164,7 @@ export default function SheetsPage() {
                 <button
                   type="submit"
                   disabled={savingSource}
-                  className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50"
+                  className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50"
                 >
                   {savingSource ? "Đang lưu…" : "Kiểm Tra & Lưu Báo Cáo"}
                 </button>
@@ -1459,7 +1458,7 @@ export default function SheetsPage() {
                       type="button"
                       disabled={analyzeBusy || previewBusy || !spreadsheetInput.trim()}
                       onClick={() => void runAnalyze()}
-                      className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-600/20 disabled:opacity-50"
+                      className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
                     >
                       {analyzeBusy || previewBusy ? "Đang đọc Sheets…" : "Đọc báo cáo preview"}
                     </button>
@@ -1622,7 +1621,7 @@ export default function SheetsPage() {
                             type="button"
                             disabled={actionLoading === `confirm-${sheet.title}`}
                             onClick={() => void confirmSheet(sheet.title)}
-                            className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white"
                           >
                             Xác nhận mapping sheet này
                           </button>
@@ -1958,7 +1957,7 @@ export default function SheetsPage() {
                           (snapshot.quality !== "READY" && !acknowledge)
                         }
                         onClick={() => void handleFinalizeClosure()}
-                        className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-5 py-2.5 text-xs font-bold text-white transition shadow-lg shadow-indigo-600/20 disabled:opacity-40"
+                        className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-5 py-2.5 text-xs font-bold text-white transition shadow-sm disabled:opacity-40"
                       >
                         {actionLoading === "closure" ? "Đang ghi chốt kỳ..." : ` Chốt Kỳ Với Bản #${snapshot.id}`}
                       </button>
@@ -2047,7 +2046,7 @@ export default function SheetsPage() {
                         setNotice("Đã xác nhận liên kết khách.");
                       })()
                     }
-                    className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition"
+                    className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition"
                   >
                     Xác nhận liên kết
                   </button>
@@ -2406,7 +2405,7 @@ export default function SheetsPage() {
                       setActionLoading(null);
                     }
                   }}
-                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white"
+                  className="rounded-lg bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
                 >
                   {actionLoading === "backup-commit" ? "Đang ghi…" : "Ghi Backup thật"}
                 </button>

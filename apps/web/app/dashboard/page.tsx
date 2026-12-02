@@ -202,9 +202,7 @@ export default function DashboardPage() {
       setData(cached.data.dash);
       setPendingBills(cached.data.bills);
       setLoading(false);
-      if (Date.now() - cached.updatedAt <= PAGE_CACHE_TTL_MS) {
-        return new AbortController();
-      }
+      return new AbortController();
     }
     activeController.current?.abort();
     const controller = new AbortController();
@@ -212,6 +210,7 @@ export default function DashboardPage() {
     const query = new URLSearchParams();
     if (dateFrom) query.set("date_from", dateFrom);
     if (dateTo) query.set("date_to", dateTo);
+    if (force) query.set("force_refresh", "true");
     if (!cached) setLoading(true);
     setError(null);
     Promise.all([
@@ -249,16 +248,6 @@ export default function DashboardPage() {
   useEffect(() => {
     const controller = reload();
     return () => controller.abort();
-  }, [reload]);
-
-  // Auto-refresh nhẹ mỗi 45 giây khi tab đang mở (visible)
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        reload();
-      }
-    }, 45_000);
-    return () => window.clearInterval(timer);
   }, [reload]);
 
   const initialLoading = loading && !data;

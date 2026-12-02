@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-02 (lần 18) — Đóng băng ngày quá khứ Dashboard, Redirect /dashboard, Đồng bộ nút /sheets & Báo cáo ngày /telegram
+
+- `apps/api/app/services/dashboard.py` & `api/v1/dashboard.py`: Bổ sung đóng băng snapshot cho khoảng ngày quá khứ (`date_to < today_vn`) vào `app_settings` (`dashboard_frozen:{date_from}:{date_to}`), trả về ngay lập tức ở các lần đọc sau; hỗ trợ `force_refresh=true` và xóa cache đóng băng khi chạy `POST /dashboard/refresh-live-spend`.
+- `apps/web/components/ui-preferences.tsx` & `apps/web/app/dashboard/page.tsx`: Lưu cache `dashboard:*` vào cả RAM lẫn `sessionStorage` (xóa khi F5 hard reload), tắt auto-refresh 45s và TTL khi chuyển tab để `/dashboard` load 1 lần trong phiên (chỉ gọi API khi đổi khoảng ngày mới, bấm `↻ Làm mới`, hoặc F5).
+- `apps/web/app/login/page.tsx` & `apps/web/app/page.tsx`: Chuyển hướng mặc định sau đăng nhập / vào `/` thẳng về `/dashboard` (giữ `app.vextech.vn` -> `/adscheck?ext=1`).
+- `apps/web/app/sheets/page.tsx`: Đồng bộ màu toàn bộ nút theo chuẩn CRM (`bg-[#2563eb]` primary, trắng viền xám secondary).
+- `apps/web/app/telegram/page.tsx`: Đưa khối **Tự động gửi báo cáo chi tiêu hàng ngày cho Khách hàng** lên đầu Tab 3 (*Báo cáo & Tự động hóa*) kèm trạng thái `Đang BẬT (gửi lúc HH:MM hàng ngày)` / `Đang TẮT`.
+- Kiểm thử: `pytest -q tests\test_import_smoke.py tests\test_dashboard_date_range_and_billing_fallback.py tests\test_telegram_daily_customer_report.py` đạt `8 passed`; `npx.cmd tsc --noEmit` và `npm.cmd run build` đạt (`36/36 routes`).
+
 ## Cập nhật 2026-12-02 (lần 17) — RAM Session Cache 0ms, Thiết kế lại /sheets full-width, Tối ưu /accounts & Bảo mật /telegram
 
 - `apps/web/components/ui-preferences.tsx`: Bổ sung RAM session cache (`getPageCache`, `setPageCache`, `invalidatePageCache`, TTL `120s`) gắn trong `UiPreferencesProvider` của `shell.tsx`, áp dụng cho `/dashboard`, `/sheets`, `/accounts`, `/telegram`, `/staff`, `/teams` (cùng `customersCacheByMonth` của `/customers`) để chuyển tab hiển thị tức thì `0ms`.
