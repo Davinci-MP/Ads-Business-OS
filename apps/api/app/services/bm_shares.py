@@ -1,4 +1,5 @@
 """Durable BM invitation workflow; no external mutation is assumed successful."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -273,7 +274,11 @@ def process(db, request_id, graph, *, revoke=False):
             row.error_message = ("Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings."
                                  if row.share_mode == "email" else None)
         else:
-            verified = graph.assert_account(act, row.business_id, live=not revoke)
+            cached = getattr(graph, "last_verified", None)
+            if isinstance(cached, dict) and cached.get("_key") == (act, row.business_id):
+                verified = cached
+            else:
+                verified = graph.assert_account(act, row.business_id, live=not revoke)
             if isinstance(verified, dict) and verified.get("warnings"):
                 log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_PRECHECK_WARNING",
                     target_account_ids=[act], detail=f"request:{row.id}:business:{row.business_id}:" + " | ".join(verified["warnings"]))
@@ -309,7 +314,11 @@ def process(db, request_id, graph, *, revoke=False):
                     lock = _email_lock(db, row.business_id, row.target_value)
                     if not lock:
                         return row
-                    user = graph.find_email(row.business_id, row.target_value)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        user_fut = pool.submit(graph.find_email, row.business_id, row.target_value)
+                        pending_fut = pool.submit(graph.find_email, row.business_id, row.target_value, pending=True)
+                        user = user_fut.result()
+                        pending = None if user else pending_fut.result()
                     if user:
                         row.business_user_id = str(user["id"])
                         account, customer, synced = _ownership(db, row, lock=True)
@@ -317,7 +326,6 @@ def process(db, request_id, graph, *, revoke=False):
                         graph.assign(act, row.business_id, row.business_user_id, row.tasks)
                         _assigned(db, row, customer, synced, account)
                     else:
-                        pending = graph.find_email(row.business_id, row.target_value, pending=True)
                         prior_invite = db.scalar(select(BmShareRequest.id).where(
                             BmShareRequest.business_id == row.business_id, BmShareRequest.target_value == row.target_value,
                             BmShareRequest.share_mode == "email", BmShareRequest.phase != "NEW",
@@ -433,6 +441,16 @@ def deliver_share_notices(db, notifier=None):
             outbox.last_error = "Telegram chưa xác nhận nhận tin; không tự gửi lặp để tránh spam."
         db.commit()
     return sent
+
+
+def deliver_share_notices_background():
+    """Deliver queued BM share Telegram notices asynchronously after HTTP response."""
+    with SessionLocal() as db:
+        try:
+            return deliver_share_notices(db)
+        except Exception:
+            db.rollback()
+            return 0
 
 
 def run_pending_shares(session=None, *, connector_factory=share_connector, notifier=None):

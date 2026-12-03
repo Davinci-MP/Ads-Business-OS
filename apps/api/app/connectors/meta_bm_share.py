@@ -1,4 +1,5 @@
 """BM sharing contracts from Meta Business SDK v26.0."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 from urllib.parse import urlsplit
 
@@ -18,6 +19,7 @@ class MetaBmShareConnector:
     def __init__(self, graph: MetaReviewConnector):
         self.graph = graph
         self.graph.include_error_details = True
+        self.last_verified: dict | None = None
 
     def assert_account(self, account, business, *, live=True):
         info = self.graph.request("account", f"act_{account}", fields={"fields": "id,account_status,user_tasks,business{id}"}, shape="created")
@@ -29,17 +31,22 @@ class MetaBmShareConnector:
         relation = "owned" if owner == business else None
         if relation is None:
             unread = []
-            for edge, kind in (("owned_ad_accounts", "owned"), ("client_ad_accounts", "client")):
-                try:
-                    if self._contains(f"{business}/{edge}", account):
-                        relation = kind
-                        break
-                except MetaAPIError as exc:
-                    if exc.status_code in {429, None} or exc.error_code in {4, 17, 32, 613, 80004, 80009}:
-                        raise
-                    unread.append(f"{edge}: HTTP {exc.status_code}, code {exc.error_code}")
-                except BmShareValidationError as exc:
-                    unread.append(f"{edge}: {exc}")
+
+            def _check(edge: str):
+                return self._contains(f"{business}/{edge}", account)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = {edge: (kind, pool.submit(_check, edge)) for edge, kind in (("owned_ad_accounts", "owned"), ("client_ad_accounts", "client"))}
+                for edge, (kind, fut) in futures.items():
+                    try:
+                        if fut.result():
+                            relation = relation or kind
+                    except MetaAPIError as exc:
+                        if exc.status_code in {429, None} or exc.error_code in {4, 17, 32, 613, 80004, 80009}:
+                            raise
+                        unread.append(f"{edge}: HTTP {exc.status_code}, code {exc.error_code}")
+                    except BmShareValidationError as exc:
+                        unread.append(f"{edge}: {exc}")
             if relation is None:
                 reason = ("chưa xác minh được quan hệ BM: " + "; ".join(unread)) if unread else "không có trong owned_ad_accounts hoặc client_ad_accounts của BM nguồn"
                 raise BmShareValidationError("BM_RELATION_UNVERIFIED" if unread else "BM_MISMATCH",
@@ -49,7 +56,9 @@ class MetaBmShareConnector:
             warnings.append("Meta không trả user_tasks; chưa xác minh được MANAGE.")
         elif "MANAGE" not in tasks:
             warnings.append(f"Chưa xác minh được MANAGE; user_tasks={','.join(str(t) for t in tasks) or 'rỗng'}.")
-        return {**info, "owner_business_id": owner or (business if relation == "owned" else ""), "source_relation": relation, "warnings": warnings}
+        verified = {**info, "owner_business_id": owner or (business if relation == "owned" else ""), "source_relation": relation, "warnings": warnings, "_key": (account, business)}
+        self.last_verified = verified
+        return verified
 
     def _contains(self, path, target):
         params = {"fields": "id", "limit": "100"}

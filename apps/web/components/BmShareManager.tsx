@@ -55,6 +55,15 @@ function isCode100Error(code?: string | null, message?: string | null): boolean 
   );
 }
 
+function upsertShareRows(prev: Request[], incoming: Request[], statusFilter: string): Request[] {
+  const byId = new Map(prev.map((item) => [item.id, item]));
+  for (const item of incoming) {
+    byId.set(item.id, item);
+  }
+  const merged = Array.from(byId.values()).sort((a, b) => b.id - a.id);
+  return statusFilter ? merged.filter((item) => item.status === statusFilter) : merged;
+}
+
 export function BmShareManager({
   accountIds = [],
   sourceBm = "",
@@ -127,14 +136,14 @@ export function BmShareManager({
     if (!initialBms?.length) getAdsCheckData({ tab: "group", page_size: 1000 }).then((r) => setBms(r.items as BM[])).catch((e) => setError(String(e)));
   }, [initialCustomers, initialBms]);
 
-  async function action(run: () => Promise<void>) {
+  async function action(run: () => Promise<void>, reload = false) {
     if (busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await run();
-      await load();
+      if (reload) await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Thao tác thất bại.");
     } finally {
@@ -187,6 +196,9 @@ export function BmShareManager({
                 } catch (e) {
                   setError((previous) => `${previous}\n${account}: ${e instanceof Error ? e.message : "Không tạo được yêu cầu."}`.trim());
                 }
+              }
+              if (results.length) {
+                setRows((prev) => upsertShareRows(prev, results, filter));
               }
               setNotice(`Đã xử lý ${results.length}/${accounts.length} yêu cầu. ${results.filter((r) => r.status === "ASSIGNED").length} đã cấp quyền.`);
               const failed = results.filter((r) => r.status === "FAILED");
@@ -364,7 +376,7 @@ export function BmShareManager({
                 <option key={key} value={key}>{label}</option>
               ))}
             </select>
-            <button type="button" className="btn" onClick={() => void action(load)} disabled={busy}>
+            <button type="button" className="btn" onClick={() => void action(load, true)} disabled={busy}>
               ↻ Tải lại
             </button>
           </div>
@@ -465,6 +477,7 @@ export function BmShareManager({
                             onClick={() =>
                               void action(async () => {
                                 const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/verify`, {});
+                                setRows((prev) => upsertShareRows(prev, [r], filter));
                                 setNotice(labels[r.status] || r.status);
                                 if (r.error_message) setError(r.error_message);
                               })
@@ -505,6 +518,7 @@ export function BmShareManager({
                               if (window.confirm(`Thu hồi quyền TKQC ${row.ad_account_id} của ${row.target_value}?`)) {
                                 void action(async () => {
                                   const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/revoke`, {});
+                                  setRows((prev) => upsertShareRows(prev, [r], filter));
                                   setNotice(labels[r.status] || r.status);
                                   if (r.error_message && r.status !== "REVOKED") setError(r.error_message);
                                 });

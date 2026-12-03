@@ -1,7 +1,7 @@
 from typing import Literal
 import re
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -63,11 +63,13 @@ def execute(db, row, staff, *, revoke=False):
 
 
 @router.post("")
-def share(payload: ShareRequest, db: DB, staff: Operator):
+def share(payload: ShareRequest, db: DB, staff: Operator, background_tasks: BackgroundTasks):
     try:
         row = service.create(db, payload, staff)
         if row.attempts == 0:
             row = execute(db, row, staff)
+        if row.status in {"PENDING_ACCEPT", "ASSIGNED"} and (row.pending_outbox_id or row.assigned_outbox_id):
+            background_tasks.add_task(service.deliver_share_notices_background)
         return service.serialize(db, row)
     except PermissionError as exc:
         db.rollback(); raise HTTPException(403, str(exc)) from exc
@@ -96,8 +98,11 @@ def get_request(db, request_id):
 
 
 @router.post("/{request_id}/verify")
-def verify(request_id: int, db: DB, staff: Operator):
-    return service.serialize(db, execute(db, get_request(db, request_id), staff))
+def verify(request_id: int, db: DB, staff: Operator, background_tasks: BackgroundTasks):
+    row = execute(db, get_request(db, request_id), staff)
+    if row.status in {"PENDING_ACCEPT", "ASSIGNED"} and (row.pending_outbox_id or row.assigned_outbox_id):
+        background_tasks.add_task(service.deliver_share_notices_background)
+    return service.serialize(db, row)
 
 
 @router.post("/{request_id}/revoke")
