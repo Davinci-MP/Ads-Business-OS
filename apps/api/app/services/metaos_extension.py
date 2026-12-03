@@ -164,6 +164,10 @@ def create_edit(
     )
     if share is None:
         raise LookupError("Không tìm thấy liên kết báo cáo.")
+    from app.core.meta_write import require_meta_write
+    if account_id.strip().removeprefix("act_") != share.account_id.strip().removeprefix("act_"):
+        raise PermissionError("TKQC chỉnh sửa không khớp liên kết báo cáo.")
+    require_meta_write([share.account_id])
     row = ExtensionReportEdit(
         share_id=share.id,
         target_id=target_id,
@@ -181,9 +185,15 @@ def create_edit(
 def claim_pending_edits(
     db: Session, client_key: ExtensionClientKey | None, limit: int = 20
 ) -> list[ExtensionReportEdit]:
+    from app.core.meta_write import writes_enabled
+    if not writes_enabled():
+        return []
     share_ids = select(ExtensionReportShare.id).where(
         ExtensionReportShare.client_key_id == (client_key.id if client_key else None)
     )
+    allowed = settings.meta_write_allowlist
+    if allowed:
+        share_ids = share_ids.where(ExtensionReportShare.account_id.in_(allowed | {f"act_{i}" for i in allowed}))
     stale_before = utcnow() - timedelta(minutes=10)
     rows = db.scalars(
         select(ExtensionReportEdit)

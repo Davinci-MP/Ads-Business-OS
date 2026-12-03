@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -14,11 +14,12 @@ from sqlalchemy.orm import Session
 from app.connectors.meta import MetaAPIError
 from app.connectors.meta_review import ACCOUNT_FIELDS, MetaReviewConnector, graph_money
 from app.core.config import settings
-from app.core.security import log_staff_action, require_owner
+from app.core.security import require_owner
 from app.db import get_db
 from app.models.staff import StaffUser
 from app.models.via import ViaProfile
-from app.services.meta_review import record_call, review_health, review_token
+from app.services.meta_review import (record_call, review_health, review_token, writes_enabled,
+    authorize_write as authorize_service_write)
 
 router = APIRouter(prefix="/meta-review", tags=["meta-review"])
 Owner = Annotated[StaffUser, Depends(require_owner)]
@@ -34,10 +35,6 @@ CampaignStatus = Literal["PAUSED", "ACTIVE"]
 Category = Literal["CREDIT", "EMPLOYMENT", "HOUSING", "ISSUES_ELECTIONS_POLITICS", "FINANCIAL_PRODUCTS_SERVICES"]
 Country = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
 Objective = Literal["OUTCOME_AWARENESS", "OUTCOME_TRAFFIC", "OUTCOME_ENGAGEMENT", "OUTCOME_LEADS", "OUTCOME_APP_PROMOTION", "OUTCOME_SALES"]
-
-
-def writes_enabled() -> bool:
-    return settings.app_env in {"local", "production"} and settings.meta_writes_enabled
 
 
 def review_http_client() -> Iterator[httpx.Client]:
@@ -111,12 +108,12 @@ def verified_account(graph: MetaReviewConnector, account: str, tasks: set[str]) 
     return value
 
 
-def authorize_write(db: Session, staff: StaffUser, action: str, account: str, target: str | None = None) -> None:
-    if not writes_enabled():
-        raise HTTPException(403, "Ghi Meta đang bị khóa theo cấu hình máy chủ hoặc môi trường chỉ đọc.")
-    log_staff_action(db, staff, "META_REVIEW_WRITE", target_account_ids=[account],
-                     status_value="APPROVED", detail=f"{action}" + (f":{target}" if target else ""))
-    db.commit()
+def authorize_write(db: Session, staff: StaffUser, action: str, account: str, target: str | None = None,
+                    *, target_ids: Iterable[str] | None = None) -> None:
+    try:
+        authorize_service_write(db, staff, action, account, target, target_ids=target_ids)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
 
 
 def money(amount: Decimal, account: dict, *, minor_units: bool) -> str:
@@ -128,7 +125,9 @@ def money(amount: Decimal, account: dict, *, minor_units: bool) -> str:
 
 @router.get("/health")
 def health(staff: Owner, db: DB) -> dict:
-    return {**review_health(db), "writes_enabled": writes_enabled()}
+    allowed = settings.meta_write_allowlist
+    return {**review_health(db), "writes_enabled": writes_enabled(),
+            "allowlist_enabled": bool(allowed), "allowlist_count": len(allowed)}
 
 
 class TierRun(BaseModel):

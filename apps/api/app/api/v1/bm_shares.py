@@ -43,7 +43,7 @@ class ShareRequest(BaseModel):
 
 def execute(db, row, staff, *, revoke=False):
     try:
-        service.guard()
+        service.guard(service.request_target_ids(db, row))
         if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
             return row
         log_staff_action(db, staff, "REVOKE_BM_SHARE" if revoke else "VERIFY_BM_SHARE", detail=f"request:{row.id}")

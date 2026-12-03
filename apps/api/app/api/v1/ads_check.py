@@ -765,11 +765,15 @@ def update_ad_account_spend_cap_endpoint(
     body: SpendCapUpdateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from app.connectors.meta import MetaAdsConnector, MetaAPIError
+    from app.connectors.meta import MetaAdsConnector, MetaAPIError, MetaWriteDenied, guard_meta_write
     from app.services.meta_tokens import build_job_connector, mock_blocked
     from app.services.via_manager import decrypt_via_credentials
 
     clean_act = str(act_id).replace("act_", "").strip()
+    try:
+        guard_meta_write([clean_act])
+    except MetaWriteDenied as exc:
+        raise HTTPException(403, str(exc)) from exc
     acc = db.scalar(
         select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([clean_act, f"act_{clean_act}"]))
     )
@@ -790,6 +794,8 @@ def update_ad_account_spend_cap_endpoint(
                 conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
                 updated = True
             except MetaAPIError as exc:
+                if isinstance(exc, MetaWriteDenied):
+                    raise HTTPException(403, str(exc)) from exc
                 last_err = str(exc)
     else:
         manual_tok = str(body.access_token or "").strip()
@@ -799,6 +805,8 @@ def update_ad_account_spend_cap_endpoint(
                 manual_conn.update_ad_account_spend_cap(clean_act, body.spend_cap, currency=currency)
                 updated = True
             except Exception as exc:
+                if isinstance(exc, MetaWriteDenied):
+                    raise HTTPException(403, str(exc)) from exc
                 last_err = str(exc)
 
         if not updated:
@@ -821,9 +829,11 @@ def update_ad_account_spend_cap_endpoint(
                         updated = True
                         break
                 except Exception as exc:
+                    if isinstance(exc, MetaWriteDenied):
+                        raise HTTPException(403, str(exc)) from exc
                     last_err = str(exc)
 
-    if not updated and conn.mode == "mock" and settings.app_env != "production":
+    if not updated and conn.mode == "mock" and settings.app_env == "local":
         # Local mock mode fallback
         updated = True
 
@@ -996,12 +1006,6 @@ def bridge_spend_cap_endpoint(
 ) -> dict[str, Any]:
     """Đồng bộ (hoặc cập nhật qua server) Spend Cap từ Extension qua X-Bridge-Token."""
     clean_act = str(body.act_id).replace("act_", "").strip()
-    acc = db.scalar(
-        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([clean_act, f"act_{clean_act}"]))
-    )
-    if acc is None:
-        raise HTTPException(404, f"Không tìm thấy tài khoản {clean_act} trên CRM. Hãy Đồng bộ lên CRM trước.")
-
     if body.update_on_meta:
         return update_ad_account_spend_cap_endpoint(
             act_id=clean_act,
@@ -1013,6 +1017,11 @@ def bridge_spend_cap_endpoint(
             db=db,
         )
 
+    acc = db.scalar(
+        select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([clean_act, f"act_{clean_act}"]))
+    )
+    if acc is None:
+        raise HTTPException(404, f"Không tìm thấy tài khoản {clean_act} trên CRM. Hãy Đồng bộ lên CRM trước.")
     acc.spend_cap = float(body.spend_cap) if body.spend_cap is not None and body.spend_cap > 0 else 0.0
     db.commit()
     return {"ok": True, "account": serialize_synced_ad_account(acc)}

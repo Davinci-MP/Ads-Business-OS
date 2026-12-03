@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.connectors.meta_review import MARKETING, VERSION
 from app.core.config import settings
+from app.core.meta_write import require_meta_write, writes_enabled
 from app.core.security import log_staff_action
 from app.models.app_setting import AppSetting
 from app.models.customer import utcnow
@@ -22,6 +24,14 @@ _GRAPH_CALL = "META_REVIEW_GRAPH_CALL"
 _ADS_CALL = "META_REVIEW_MARKETING_CALL"
 _WINDOW_DAYS = 15
 _TIER_CALLS = 500
+
+
+def authorize_write(db: Session, staff: StaffUser, action: str, account: str,
+                    target: str | None = None, *, target_ids: Iterable[str] | None = None) -> None:
+    require_meta_write(target_ids if target_ids is not None else [account])
+    log_staff_action(db, staff, "META_REVIEW_WRITE", target_account_ids=[account],
+                     status_value="APPROVED", detail=f"{action}" + (f":{target}" if target else ""))
+    db.commit()
 
 
 def save_review_token(db: Session, via_id: int, token: str, expires_at: datetime | None) -> None:

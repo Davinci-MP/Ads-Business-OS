@@ -245,3 +245,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-071 | Chủ dự án yêu cầu bổ sung Email BM song song Partner BM ID: lưu lịch sử, mời EMPLOYEE nếu chưa có người/lời mời, kiểm tra Accept mỗi hai phút và hết hạn sau 72 giờ. Chỉ tự gán TKQC cho khách trong CRM sau khi Meta xác nhận cấp quyền; tái sử dụng quy tắc phí tháng hiện hành khi chưa có phí riêng. Có kiểm tra/thu hồi và thông báo Telegram cô lập theo khách. Giữ nguyên manual Token, API/TOKEN toggle, Extension và Access Tier. Phê duyệt triển khai mã không tự bật cờ ghi Meta/Sheets hay cho phép gửi lời mời thật khi kiểm thử. |
+
+## Đã duyệt — 2026-12-03: giới hạn ghi Meta bằng allowlist
+
+| Mã | Quyết định |
+|---|---|
+| D-072 | Chủ dự án yêu cầu guard môi trường/cờ ghi dùng chung cho PR #45, PR #47, Spend Cap cũ, batch ghi và metaOs edit. `ADSOS_META_WRITE_ALLOWLIST_IDS` rỗng giữ hành vi cũ; có ID chỉ cho ghi khi TKQC hoặc BM đích khớp, chuẩn hóa ID số bỏ act_. ID khác trả 403, worker không thực hiện yêu cầu ngoài phạm vi. Giữ Token/Extension backup, Decimal/ROUND_HALF_UP và VND offset 1. Không tự bật cờ ghi thật khi triển khai mã. |

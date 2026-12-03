@@ -28,7 +28,7 @@ def official(db, monkeypatch):
         fields = parse_qs(request.content.decode()) if request.method == "POST" else dict(request.url.params)
         requests.append((request.method, request.url.path, fields))
         path = request.url.path
-        if path.endswith("/act_123"):
+        if path.endswith("/act_123") and request.method == "GET":
             return httpx.Response(200, json={"id": "act_123", "account_status": 1, "currency": "USD", "user_tasks": ["MANAGE"], "business": {"id": "456"}})
         if path.endswith("/business_users"):
             return httpx.Response(200, json={"data": [{"id": "789", "name": "Operator", "role": "EMPLOYEE"}]})
@@ -111,6 +111,39 @@ def test_read_only_environment_blocks_mutations(official, monkeypatch):
     result = client.post("/api/v1/adscheck/accounts/share-bm", json={"account_id": "123", "bm_id": "456", "tasks": ["ANALYZE"], "confirm": True})
     assert result.status_code == 403
     assert not calls
+
+
+@pytest.mark.parametrize("allowed,status", [("123", 200), ("act_123", 200), ("999", 403), ("", 200)])
+def test_official_allowlist_guards_settings_and_publish(official, monkeypatch, allowed, status):
+    client, calls, _, _ = official
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", allowed)
+    base = "/api/v1/adscheck/accounts/123"
+    assert client.post(base + "/settings", json={"spend_cap": "100", "confirm": True}).status_code == status
+    draft = client.post(base + "/drafts", json=draft_body()).json()
+    assert client.post(f"{base}/drafts/{draft['id']}/publish", json={"confirm": True}).status_code == status
+    if status == 403:
+        assert not calls
+
+
+@pytest.mark.parametrize("allowed,status", [("123", 200), ("888", 200), ("456", 403), ("789", 403), ("", 200)])
+def test_partner_allowlist_uses_destination_bm_not_source_or_user(official, monkeypatch, allowed, status):
+    client, calls, _, _ = official
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", allowed)
+    response = client.post("/api/v1/adscheck/accounts/share-bm", json={"account_id": "123", "bm_id": "888", "tasks": ["ANALYZE"], "confirm": True})
+    assert response.status_code == status
+    if status == 403:
+        assert not calls
+
+
+@pytest.mark.parametrize("allowed,status", [("123", 200), ("456", 200), ("789", 403)])
+def test_assign_allowlist_does_not_treat_user_id_as_business(official, monkeypatch, allowed, status):
+    client, calls, _, _ = official
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", allowed)
+    response = client.post("/api/v1/adscheck/accounts/assign-bm-user", json={"account_id": "123", "bm_id": "456", "user_id": "789", "tasks": ["ANALYZE"], "confirm": True})
+    assert response.status_code == status
+    if status == 403:
+        assert not calls
 
 
 def test_ambiguous_meta_failure_keeps_claim_and_blocks_retry(official, monkeypatch):

@@ -16,6 +16,7 @@ from app.connectors.meta_bm_share import MetaBmShareConnector, meta_error_messag
 from app.connectors.meta_review import MetaReviewConnector
 from app.connectors.telegram import TelegramAPIError, TelegramDeliveryPaused
 from app.core.config import settings
+from app.core.meta_write import require_meta_write, writes_enabled
 from app.core.security import log_staff_action
 from app.db import SessionLocal
 from app.models.ad_account import AdAccount, AdAccountAssignment
@@ -32,13 +33,20 @@ from app.services.task_dispatcher import get_verified_customer
 from app.services.via_manager import encrypt_via_credentials, decrypt_via_credentials
 
 
-def writes_allowed():
-    return settings.app_env in {"local", "production"} and settings.meta_writes_enabled
+def writes_allowed(target_ids=None):
+    return writes_enabled(target_ids)
 
 
-def guard():
+def guard(target_ids=None):
     if not writes_allowed():
         raise PermissionError("Ghi Meta đang bị khóa theo cấu hình máy chủ hoặc môi trường chỉ đọc.")
+    if target_ids is not None:
+        require_meta_write(target_ids)
+
+
+def request_target_ids(db, row):
+    account = db.get(AdAccount, row.ad_account_id)
+    return [account.meta_ad_account_id, row.business_id if row.share_mode == "email" else row.target_value]
 
 
 @contextmanager
@@ -82,7 +90,7 @@ def _ownership(db, row, *, lock=False):
 
 
 def create(db, payload, staff):
-    guard()
+    guard([payload.ad_account_id, payload.business_id if payload.share_mode == "email" else payload.target_value])
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("BEGIN IMMEDIATE"))
     account_id = payload.ad_account_id.removeprefix("act_")
@@ -174,6 +182,7 @@ def process(db, request_id, graph, *, revoke=False):
     row = db.get(BmShareRequest, request_id, populate_existing=True)
     if not row:
         raise ValueError("Không tìm thấy yêu cầu chia sẻ.")
+    guard(request_target_ids(db, row))
     if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
         return row
     claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
@@ -318,9 +327,15 @@ def run_pending_shares(session=None, *, connector_factory=share_connector, notif
     db = session or SessionLocal()
     checked = 0
     try:
-        ids = db.scalars(select(BmShareRequest.id).where(BmShareRequest.status == "PENDING_ACCEPT",
+        query = select(BmShareRequest.id).join(AdAccount, AdAccount.id == BmShareRequest.ad_account_id).where(
+            BmShareRequest.status == "PENDING_ACCEPT",
             or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
-            .order_by(BmShareRequest.updated_at, BmShareRequest.id).limit(50)).all()
+        allowed = settings.meta_write_allowlist
+        if allowed:
+            query = query.where(or_(AdAccount.meta_ad_account_id.in_(allowed | {f"act_{i}" for i in allowed}),
+                (BmShareRequest.share_mode == "email") & BmShareRequest.business_id.in_(allowed),
+                (BmShareRequest.share_mode == "partner_bm") & BmShareRequest.target_value.in_(allowed)))
+        ids = db.scalars(query.order_by(BmShareRequest.updated_at, BmShareRequest.id).limit(50)).all()
         for request_id in ids:
             row = db.get(BmShareRequest, request_id)
             if row.created_at + timedelta(hours=72) <= utcnow():
@@ -334,6 +349,9 @@ def run_pending_shares(session=None, *, connector_factory=share_connector, notif
                 with connector_factory(db, row, staff) as graph:
                     process(db, row.id, graph)
                 checked += 1
+            except PermissionError:
+                db.rollback()
+                continue
             except (ValueError, MetaAPIError):
                 db.rollback()
                 row = db.get(BmShareRequest, request_id)

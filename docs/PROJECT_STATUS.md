@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Guard ghi Meta và allowlist BM/TKQC — 2026-12-03
+
+- Thêm `ADSOS_META_WRITE_ALLOWLIST_IDS` mặc định rỗng, chuẩn hóa ID số/act_, loại trùng và từ chối cấu hình sai. Guard chung `core/meta_write.py` cho môi trường local/production + cờ ghi + account hoặc BM đích khớp; health OWNER thêm `allowlist_enabled/count`. Rỗng giữ phạm vi cũ, không thay nguồn Token/OAuth.
+- Nối PR #45/#47, verify/revoke và worker; lọc trước LIMIT để yêu cầu ngoài danh sách không làm đói hàng đợi. Spend Cap cũ API/Token/Bridge chặn 403 trước POST và không mock thành công ngoài local. Sửa hai tham chiếu cũ chưa định nghĩa (`CURRENCY_OFFSET`, `_base_url`) bằng helper/URL hiện có; giữ Decimal/ROUND_HALF_UP, VND offset 1 và xác nhận success từ Meta trước cập nhật DB.
+- `_graph_post`/batch ghi đối chiếu account sở hữu object, kiểm tra từng mutation và chặn đường dẫn/tham số BM nhập nhằng; batch GET không bị khóa. metaOs edit kiểm tra khi xếp/nhận lệnh và đối chiếu share DB. Seeding POST dùng cùng policy, không coi post ID là BM/TKQC. Không sửa mã/ZIP Extension, UI web, API/TOKEN toggle hoặc Access Tier.
+- Kiểm chứng 279 test tập trung đạt, gồm import smoke, guard, PR #45/#47, Meta Review, risk, metaOs, connector, Access Tier, OAuth, Maxcare, token, Telegram và scheduler; một cảnh báo deprecation Starlette/httpx đã có. Không chạy lại full suite ngoài phạm vi hoặc ghi Meta/Sheets/Telegram thật. Không migration; backup PostgreSQL ngoài repo đã kiểm tra, khóa SSH tạm đã thu hồi. Cấu hình Railway ghi thật giữ nguyên.
+- Cách đặt biến để chỉ thử một TKQC, giới hạn OR của BM và cách khóa lại tại `docs/META_WRITE_GUARD.md`. Guard server không hủy request đã chạy hoặc thao tác độc lập đã giao cho Extension trong trình duyệt.
+
 ## Share TKQC qua Email BM và Partner BM — 2026-12-03
 
 - Bổ sung `bm_share_requests`, migration reversible `n3c4d5e6f7a8`, bốn endpoint tạo/lịch sử/verify/revoke tại `/api/v1/ad-accounts/share-bm`. Mời Email EMPLOYEE có đối chiếu members/pending, checkpoint chống mời lặp khi timeout; Partner BM dùng `agencies`. Chỉ tự gán CRM sau khi Meta xác nhận, dùng phí tháng hiện tại khi chưa có phí riêng, giữ lịch sử và không tự chuyển account giữa khách.

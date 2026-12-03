@@ -63,7 +63,8 @@ class Assignment(Share):
 
 @router.post("/accounts/share-bm")
 def share(payload: Share, graph: Official, db: DB, staff: Operator) -> dict:
-    authorize_write(db, staff, "share-bm", payload.account_id, payload.bm_id)
+    authorize_write(db, staff, "share-bm", payload.account_id, payload.bm_id,
+                    target_ids=[payload.account_id, payload.bm_id])
     verified_account(graph, payload.account_id, {"MANAGE"})
     return graph.share_business(payload.account_id, payload.bm_id, list(dict.fromkeys(payload.tasks)))
 
@@ -75,7 +76,8 @@ def members(business: Identifier, graph: Official, after: str | None = None) -> 
 
 @router.post("/accounts/assign-bm-user")
 def assign(payload: Assignment, graph: Official, db: DB, staff: Operator) -> dict:
-    authorize_write(db, staff, "assign-user", payload.account_id, payload.user_id)
+    authorize_write(db, staff, "assign-user", payload.account_id, payload.user_id,
+                    target_ids=[payload.account_id, payload.bm_id])
     info = verified_account(graph, payload.account_id, {"MANAGE"})
     if str((info.get("business") or {}).get("id")) != payload.bm_id:
         raise HTTPException(409, "BM không sở hữu TKQC đã chọn.")

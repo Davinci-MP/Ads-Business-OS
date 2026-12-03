@@ -15,6 +15,8 @@ Các endpoint `/api/v1/adscheck` yêu cầu JWT và vai trò OWNER, ADMIN hoặc
 
 Ghi thật vẫn cần `APP_ENV=production` (hoặc local để thử nghiệm) và `ADSOS_META_WRITES_ENABLED=true`; staging chỉ đọc Graph. Phát hành mã không tự bật cờ này.
 
+`ADSOS_META_WRITE_ALLOWLIST_IDS` rỗng giữ phạm vi cũ; danh sách có giá trị giới hạn TKQC hoặc BM đích. Spend Cap/publish xét TKQC, Share Partner xét TKQC hoặc BM đối tác, assigned_users xét TKQC hoặc BM đã xác minh. Không dùng campaign/user ID làm account ID trong allowlist. `/api/v1/meta-review/health` trả `allowlist_enabled`, `allowlist_count`; xem `docs/META_WRITE_GUARD.md`.
+
 ## Đối tượng và chiến dịch
 
 Meta không hỗ trợ tạo Saved Audience qua POST. Route POST `saved-audiences` trả 405 có hướng dẫn; UI lưu mẫu targeting CRM riêng và đọc đối tượng Meta có sẵn. Khi chọn đối tượng, targeting được áp dụng vào các nhóm quảng cáo; nút “Dùng đối tượng chỉnh tay” bỏ override.

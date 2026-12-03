@@ -215,6 +215,16 @@ def test_writes_require_confirmation_guard_and_account_permission(review_api, mo
     assert len(calls) == 1 and calls[0].method == "GET"
 
 
+def test_health_reports_allowlist_without_exposing_ids_and_guard_applies(review_api, monkeypatch):
+    _, client, query, _, calls = review_api
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "123456789,act_123456789,456")
+    health = client.get("/meta-review/health").json()
+    assert health["writes_enabled"] is True
+    assert health["allowlist_enabled"] is True and health["allowlist_count"] == 2
+    assert client.post(f"/meta-review/accounts/123{query}", json={"spend_cap": "1", "confirm": True}).status_code == 403
+    assert not calls
+
+
 def test_confirmed_money_writes_and_user_tasks(review_api):
     _, client, query, _, calls = review_api
     root = "/meta-review/accounts/123"

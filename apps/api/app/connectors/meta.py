@@ -22,12 +22,14 @@ import os
 import re
 import time
 from typing import Any, Optional
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
 from app.core.meta_proof import with_appsecret_proof
 
 from app.core.config import settings as _settings
+from app.core.meta_write import require_meta_write, writes_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,17 @@ class MetaAPIError(Exception):
 
 class MetaAuthError(MetaAPIError):
     """Token hết hạn / không đủ quyền — cần chủ dự án cấp token mới, KHÔNG fallback mock."""
+
+
+class MetaWriteDenied(MetaAPIError, PermissionError):
+    """Local policy denial, distinct from a remote Meta/network failure."""
+
+
+def guard_meta_write(target_ids):
+    try:
+        require_meta_write(target_ids)
+    except PermissionError as exc:
+        raise MetaWriteDenied(str(exc), status_code=403) from exc
 
 
 class RateLimitTelemetry:
@@ -467,10 +480,34 @@ class MetaAdsConnector:
 
         return all_records
 
+    def _guard_mutation(self, path: str, payload: dict[str, Any], token: str) -> None:
+        if not writes_enabled():
+            guard_meta_write([])
+        if not _settings.meta_write_allowlist:
+            return
+        parsed = urlsplit(path)
+        parts = parsed.path.strip("/").split("/")
+        root = parts[0].removeprefix("act_")
+        if (parsed.scheme or parsed.netloc or not root.isascii() or not root.isdigit()
+                or any(not re.fullmatch(r"[A-Za-z0-9_]+", part) for part in parts)):
+            raise MetaWriteDenied("Không xác định được TKQC/BM đích cho allowlist.", status_code=403)
+        edge = parts[1] if len(parts) > 1 else ""
+        if parts[0].startswith("act_") or edge in {"campaigns", "adsets", "ads", "adcreatives", "business_users"}:
+            targets = [root]
+        else:
+            # Child-object IDs are not account IDs; resolve their owner before permitting a write.
+            try:
+                info = self._graph_get_object(root, {"fields": "id,account_id", "access_token": token})
+            except MetaAPIError as exc:
+                raise MetaWriteDenied("Chưa xác minh được TKQC sở hữu đối tượng ghi.", status_code=403) from exc
+            targets = [str(info.get("account_id") or "")]
+        if edge in {"agencies", "assigned_users"} and payload.get("business"):
+            targets.append(str(payload["business"]))
+        guard_meta_write(targets)
+
     def _graph_post(self, path: str, payload: dict[str, Any], token: str) -> dict[str, Any]:
         """POST mutation có kiểm soát (Campaign, AdSet, Creative, Ad)."""
-        if _settings.app_env == "staging" or not _settings.meta_writes_enabled:
-            raise MetaAPIError("Ghi Meta thật chưa được bật hoặc môi trường chỉ đọc.")
+        self._guard_mutation(path, payload, token)
         url = f"https://graph.facebook.com/{self.api_version}/{path.lstrip('/')}"
         data = dict(payload)
         data["access_token"] = token
@@ -502,9 +539,17 @@ class MetaAdsConnector:
         source_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         """Gửi nhiều truy vấn qua Graph Batch API trong 1 HTTP request duy nhất."""
-        if any(str(request.get("method", "GET")).upper() != "GET" for request in requests):
-            if _settings.app_env == "staging" or not _settings.meta_writes_enabled:
-                raise MetaAPIError("Lô truy vấn chỉ được đọc khi chưa bật quyền ghi Meta.")
+        for request in requests:
+            if str(request.get("method", "GET")).upper() not in {"GET", "HEAD"}:
+                body = request.get("body") or ""
+                path = str(request.get("relative_url") or "")
+                query_fields = parse_qs(urlsplit(path).query)
+                body_fields = parse_qs(body) if isinstance(body, str) else {k: [v] for k, v in body.items()}
+                businesses = {str(v) for v in query_fields.get("business", []) + body_fields.get("business", [])}
+                if len(businesses) > 1 and _settings.meta_write_allowlist:
+                    raise MetaWriteDenied("BM đích của batch không rõ ràng.", status_code=403)
+                fields = {k: v[-1] for k, v in {**query_fields, **body_fields}.items()}
+                self._guard_mutation(path, fields, self.token_for_source(source_id) or "")
         if self._use_mock:
             return self._mock.batch_request(requests, source_id)
 
@@ -1037,8 +1082,11 @@ class MetaAdsConnector:
         currency: str = "USD",
     ) -> dict[str, Any]:
         """Cập nhật hoặc xóa giới hạn chi tiêu (spend_cap) trên Meta Marketing API."""
-        act_path = meta_ad_account_id if meta_ad_account_id.startswith("act_") else f"act_{meta_ad_account_id}"
+        act_path = f"act_{str(meta_ad_account_id).strip().removeprefix('act_')}"
+        guard_meta_write([act_path])
         if self._use_mock:
+            if _settings.app_env != "local":
+                raise MetaAPIError("Không dùng kết quả mock để xác nhận ghi Meta ngoài local.", status_code=409)
             return {"ok": True, "mode": "mock", "act_id": act_path, "spend_cap": float(spend_cap) if spend_cap else None}
 
         token = self.token_for_source(act_path)
@@ -1048,15 +1096,19 @@ class MetaAdsConnector:
         if spend_cap is None or spend_cap <= Decimal("0"):
             form_data = {"spend_cap_action": "DELETE", "access_token": token}
         else:
-            offset = CURRENCY_OFFSET.get(currency.upper(), 100)
-            minor_val = int((spend_cap * Decimal(offset)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            minor_val = int((spend_cap * _meta_currency_offset(currency)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             form_data = {"spend_cap": str(minor_val), "access_token": token}
 
-        url = f"{self._base_url}/{act_path}"
-        with httpx.Client(timeout=self._timeout) as client:
-            resp = client.post(url, data=with_appsecret_proof(form_data))
+        url = f"https://graph.facebook.com/{self.api_version}/{act_path}"
+        resp = self._get_client().post(url, data=with_appsecret_proof(form_data))
         if resp.status_code >= 400:
             raise MetaAPIError(f"Meta API từ chối cập nhật spend_cap ({resp.status_code}): {resp.text}", status_code=resp.status_code)
+        try:
+            result = resp.json()
+        except ValueError as exc:
+            raise MetaAPIError("Meta chưa xác nhận cập nhật Spend Cap.", status_code=resp.status_code) from exc
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise MetaAPIError("Meta chưa xác nhận cập nhật Spend Cap.", status_code=resp.status_code)
         return {"ok": True, "mode": "live", "act_id": act_path, "spend_cap": float(spend_cap) if spend_cap and spend_cap > 0 else None}
 
     def get_performance_insights(

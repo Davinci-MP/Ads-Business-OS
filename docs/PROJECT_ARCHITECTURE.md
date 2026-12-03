@@ -46,6 +46,7 @@ ads-business-os/
   - `tron.py` — TRON API (ví chung USDT TRC20).
 - **Services** (`services/`): chỉ chứa logic kinh doanh, gọi connectors. Không trả HTTP response trực tiếp.
 - **Jobs** (`jobs/`): mỗi job phải idempotent, có retry, không tự sửa công thức đã duyệt.
+- Guard ghi Meta dùng chung tại `core/meta_write.py`: môi trường + cờ ghi + allowlist BM/TKQC; services/routers và connector ghi trực tiếp cùng kiểm tra, không thay cơ chế chọn Token/Extension.
 
 ## 3. Mô hình dữ liệu (dự kiến sơ khởi, chi tiết hoá khi scaffold)
 

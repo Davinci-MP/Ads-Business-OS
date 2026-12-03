@@ -49,6 +49,7 @@ def test_metaos_pages_and_discovery(client):
 
 
 def test_report_share_snapshot_and_edit_lifecycle(client, db, extension_key, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "local")
     monkeypatch.setattr(settings, "meta_writes_enabled", True)
     created = client.post(
         "/api/share",
@@ -137,6 +138,44 @@ def test_key_boundary_and_optional_integrations_fail_closed(client, extension_ke
     assert client.post(
         "/api/zalo/notify", json={"key": extension_key, "message": "test"}
     ).status_code == 503
+
+
+@pytest.mark.parametrize("env,enabled,allowed,status", [("staging", True, "12345", 403),
+    ("production", False, "12345", 403), ("production", True, "999", 403),
+    ("production", True, "act_12345", 200), ("production", True, "", 200)])
+def test_extension_edit_guard(client, extension_key, monkeypatch, env, enabled, allowed, status):
+    monkeypatch.setattr(settings, "app_env", env)
+    monkeypatch.setattr(settings, "meta_writes_enabled", enabled)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", allowed)
+    share = client.post("/api/share", json={"key": extension_key, "accountId": "act_12345", "currency": "VND"}).json()["item"]["id"]
+    response = client.post(f"/api/share/{share}/edits", json={"key": extension_key,
+        "targetId": "99", "accountId": "12345", "action": "toggle", "params": {"status": "PAUSED"}})
+    assert response.status_code == status, response.text
+
+
+def test_pending_extension_edits_are_not_dispatched_when_policy_changes(client, extension_key, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "meta_writes_enabled", True)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "12345")
+    share = client.post("/api/share", json={"key": extension_key, "accountId": "act_12345"}).json()["item"]["id"]
+    body = {"key": extension_key, "targetId": "99", "accountId": "12345", "action": "toggle", "params": {"status": "PAUSED"}}
+    assert client.post(f"/api/share/{share}/edits", json=body).status_code == 200
+    monkeypatch.setattr(settings, "meta_writes_enabled", False)
+    assert client.get("/api/share/pending", params={"key": extension_key}).json()["edits"] == []
+    monkeypatch.setattr(settings, "meta_writes_enabled", True)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "999")
+    assert client.get("/api/share/pending", params={"key": extension_key}).json()["edits"] == []
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "12345")
+    assert len(client.get("/api/share/pending", params={"key": extension_key}).json()["edits"]) == 1
+
+
+def test_extension_edit_cannot_claim_another_allowed_account(client, extension_key, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "meta_writes_enabled", True)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "12345")
+    share = client.post("/api/share", json={"key": extension_key, "accountId": "999"}).json()["item"]["id"]
+    assert client.post(f"/api/share/{share}/edits", json={"key": extension_key,
+        "targetId": "99", "accountId": "12345", "action": "toggle", "params": {"status": "PAUSED"}}).status_code == 403
 
 
 def test_extension_ingest_never_invents_a_meta_token(db):
