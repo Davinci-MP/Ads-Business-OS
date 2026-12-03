@@ -49,7 +49,15 @@ Tái sử dụng `MetaReviewConnector` hiện có, Graph v26.0, appsecret proof 
 | Thu hồi người | DELETE `/act_{id}/assigned_users` | `user` |
 | Thu hồi Partner | DELETE `/act_{id}/agencies` | `business` |
 
-Không cấp mới khi TKQC CRM không ACTIVE, tài khoản Meta không LIVE, không thuộc BM nguồn, token thiếu MANAGE, hoặc account thuộc/đang dành cho khách khác. Lỗi quyền, tham số và rate limit được lưu theo từng yêu cầu bằng mã và thông báo tiếng Việt; không giả lập thành công. Link mời chỉ hiển thị khi Meta trả URL HTTPS thuộc Facebook.
+Không cấp mới khi TKQC CRM không ACTIVE, trạng thái Meta không hợp lệ, không xác minh được quan hệ BM nguồn/quyền MANAGE, hoặc account thuộc/đang dành cho khách khác. Quản lý quyền chấp nhận `account_status=1` (ACTIVE) và `3` (UNSETTLED/Cần thanh toán); đây không phải xác nhận tài khoản có thể chạy quảng cáo hay đã thanh toán. Lỗi quyền, tham số và rate limit được lưu theo từng yêu cầu bằng mã và thông báo tiếng Việt; không giả lập thành công. Link mời chỉ hiển thị khi Meta trả URL HTTPS thuộc Facebook.
+
+### Chẩn đoán BM và chọn token
+
+- Thông báo gộp cũ nằm trong `connectors/meta_bm_share.py::assert_account`, được gọi bởi `services/bm_shares.py::process`. Code cũ chỉ so `business.id`, chỉ nhận trạng thái 1 và chỉ dùng OAuth/Token của `request.via_id`; DB `bm_id` không phải điều kiện trực tiếp của lỗi gộp. Vì vậy tài khoản được chia sẻ qua client BM, tài khoản nợ hoặc VIA thiếu quyền đều bị gộp cùng một lỗi.
+- Đối chiếu chủ sở hữu từ GET `/act_{id}`. Nếu khác/thiếu BM nguồn, kiểm tra cả `/{bm}/owned_ad_accounts` và `/{bm}/client_ad_accounts` với phân trang. Client asset hợp lệ không bị loại chỉ vì chủ sở hữu là BM khác; quyền cuối cùng vẫn do Meta quyết định. Không đọc được edge/cursor không hợp lệ/đạt giới hạn 30 trang thì báo chưa xác minh, không kết luận tài khoản không thuộc BM.
+- Ưu tiên OAuth của VIA ACTIVE không DIE có liên kết BM/TKQC (VIA chính và holder), sau đó OAuth ACTIVE khác. Kiểm tra scope được cấp qua `/me/permissions`, BM nguồn trong `/me/businesses`, và MANAGE trên TKQC. Ứng viên thiếu scope/quyền/không truy cập được sẽ nhường ứng viên kế tiếp; giữ Token của VIA yêu cầu làm backup sau OAuth. Không đổi cơ chế giải mã/token lưu trữ hoặc toggle/Extension. Lỗi mạng/rate-limit dừng dò thay vì quét tiếp hàng loạt.
+- `MISSING_MANAGE` nghĩa là `user_tasks` có danh sách nhưng thiếu MANAGE; `MANAGE_UNVERIFIED` nghĩa là Meta không trả danh sách để xác minh. Không suy MANAGE chỉ từ scope được cấp. Lỗi kèm VIA ID, BM nguồn, BM DB/Meta, quan hệ owned/client và trạng thái cụ thể, không kèm token. Chọn VIA chỉ qua GET, không thử POST bằng nhiều token; lưu VIA đã xác minh trên yêu cầu và audit trước thao tác ghi.
+- Khi preflight đầy đủ thành công, đồng bộ `owner_bm_id` từ dữ liệu Meta đã xác minh; chỉ điền `bm_id` trống nếu xác minh owned. Không đè BM cha/client hiện hữu thành BM sở hữu, không thay khách/assignment, không sửa số tài chính. Nếu không xác minh được quyền thì giữ dữ liệu cũ. Yêu cầu FAILED có thể bấm Kiểm tra lại sau khi cấp/kết nối OAuth đúng quyền; không tự gửi lại lời mời để chẩn đoán.
 
 ## Worker, chống trùng và thu hồi
 

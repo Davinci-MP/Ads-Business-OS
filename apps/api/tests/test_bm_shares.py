@@ -24,6 +24,8 @@ from app.models.staff import StaffUser, StaffAuditLog
 from app.services import bm_shares as service
 from app.services.app_settings import set_customer_fee_for_month
 
+REAL_SHARE_CONNECTOR = service.share_connector
+
 
 @pytest.fixture
 def flow(db, monkeypatch):
@@ -50,7 +52,11 @@ def flow(db, monkeypatch):
         if state["denied"] or (req.method == "DELETE" and state["revoke_denied"]):
             return httpx.Response(403, json={"error": {"code": 200, "message": "fixture"}})
         if req.url.path.endswith(f"/act_{act}"):
-            return httpx.Response(200, json={"id": f"act_{act}", "account_status": 1, "user_tasks": ["MANAGE"], "business": {"id": "456"}})
+            return httpx.Response(200, json={"id": f"act_{act}", "account_status": state.get("account_status", 1), "user_tasks": ["MANAGE"], "business": {"id": state.get("meta_owner", "456")}})
+        if req.url.path.endswith("/owned_ad_accounts"):
+            return httpx.Response(200, json={"data": []})
+        if req.url.path.endswith("/client_ad_accounts"):
+            return httpx.Response(200, json={"data": [{"id": f"act_{act}"}]})
         if req.url.path.endswith("/business_users"):
             if req.method == "POST":
                 assert body["role"] == ["EMPLOYEE"]
@@ -64,7 +70,7 @@ def flow(db, monkeypatch):
         return httpx.Response(200, json={"success": True})
 
     @contextmanager
-    def connector(*args):
+    def connector(*args, **kwargs):
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
             yield MetaBmShareConnector(MetaReviewConnector("fixture-token", client, lambda *args: None))
     monkeypatch.setattr(service, "share_connector", connector)
@@ -77,7 +83,8 @@ def flow(db, monkeypatch):
     base = "/api/v1/ad-accounts/share-bm"
     body = {"customer_id": customer.id, "ad_account_id": act, "business_id": "456", "share_mode": "email", "target_value": email}
     yield {"db": db, "client": client, "base": base, "body": body, "state": state, "calls": calls,
-           "customer": customer, "other": other, "synced": synced, "connector": connector, "notifier": notifier}
+           "customer": customer, "other": other, "synced": synced, "connector": connector, "notifier": notifier,
+           "via": via, "staff": staff}
     rows = db.scalars(select(BmShareRequest).where(BmShareRequest.customer_id.in_([customer.id, other.id]))).all()
     outbox_ids = [i for r in rows for i in (r.pending_outbox_id, r.assigned_outbox_id) if i]
     account_ids = [r.ad_account_id for r in rows]
@@ -322,3 +329,150 @@ def test_routes_require_auth(db):
     client = TestClient(app)
     assert client.get("/ad-accounts/share-bm").status_code == 401
     assert client.post("/ad-accounts/share-bm", json={}).status_code == 401
+
+
+@pytest.mark.parametrize("change,code,detail", [
+    ({"business": {"id": "999"}}, "BM_MISMATCH", "BM sở hữu Meta=999"),
+    ({"account_status": 2}, "ACCOUNT_STATUS", "account_status=2"),
+    ({"account_status": None}, "ACCOUNT_STATUS_UNVERIFIED", "account_status=UNKNOWN"),
+    ({"user_tasks": ["ADVERTISE", "ANALYZE"]}, "MISSING_MANAGE", "ADVERTISE,ANALYZE"),
+    ({"user_tasks": None}, "MANAGE_UNVERIFIED", "Meta không trả user_tasks"),
+])
+def test_account_preflight_reports_separate_reasons(change, code, detail):
+    from app.connectors.meta_bm_share import BmShareValidationError
+    info = {"id": "act_123", "account_status": 1, "business": {"id": "456"}, "user_tasks": ["MANAGE"], **change}
+    def handler(req):
+        assert req.method == "GET"
+        return httpx.Response(200, json={"data": []} if req.url.path.endswith("ad_accounts") else info)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        graph = MetaBmShareConnector(MetaReviewConnector("fixture", client, lambda *args: None))
+        with pytest.raises(BmShareValidationError) as error:
+            graph.assert_account("123", "456")
+        assert error.value.code == code and detail in str(error.value)
+
+
+def test_unsettled_and_client_account_are_valid_for_permission_management():
+    calls = []
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/client_ad_accounts"):
+            return httpx.Response(200, json={"data": [{"id": "act_123"}]})
+        if req.url.path.endswith("/owned_ad_accounts"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"id": "act_123", "account_status": 3, "business": {"id": "999"}, "user_tasks": ["MANAGE"]})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = MetaBmShareConnector(MetaReviewConnector("fixture", client, lambda *args: None)).assert_account("123", "456")
+    assert result["source_relation"] == "client" and result["owner_business_id"] == "999"
+    assert any(p.endswith("/client_ad_accounts") for p in calls)
+
+
+def test_unreadable_relation_is_not_reported_as_wrong_owner():
+    from app.connectors.meta_bm_share import BmShareValidationError
+    def handler(req):
+        if req.url.path.endswith("ad_accounts"):
+            return httpx.Response(403, json={"error": {"code": 200}})
+        return httpx.Response(200, json={"id": "act_123", "account_status": 1, "user_tasks": ["MANAGE"]})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(BmShareValidationError, match="chưa xác minh") as error:
+            MetaBmShareConnector(MetaReviewConnector("fixture", client, lambda *args: None)).assert_account("123", "456")
+        assert error.value.code == "BM_RELATION_UNVERIFIED"
+
+
+@pytest.mark.parametrize("first_failure", ["manage", "scope", "business", "http403"])
+def test_token_selection_skips_insufficient_oauth_and_uses_manager(flow, monkeypatch, first_failure):
+    from types import SimpleNamespace
+    f = flow; db = f["db"]
+    row = service.create(db, SimpleNamespace(**f["body"], tasks=["ADVERTISE", "ANALYZE"]), f["staff"])
+    first = f["via"]; first.token_status = "ACTIVE"; first.uid_live_status = "LIVE"
+    second = ViaProfile(uid=uuid4().hex, profile_name="Manager", profile_dir="fixture", user_agent="test",
+                        encrypted_credentials="", token_status="ACTIVE", uid_live_status="LIVE")
+    db.add(second); db.commit()
+    monkeypatch.setattr(service, "review_token", lambda db, vid: {first.id: "oauth-one", second.id: "oauth-two"}.get(vid))
+    calls = []
+    def handler(req):
+        token = req.headers["Authorization"].split()[-1]
+        calls.append((token, req.method, req.url.path))
+        if req.method == "POST":
+            return httpx.Response(200, json={"success": True})
+        bad = token == "oauth-one"
+        if bad and first_failure == "http403":
+            return httpx.Response(403, json={"error": {"code": 200}})
+        if req.url.path.endswith("/permissions"):
+            scopes = ["business_management"] if bad and first_failure == "scope" else ["business_management", "ads_management"]
+            return httpx.Response(200, json={"data": [{"permission": p, "status": "granted"} for p in scopes]})
+        if req.url.path.endswith("/businesses"):
+            return httpx.Response(200, json={"data": [] if bad and first_failure == "business" else [{"id": "456"}]})
+        return httpx.Response(200, json={"id": "act_" + f["body"]["ad_account_id"], "business": {"id": "456"},
+            "account_status": 1, "user_tasks": ["ANALYZE"] if bad else ["MANAGE"]})
+    original_client = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kw: original_client(transport=httpx.MockTransport(handler)))
+    try:
+        with REAL_SHARE_CONNECTOR(db, row, f["staff"]) as graph:
+            assert graph.graph.token == "oauth-two"
+            assert row.via_id == second.id
+            graph.assign(f["body"]["ad_account_id"], "456", "789", ["ADVERTISE", "ANALYZE"])
+        assert all(method == "GET" for token, method, _ in calls if token == "oauth-one")
+        assert [(token, method) for token, method, _ in calls if method != "GET"] == [("oauth-two", "POST")]
+        assert any(token == "oauth-one" for token, _, _ in calls)
+    finally:
+        row.via_id = first.id; db.commit(); db.delete(second); db.commit()
+
+
+def test_confirmed_meta_owner_fills_missing_bm_without_changing_customer(flow):
+    f = flow; f["synced"].bm_id = None; f["synced"].owner_bm_id = None; f["db"].commit()
+    result = create(f)
+    assert result["status"] == "ASSIGNED"
+    assert f["synced"].bm_id == "456" and f["synced"].owner_bm_id == "456"
+
+
+@pytest.mark.parametrize("status", [1, 3])
+def test_client_account_can_be_assigned_without_overwriting_parent_bm(flow, status):
+    f = flow; f["state"].update(account_status=status, meta_owner="999")
+    f["synced"].bm_id = "777"; f["synced"].account_status = status; f["db"].commit()
+    result = create(f)
+    assert result["status"] == "ASSIGNED"
+    assert f["synced"].bm_id == "777" and f["synced"].owner_bm_id == "999"
+    assert any(c[0] == "POST" and c[1].endswith("/assigned_users") for c in f["calls"])
+
+
+def test_existing_manual_token_remains_backup_after_oauth_scope_failure(flow, monkeypatch):
+    from types import SimpleNamespace
+    f = flow; db = f["db"]
+    row = service.create(db, SimpleNamespace(**f["body"], tasks=["ADVERTISE", "ANALYZE"]), f["staff"])
+    f["via"].token_status = "ACTIVE"; f["via"].access_token = "manual-fixture"; db.commit()
+    monkeypatch.setattr(service, "review_token", lambda db, vid: "oauth-fixture" if vid == f["via"].id else None)
+    calls = []
+    def handler(req):
+        token = req.headers["Authorization"].split()[-1]; calls.append((token, req.method))
+        return httpx.Response(200, json={"data": []} if token == "oauth-fixture" else {
+            "id": "act_" + f["body"]["ad_account_id"], "business": {"id": "456"}, "account_status": 1, "user_tasks": ["MANAGE"]})
+    original = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handler)))
+    with REAL_SHARE_CONNECTOR(db, row, f["staff"]) as graph:
+        assert graph.graph.token == "manual-fixture"
+    assert calls == [("oauth-fixture", "GET"), ("manual-fixture", "GET")]
+
+
+def test_all_candidate_failures_include_via_and_database_bm_and_no_mutations(flow, monkeypatch):
+    from types import SimpleNamespace
+    from app.connectors.meta_bm_share import BmShareValidationError
+    f = flow; db = f["db"]
+    row = service.create(db, SimpleNamespace(**f["body"], tasks=["ADVERTISE", "ANALYZE"]), f["staff"])
+    f["via"].token_status = "ACTIVE"; db.commit()
+    monkeypatch.setattr(service, "review_token", lambda db, vid: "oauth-fixture" if vid == f["via"].id else None)
+    calls = []
+    def handler(req):
+        calls.append(req.method)
+        if req.url.path.endswith("/permissions"):
+            return httpx.Response(200, json={"data": [{"permission": p, "status": "granted"} for p in ("ads_management", "business_management")]})
+        if req.url.path.endswith("/businesses"):
+            return httpx.Response(200, json={"data": [{"id": "456"}]})
+        return httpx.Response(200, json={"id": "act_123", "business": {"id": "456"}, "account_status": 1, "user_tasks": ["ANALYZE"]})
+    original = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(handler)))
+    with pytest.raises(BmShareValidationError) as error:
+        with REAL_SHARE_CONNECTOR(db, row, f["staff"]):
+            pytest.fail("No token is authorized")
+    assert error.value.code == "MISSING_MANAGE"
+    assert f"VIA #{f['via'].id}" in str(error.value) and "BM DB=456" in str(error.value)
+    assert set(calls) == {"GET"} and row.attempts == 0

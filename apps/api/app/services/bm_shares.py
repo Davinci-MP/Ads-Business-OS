@@ -12,7 +12,7 @@ from sqlalchemy import or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.connectors.meta import MetaAPIError
-from app.connectors.meta_bm_share import MetaBmShareConnector, meta_error_message, safe_invite_link
+from app.connectors.meta_bm_share import BmShareValidationError, MetaBmShareConnector, meta_error_message, safe_invite_link
 from app.connectors.meta_review import MetaReviewConnector
 from app.connectors.telegram import TelegramAPIError, TelegramDeliveryPaused
 from app.core.config import settings
@@ -25,12 +25,12 @@ from app.models.bm_share import BmShareRequest
 from app.models.customer import Customer, utcnow
 from app.models.finance import TelegramOutbox
 from app.models.staff import StaffUser
-from app.models.via import SyncedAdAccount, ViaProfile
+from app.models.via import SyncedAdAccount, SyncedBM, ViaProfile
 from app.services.accounts import assign_account, AccountError
 from app.services.app_settings import get_customer_fee_for_month
 from app.services.meta_review import record_call, review_token
 from app.services.task_dispatcher import get_verified_customer
-from app.services.via_manager import encrypt_via_credentials, decrypt_via_credentials
+from app.services.via_manager import encrypt_via_credentials, decrypt_via_credentials, parse_holder_via_ids
 
 
 def writes_allowed(target_ids=None):
@@ -50,17 +50,65 @@ def request_target_ids(db, row):
 
 
 @contextmanager
-def share_connector(db, row, staff):
-    via = db.get(ViaProfile, row.via_id)
-    token = review_token(db, row.via_id) if via else None
-    if not token and via and via.token_status == "ACTIVE":
-        token = via.access_token
-    if not token:
-        raise ValueError("VIA chưa có token hợp lệ. Kiểm tra OAuth/Token của BM nguồn.")
+def share_connector(db, row, staff, *, revoke=False):
+    guard(request_target_ids(db, row))
+    account = db.get(AdAccount, row.ad_account_id)
+    aid = account.meta_ad_account_id.removeprefix("act_")
+    synced = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([aid, f"act_{aid}"]))).first()
+    related = {row.via_id}
+    assets = db.scalars(select(SyncedBM).where(SyncedBM.bm_id == row.business_id)).all()
+    for asset in assets + ([synced] if synced else []):
+        related.update(parse_holder_via_ids(asset.holder_via_ids_json, asset.via_profile_id))
+    vias = db.scalars(select(ViaProfile).where(ViaProfile.token_status == "ACTIVE").order_by(ViaProfile.id)).all()
+    vias = sorted((v for v in vias if v.uid_live_status != "DIE"), key=lambda v: (v.id not in related, v.id != row.via_id, v.id))
+    candidates = []
+    for via in vias:
+        try:
+            token = review_token(db, via.id)
+        except (ValueError, TypeError):
+            token = None
+        if token:
+            candidates.append((via, "OAuth", token))
+    # Preserve the existing per-request manual Token backup; do not broaden it to unrelated VIAs.
+    fallback = db.get(ViaProfile, row.via_id)
+    if fallback and fallback.token_status == "ACTIVE" and fallback.uid_live_status != "DIE" and fallback.access_token:
+        candidates.append((fallback, "Token dự phòng", fallback.access_token))
+    if not candidates:
+        raise BmShareValidationError("NO_TOKEN", f"TKQC {aid}, BM nguồn={row.business_id}: không có VIA OAuth ACTIVE hoặc Token dự phòng hợp lệ (VIA yêu cầu #{row.via_id}).")
     events = []
+    failures = []; seen = set(); chosen = None
     with httpx.Client(timeout=20) as client:
         try:
-            yield MetaBmShareConnector(MetaReviewConnector(token, client, lambda *event: events.append(event)))
+            for via, source, token in candidates:
+                if token in seen:
+                    continue
+                seen.add(token)
+                graph = MetaBmShareConnector(MetaReviewConnector(token, client, lambda *event: events.append(event)))
+                try:
+                    if source == "OAuth":
+                        graph.assert_oauth_access(row.business_id)
+                    graph.assert_account(aid, row.business_id, live=not revoke)
+                except (ValueError, MetaAPIError) as exc:
+                    message = meta_error_message(exc) + f" HTTP={exc.status_code}, code={exc.error_code}." if isinstance(exc, MetaAPIError) else str(exc)
+                    failures.append((getattr(exc, "code", "META_ACCESS"), f"VIA #{via.id} ({source}): {message}"))
+                    if getattr(exc, "code", None) == "ACCOUNT_STATUS":
+                        failures = failures[-1:]
+                        break
+                    if isinstance(exc, MetaAPIError) and (exc.status_code == 429 or exc.error_code in {4, 17, 32, 613, 80004, 80009} or exc.status_code is None):
+                        break
+                    continue
+                chosen = graph
+                row.via_id = via.id
+                log_staff_action(db, staff, "BM_SHARE_TOKEN_SELECTED", target_account_ids=[aid], detail=f"request:{row.id}:via:{via.id}:{source}:business:{row.business_id}")
+                db.commit()
+                break
+            if chosen is None:
+                details = " | ".join(message for _, message in failures[:5])
+                db_bm = synced.bm_id if synced else None
+                owner = synced.owner_bm_id if synced else None
+                raise BmShareValidationError(failures[0][0] if failures else "NO_TOKEN",
+                    f"TKQC {aid}, BM nguồn={row.business_id}, BM DB={db_bm or 'chưa có'}, BM sở hữu DB={owner or 'chưa có'}: không tìm thấy token đủ quyền sau {len(seen)} ứng viên. {details}")
+            yield chosen
         finally:
             for event in events:
                 record_call(db, staff, *event)
@@ -83,7 +131,7 @@ def _ownership(db, row, *, lock=False):
     if not customer or not customer.is_active or not synced:
         raise ValueError("Không tìm thấy khách hoạt động hoặc TKQC đồng bộ.")
     if account.status != "ACTIVE":
-        raise ValueError("TKQC trong CRM không còn ACTIVE; không tự cấp quyền mới.")
+        raise BmShareValidationError("CRM_ACCOUNT_STATUS", f"TKQC {plain}: status CRM={account.status}; không tự cấp quyền mới khi CRM không ACTIVE.")
     if synced.customer_id not in (None, row.customer_id) or db.scalar(select(AdAccountAssignment.id).where(
         AdAccountAssignment.ad_account_id == account.id, AdAccountAssignment.valid_to.is_(None),
         AdAccountAssignment.customer_id != row.customer_id).limit(1)):
@@ -205,7 +253,16 @@ def process(db, request_id, graph, *, revoke=False):
             row.completed_at = utcnow(); db.commit(); return row
         account = db.get(AdAccount, row.ad_account_id)
         act = account.meta_ad_account_id.removeprefix("act_")
-        graph.assert_account(act, row.business_id, live=not revoke)
+        verified = graph.assert_account(act, row.business_id, live=not revoke)
+        if isinstance(verified, dict) and str(verified.get("owner_business_id") or "").isdigit():
+            synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"]))).all()
+            if len(synced_rows) == 1:
+                synced = synced_rows[0]
+                synced.owner_bm_id = verified["owner_business_id"]
+                if not synced.bm_id and verified["source_relation"] == "owned":
+                    synced.bm_id = verified["owner_business_id"]
+            if not account.business_manager_id:
+                account.business_manager_id = verified["owner_business_id"]
         if revoke:
             shared_grant = db.scalar(select(BmShareRequest.id).where(
                 BmShareRequest.ad_account_id == row.ad_account_id, BmShareRequest.id != row.id,
@@ -271,8 +328,9 @@ def process(db, request_id, graph, *, revoke=False):
         db.commit()
     except (MetaAPIError, ValueError, AccountError) as exc:
         row.status = "FAILED" if row.status != "ASSIGNED" else row.status
-        row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN") if isinstance(exc, MetaAPIError) else "VALIDATION"
-        row.error_message = meta_error_message(exc) if isinstance(exc, MetaAPIError) else str(exc)
+        row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "VALIDATION")
+        row.error_message = (f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} HTTP={exc.status_code}, code={exc.error_code}."
+                             if isinstance(exc, MetaAPIError) else str(exc))
         if isinstance(exc, MetaAPIError) and exc.status_code in {400, 401, 403} and row.phase == "INVITE_ATTEMPTED":
             row.phase = "NEW"
         db.commit()
@@ -355,10 +413,11 @@ def run_pending_shares(session=None, *, connector_factory=share_connector, notif
             except PermissionError:
                 db.rollback()
                 continue
-            except (ValueError, MetaAPIError):
+            except (ValueError, MetaAPIError) as exc:
                 db.rollback()
                 row = db.get(BmShareRequest, request_id)
-                row.error_code = "CONNECTION"; row.error_message = "Không mở được kết nối Meta. Kiểm tra token của VIA nguồn."
+                row.error_code = getattr(exc, "code", "CONNECTION")
+                row.error_message = meta_error_message(exc) if isinstance(exc, MetaAPIError) else str(exc)
                 db.commit()
         sent = deliver_share_notices(db, notifier)
         return {"status": "OK", "checked": checked, "notified": sent}

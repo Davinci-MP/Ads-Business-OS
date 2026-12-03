@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Share BM: tách lỗi và chọn OAuth đúng quyền — 2026-12-03
+
+- Xác định lỗi gộp ở `MetaBmShareConnector.assert_account`: chỉ so business.id, không xét client asset, chặn account_status=3 và chỉ dùng VIA của yêu cầu. Đối chiếu production chỉ đọc cho thấy trường hợp báo lỗi là tài khoản UNSETTLED, thuộc client_ad_accounts BM nguồn; DB và business.id Meta khác nhau, OAuth có đủ hai scope nhưng Meta không trả user_tasks. Không thực hiện POST/DELETE Meta, gửi tin Telegram hoặc sửa bản ghi production để chẩn đoán.
+- Tách mã/lý do trạng thái CRM/Meta, sai BM, quan hệ chưa xác minh, thiếu MANAGE, chưa xác minh MANAGE và thiếu scope. Dò OAuth ACTIVE có liên kết BM/TKQC trước rồi các OAuth khác; chỉ chọn sau GET xác minh scope/BM/MANAGE, giữ manual Token của VIA yêu cầu làm backup và dừng khi mạng/rate-limit. Không đổi guard PR #48, Token/Extension hoặc luồng approval.
+- Điền owner_bm_id sau xác minh; chỉ điền bm_id trống khi owned, giữ quan hệ client và dữ liệu cũ khi lỗi. Không migration hoặc thay đổi UI. Chi tiết tại `docs/BM_SHARE_WORKFLOW.md`.
+- 192 test liên quan đạt, gồm BM share/import smoke/Telegram/guard/Official/Review/Access Tier/scheduler; mô phỏng nhiều OAuth, Token backup, trạng thái nợ và cấp client asset. Một cảnh báo Starlette/httpx có sẵn. Không chạy full suite ngoài phạm vi. Backup PostgreSQL trước phát hành đã xác minh header/end marker và SHA256 ngoài repo; các khóa SSH chẩn đoán/backup tạm đã thu hồi. Không đổi cờ ghi Meta/allowlist.
+
 ## Telegram nhóm khách duyệt Share Email BM — 2026-12-03
 
 - Thêm đề xuất bền vững và migration reversible `o4d5e6f7a8b9`; đọc intent/email/ID trong nhóm map duy nhất một khách active, lọc LIVE và đối chiếu assignment CRM. Chống trùng 10 phút, thẻ duyệt đúng chat/message/nonce; kiểm tra lại sở hữu và guard PR #48 trước PR #47. Không sửa Token/Extension, API/TOKEN toggle, Access Tier hoặc công thức tài chính.
