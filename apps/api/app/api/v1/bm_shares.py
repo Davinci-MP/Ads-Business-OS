@@ -48,6 +48,8 @@ def execute(db, row, staff, *, revoke=False):
             return row
         log_staff_action(db, staff, "REVOKE_BM_SHARE" if revoke else "VERIFY_BM_SHARE", detail=f"request:{row.id}")
         db.commit()
+        if revoke and row.status == "PENDING_ACCEPT":
+            return service.process(db, row.id, None, revoke=True)
         with service.share_connector(db, row, staff, revoke=revoke) as graph:
             return service.process(db, row.id, graph, revoke=revoke)
     except PermissionError as exc:

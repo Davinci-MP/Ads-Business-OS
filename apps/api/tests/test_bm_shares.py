@@ -242,7 +242,7 @@ def test_ambiguous_invitation_does_not_resend(flow, monkeypatch):
         row = create(f)
         assert row["status"] == "FAILED"
     result = f["client"].post(f"{f['base']}/{row['id']}/verify").json()
-    assert result["status"] == "PENDING_ACCEPT" and f["state"]["invite_count"] == 0
+    assert result["status"] == "FAILED" and result["error_code"] == "INVITE_UNCONFIRMED" and f["state"]["invite_count"] == 0
 
 
 def test_other_customer_can_share_same_account_and_no_notifications_to_group(flow, monkeypatch):
@@ -614,3 +614,31 @@ def test_two_customers_can_hold_pending_requests_and_worker_finishes_both(flow):
     account_id = f["db"].get(BmShareRequest, first["id"]).ad_account_id
     assignments = f["db"].scalars(select(AdAccountAssignment).where(AdAccountAssignment.ad_account_id == account_id)).all()
     assert len(assignments) == 1 and assignments[0].customer_id == f["customer"].id
+
+
+def test_revoke_pending_accept_without_business_user_id_releases_active_key_and_allows_recreate(flow, monkeypatch):
+    f = flow; f["state"]["member"] = False
+    row = create(f)
+    record = f["db"].get(BmShareRequest, row["id"])
+    record.business_user_id = None
+    record.invite_link = None
+    f["db"].commit()
+    with monkeypatch.context() as m:
+        m.setattr(service, "share_connector", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not call Meta")))
+        revoked = f["client"].post(f"{f['base']}/{row['id']}/revoke")
+    assert revoked.status_code == 200 and revoked.json()["status"] == "REVOKED", revoked.text
+    f["db"].refresh(record)
+    assert record.status == "REVOKED" and record.active_key is None and record.completed_at is not None
+    replacement = create(f)
+    assert replacement["id"] != row["id"] and replacement["status"] == "PENDING_ACCEPT"
+    assert replacement["business_user_id"] == "999"
+
+
+def test_invite_without_id_or_link_fails_instead_of_empty_pending_accept(flow, monkeypatch):
+    f = flow; f["state"]["member"] = False
+    monkeypatch.setattr(MetaBmShareConnector, "invite", lambda self, business, email: {"success": True})
+    row = create(f)
+    assert row["status"] == "FAILED"
+    assert row["error_code"] == "META_INVITE_EMPTY"
+    assert row["error_message"]
+    assert row["business_user_id"] is None and row["invite_link"] is None
