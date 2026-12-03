@@ -81,7 +81,7 @@ function BusinessManagersContent() {
       </div>
 
       {/* Khu vực làm việc chính: Chia sẻ TKQC cho khách hàng */}
-      <section ref={shareSectionRef} className="panel space-y-4 min-w-0">
+      <section ref={shareSectionRef} className="panel p-6 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">Chia sẻ TKQC cho khách hàng</h2>
@@ -94,19 +94,21 @@ function BusinessManagersContent() {
           </Link>
         </div>
 
-        <BmShareManager
-          accountIds={queryAccountIds}
-          sourceBm={selectedBmId}
-          initialCustomerId={queryCustomerId}
-          customers={data.customers}
-          bms={data.bms}
-          onBridge={(backup) => {
-            const params = new URLSearchParams({ share: "bridge" });
-            if (backup?.businessId) params.set("bmId", backup.businessId);
-            if (backup?.accountIds?.length) params.set("accountIds", backup.accountIds.join(","));
-            window.location.href = `/accounts?${params.toString()}`;
-          }}
-        />
+        <div className="mt-5">
+          <BmShareManager
+            accountIds={queryAccountIds}
+            sourceBm={selectedBmId}
+            initialCustomerId={queryCustomerId}
+            customers={data.customers}
+            bms={data.bms}
+            onBridge={(backup) => {
+              const params = new URLSearchParams({ share: "bridge" });
+              if (backup?.businessId) params.set("bmId", backup.businessId);
+              if (backup?.accountIds?.length) params.set("accountIds", backup.accountIds.join(","));
+              window.location.href = `/accounts?${params.toString()}`;
+            }}
+          />
+        </div>
       </section>
 
       <section className="panel">

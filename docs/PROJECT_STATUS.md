@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Làm gọn bố cục BM Shares — 2026-12-04
+
+- BmShareManager bỏ ba đoạn hướng dẫn đầu form, ghi chú Bridge và khung gợi ý code=100 ở form/bảng; giữ hộp lỗi Meta, link mời và các thao tác hiện có.
+- Trang /bms dùng p-6 cho thẻ chia sẻ, mt-5 dưới header; grid gap-6, form 4/12 có rounded-xl/border/p-5, bảng 8/12 có viền đồng bộ và thanh lọc px-4/py-3. Bảng giới hạn cuộn dọc 640px, cuộn ngang bên trong khi khung hẹp.
+- Header KHÁCH HÀNG / NGƯỜI NHẬN bỏ / QUYỀN; các cột 150/200/115/auto/110px, tất cả th/td px-4/py-3 và cho phép xuống dòng. Override scoped có !important để thắng quy tắc nowrap/padding của CSS chung; nút thao tác dài cũng xuống dòng trong cột. Đã kiểm tra CSS được sinh trong build.
+- npm.cmd run build trên mã cuối đạt (TypeScript và 36 routes); git diff --check đạt. Không thay backend/luồng share/verify/revoke, không chạy backend tests hoặc kiểm tra trình duyệt trực quan. Chủ dự án yêu cầu push thẳng main; AGENTS.md và thư mục Extension dist ngoài phạm vi commit.
+
 ## App settings: key giới hạn và rollback BM Shares — 2026-12-03
 
 - Rà soát app/: BM_SHARE_EMAIL ghép SHA-256 đầy đủ dài 79 ký tự; META_TIER_COOLDOWN ghép fingerprint/account cũng vượt VARCHAR(64). Key mới dùng helper hash có prefix, tổng <=64 ký tự; UI preferences giữ nguyên key ngắn, hash username dài. Giữ đọc lease/cooldown/preferences legacy, không xóa lịch sử hoặc bỏ cooldown còn hiệu lực. Các hash content/review/proposal còn lại không ghi app_settings.key.
