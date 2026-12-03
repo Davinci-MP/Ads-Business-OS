@@ -78,6 +78,10 @@ class StaffUser(Base):
         default=None,
         comment="List of customer IDs assigned to STAFF_SUPPORT",
     )
+    token_version = Column(Integer, nullable=False, default=1, server_default="1")
+    company_id = Column(Integer, nullable=True)
+    team_ids = Column(JSON, nullable=True, default=None)
+    permissions = Column(JSON, nullable=True, default=None)
 
     # Relationships
     audit_logs = relationship(

@@ -1,14 +1,16 @@
 from typing import Literal
 import re
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.v1.official_marketing import DB, Operator, Identifier, Task
+from app.api.v1.official_marketing import DB, Identifier, Task
+from app.core.security import get_current_staff, has_permission, log_staff_action, resolve_staff_scope
 from app.models.bm_share import BmShareRequest
-from app.core.security import log_staff_action
+from app.models.staff import StaffUser
+from app.models.via import SyncedAdAccount, SyncedBM
 from app.services import bm_shares as service
 
 router = APIRouter(prefix="/ad-accounts/share-bm", tags=["bm-share-requests"])
@@ -63,7 +65,25 @@ def execute(db, row, staff, *, revoke=False):
 
 
 @router.post("")
-def share(payload: ShareRequest, db: DB, staff: Operator, background_tasks: BackgroundTasks):
+def share(
+    payload: ShareRequest,
+    db: DB,
+    background_tasks: BackgroundTasks,
+    staff: StaffUser = Depends(get_current_staff),
+):
+    if not has_permission(staff, "can_share_bm"):
+        raise HTTPException(403, "Tài khoản không có quyền chia sẻ BM (can_share_bm).")
+    scope = resolve_staff_scope(db, staff)
+    if not scope["is_admin"]:
+        allowed_customers = set(scope["customer_ids"])
+        if payload.customer_id not in allowed_customers:
+            raise HTTPException(403, "Khách hàng nằm ngoài phạm vi được phân công.")
+        if "MANAGE" in payload.tasks:
+            raise HTTPException(403, "Nhân viên chỉ được phép gán quyền ADVERTISE và ANALYZE.")
+        act_id = payload.ad_account_id.removeprefix("act_")
+        synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act_id, f"act_{act_id}"])))
+        if synced and synced.customer_id is not None and synced.customer_id not in allowed_customers:
+            raise HTTPException(403, "TKQC thuộc khách hàng ngoài phạm vi được phân công.")
     try:
         row = service.create(db, payload, staff)
         if row.attempts == 0:
@@ -79,10 +99,37 @@ def share(payload: ShareRequest, db: DB, staff: Operator, background_tasks: Back
         db.rollback(); raise HTTPException(409, "TKQC/yêu cầu đang được cập nhật. Tải lại trước khi thử.") from exc
 
 
+@router.get("/bms")
+def share_bms(db: DB, staff: StaffUser = Depends(get_current_staff)):
+    scope = resolve_staff_scope(db, staff)
+    if scope["is_admin"]:
+        bms = db.scalars(select(SyncedBM).order_by(SyncedBM.is_primary_rental.desc(), SyncedBM.id.desc())).all()
+    else:
+        allowed_customers = set(scope["customer_ids"])
+        bm_ids = set()
+        if allowed_customers:
+            for acc in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(allowed_customers))).all():
+                if acc.bm_id:
+                    bm_ids.add(acc.bm_id)
+                if acc.owner_bm_id:
+                    bm_ids.add(acc.owner_bm_id)
+        all_bms = db.scalars(select(SyncedBM).order_by(SyncedBM.is_primary_rental.desc(), SyncedBM.id.desc())).all()
+        bms = [b for b in all_bms if b.bm_id in bm_ids or b.is_primary_rental]
+    return [{"bm_id": b.bm_id, "name": b.name, "is_primary_rental": b.is_primary_rental, "status": b.status} for b in bms]
+
+
 @router.get("")
-def history(db: DB, staff: Operator, customer_id: int | None = None, status: Status | None = None,
+def history(db: DB, staff: StaffUser = Depends(get_current_staff), customer_id: int | None = None, status: Status | None = None,
             limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0)):
+    scope = resolve_staff_scope(db, staff)
     query = select(BmShareRequest).order_by(BmShareRequest.id.desc())
+    if not scope["is_admin"]:
+        allowed_customers = set(scope["customer_ids"])
+        if not allowed_customers:
+            return {"items": []}
+        if customer_id is not None and customer_id not in allowed_customers:
+            raise HTTPException(403, "Khách hàng nằm ngoài phạm vi được phân công.")
+        query = query.where(BmShareRequest.customer_id.in_(allowed_customers))
     if customer_id is not None:
         query = query.where(BmShareRequest.customer_id == customer_id)
     if status:
@@ -98,13 +145,25 @@ def get_request(db, request_id):
 
 
 @router.post("/{request_id}/verify")
-def verify(request_id: int, db: DB, staff: Operator, background_tasks: BackgroundTasks):
-    row = execute(db, get_request(db, request_id), staff)
+def verify(request_id: int, db: DB, background_tasks: BackgroundTasks, staff: StaffUser = Depends(get_current_staff)):
+    if not (has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm")):
+        raise HTTPException(403, "Tài khoản không có quyền kiểm tra yêu cầu chia sẻ BM.")
+    row = get_request(db, request_id)
+    scope = resolve_staff_scope(db, staff)
+    if not scope["is_admin"] and row.customer_id not in set(scope["customer_ids"]):
+        raise HTTPException(403, "Yêu cầu nằm ngoài phạm vi khách hàng được phân công.")
+    row = execute(db, row, staff)
     if row.status in {"PENDING_ACCEPT", "ASSIGNED"} and (row.pending_outbox_id or row.assigned_outbox_id):
         background_tasks.add_task(service.deliver_share_notices_background)
     return service.serialize(db, row)
 
 
 @router.post("/{request_id}/revoke")
-def revoke(request_id: int, db: DB, staff: Operator):
-    return service.serialize(db, execute(db, get_request(db, request_id), staff, revoke=True))
+def revoke(request_id: int, db: DB, staff: StaffUser = Depends(get_current_staff)):
+    if not has_permission(staff, "can_revoke_bm"):
+        raise HTTPException(403, "Tài khoản không có quyền thu hồi chia sẻ BM (can_revoke_bm).")
+    row = get_request(db, request_id)
+    scope = resolve_staff_scope(db, staff)
+    if not scope["is_admin"] and row.customer_id not in set(scope["customer_ids"]):
+        raise HTTPException(403, "Yêu cầu nằm ngoài phạm vi khách hàng được phân công.")
+    return service.serialize(db, execute(db, row, staff, revoke=True))

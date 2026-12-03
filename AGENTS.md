@@ -63,6 +63,18 @@ Không có lệnh lint/typecheck riêng cho backend; `npm.cmd run build` là bư
 ## Skills (`.opencode/skills/`)
 `meta-ads-sync`, `google-sheets`, `finance-reconciliation`, `telegram-automation`, `account-management`, `testing-and-security` — dùng khi đúng chủ đề.
 
+[NGUYÊN TẮC CODE — PONYTAIL CÓ CHỌN LỌC]
+1. Áp dụng Ponytail (tối giản & tái sử dụng tối đa) cho cấu trúc và giao diện:
+   - Luôn tìm và dùng lại helper, service, model, component đã có sẵn trong repo (`apps/api`, `apps/web`, `extensions/`) trước khi tạo mới.
+   - Không cài thêm thư viện ngoài nếu thư viện chuẩn hoặc package đã có trong repo giải quyết được.
+   - Chỉ sửa đúng các file liên quan đến yêu cầu; không refactor lan sang luồng đang chạy ổn (`manual Token`, `API/TOKEN toggle`, `Access Tier`, `Extension`).
+
+2. Ngoại lệ BẮT BUỘC KHÔNG ĐƯỢC CẮT BỚT (ưu tiên an toàn hơn ít dòng code):
+   - Phân quyền & Bảo mật: mọi endpoint mới/sửa cho `staff` phải kiểm tra chặt `role` + phạm vi `Team`/`Customer` ở backend (`403 Forbidden` khi vượt quyền) và không bao giờ trả raw Meta Token về frontend.
+   - Tài chính & Sổ cái: giữ nguyên độ chính xác `Decimal` (`ROUND_HALF_UP`), ghi đủ Audit Log và không ghi đè mất lịch sử giao dịch.
+   - Gọi API ngoài (Meta/Sheets/Telegram): giữ nguyên tách lỗi rõ ràng, timeout, retry/cooldown và fallback an toàn; không dùng mock fallback khi API thật lỗi.
+   - Kiểm thử: vẫn phải viết đủ unit/integration test cho các ca biên và chạy pass test + TypeScript build trước khi báo xong.
+
 
 ## Kết nối sàn chỉ đọc (2026-10-29)
 Đọc docs/BINANCE_CONNECTION.md trước khi sửa connector, form credentials hoặc scheduler sàn. Ngoại lệ secrets: API Key/Secret sàn nhập qua UI được mã hóa Fernet ở backend; master key và mã quản trị vẫn qua env, ngoài repo. Không dùng khóa đã lộ trong chat. Chỉ dùng test fixture theo schema API chính thức, không đặt tên trường quyền giả. Không cộng ví blockchain với tài khoản sàn. Không mở endpoint quản trị ra LAN/Internet.

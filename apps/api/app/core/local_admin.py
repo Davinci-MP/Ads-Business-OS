@@ -54,25 +54,22 @@ def require_local_admin_or_owner(
     db: Session = Depends(get_db),
 ) -> None:
     """Cho phép nếu (1) hợp lệ theo require_local_admin (máy local / Client Key / extension),
-    HOẶC (2) là OWNER đã đăng nhập (JWT). Dùng cho thao tác quản trị cần chạy trên server
-    công khai — ví dụ luồng OAuth Meta để quay video App Review. Vẫn chặn công khai: chỉ
-    OWNER (vai trò cao nhất) mới qua được khi không ở máy local.
+    HOẶC (2) là OWNER/ADMIN đã đăng nhập (JWT). Nếu request gửi Bearer JWT của nhân viên
+    không phải OWNER/ADMIN thì luôn chặn 403 kể cả trên localhost/testclient.
     """
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        from app.core.security import get_current_staff, is_admin_staff  # lazy: tránh import vòng
+
+        user = get_current_staff(credentials, db)
+        if not is_admin_staff(user):
+            raise HTTPException(403, "Chức năng quản trị chỉ dành cho OWNER hoặc ADMIN.")
+        return
+
     try:
         require_local_admin(request)
         return
     except HTTPException:
         pass
-
-    if credentials is not None and credentials.scheme.lower() == "bearer":
-        from app.core.security import get_current_staff  # lazy: tránh import vòng
-
-        try:
-            user = get_current_staff(credentials, db)
-        except HTTPException:
-            user = None
-        if user is not None and getattr(user, "role", None) == "OWNER" and getattr(user, "is_active", False):
-            return
 
     raise HTTPException(
         403,

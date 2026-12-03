@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.core.local_admin import require_local_admin_or_owner
-from app.core.security import get_current_staff
+from app.core.security import get_current_staff, has_permission, resolve_staff_scope
 from app.models import AdAccount, Approval, AuditLog, Customer, StaffUser
 from app.connectors.sheets import parse_spreadsheet_url
 from app.services import accounts as account_service
@@ -35,27 +35,37 @@ def _lock_sqlite_assignments(db: Session) -> None:
 # --- dashboard (read-only) ---
 
 
-@router.get("/dashboard/overview", dependencies=[Depends(get_current_staff)])
-def dashboard_overview(db: Session = Depends(get_db)) -> dict[str, Any]:
-    return dashboard_service.overview(db)
+@router.get("/dashboard/overview")
+def dashboard_overview(
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    scope = resolve_staff_scope(db, current_staff)
+    allowed_ids = None if scope["is_admin"] else set(scope["customer_ids"])
+    return dashboard_service.overview(db, allowed_customer_ids=allowed_ids)
 
 
-@router.get("/dashboard/operational", dependencies=[Depends(get_current_staff)])
+@router.get("/dashboard/operational")
 def dashboard_operational(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     target_date: Optional[date] = Query(None, alias="date"),
     force_refresh: bool = False,
+    current_staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status_code=400, detail="Ngày bắt đầu phải trước hoặc bằng ngày kết thúc")
+    scope = resolve_staff_scope(db, current_staff)
+    allowed_ids = None if scope["is_admin"] else set(scope["customer_ids"])
     res = dashboard_service.operational_dashboard(
         db,
         date_from=date_from,
         date_to=date_to,
         target_date=target_date,
         force_refresh=force_refresh,
+        allowed_customer_ids=allowed_ids,
+        include_treasury=has_permission(current_staff, "can_view_finance"),
     )
     if not res.get("frozen_cache"):
         db.commit()
@@ -251,9 +261,17 @@ def dashboard_campaigns(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return dashboard_service.campaign_rows(db)
 
 
-@router.get("/dashboard/accounts", dependencies=[Depends(get_db)])
-def dashboard_accounts(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    return dashboard_service.account_rows(db)
+@router.get("/dashboard/accounts")
+def dashboard_accounts(
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = dashboard_service.account_rows(db)
+    scope = resolve_staff_scope(db, current_staff)
+    if scope["is_admin"]:
+        return rows
+    allowed = set(scope["customer_ids"])
+    return [row for row in rows if row.get("customer_id") in allowed]
 
 
 @router.get("/dashboard/system", dependencies=[Depends(get_current_staff)])
@@ -264,9 +282,10 @@ def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
 # --- danh sách tham chiếu cho form gắn account ---
 
 
-@router.get("/customers", dependencies=[Depends(get_current_staff)])
+@router.get("/customers")
 def list_customers(
     month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    current_staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     from datetime import datetime
@@ -274,6 +293,13 @@ def list_customers(
     from app.models.customer import parse_extra_telegram_contacts
     from app.services.app_settings import get_customer_fee_for_month
     from app.services.spend_reconciliation import get_spend_recon_cache
+
+    scope = resolve_staff_scope(db, current_staff)
+    customer_query = select(Customer).order_by(Customer.name)
+    if not scope["is_admin"]:
+        if not scope["customer_ids"]:
+            return []
+        customer_query = customer_query.where(Customer.id.in_(scope["customer_ids"]))
 
     target_month = month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
     approvals: dict[int, str] = {}
@@ -308,7 +334,7 @@ def list_customers(
          "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
          "discrepancy_summary": (recon_cache.get(c.id) or {}).get("discrepancy_summary"),
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
-        for c in db.execute(select(Customer).order_by(Customer.name)).scalars().all()
+        for c in db.execute(customer_query).scalars().all()
     ]
 
 

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { API_BASE } from "../../lib/api";
+import { syncAuthCookies } from "../../lib/rbac";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -37,6 +38,7 @@ export default function LoginPage() {
       if (res.ok) {
         localStorage.setItem("adsos_auth_token", data.access_token);
         localStorage.setItem("adsos_auth_user", JSON.stringify(data.user));
+        syncAuthCookies(data.user);
         const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
         window.location.href = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
       } else {

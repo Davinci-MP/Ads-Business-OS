@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { API_BASE } from "../lib/api";
+import { canAccessPath, readStoredAuthUser, syncAuthCookies, type AuthUser } from "../lib/rbac";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
@@ -26,6 +27,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const [dark, setDark] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [verifiedWorkspacePath, setVerifiedWorkspacePath] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  useEffect(() => {
+    setAuthUser(readStoredAuthUser());
+  }, []);
 
   useEffect(() => {
     if (pathname.startsWith("/adscheck")) return;
@@ -84,12 +89,20 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       .then((user) => {
         if (controller.signal.aborted) return;
         localStorage.setItem("adsos_auth_user", JSON.stringify(user));
+        syncAuthCookies(user);
+        setAuthUser(user);
+        if (!canAccessPath(user, pathname)) {
+          window.location.replace("/dashboard");
+          return;
+        }
         if (pathname.startsWith("/adscheck")) setVerifiedWorkspacePath(pathname);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         localStorage.removeItem("adsos_auth_token");
         localStorage.removeItem("adsos_auth_user");
+        syncAuthCookies(null);
+        setAuthUser(null);
         window.location.replace("/login");
       });
     return () => controller.abort();
@@ -125,6 +138,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         onClose={() => setMobileOpen(false)}
         connected={connected}
         brand="ADSOS"
+        authUser={authUser}
       />
       <div className="admin-workspace min-w-0 overflow-x-hidden">
         <header className="admin-header flex-wrap">

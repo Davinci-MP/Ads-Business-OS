@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ADSOS — Kiểm tra & Đồng bộ TKQC (ADS)</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #0754c3;
+      --primary-hover: #0644a0;
+      --ok: #059669;
+      --err: #dc2626;
+      --warn: #d97706;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .wrap { max-width: 1520px; margin: 0 auto; padding: 16px 20px; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; }
+    .session-pill {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--muted);
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 999px; font-weight: 600; font-size: 11px;
+      background: #eef2ff; color: #3730a3;
+    }
+    .badge.ok { background: #ecfdf5; color: #047857; }
+    .badge.err { background: #fef2f2; color: #b91c1c; }
+    .badge.warn { background: #fffbeb; color: #b45309; }
+    .panel {
+      margin-top: 12px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 18px;
+    }
+    .grid-config {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; align-items: end;
+    }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #334155; }
+    input[type="text"], input[type="password"], input[type="number"], select {
+      height: 34px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; color: var(--text);
+      background: #fff;
+    }
+    .btn {
+      height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #cbd5e1;
+      background: #fff; color: var(--text); font-weight: 600; font-size: 12.5px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn:hover:not(:disabled) { background: #f8fafc; }
+    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn.success { background: #059669; border-color: #059669; color: #fff; }
+    .btn.success:hover:not(:disabled) { background: #047857; }
+    .btn.sm { height: 26px; padding: 0 8px; font-size: 11px; border-radius: 6px; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      margin-top: 12px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px 16px;
+    }
+    .mode-switch {
+      display: inline-flex; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #f1f5f9;
+    }
+    .mode-switch button {
+      border: 0; background: transparent; padding: 7px 12px; font-size: 12px; font-weight: 600;
+      color: #475569; cursor: pointer;
+    }
+    .mode-switch button.active {
+      background: var(--primary); color: #fff;
+    }
+    .notice {
+      margin-top: 10px; padding: 10px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 500;
+      display: none;
+    }
+    .notice.show { display: block; }
+    .notice.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .notice.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .table-wrap {
+      margin-top: 12px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 1380px; }
+    th, td {
+      padding: 9px 10px; border-bottom: 1px solid #f1f5f9; text-align: left; white-space: nowrap; font-size: 12.5px;
+    }
+    th { background: #f8fafc; color: #475569; font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em; }
+    tr:hover td { background: #f8fafc; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 420px; background: #fff; border-radius: 14px; padding: 18px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2);
+    }
+    .modal h3 { margin: 0 0 8px; font-size: 15px; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div class="brand">
+        <img src="img/icon-48.png" alt="metaOs" />
+        <div>
+          <h1>ADSOS Bridge — Kiểm tra & Đồng bộ TKQC (ADS)</h1>
+          <small>Hoạt động độc lập trên từng Chrome Profile VIA, không cần đăng nhập Admin</small>
+        </div>
+      </div>
+      <div class="session-pill">
+        <span id="viaUidBadge" class="badge">UID: —</span>
+        <span id="viaNameBadge" class="badge">VIA: Chưa nhận diện</span>
+        <span id="viaCookieBadge" class="badge warn">Cookie: Chưa có</span>
+        <span id="viaTokenBadge" class="badge warn">Token: Chưa có</span>
+        <button id="refreshSessionBtn" type="button" class="btn sm">Làm mới phiên FB</button>
+      </div>
+    </header>
+
+    <section class="panel">
+      <div class="grid-config">
+        <label class="field">
+          API URL Backend
+          <input id="apiUrlInput" type="text" placeholder="https://api.vextech.vn" />
+        </label>
+        <label class="field">
+          VIA Bridge Token (X-Bridge-Token)
+          <input id="bridgeTokenInput" type="password" placeholder="Dán adsos_br_... lấy từ /adscheck hoặc /vias" />
+        </label>
+        <label class="field">
+          Token EAAG/EAAB nhập tay (tùy chọn khi fallback)
+          <input id="manualTokenInput" type="password" placeholder="Để trống sẽ tự đọc từ trình duyệt hoặc Server" />
+        </label>
+        <div style="display:flex; gap:8px;">
+          <button id="saveConfigBtn" type="button" class="btn">Lưu cài đặt</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+        <div class="mode-switch" role="group" aria-label="Chế độ quét">
+          <button id="modeExtensionBtn" type="button" class="active">Extension (Cookie + Token trình duyệt)</button>
+          <button id="modeServerBtn" type="button">Token / API Server</button>
+        </div>
+        <button id="scanBtn" type="button" class="btn primary">Quét TKQC</button>
+        <button id="syncCrmBtn" type="button" class="btn success" disabled>Đồng bộ lên CRM</button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+        <input id="searchInput" type="text" placeholder="Tìm ID / Tên TKQC..." style="width:210px;" />
+        <select id="statusFilter">
+          <option value="ALL">Tất cả trạng thái</option>
+          <option value="LIVE">LIVE</option>
+          <option value="DIE">DIE / Vô hiệu hóa</option>
+        </select>
+        <span id="summaryText" class="badge">0 TKQC</span>
+      </div>
+    </section>
+
+    <div id="noticeBox" class="notice"></div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Trạng thái</th>
+            <th>ID TKQC</th>
+            <th>Tên TKQC</th>
+            <th>Loại</th>
+            <th>BM 1 (Sở hữu)</th>
+            <th>BM 2 (Liên kết)</th>
+            <th class="num">Quỹ / Dư nợ</th>
+            <th class="num">Tổng tiêu</th>
+            <th class="num">Hôm nay</th>
+            <th class="num">Limit/ngày</th>
+            <th class="num">Ngưỡng</th>
+            <th class="num">Còn ngưỡng</th>
+            <th class="num">Giới hạn chi tiêu</th>
+            <th class="num">Còn giới hạn</th>
+            <th>Tiền tệ</th>
+            <th>Thẻ thanh toán</th>
+            <th class="num">SL Admin</th>
+            <th>Ngày tạo</th>
+            <th>Quốc gia</th>
+            <th>Múi giờ</th>
+            <th>Lý do khóa</th>
+          </tr>
+        </thead>
+        <tbody id="accountsBody">
+          <tr>
+            <td colspan="21" style="text-align:center; padding:28px; color:#64748b;">
+              Bấm <strong>Quét TKQC</strong> để đọc danh sách tài khoản quảng cáo từ VIA hiện tại.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="spendCapModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h3>Đặt giới hạn chi tiêu (Spend Cap)</h3>
+      <p id="spendCapInfo" style="margin:0 0 10px; color:#475569; font-size:12.5px;"></p>
+      <label class="field">
+        Giới hạn mới (nhập 0 để gỡ giới hạn)
+        <input id="spendCapInput" type="number" min="0" step="any" placeholder="VD: 1000" />
+      </label>
+      <div class="modal-footer">
+        <button id="spendCapCancelBtn" type="button" class="btn">Hủy</button>
+        <button id="spendCapSaveBtn" type="button" class="btn primary">Lưu giới hạn</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/ads.js"></script>
+</body>
+</html>

@@ -74,13 +74,41 @@ def _current_customer(session: Session, account_id: int) -> tuple[int | None, st
     return customer.id, customer.name, "ASSIGNED", row.id
 
 
-def overview(session: Session) -> dict[str, Any]:
-    customers = session.execute(select(Customer)).scalars().all()
-    accounts = session.execute(select(AdAccount)).scalars().all()
-    assignments = session.execute(
-        select(AdAccountAssignment).where(AdAccountAssignment.valid_to.is_(None))
-    ).scalars().all()
-    campaigns = session.execute(select(Campaign)).scalars().all()
+def overview(session: Session, *, allowed_customer_ids: set[int] | None = None) -> dict[str, Any]:
+    if allowed_customer_ids is None:
+        customers = session.execute(select(Customer)).scalars().all()
+        accounts = session.execute(select(AdAccount)).scalars().all()
+        assignments = session.execute(
+            select(AdAccountAssignment).where(AdAccountAssignment.valid_to.is_(None))
+        ).scalars().all()
+        campaigns = session.execute(select(Campaign)).scalars().all()
+    else:
+        customers = (
+            session.execute(select(Customer).where(Customer.id.in_(allowed_customer_ids))).scalars().all()
+            if allowed_customer_ids
+            else []
+        )
+        assignments = (
+            session.execute(
+                select(AdAccountAssignment).where(
+                    AdAccountAssignment.valid_to.is_(None),
+                    AdAccountAssignment.customer_id.in_(allowed_customer_ids),
+                )
+            ).scalars().all()
+            if allowed_customer_ids
+            else []
+        )
+        assigned_account_ids = {a.ad_account_id for a in assignments}
+        accounts = (
+            session.execute(select(AdAccount).where(AdAccount.id.in_(assigned_account_ids))).scalars().all()
+            if assigned_account_ids
+            else []
+        )
+        campaigns = (
+            session.execute(select(Campaign).where(Campaign.customer_id.in_(allowed_customer_ids))).scalars().all()
+            if allowed_customer_ids
+            else []
+        )
     last_sync = session.execute(
         select(SpendSnapshot.snapshot_at).order_by(SpendSnapshot.snapshot_at.desc()).limit(1)
     ).scalar_one_or_none()
@@ -381,6 +409,8 @@ def operational_dashboard(
     target_date: date | None = None,
     now: datetime | None = None,
     force_refresh: bool = False,
+    allowed_customer_ids: set[int] | None = None,
+    include_treasury: bool = True,
 ) -> dict[str, Any]:
     """Dashboard vận hành chỉ dùng TKQC đang gán cho khách hàng hoạt động và đóng băng ngày quá khứ."""
     current = now or datetime.now(timezone.utc)
@@ -397,7 +427,7 @@ def operational_dashboard(
 
     is_past_range = range_end < today
     frozen_key = f"dashboard_frozen:v2:{range_start.isoformat()}:{range_end.isoformat()}"
-    if is_past_range and not force_refresh:
+    if is_past_range and not force_refresh and allowed_customer_ids is None:
         from app.services.spend_reconciliation import _load_json_setting
 
         frozen = _load_json_setting(session, frozen_key, None)
@@ -415,12 +445,22 @@ def operational_dashboard(
     month_start_utc = datetime.combine(month_start_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
     month_end_utc = datetime.combine(month_end_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
 
-    all_assigned_pairs = session.execute(
-        select(SyncedAdAccount, Customer)
-        .join(Customer, SyncedAdAccount.customer_id == Customer.id)
-        .where(Customer.is_active.is_(True))
-        .order_by(SyncedAdAccount.act_id)
-    ).all()
+    if allowed_customer_ids is None:
+        all_assigned_pairs = session.execute(
+            select(SyncedAdAccount, Customer)
+            .join(Customer, SyncedAdAccount.customer_id == Customer.id)
+            .where(Customer.is_active.is_(True))
+            .order_by(SyncedAdAccount.act_id)
+        ).all()
+    elif allowed_customer_ids:
+        all_assigned_pairs = session.execute(
+            select(SyncedAdAccount, Customer)
+            .join(Customer, SyncedAdAccount.customer_id == Customer.id)
+            .where(Customer.is_active.is_(True), Customer.id.in_(allowed_customer_ids))
+            .order_by(SyncedAdAccount.act_id)
+        ).all()
+    else:
+        all_assigned_pairs = []
 
     account_map = {account.id: account for account in session.scalars(select(AdAccount)).all()}
     act_to_ad_account_id = {
@@ -668,18 +708,44 @@ def operational_dashboard(
         if transitioned:
             disabled_today += 1
 
-    treasury = treasury_service.get_treasury_summary(session)
-    commands = session.scalars(select(RemoteViaCommand).where(
+    treasury = treasury_service.get_treasury_summary(session) if include_treasury else {
+        "breakdown": {
+            "binance": {"total_usdt": "0.00", "accounts_count": 0},
+            "pingpong": {"total_usd": "0.00", "accounts_count": 0},
+        }
+    }
+    commands_query = select(RemoteViaCommand).where(
         RemoteViaCommand.status.in_(("PENDING", "RUNNING", "PROCESSING", "COMPLETED")),
-    ).order_by(RemoteViaCommand.created_at.desc(), RemoteViaCommand.id.desc()).limit(10)).all()
+    )
+    if allowed_customer_ids is not None:
+        allowed_acts = list(synced_by_act.keys()) + [f"act_{a}" for a in synced_by_act.keys()]
+        commands = (
+            session.scalars(
+                commands_query.where(RemoteViaCommand.act_id.in_(allowed_acts))
+                .order_by(RemoteViaCommand.created_at.desc(), RemoteViaCommand.id.desc())
+                .limit(10)
+            ).all()
+            if allowed_acts
+            else []
+        )
+    else:
+        commands = session.scalars(
+            commands_query.order_by(RemoteViaCommand.created_at.desc(), RemoteViaCommand.id.desc()).limit(10)
+        ).all()
     meta_mode = build_job_connector(session).mode
 
     from sqlalchemy import func
     from app.models.telegram import TelegramMessage
 
-    allowed_customers = session.scalars(
-        select(Customer).where(Customer.allow_bot_inbox.is_(True), Customer.is_active.is_(True))
-    ).all()
+    allowed_customers_query = select(Customer).where(Customer.allow_bot_inbox.is_(True), Customer.is_active.is_(True))
+    if allowed_customer_ids is not None:
+        allowed_customers = (
+            session.scalars(allowed_customers_query.where(Customer.id.in_(allowed_customer_ids))).all()
+            if allowed_customer_ids
+            else []
+        )
+    else:
+        allowed_customers = session.scalars(allowed_customers_query).all()
     allowed_cust_map = {c.id: c for c in allowed_customers}
     allowed_ids = list(allowed_cust_map.keys())
 
@@ -794,7 +860,7 @@ def operational_dashboard(
             "items": grouped_items,
         },
     }
-    if is_past_range:
+    if is_past_range and allowed_customer_ids is None:
         from app.services.spend_reconciliation import _save_json_setting
 
         _save_json_setting(session, frozen_key, result, actor="dashboard_freeze")

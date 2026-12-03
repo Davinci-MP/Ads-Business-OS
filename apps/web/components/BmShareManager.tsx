@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { fetchJson, postJson, getAdsCheckData } from "../lib/api";
+import { fetchJson, postJson } from "../lib/api";
+import { hasUserPermission, isAdminUser, readStoredAuthUser, type AuthUser } from "../lib/rbac";
 
 type Ref = { id: number; name: string };
 type BM = { bm_id: string; name: string };
@@ -82,6 +83,16 @@ export function BmShareManager({
   const [busyRowIds, setBusyRowIds] = useState<Set<number>>(() => new Set());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+
+  useEffect(() => {
+    setAuthUser(readStoredAuthUser());
+  }, []);
+
+  const isAdmin = !authUser || isAdminUser(authUser);
+  const canShareBm = !authUser || hasUserPermission(authUser, "can_share_bm");
+  const canRevokeBm = !authUser || hasUserPermission(authUser, "can_revoke_bm");
+  const availableTasks = isAdmin ? ["ADVERTISE", "ANALYZE", "MANAGE"] : ["ADVERTISE", "ANALYZE"];
 
   useEffect(() => {
     if (initialCustomerId) setCustomer(initialCustomerId);
@@ -123,7 +134,7 @@ export function BmShareManager({
 
   useEffect(() => {
     if (!initialCustomers?.length) fetchJson<Ref[]>("/customers").then(setCustomers).catch((e) => setError(String(e)));
-    if (!initialBms?.length) getAdsCheckData({ tab: "group", page_size: 1000 }).then((r) => setBms(r.items as BM[])).catch((e) => setError(String(e)));
+    if (!initialBms?.length) fetchJson<BM[]>("/ad-accounts/share-bm/bms").then(setBms).catch((e) => setError(String(e)));
   }, [initialCustomers, initialBms]);
 
   async function action(run: () => Promise<void>) {
@@ -273,7 +284,7 @@ export function BmShareManager({
             </label>
 
             <div className="flex flex-wrap gap-3">
-              {["ADVERTISE", "ANALYZE", "MANAGE"].map((task) => (
+              {availableTasks.map((task) => (
                 <label key={task} className="inline-flex items-center gap-1.5 text-xs font-medium">
                   <input
                     type="checkbox"
@@ -291,9 +302,11 @@ export function BmShareManager({
             </label>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button type="submit" className="btn primary" disabled={submitting || !tasks.length}>
-                {submitting ? "Đang xử lý…" : "Chia sẻ qua Meta API"}
-              </button>
+              {canShareBm && (
+                <button type="submit" className="btn primary" disabled={submitting || !tasks.length}>
+                  {submitting ? "Đang xử lý…" : "Chia sẻ qua Meta API"}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
@@ -468,7 +481,7 @@ export function BmShareManager({
                             Dùng Extension dự phòng
                           </button>
                         )}
-                        {row.status !== "REVOKED" && (
+                        {row.status !== "REVOKED" && canRevokeBm && (
                           <button
                             type="button"
                             className="btn text-rose-600"

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { MonoIcon, type MonoIconName } from "../components/mono-icon";
+import { canAccessPath, type AuthUser } from "../lib/rbac";
 
 export type NavItem = { href: string; label: string; icon: MonoIconName };
 export type NavGroup = { label: string; items: NavItem[] };
@@ -52,6 +53,7 @@ export function Sidebar({
   onClose,
   connected,
   brand,
+  authUser,
 }: {
   collapsed: boolean;
   mobileOpen: boolean;
@@ -59,6 +61,7 @@ export function Sidebar({
   onClose: () => void;
   connected: boolean | null;
   brand: string;
+  authUser?: AuthUser | null;
 }) {
   const pathname = usePathname();
   const aside = useRef<HTMLElement>(null);
@@ -112,7 +115,13 @@ export function Sidebar({
           </span>
         </Link>
         <nav className="flex-1 overflow-y-auto">
-          {navigationGroups.map((group) => (
+          {navigationGroups
+            .map((group) => ({
+              ...group,
+              items: group.items.filter((item) => canAccessPath(authUser, item.href)),
+            }))
+            .filter((group) => group.items.length > 0)
+            .map((group) => (
             <div key={group.label} className="mb-2">
               <div className="nav-section-label">{group.label}</div>
               {group.items.map((item) => (

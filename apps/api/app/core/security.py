@@ -75,11 +75,11 @@ def _signing_key() -> bytes:
     return _load_or_create_db_signing_key()
 
 
-def create_access_token(subject: str | int, expires_delta: int | None = None) -> str:
+def create_access_token(subject: str | int, expires_delta: int | None = None, *, token_version: int = 1) -> str:
     lifetime = expires_delta or settings.staff_access_token_expires_minutes * 60
     payload = _b64encode(
         json.dumps(
-            {"sub": str(subject), "exp": int(time.time()) + lifetime},
+            {"sub": str(subject), "tv": int(token_version or 1), "exp": int(time.time()) + lifetime},
             separators=(",", ":"),
         ).encode("utf-8")
     )
@@ -87,7 +87,7 @@ def create_access_token(subject: str | int, expires_delta: int | None = None) ->
     return f"{payload}.{signature}"
 
 
-def _token_subject(token: str) -> int:
+def _token_claims(token: str) -> tuple[int, int]:
     try:
         payload, supplied_signature = token.split(".", 1)
         expected_signature = _b64encode(
@@ -98,7 +98,7 @@ def _token_subject(token: str) -> int:
         data = json.loads(_b64decode(payload))
         if int(data["exp"]) <= int(time.time()):
             raise ValueError
-        return int(data["sub"])
+        return int(data["sub"]), int(data.get("tv", 1))
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -117,9 +117,13 @@ def get_current_staff(
             detail="Bạn chưa đăng nhập.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user = db.get(StaffUser, _token_subject(credentials.credentials))
+    subject_id, token_version = _token_claims(credentials.credentials)
+    user = db.get(StaffUser, subject_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Tài khoản nhân sự không còn hoạt động.")
+    current_version = int(getattr(user, "token_version", 1) or 1)
+    if token_version != current_version:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.")
     return user
 
 
@@ -132,20 +136,106 @@ def get_optional_current_staff(
     return get_current_staff(credentials, db)
 
 
+ALL_STAFF_PERMISSIONS = (
+    "can_share_bm",
+    "can_revoke_bm",
+    "can_sync_sheets",
+    "can_auto_set_camp",
+    "can_view_finance",
+)
+
+
+def is_admin_staff(user: StaffUser) -> bool:
+    return getattr(user, "role", None) in {"OWNER", "ADMIN", "admin"}
+
+
+def effective_permissions(user: StaffUser) -> list[str]:
+    if is_admin_staff(user):
+        return list(ALL_STAFF_PERMISSIONS)
+    explicit = getattr(user, "permissions", None)
+    if explicit is not None:
+        return [p for p in explicit if p in ALL_STAFF_PERMISSIONS]
+    if getattr(user, "role", None) == "STAFF_OPS":
+        return ["can_share_bm", "can_revoke_bm"]
+    if getattr(user, "role", None) == "ACCOUNTANT":
+        return ["can_view_finance"]
+    return []
+
+
+def has_permission(user: StaffUser, permission: str) -> bool:
+    return is_admin_staff(user) or permission in effective_permissions(user)
+
+
+def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
+    """Return {'is_admin': bool, 'customer_ids': list[int] | None, 'team_ids': list[int] | None}."""
+    if is_admin_staff(user):
+        return {"is_admin": True, "customer_ids": None, "team_ids": None}
+
+    from sqlalchemy import select
+    from app.models.customer import Customer
+    from app.models.staff import StaffCustomerAssignment, StaffMember
+    from app.models.team import StaffTeamAssignment
+
+    customer_ids = {int(cid) for cid in (getattr(user, "assigned_customer_ids", None) or []) if cid is not None}
+    team_ids = {int(tid) for tid in (getattr(user, "team_ids", None) or []) if tid is not None}
+
+    member_ids = db.scalars(select(StaffMember.id).where(StaffMember.user_id == user.id)).all()
+    if member_ids:
+        customer_ids.update(
+            db.scalars(
+                select(StaffCustomerAssignment.customer_id).where(
+                    StaffCustomerAssignment.staff_id.in_(member_ids),
+                    StaffCustomerAssignment.is_active.is_(True),
+                )
+            ).all()
+        )
+        team_ids.update(
+            db.scalars(
+                select(StaffTeamAssignment.team_id).where(
+                    StaffTeamAssignment.staff_id.in_(member_ids),
+                    StaffTeamAssignment.is_active.is_(True),
+                )
+            ).all()
+        )
+    if team_ids:
+        customer_ids.update(
+            db.scalars(select(Customer.id).where(Customer.team_id.in_(team_ids))).all()
+        )
+    return {
+        "is_admin": False,
+        "customer_ids": sorted(customer_ids),
+        "team_ids": sorted(team_ids),
+    }
+
+
 def require_owner(current_staff: StaffUser = Depends(get_current_staff)) -> StaffUser:
-    if current_staff.role != "OWNER":
-        raise HTTPException(status_code=403, detail="Chỉ OWNER được phép thực hiện thao tác này.")
+    if not is_admin_staff(current_staff):
+        raise HTTPException(status_code=403, detail="Chỉ OWNER hoặc ADMIN được phép thực hiện thao tác này.")
     return current_staff
+
+
+def require_permission(permission: str):
+    def _dep(current_staff: StaffUser = Depends(get_current_staff)) -> StaffUser:
+        if not has_permission(current_staff, permission):
+            raise HTTPException(status_code=403, detail=f"Tài khoản không có quyền {permission}.")
+        return current_staff
+    return _dep
 
 
 def mask_sensitive_data(user: StaffUser) -> dict[str, Any]:
     return {
         "id": user.id,
         "username": user.username,
+        "name": user.full_name or user.username,
         "full_name": user.full_name,
         "email": user.email,
         "role": user.role,
+        "role_type": "admin" if is_admin_staff(user) else "staff",
+        "company_id": getattr(user, "company_id", None),
+        "team_ids": getattr(user, "team_ids", None) or [],
         "assigned_customer_ids": user.assigned_customer_ids or [],
+        "permissions": effective_permissions(user),
+        "token_version": int(getattr(user, "token_version", 1) or 1),
         "is_active": user.is_active,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "created_at": user.created_at.isoformat() if user.created_at else None,

@@ -1,0 +1,156 @@
+{
+    "name": "metaOs",
+    "version": "2.3.3",
+    "manifest_version": 3,
+    "description": "metaOs — Công cụ hỗ trợ quản lý tài khoản và quảng cáo Meta",
+    "homepage_url": "https://app.vextech.vn/adscheck?ext=1",
+    "icons": {
+        "16": "img/icon-16.png",
+        "48": "img/icon-48.png",
+        "128": "img/icon-128.png"
+    },
+    "action": {
+        "default_title": "metaOs",
+        "default_icon": {
+            "16": "img/icon-16.png",
+            "48": "img/icon-48.png",
+            "128": "img/icon-128.png"
+        }
+    },
+    "content_security_policy": {
+        "extension_pages": "script-src 'self'; object-src 'self'; frame-src https://app.vextech.vn https://crm.vextech.vn https://ads.vextech.vn http://localhost:* http://127.0.0.1:*"
+    },
+    "content_scripts": [
+        {
+            "js": [
+                "js/content.js"
+            ],
+            "css": [
+                "css/smile.css"
+            ],
+            "matches": [
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
+            ],
+            "run_at": "document_start",
+            "all_frames": true
+        },
+        {
+            "js": [
+                "js/login.js"
+            ],
+            "matches": [
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
+            ]
+        },
+        {
+            "js": [
+                "js/fb-opt-main.js"
+            ],
+            "world": "MAIN",
+            "matches": [
+                "*://*.facebook.com/*",
+                "*://*.messenger.com/*"
+            ],
+            "run_at": "document_start",
+            "all_frames": true
+        },
+        {
+            "js": [
+                "js/fb-opt-relay.js"
+            ],
+            "matches": [
+                "*://*.facebook.com/*",
+                "*://*.messenger.com/*"
+            ],
+            "run_at": "document_start",
+            "all_frames": true
+        },
+        {
+            "js": [
+                "js/content_bridge.js"
+            ],
+            "matches": [
+                "https://app.vextech.vn/*",
+                "https://crm.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "http://localhost:3000/*"
+            ],
+            "run_at": "document_start"
+        },
+        {
+            "js": [
+                "js/bridge_page_api.js"
+            ],
+            "world": "MAIN",
+            "matches": [
+                "https://app.vextech.vn/*",
+                "https://crm.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "http://localhost:3000/*"
+            ],
+            "run_at": "document_start"
+        }
+    ],
+    "web_accessible_resources": [
+        {
+            "resources": [
+                "js/bridge-main.js",
+                "img/icon-48.png",
+                "img/icon-16.png",
+                "img/icon-128.png"
+            ],
+            "matches": [
+                "https://*.facebook.com/*",
+                "https://graph.facebook.com/*",
+                "https://crm.vextech.vn/*",
+                "https://app.vextech.vn/*",
+                "https://ads.vextech.vn/*",
+                "https://api.vextech.vn/*",
+                "https://ads-business-os-production.up.railway.app/*",
+                "http://localhost:3000/*"
+            ]
+        }
+    ],
+    "background": {
+        "service_worker": "js/background.js"
+    },
+    "permissions": [
+        "tabs",
+        "cookies",
+        "activeTab",
+        "storage",
+        "unlimitedStorage",
+        "scripting",
+        "alarms",
+        "offscreen",
+        "declarativeNetRequest",
+        "declarativeNetRequestWithHostAccess",
+        "proxy",
+        "webRequest",
+        "webRequestAuthProvider"
+    ],
+    "host_permissions": [
+        "https://*.facebook.com/*",
+        "https://graph.facebook.com/*",
+        "https://crm.vextech.vn/*",
+        "https://app.vextech.vn/*",
+        "https://ads.vextech.vn/*",
+        "https://api.vextech.vn/*",
+        "https://ads-business-os-production.up.railway.app/*",
+        "http://localhost:3000/*"
+    ]
+}
