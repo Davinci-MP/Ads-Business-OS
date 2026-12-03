@@ -34,6 +34,10 @@ from app.services.task_dispatcher import get_verified_customer
 from app.services.via_manager import encrypt_via_credentials, decrypt_via_credentials, parse_holder_via_ids
 
 
+def can_revoke_locally(row):
+    return row.status in {"PENDING_ACCEPT", "FAILED"} and row.assignment_id is None and row.assigned_outbox_id is None
+
+
 def writes_allowed(target_ids=None):
     return writes_enabled(target_ids)
 
@@ -86,9 +90,10 @@ def share_connector(db, row, staff, *, revoke=False):
                 seen.add(token)
                 graph = MetaBmShareConnector(MetaReviewConnector(token, client, lambda *event: events.append(event)))
                 try:
-                    if source == "OAuth":
-                        graph.assert_oauth_access(row.business_id)
-                    graph.assert_account(aid, row.business_id, live=not revoke)
+                    if not revoke:
+                        if source == "OAuth":
+                            graph.assert_oauth_access(row.business_id)
+                        graph.assert_account(aid, row.business_id)
                 except (ValueError, MetaAPIError) as exc:
                     message = f"{meta_error_message(exc)} {meta_error_tags(exc)}." if isinstance(exc, MetaAPIError) else str(exc)
                     code = str(exc.error_code or exc.status_code or "META_ACCESS") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "META_ACCESS")
@@ -248,7 +253,7 @@ def process(db, request_id, graph, *, revoke=False):
     if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
         return row
     # Local cancellation must not wait for a lease left behind by a timed-out worker.
-    if not (revoke and row.status == "PENDING_ACCEPT"):
+    if not (revoke and can_revoke_locally(row)):
         claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
             BmShareRequest.status == row.status,
             or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
@@ -266,7 +271,7 @@ def process(db, request_id, graph, *, revoke=False):
             row.completed_at = utcnow(); db.commit(); return row
         account = db.get(AdAccount, row.ad_account_id)
         act = account.meta_ad_account_id.removeprefix("act_")
-        if revoke and row.status == "PENDING_ACCEPT":
+        if revoke and can_revoke_locally(row):
             verified = None
             row.status = "REVOKED"; row.active_key = None; row.completed_at = utcnow()
             row.processing_at = None
@@ -275,7 +280,9 @@ def process(db, request_id, graph, *, revoke=False):
                                  if row.share_mode == "email" else None)
         else:
             cached = getattr(graph, "last_verified", None)
-            if isinstance(cached, dict) and cached.get("_key") == (act, row.business_id):
+            if revoke:
+                verified = None
+            elif isinstance(cached, dict) and cached.get("_key") == (act, row.business_id):
                 verified = cached
             else:
                 verified = graph.assert_account(act, row.business_id, live=not revoke)

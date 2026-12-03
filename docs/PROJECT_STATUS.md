@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Thu hồi nhanh FAILED và loading từng dòng — 2026-12-04
+
+- Router/service dùng chung can_revoke_locally cho PENDING_ACCEPT/FAILED không có assignment_id/assigned_outbox_id: không mở share_connector, không assert_account hoặc gọi Meta; bỏ qua lease, cập nhật REVOKED, active_key/processing_at=None, completed_at/updated_at và audit. Gộp audit router vào commit local. FAILED có dấu vết đã cấp vẫn đi đường thu hồi Meta.
+- ASSIGNED không còn account/OAuth/BM pre-check ở connector hoặc process; token OAuth/manual chỉ phát sinh DELETE đúng endpoint thu hồi khi cần. Giữ guard ghi/allowlist, bảo vệ grant dùng chung và assignment; Meta từ chối thu hồi vẫn giữ trạng thái ASSIGNED.
+- BmShareManager tách submitting chỉ cho nút gửi form và busyRowIds Set theo row.id cho kiểm tra/thu hồi. Mỗi dòng chỉ khóa các nút của nó; form, bộ lọc, Tải lại và dòng khác vẫn dùng được. Bỏ lượt GET thừa khi Tải lại; hợp nhất phản hồi theo ID rồi áp bộ lọc ở render để phản hồi trễ không hiển thị sai khách/trạng thái.
+- pytest -q tests/test_bm_shares.py: 91 đạt, 1 skip migration PostgreSQL cũ do không cấu hình DB riêng. Bộ tập trung mở rộng: 203 đạt, cùng 1 skip; một cảnh báo Starlette/httpx có sẵn. TestClient đo bốn ca thu hồi local 12.9–17.6ms trên SQLite local (không phải cam kết latency production); test xác nhận không mở connector cho FAILED và đúng một DELETE cho ASSIGNED qua cả OAuth/manual, email/Partner BM. npm.cmd run build đạt, TypeScript và 36 routes. Chưa kiểm tra tương tác frontend bằng trình duyệt; không chạy lại full backend ngoài phạm vi.
+- Theo yêu cầu push thẳng main; không migration, không gọi Meta/Telegram thật hoặc chỉnh dữ liệu production khi kiểm thử. AGENTS.md và Extension dist giữ ngoài commit.
+
 ## Làm gọn bố cục BM Shares — 2026-12-04
 
 - BmShareManager bỏ ba đoạn hướng dẫn đầu form, ghi chú Bridge và khung gợi ý code=100 ở form/bảng; giữ hộp lỗi Meta, link mời và các thao tác hiện có.

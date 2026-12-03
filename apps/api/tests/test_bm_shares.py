@@ -716,6 +716,65 @@ def test_revoke_pending_bypasses_processing_lease(flow, monkeypatch, lock_minute
     assert next(item for item in history["items"] if item["id"] == row.id)["status"] == "REVOKED"
 
 
+@pytest.mark.parametrize("mode", ["email", "partner_bm"])
+@pytest.mark.parametrize("status", ["FAILED", "PENDING_ACCEPT"])
+def test_revoke_unassigned_request_is_local_and_fast(flow, monkeypatch, mode, status):
+    from time import perf_counter
+    f = flow; f["state"]["member"] = False
+    created = create(f)
+    row = f["db"].get(BmShareRequest, created["id"])
+    row.status = status; row.share_mode = mode
+    row.target_value = f["body"]["target_value"] if mode == "email" else "555"
+    row.processing_at = utcnow(); row.error_code = "META_TIMEOUT"
+    before = utcnow() - timedelta(days=1); row.updated_at = before
+    f["db"].commit()
+    calls_before = len(f["calls"])
+    monkeypatch.setattr(service, "share_connector", lambda *args, **kwargs: pytest.fail("local revoke opened share_connector"))
+    monkeypatch.setattr(MetaBmShareConnector, "assert_account", lambda *args, **kwargs: pytest.fail("local revoke called assert_account"))
+    started = perf_counter()
+    response = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    elapsed_ms = (perf_counter() - started) * 1000
+    print(f"Local revoke {status}/{mode}: {elapsed_ms:.1f} ms")
+    assert response.status_code == 200 and response.json()["status"] == "REVOKED", response.text
+    assert len(f["calls"]) == calls_before
+    f["db"].refresh(row)
+    assert row.processing_at is None and row.active_key is None and row.error_code is None
+    assert row.completed_at > before and row.updated_at >= row.completed_at
+
+
+@pytest.mark.parametrize("mode", ["email", "partner_bm"])
+@pytest.mark.parametrize("source", ["oauth", "manual"])
+def test_assigned_revoke_only_calls_meta_delete(flow, monkeypatch, mode, source):
+    f = flow
+    created = create(f, share_mode=mode, target_value=f["body"]["target_value"] if mode == "email" else "555")
+    row = f["db"].get(BmShareRequest, created["id"])
+    f["via"].token_status = "ACTIVE"; f["via"].access_token = "manual-fixture"; f["db"].commit()
+    monkeypatch.setattr(service, "review_token", lambda db, vid: "oauth-fixture" if source == "oauth" else None)
+    monkeypatch.setattr(service, "share_connector", REAL_SHARE_CONNECTOR)
+    monkeypatch.setattr(MetaBmShareConnector, "assert_account", lambda *args, **kwargs: pytest.fail("revoke must not precheck account"))
+    monkeypatch.setattr(MetaBmShareConnector, "assert_oauth_access", lambda *args, **kwargs: pytest.fail("revoke must not precheck OAuth"))
+    calls = []
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"success": True})
+    original = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kwargs: original(transport=httpx.MockTransport(handler)))
+    response = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert response.status_code == 200 and response.json()["status"] == "REVOKED", response.text
+    edge = "assigned_users" if mode == "email" else "agencies"
+    assert calls == [("DELETE", f"/v26.0/act_{f['body']['ad_account_id']}/{edge}")]
+
+
+def test_failed_with_confirmed_assignment_is_not_local_revoke(flow):
+    f = flow; created = create(f)
+    row = f["db"].get(BmShareRequest, created["id"])
+    row.status = "FAILED"; f["db"].commit()
+    count = len(f["calls"])
+    response = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert response.status_code == 200 and response.json()["status"] == "REVOKED"
+    assert [(method, path.rsplit("/", 1)[-1]) for method, path, _ in f["calls"][count:]] == [("DELETE", "assigned_users")]
+
+
 @pytest.mark.parametrize("size", [1, 32, 254, 1000])
 def test_generated_setting_keys_fit_legacy_limit(flow, size):
     from app.models.app_setting import AppSetting, hashed_setting_key

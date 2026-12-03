@@ -45,13 +45,12 @@ const statusBadgeClasses: Record<string, string> = {
   EXPIRED: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
-function upsertShareRows(prev: Request[], incoming: Request[], statusFilter: string): Request[] {
+function upsertShareRows(prev: Request[], incoming: Request[]): Request[] {
   const byId = new Map(prev.map((item) => [item.id, item]));
   for (const item of incoming) {
     byId.set(item.id, item);
   }
-  const merged = Array.from(byId.values()).sort((a, b) => b.id - a.id);
-  return statusFilter ? merged.filter((item) => item.status === statusFilter) : merged;
+  return Array.from(byId.values()).sort((a, b) => b.id - a.id);
 }
 
 export function BmShareManager({
@@ -79,7 +78,8 @@ export function BmShareManager({
   const [tasks, setTasks] = useState(["ADVERTISE", "ANALYZE"]);
   const [rows, setRows] = useState<Request[]>([]);
   const [filter, setFilter] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyRowIds, setBusyRowIds] = useState<Set<number>>(() => new Set());
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -126,20 +126,31 @@ export function BmShareManager({
     if (!initialBms?.length) getAdsCheckData({ tab: "group", page_size: 1000 }).then((r) => setBms(r.items as BM[])).catch((e) => setError(String(e)));
   }, [initialCustomers, initialBms]);
 
-  async function action(run: () => Promise<void>, reload = false) {
-    if (busy) return;
-    setBusy(true);
+  async function action(run: () => Promise<void>) {
     setError("");
     setNotice("");
     try {
       await run();
-      if (reload) await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Thao tác thất bại.");
-    } finally {
-      setBusy(false);
     }
   }
+
+  async function rowAction(rowId: number, run: () => Promise<void>) {
+    if (busyRowIds.has(rowId)) return;
+    setBusyRowIds((previous) => new Set(previous).add(rowId));
+    try {
+      await action(run);
+    } finally {
+      setBusyRowIds((previous) => {
+        const next = new Set(previous);
+        next.delete(rowId);
+        return next;
+      });
+    }
+  }
+
+  const visibleRows = rows.filter((row) => (!customer || String(row.customer_id) === customer) && (!filter || row.status === filter));
 
   const cleanBm = bm.trim();
   const businessSettingsUrl = /^\d+$/.test(cleanBm)
@@ -157,6 +168,8 @@ export function BmShareManager({
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
+            if (submitting) return;
+            setSubmitting(true);
             void action(async () => {
               const accounts = [...new Set(ids.split(/[\s,;]+/).map((id) => id.replace(/^act_/, "")).filter(Boolean))];
               if (!accounts.length || accounts.some((id) => !/^\d{1,32}$/.test(id))) {
@@ -181,17 +194,17 @@ export function BmShareManager({
                 }
               }
               if (results.length) {
-                setRows((prev) => upsertShareRows(prev, results, filter));
+                setRows((prev) => upsertShareRows(prev, results));
               }
               setNotice(`Đã xử lý ${results.length}/${accounts.length} yêu cầu. ${results.filter((r) => r.status === "ASSIGNED").length} đã cấp quyền.`);
               const failed = results.filter((r) => r.status === "FAILED");
               if (failed.length) {
                 setError((previous) => [previous, ...failed.map((r) => `${r.ad_account_id}: ${r.error_message}`)].filter(Boolean).join("\n"));
               }
-            });
+            }).finally(() => setSubmitting(false));
           }}
         >
-          <fieldset disabled={busy} className="space-y-3">
+          <fieldset className="space-y-3">
             <label className="block space-y-1">
               <span className="font-medium">Khách hàng</span>
               <select className="block w-full rounded border p-2 text-slate-900" value={customer} onChange={(e) => setCustomer(e.target.value)} required>
@@ -278,13 +291,12 @@ export function BmShareManager({
             </label>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button type="submit" className="btn primary" disabled={busy || !tasks.length}>
-                {busy ? "Đang xử lý…" : "Chia sẻ qua Meta API"}
+              <button type="submit" className="btn primary" disabled={submitting || !tasks.length}>
+                {submitting ? "Đang xử lý…" : "Chia sẻ qua Meta API"}
               </button>
               <button
                 type="button"
                 className="btn"
-                disabled={busy}
                 onClick={() => {
                   const selected = ids.split(/[\s,;]+/).map((id) => id.replace(/^act_/, ""));
                   if (
@@ -332,7 +344,6 @@ export function BmShareManager({
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <select
               aria-label="Lọc trạng thái Share"
-              disabled={busy}
               className="rounded border p-2 text-slate-900"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
@@ -342,11 +353,11 @@ export function BmShareManager({
                 <option key={key} value={key}>{label}</option>
               ))}
             </select>
-            <button type="button" className="btn" onClick={() => void action(load, true)} disabled={busy}>
+            <button type="button" className="btn" onClick={() => void action(load)}>
               ↻ Tải lại
             </button>
           </div>
-          <span className="shrink-0 text-xs text-slate-500 tabular-nums">{rows.length} yêu cầu</span>
+          <span className="shrink-0 text-xs text-slate-500 tabular-nums">{visibleRows.length} yêu cầu</span>
         </div>
 
         <div className="w-full max-h-[640px] overflow-x-auto overflow-y-auto bg-white">
@@ -361,12 +372,12 @@ export function BmShareManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map((row) => {
+              {visibleRows.map((row) => {
                 const isRevokedNote = row.status === "REVOKED" && Boolean(row.error_message);
                 const matchedCustomer = customers.find((c) => Number(c.id) === Number(row.customer_id));
                 const customerLabel = matchedCustomer ? `${matchedCustomer.name} (#${row.customer_id})` : `Khách #${row.customer_id}`;
                 return (
-                  <tr key={row.id} className="align-top hover:bg-slate-50/70">
+                  <tr key={row.id} aria-busy={busyRowIds.has(row.id)} className="align-top hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-mono tabular-nums break-all">
                       <div className="font-semibold text-slate-900">{row.ad_account_id}</div>
                       <div className="text-[11px] text-slate-500">BM {row.business_id}</div>
@@ -401,6 +412,7 @@ export function BmShareManager({
                           <button
                             type="button"
                             className="btn"
+                            disabled={busyRowIds.has(row.id)}
                             onClick={() =>
                               void navigator.clipboard
                                 .writeText(row.invite_link!)
@@ -420,11 +432,11 @@ export function BmShareManager({
                           <button
                             type="button"
                             className="btn"
-                            disabled={busy}
+                            disabled={busyRowIds.has(row.id)}
                             onClick={() =>
-                              void action(async () => {
+                              void rowAction(row.id, async () => {
                                 const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/verify`, {});
-                                setRows((prev) => upsertShareRows(prev, [r], filter));
+                                setRows((prev) => upsertShareRows(prev, [r]));
                                 setNotice(labels[r.status] || r.status);
                                 if (r.error_message) setError(r.error_message);
                               })
@@ -437,7 +449,7 @@ export function BmShareManager({
                           <button
                             type="button"
                             className="btn"
-                            disabled={busy}
+                            disabled={busyRowIds.has(row.id)}
                             onClick={() => {
                               if (rows.some((other) => other.status === "PENDING_ACCEPT" && other.business_id === row.business_id && other.target_value === row.target_value)) {
                                 setError("Có lời mời đang chờ Accept cho email/BM này. Kiểm tra trên Meta trước khi chuyển kênh.");
@@ -460,12 +472,12 @@ export function BmShareManager({
                           <button
                             type="button"
                             className="btn text-rose-600"
-                            disabled={busy}
+                            disabled={busyRowIds.has(row.id)}
                             onClick={() => {
                               if (window.confirm(`Thu hồi quyền TKQC ${row.ad_account_id} của ${row.target_value}?`)) {
-                                void action(async () => {
+                                void rowAction(row.id, async () => {
                                   const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/revoke`, {});
-                                  setRows((prev) => upsertShareRows(prev, [r], filter));
+                                  setRows((prev) => upsertShareRows(prev, [r]));
                                   setNotice(labels[r.status] || r.status);
                                   if (r.error_message && r.status !== "REVOKED") setError(r.error_message);
                                 });
@@ -482,7 +494,7 @@ export function BmShareManager({
               })}
             </tbody>
           </table>
-          {!rows.length && <p className="p-4 text-center text-xs text-slate-500">Chưa có yêu cầu phù hợp.</p>}
+          {!visibleRows.length && <p className="p-4 text-center text-xs text-slate-500">Chưa có yêu cầu phù hợp.</p>}
         </div>
       </div>
     </section>
