@@ -77,7 +77,14 @@ export default function ShareBmAccountsModal({
 
   if (!open) return null;
   if (channel === "official") return <Modal title="Chia sẻ TKQC cho khách hàng" onClose={onClose}>
-    <BmShareManager accountIds={initialAccountIds} customers={customers} bms={bms} onBridge={() => setChannel("bridge")} />
+    <BmShareManager accountIds={initialAccountIds} customers={customers} bms={bms} onBridge={backup => {
+      if (backup) {
+        setBmId(backup.businessId); setManualIds(backup.accountIds.join("\n")); setEmails(backup.email);
+        setCustomerId(String(backup.customerId)); setTasks(backup.tasks); setRole("EMPLOYEE");
+        setFeedback({ text: backup.error || "Meta từ chối quyền; có thể gửi qua Extension dự phòng.", error: true });
+      }
+      setChannel("bridge");
+    }} />
   </Modal>;
 
   const toggleTask = (task: string) => {
@@ -243,7 +250,7 @@ export default function ShareBmAccountsModal({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                ID BM Đích (Nhập hoặc Chọn) <span className="text-rose-400">*</span>
+                ID BM Nguồn (Nhập hoặc Chọn) <span className="text-rose-400">*</span>
               </label>
               <input
                 type="text"
