@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Share BM nhiều khách/email, giữ chủ công nợ — 2026-12-03
+
+- D-075: bỏ giữ chỗ độc quyền theo TKQC và chặn do chủ CRM khác khỏi luồng cấp quyền Meta. Chống trùng theo TKQC + loại share + email/Partner BM khi PENDING_ACCEPT còn hạn 72h hoặc lượt đang xử lý còn lease. Cho tạo yêu cầu mới sau thành công/lỗi/hết hạn, giữ lịch sử và đối chiếu lời mời trước POST để tránh gửi lặp khi kết quả chưa rõ. Không thêm force.
+- Khi đã có customer_id hoặc assignment hiện hành, share thành công chỉ cập nhật lịch sử quyền Meta; giữ chủ công nợ, phí và assignment. Chỉ TKQC chưa có cả hai giữ tự gán theo D-071; chuyển chủ qua thao tác CRM riêng có xác nhận. Thông báo Telegram nêu quyền truy cập Meta, đúng khách nhận quyền; UI làm rõ khác biệt với chủ công nợ.
+- 173 test tập trung đạt (BM Shares, Telegram BM, Meta Review, Official, guard, import smoke), bao gồm TKQC 796211631483777 được chia sẻ cho hai khách/email hoặc Partner BM, chủ chỉ có ở Synced/assignment/cả hai, giữ phí và bảo toàn assignment khi thu hồi share mới; hai yêu cầu chờ Accept cùng hoàn tất qua worker. Build Next.js/TypeScript đạt, 36 routes. Một cảnh báo Starlette/httpx có sẵn.
+- Full backend trên mã cuối: 1.090 đạt, 36 lỗi (7m19s); toàn bộ 36 tên lỗi đã có trong log phiên trước `bm_share_permissive_full_test.log`, lỗi Meta Review mới của phiên trước không còn. Log `apps/api/bm_share_multi_customer_full_test.log` ngoài Git. Không migration hoặc gửi yêu cầu Meta/Telegram thật; giữ PR #52 mở, chưa merge/deploy vì full suite còn lỗi nền và chưa xác minh pilot/backup phát hành mới. Giữ thay đổi AGENTS.md và thư mục Extension dist ngoài phạm vi commit.
+
 ## Share BM: pre-check cảnh báo và Extension backup — 2026-12-03
 
 - Tiếp nối PR #51 (main `d0b747c`): TKQC thuộc owned/client của BM nguồn vẫn được gửi lệnh khi Meta thiếu user_tasks/MANAGE hoặc trạng thái khác ACTIVE, kể cả UNSETTLED/DIE. Ghi cảnh báo audit thay vì chặn cứng; giữ kiểm tra quan hệ BM, khách CRM và guard ghi hiện có. D-074 ghi yêu cầu đã duyệt.

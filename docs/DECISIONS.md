@@ -263,3 +263,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-074 | Chủ dự án yêu cầu trên nền PR #51: TKQC thuộc owned_ad_accounts hoặc client_ad_accounts của BM nguồn vẫn được gửi lệnh share khi Meta thiếu user_tasks/MANAGE hoặc account_status khác 1 (kể cả Cần thanh toán/DIE). Những trường này chỉ là metadata/cảnh báo; Meta quyết định quyền khi thực thi. Giữ quan hệ client/BM quản lý, owner_bm_id tách riêng. OAuth bị từ chối quyền được dùng Token dự phòng hoặc trả tùy chọn Extension backup kèm lỗi gốc. Không tự bật ghi thật, không đổi guard môi trường/allowlist hoặc quy tắc phân công khách trong CRM. |
+
+## Đã duyệt — 2026-12-03: nhiều khách nhận quyền Meta trên cùng TKQC
+
+| Mã | Quyết định |
+|---|---|
+| D-075 | Chủ dự án yêu cầu cho phép cùng TKQC share cho nhiều khách/email/Partner BM, bỏ giữ chỗ độc quyền theo ad_account_id. Chỉ chống trùng cặp TKQC + email/Partner BM cùng loại đang PENDING_ACCEPT còn hạn 72h (và bảo vệ lượt đang xử lý); trạng thái hoàn tất/lỗi/hết hạn được tạo yêu cầu mới, giữ lịch sử. Share thành công trên TKQC đã có customer_id hoặc assignment hiện hành chỉ cấp quyền Meta và lưu lịch sử, không thay chủ công nợ, phí hoặc assignment; chuyển chủ dùng thao tác CRM riêng có xác nhận. TKQC chưa có cả chủ lẫn assignment giữ tự gán sau khi Meta xác nhận theo D-071. Telegram báo cấp quyền truy cập, không suy quyền truy cập là quyền sở hữu công nợ. Không bật ghi thật hoặc thay đổi dữ liệu production khi kiểm thử. |

@@ -132,10 +132,6 @@ def _ownership(db, row, *, lock=False):
         raise ValueError("Không tìm thấy khách hoạt động hoặc TKQC đồng bộ.")
     if account.status != "ACTIVE":
         raise BmShareValidationError("CRM_ACCOUNT_STATUS", f"TKQC {plain}: status CRM={account.status}; không tự cấp quyền mới khi CRM không ACTIVE.")
-    if synced.customer_id not in (None, row.customer_id) or db.scalar(select(AdAccountAssignment.id).where(
-        AdAccountAssignment.ad_account_id == account.id, AdAccountAssignment.valid_to.is_(None),
-        AdAccountAssignment.customer_id != row.customer_id).limit(1)):
-        raise ValueError("TKQC đang được gán cho khách khác; không tự chuyển chủ.")
     return account, customer, synced
 
 
@@ -154,16 +150,18 @@ def create(db, payload, staff):
             business_manager_id=synced.bm_id, timezone_name=synced.timezone_name or "Asia/Ho_Chi_Minh", status="ACTIVE")
         db.add(account); db.flush()
     key = sha256(f"{account_id}:{payload.share_mode}:{payload.target_value}".encode()).hexdigest()
-    existing = db.scalar(select(BmShareRequest).where(BmShareRequest.active_key == key))
+    existing = db.scalar(select(BmShareRequest).where(BmShareRequest.active_key == key).with_for_update())
     if existing:
-        if existing.customer_id != payload.customer_id or existing.tasks != payload.tasks or existing.business_id != payload.business_id:
-            raise ValueError("Đã có yêu cầu đang hoạt động với khách/quyền khác. Thu hồi yêu cầu cũ trước.")
-        db.commit()
-        return existing
-    other = db.scalar(select(BmShareRequest.id).where(BmShareRequest.ad_account_id == account.id,
-        BmShareRequest.active_key.is_not(None), BmShareRequest.customer_id != payload.customer_id).limit(1))
-    if other:
-        raise ValueError("TKQC đang được giữ cho yêu cầu của khách khác.")
+        now = utcnow()
+        if (existing.status == "PENDING_ACCEPT" and existing.created_at + timedelta(hours=72) > now
+                or existing.processing_at and existing.processing_at + timedelta(minutes=15) > now):
+            db.commit()
+            return existing
+        existing.active_key = None
+        if existing.status == "PENDING_ACCEPT":
+            existing.status = "EXPIRED"
+            existing.completed_at = now
+        db.flush()
     row = BmShareRequest(customer_id=payload.customer_id, ad_account_id=account.id, via_id=synced.via_profile_id,
         business_id=payload.business_id, share_mode=payload.share_mode, target_value=payload.target_value,
         tasks=payload.tasks, role="EMPLOYEE", created_by=staff.id, active_key=key)
@@ -183,7 +181,7 @@ def _notice(db, row, customer, assigned):
     if not chat.isdigit() or int(chat) <= 0 or not verified or verified.id != customer.id:
         return
     account = db.get(AdAccount, row.ad_account_id).meta_ad_account_id.removeprefix("act_")
-    message = (f"✅ Đã cấp TKQC <code>{account}</code> cho {escape(customer.name)}." if assigned else
+    message = (f"✅ Đã cấp quyền truy cập Meta cho TKQC <code>{account}</code> cho {escape(customer.name)}." if assigned else
         f"📩 {escape(customer.name)}, vui lòng kiểm tra email <b>{escape(row.target_value)}</b> và Accept lời mời BM để nhận TKQC <code>{account}</code>.")
     if not assigned and row.invite_link:
         message += f"\n{escape(row.invite_link)}"
@@ -215,16 +213,19 @@ def _email_lock(db, business, target):
 
 def _assigned(db, row, customer, synced, account):
     account, customer, synced = _ownership(db, row, lock=True)
-    previous = db.scalar(select(AdAccountAssignment).where(AdAccountAssignment.ad_account_id == account.id,
-        AdAccountAssignment.customer_id == customer.id, AdAccountAssignment.valid_to.is_(None)))
-    assignment = assign_account(db, customer.id, account.id, actor=f"staff:{row.created_by}")
-    row.assignment_created = previous is None
-    row.assignment_id = assignment.id
-    synced.customer_id = customer.id
-    if synced.service_fee_rate is None:
-        month = utcnow().astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
-        synced.service_fee_rate = get_customer_fee_for_month(db, customer.id, month, customer.fee_rate).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    existing_assignment = db.scalar(select(AdAccountAssignment.id).where(AdAccountAssignment.ad_account_id == account.id,
+        AdAccountAssignment.valid_to.is_(None)).limit(1))
+    # Meta access does not transfer an existing debt owner or alter their fee/assignment.
+    if synced.customer_id is None and existing_assignment is None:
+        assignment = assign_account(db, customer.id, account.id, actor=f"staff:{row.created_by}")
+        row.assignment_created = True
+        row.assignment_id = assignment.id
+        synced.customer_id = customer.id
+        if synced.service_fee_rate is None:
+            month = utcnow().astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+            synced.service_fee_rate = get_customer_fee_for_month(db, customer.id, month, customer.fee_rate).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     row.status = "ASSIGNED"; row.completed_at = utcnow(); row.error_code = row.error_message = None
+    row.active_key = None
     _notice(db, row, customer, True)
 
 

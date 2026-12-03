@@ -28,7 +28,7 @@ REAL_SHARE_CONNECTOR = service.share_connector
 
 
 @pytest.fixture
-def flow(db, monkeypatch):
+def flow(db, monkeypatch, request):
     monkeypatch.setattr(settings, "app_env", "local")
     monkeypatch.setattr(settings, "meta_writes_enabled", True)
     tag = uuid4().hex[:10]
@@ -37,7 +37,7 @@ def flow(db, monkeypatch):
     staff = StaffUser(username=f"share_{tag}", full_name="Fixture", password_hash="fixture", role="OWNER", is_active=True)
     via = ViaProfile(uid=f"share-{tag}", profile_name="Fixture", profile_dir="fixture", user_agent="test", encrypted_credentials="")
     db.add_all([customer, other, staff, via]); db.flush()
-    act = str(uuid4().int)[:15]
+    act = getattr(request, "param", None) or str(uuid4().int)[:15]
     synced = SyncedAdAccount(act_id=act, name="Share account", via_profile_id=via.id, account_status=1, status_dot="LIVE", bm_id="456")
     db.add(synced); db.commit()
     state = {"member": True, "pending": False, "invite_count": 0, "denied": False, "revoke_denied": False}
@@ -65,13 +65,17 @@ def flow(db, monkeypatch):
         if req.url.path.endswith("/business_users"):
             if req.method == "POST":
                 assert body["role"] == ["EMPLOYEE"]
-                assert body["email"] == [email]
+                assert body["email"][0] in state.get("emails", [email])
                 state["invite_count"] += 1; state["pending"] = True
+                if "pending_emails" in state:
+                    state["pending_emails"].add(body["email"][0])
                 return httpx.Response(200, json={"id": "999"})
-            return httpx.Response(200, json={"data": [{"id": "789", "email": email.upper(), "role": "EMPLOYEE"}] if state["member"] else []})
+            return httpx.Response(200, json={"data": state.get("members", [{"id": "789", "email": email.upper(), "role": "EMPLOYEE"}] if state["member"] else [])})
         if req.url.path.endswith("/pending_users"):
-            assert req.url.params["email"] == email
-            return httpx.Response(200, json={"data": [{"id": "999", "email": email, "invite_link": "https://business.facebook.com/invitation/?id=fixture"}] if state["pending"] else []})
+            queried_email = req.url.params["email"]
+            assert queried_email in state.get("emails", [email])
+            pending = queried_email in state["pending_emails"] if "pending_emails" in state else state["pending"]
+            return httpx.Response(200, json={"data": [{"id": "999", "email": queried_email, "invite_link": "https://business.facebook.com/invitation/?id=fixture"}] if pending else []})
         return httpx.Response(200, json={"success": True})
 
     @contextmanager
@@ -120,8 +124,9 @@ def test_existing_email_assigned_and_monthly_fee(flow):
     assert assignment[2]["business"] == ["456"] and assignment[2]["user"] == ["789"]
     assert len(f["db"].scalars(select(TelegramOutbox).where(TelegramOutbox.chat_id == f["customer"].telegram_chat_id)).all()) == 1
     count = len(f["calls"])
-    assert create(f)["id"] == row["id"]
-    assert len(f["calls"]) == count
+    assert create(f)["id"] != row["id"]
+    assert len(f["calls"]) > count
+    assert f["db"].get(BmShareRequest, row["id"]).status == "ASSIGNED"
 
 
 def test_new_email_pending_accept_worker_assigns_once(flow):
@@ -240,13 +245,14 @@ def test_ambiguous_invitation_does_not_resend(flow, monkeypatch):
     assert result["status"] == "PENDING_ACCEPT" and f["state"]["invite_count"] == 0
 
 
-def test_other_customer_cannot_reserve_same_account_and_no_notifications_to_group(flow):
+def test_other_customer_can_share_same_account_and_no_notifications_to_group(flow, monkeypatch):
     f = flow; f["state"]["member"] = False
     f["customer"].telegram_chat_id = "-100123456"; f["db"].commit()
-    create(f)
+    first = create(f)
+    monkeypatch.setattr(MetaBmShareConnector, "find_email", lambda *args, **kwargs: {"id": "790"})
     response = f["client"].post(f["base"], json={**f["body"], "customer_id": f["other"].id, "target_value": "different@example.test"})
-    assert response.status_code == 409
-    assert f["db"].get(BmShareRequest, f["client"].get(f["base"]).json()["items"][0]["id"]).pending_outbox_id is None
+    assert response.status_code == 200 and response.json()["status"] == "ASSIGNED"
+    assert f["db"].get(BmShareRequest, first["id"]).pending_outbox_id is None
 
 
 def test_pending_expires_without_graph_calls(flow):
@@ -529,3 +535,82 @@ def test_client_missing_bm_is_filled_with_selected_source(flow):
     assert f["synced"].bm_id == "456" and f["synced"].owner_bm_id == "999"
     account = f["db"].get(AdAccount, f["db"].get(BmShareRequest, result["id"]).ad_account_id)
     assert account.business_manager_id == "456"
+
+
+@pytest.mark.parametrize("flow", ["796211631483777"], indirect=True)
+@pytest.mark.parametrize("mode", ["email", "partner_bm"])
+@pytest.mark.parametrize("ownership", ["synced", "assignment", "both"])
+def test_multiple_customers_share_access_without_changing_debt_owner(flow, mode, ownership):
+    f = flow; db = f["db"]
+    account = AdAccount(meta_ad_account_id="act_796211631483777", name="Shared access", status="ACTIVE", timezone_name="Asia/Ho_Chi_Minh")
+    db.add(account); db.flush()
+    if ownership != "assignment":
+        f["synced"].customer_id = f["customer"].id
+    manual = None
+    if ownership != "synced":
+        manual = AdAccountAssignment(ad_account_id=account.id, customer_id=f["customer"].id, valid_from=utcnow())
+        db.add(manual)
+    f["synced"].service_fee_rate = Decimal("0.0750")
+    f["other"].telegram_chat_id = str(uuid4().int)[:14]
+    f["other"].telegram_username = "other_" + uuid4().hex[:10]
+    db.commit()
+    f["state"]["members"] = [{"id": "789", "email": f["body"]["target_value"]}, {"id": "790", "email": "other@example.test"}]
+    before_owner = f["synced"].customer_id
+    first = create(f, share_mode=mode, target_value=f["body"]["target_value"] if mode == "email" else "555")
+    second = create(f, customer_id=f["other"].id, share_mode=mode, target_value="other@example.test" if mode == "email" else "556")
+    assert first["status"] == second["status"] == "ASSIGNED" and first["id"] != second["id"]
+    assert f["synced"].customer_id == before_owner and f["synced"].service_fee_rate == Decimal("0.0750")
+    assignments = db.scalars(select(AdAccountAssignment).where(AdAccountAssignment.ad_account_id == account.id)).all()
+    assert len(assignments) == (1 if manual else 0)
+    if manual:
+        assert manual.customer_id == f["customer"].id and manual.valid_to is None
+    assert db.get(BmShareRequest, second["id"]).assignment_id is None
+    edge = "/assigned_users" if mode == "email" else "/agencies"
+    assert sum(method == "POST" and path.endswith(edge) for method, path, _ in f["calls"]) == 2
+    assert service.deliver_share_notices(db, f["notifier"]) == 2
+    assert {item["chat_id"] for item in f["notifier"].sent_messages} == {f["customer"].telegram_chat_id, f["other"].telegram_chat_id}
+    assert all("quyền truy cập Meta" in item["text"] for item in f["notifier"].sent_messages)
+    result = f["client"].post(f"{f['base']}/{second['id']}/revoke").json()
+    assert result["status"] == "REVOKED" and f["synced"].customer_id == before_owner
+    if manual:
+        assert manual.valid_to is None
+
+
+def test_only_live_pending_pair_is_deduplicated(flow):
+    f = flow; f["state"]["member"] = False
+    first = create(f)
+    count = len(f["calls"])
+    duplicate = create(f, customer_id=f["other"].id, tasks=["MANAGE"])
+    assert duplicate["id"] == first["id"] and len(f["calls"]) == count
+    record = f["db"].get(BmShareRequest, first["id"])
+    record.created_at = utcnow() - timedelta(hours=73); f["db"].commit()
+    replacement = create(f, customer_id=f["other"].id)
+    assert replacement["id"] != first["id"] and replacement["status"] == "PENDING_ACCEPT"
+    assert record.status == "EXPIRED" and record.active_key is None
+
+
+def test_failed_pair_can_be_submitted_again_without_erasing_history(flow):
+    f = flow; f["state"]["denied"] = True
+    first = create(f)
+    f["state"]["denied"] = False
+    second = create(f, customer_id=f["other"].id)
+    assert first["status"] == "FAILED" and second["status"] == "ASSIGNED" and first["id"] != second["id"]
+    assert f["db"].get(BmShareRequest, first["id"]).status == "FAILED"
+
+
+def test_two_customers_can_hold_pending_requests_and_worker_finishes_both(flow):
+    f = flow
+    emails = [f["body"]["target_value"], "second@example.test"]
+    f["state"].update(member=False, emails=emails, pending_emails=set())
+    first = create(f)
+    second = create(f, customer_id=f["other"].id, target_value=emails[1])
+    assert first["status"] == second["status"] == "PENDING_ACCEPT"
+    assert first["id"] != second["id"] and f["state"]["invite_count"] == 2
+    assert f["synced"].customer_id is None
+    f["state"]["members"] = [{"id": str(789 + index), "email": email} for index, email in enumerate(emails)]
+    assert service.run_pending_shares(f["db"], connector_factory=f["connector"])["checked"] == 2
+    assert all(f["db"].get(BmShareRequest, item["id"]).status == "ASSIGNED" for item in (first, second))
+    assert f["synced"].customer_id == f["customer"].id
+    account_id = f["db"].get(BmShareRequest, first["id"]).ad_account_id
+    assignments = f["db"].scalars(select(AdAccountAssignment).where(AdAccountAssignment.ad_account_id == account_id)).all()
+    assert len(assignments) == 1 and assignments[0].customer_id == f["customer"].id

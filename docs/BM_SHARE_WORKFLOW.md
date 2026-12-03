@@ -4,7 +4,7 @@
 
 Tại `/accounts`, chọn TKQC rồi mở Chia sẻ BM; hoặc chọn một TKQC và tiện ích Chia sẻ BM/TKQC trên `/adscheck`. Chọn khách, BM nguồn, Email BM hoặc BM ID đối tác và các quyền cần cấp. Quyền mặc định là `ADVERTISE`, `ANALYZE`; người được mời vào BM có vai trò `EMPLOYEE`.
 
-Email đã thuộc BM được cấp quyền ngay. Email chưa thuộc BM được đối chiếu lời mời đang chờ trước khi gửi lời mời mới. Không coi ID trả về từ lệnh mời là Business User đã Accept. Chỉ sau khi tìm thấy email trong `business_users` và Meta xác nhận cấp quyền mới chuyển `ASSIGNED`, mở assignment CRM và cập nhật `SyncedAdAccount.customer_id`.
+Email đã thuộc BM được cấp quyền ngay. Email chưa thuộc BM được đối chiếu lời mời đang chờ trước khi gửi lời mời mới. Không coi ID trả về từ lệnh mời là Business User đã Accept. Chỉ sau khi tìm thấy email trong `business_users` và Meta xác nhận cấp quyền mới chuyển `ASSIGNED`. Cùng TKQC có thể share cho nhiều khách/email/Partner BM. Nếu đã có `SyncedAdAccount.customer_id` hoặc assignment CRM hiện hành, chỉ cấp quyền Meta và giữ nguyên chủ công nợ, phí, assignment. Chỉ TKQC chưa có cả hai mới tự mở assignment và cập nhật chủ theo D-071; muốn chuyển chủ phải dùng thao tác CRM riêng có xác nhận (D-075).
 
 Phí dùng quy tắc hiện có: phí tháng hiện tại theo giờ Việt Nam, fallback phí khách; chỉ điền khi TKQC chưa có mức phí riêng. Lịch sử assignment được giữ nguyên. Từ đó bot và quy trình Sheets hiện có nhận diện khách qua liên kết DB; chức năng này không ghi trực tiếp vào Sheets.
 
@@ -49,7 +49,7 @@ Tái sử dụng `MetaReviewConnector` hiện có, Graph v26.0, appsecret proof 
 | Thu hồi người | DELETE `/act_{id}/assigned_users` | `user` |
 | Thu hồi Partner | DELETE `/act_{id}/agencies` | `business` |
 
-Không cấp mới khi TKQC CRM không ACTIVE, không xác minh được quan hệ BM nguồn, hoặc account thuộc/đang dành cho khách khác. Khi thuộc owned/client của BM nguồn, trạng thái Meta (kể cả Cần thanh toán, DIE hoặc thiếu trạng thái) và thiếu `user_tasks`/MANAGE chỉ tạo cảnh báo audit `BM_SHARE_PRECHECK_WARNING`; vẫn gửi lệnh để Meta quyết định quyền thực tế. Đây không phải xác nhận tài khoản có thể chạy quảng cáo hay đã thanh toán. Lỗi quyền, tham số và rate limit được lưu theo từng yêu cầu; không giả lập thành công. Link mời chỉ hiển thị khi Meta trả URL HTTPS thuộc Facebook.
+Không cấp mới khi TKQC CRM không ACTIVE hoặc không xác minh được quan hệ BM nguồn. Chủ công nợ khác và yêu cầu share cho khách khác không chặn cấp quyền Meta. Khi thuộc owned/client của BM nguồn, trạng thái Meta (kể cả Cần thanh toán, DIE hoặc thiếu trạng thái) và thiếu `user_tasks`/MANAGE chỉ tạo cảnh báo audit `BM_SHARE_PRECHECK_WARNING`; vẫn gửi lệnh để Meta quyết định quyền thực tế. Đây không phải xác nhận tài khoản có thể chạy quảng cáo hay đã thanh toán. Lỗi quyền, tham số và rate limit được lưu theo từng yêu cầu; không giả lập thành công. Link mời chỉ hiển thị khi Meta trả URL HTTPS thuộc Facebook.
 
 ### Chẩn đoán BM và chọn token
 
@@ -60,6 +60,9 @@ Không cấp mới khi TKQC CRM không ACTIVE, không xác minh được quan h�
 - Sau lượt xử lý thành công, đồng bộ `owner_bm_id` từ Meta; điền BM quản lý trống bằng BM nguồn đã chọn và giữ BM/client hiện hữu. Lượt lỗi giữ metadata cũ. Yêu cầu FAILED có thể bấm Kiểm tra lại sau khi sửa quyền; không tự gửi lại lời mời khi kết quả chưa rõ.
 
 ## Worker, chống trùng và thu hồi
+
+- `active_key` chống trùng cặp TKQC + loại share + email/Partner BM, không giữ chỗ toàn TKQC. Cùng cặp đang PENDING_ACCEPT còn hạn trả lại yêu cầu hiện hữu, không sửa khách/quyền của yêu cầu đó. Thành công giải phóng key; khi tạo mới cũng giải phóng key legacy của yêu cầu kết thúc/lỗi/hết hạn. Lượt đang xử lý còn lease không được tạo chồng. Không có cờ force mới; vẫn kiểm tra lời mời chưa rõ kết quả trước khi gửi lại.
+- Thông báo riêng theo khách nhận quyền truy cập Meta, không gửi số dư/công nợ của chủ TKQC sang khách nhận quyền khác. Thu hồi một share chỉ có thể đóng assignment mà chính luồng share đã tạo; share trên TKQC có chủ/assignment từ trước không liên kết để thu hồi assignment đó.
 
 - Scheduler `bm_share_accept_sync` chạy mỗi hai phút, `max_instances=1`, kèm claim DB cho từng yêu cầu và lease BM/email để phối hợp giữa tiến trình. Mỗi lượt kiểm tra tối đa 50 yêu cầu, xoay vòng theo lần cập nhật.
 - Chỉ quét `PENDING_ACCEPT`; hết 72 giờ chuyển `EXPIRED`. Nhân viên tạo yêu cầu phải còn hoạt động và còn quyền vận hành. Môi trường staging/chưa bật ghi Meta không chạy tác vụ ghi.

@@ -46,7 +46,8 @@ export function BmShareManager({ accountIds = [], sourceBm = "", customers: init
   }
   const fallback = onBridge || (() => { window.location.href = "/accounts?share=bridge"; });
   return <section className="space-y-4 text-sm">
-    <p>Email BM sẽ mời khách vào BM nguồn, sau đó tự gán TKQC khi khách Accept. Lời mời chờ tối đa 72 giờ.</p>
+    <p>Email BM sẽ mời khách vào BM nguồn, sau đó cấp quyền Meta khi khách Accept. Một TKQC có thể chia sẻ cho nhiều khách/email. Lời mời chờ tối đa 72 giờ.</p>
+    <p className="text-xs opacity-75">Chủ công nợ, phí và phân công hiện có được giữ nguyên. Chỉ TKQC chưa có chủ và chưa có phân công mới được tự gán cho khách đã chọn; chuyển chủ qua thao tác CRM riêng.</p>
     <p className="text-xs opacity-75">TKQC thuộc BM nguồn qua owned/client đều có thể gửi lệnh, kể cả Cần thanh toán hoặc DIE. Trạng thái và user_tasks chỉ là cảnh báo; Meta quyết định quyền thực tế.</p>
     <form className="space-y-3" onSubmit={event => {
       event.preventDefault(); void action(async () => {
@@ -77,7 +78,7 @@ export function BmShareManager({ accountIds = [], sourceBm = "", customers: init
       <label className="block">{mode === "email" ? "Email nhận lời mời (EMPLOYEE)" : "BM ID đối tác"}<input className="block w-full rounded border p-2 text-slate-900" type={mode === "email" ? "email" : "text"} value={target} onChange={e => setTarget(e.target.value)} required /></label>
       <label className="block">ID TKQC<textarea className="block w-full rounded border p-2 font-mono tabular-nums text-slate-900" required value={ids} onChange={e => setIds(e.target.value)} placeholder="Mỗi ID một dòng" /></label>
       <div className="flex flex-wrap gap-3">{["ADVERTISE", "ANALYZE", "MANAGE"].map(task => <label key={task} className="inline-flex items-center gap-1"><input type="checkbox" checked={tasks.includes(task)} onChange={e => setTasks(old => e.target.checked ? [...old, task] : old.filter(t => t !== task))} />{task}</label>)}</div>
-      <label className="block"><input type="checkbox" required /> Tôi xác nhận mời/cấp quyền và tự gán TKQC cho khách đã chọn.</label>
+      <label className="block"><input type="checkbox" required /> Tôi xác nhận mời/cấp quyền Meta cho khách đã chọn; giữ nguyên chủ công nợ hiện có.</label>
       <button type="submit" className="btn primary" disabled={busy || !tasks.length}>{busy ? "Đang xử lý…" : "Chia sẻ qua Meta API"}</button>
       </fieldset>
     </form>
@@ -85,7 +86,7 @@ export function BmShareManager({ accountIds = [], sourceBm = "", customers: init
     {error && <p role="alert" className="whitespace-pre-line rounded border border-rose-300 bg-rose-50 p-2 text-rose-800">{error}</p>}
     <button type="button" className="btn" disabled={busy} onClick={() => {
       const selected = ids.split(/[\s,;]+/).map(id => id.replace(/^act_/, ""));
-      if (rows.some(row => row.status === "PENDING_ACCEPT" && selected.includes(row.ad_account_id))) {
+      if (rows.some(row => row.status === "PENDING_ACCEPT" && selected.includes(row.ad_account_id) && row.share_mode === mode && row.target_value === target.trim().toLowerCase())) {
         setError("Có yêu cầu đang chờ Accept. Thu hồi/dừng theo dõi yêu cầu đó trước khi chuyển sang Bridge để tránh mời trùng."); return;
       }
       fallback();
