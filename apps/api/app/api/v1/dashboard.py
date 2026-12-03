@@ -63,7 +63,7 @@ def dashboard_operational(
 
 
 @router.post("/dashboard/refresh-live-spend", dependencies=[Depends(get_current_staff)])
-def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any]:
+def dashboard_refresh_live_spend(target_date: Optional[date] = None, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Làm mới nhanh chi tiêu & ngưỡng thanh toán từ Meta cho các TKQC LIVE đã gán khách."""
     from sqlalchemy import delete
     from app.models.app_setting import AppSetting
@@ -72,10 +72,10 @@ def dashboard_refresh_live_spend(db: Session = Depends(get_db)) -> dict[str, Any
 
     try:
         connector = build_job_connector(db)
-        res = sync_assigned_live_accounts_batch_insights(db, connector=connector)
+        res = sync_assigned_live_accounts_batch_insights(db, connector=connector, target_date=target_date)
         db.execute(delete(AppSetting).where(AppSetting.key.like("dashboard_frozen:%")))
         db.commit()
-        return {"ok": True, **res}
+        return {"ok": not res.get("failed_count"), **res}
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         return {

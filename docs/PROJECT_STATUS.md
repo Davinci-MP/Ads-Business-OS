@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Dashboard không mang chi tiêu qua nửa đêm VN — 2026-12-03
+
+- Xác định lỗi cộng raw `spend_today` chưa kiểm tra ngày và batch `date_preset(today)` bị gán vào ngày VN không đối chiếu date_start/date_stop. Ngày hiện tại trong Dashboard vốn đã là VN, không phải lỗi trực tiếp do `date.today()` UTC.
+- Batch dùng time_range cụ thể, chốt ngày trước HTTP; sync chỉ ghi số thuộc đúng kỳ, cập nhật timestamp spend sau xác minh. Dashboard dùng snapshot ngày đã xác minh, không lấy max với raw cache; trả UNVERIFIED khi raw không chứng minh được ngày. Token/Extension raw giữ nguyên làm backup.
+- Snapshot `META_API_DATED` append ở giờ lấy thật, lưu cả zero xác minh, idempotent khi số không đổi; legacy cùng kỳ chuyển UNVERIFIED khi thay thế, không xóa/sửa số cũ. Bỏ hai bản code snapshot/batch mock trùng lặp. Cache frozen v2; thêm target_date cho refresh để sửa ngày quá khứ mà không kéo lùi tổng tháng hiện tại. Không migration hoặc đổi công thức tài chính.
+- 93 test liên quan đạt: rollover 01:21, Dashboard, refresh HTTP, snapshot, đối soát, connector, Access Tier, import smoke, meta_sync, scheduler, Staff CRM; một cảnh báo Starlette/httpx đã có. Fixtures cô lập khách/FX/cache, bổ sung ngày Meta và tránh tái dùng ID khách đã bị xóa trong DB test chung. Không chạy full suite ngoài phạm vi hoặc ghi Meta/Sheets/Telegram thật.
+- Đã kiểm tra backup PostgreSQL ngoài repo trước phát hành; khóa SSH tạm thu hồi. Không thay biến Railway, chưa chạy thao tác sửa số liệu production thủ công. Hướng dẫn làm mới/xác minh riêng ngày 03/12 tại `docs/DASHBOARD_VN_DAY.md`.
+
 ## Guard ghi Meta và allowlist BM/TKQC — 2026-12-03
 
 - Thêm `ADSOS_META_WRITE_ALLOWLIST_IDS` mặc định rỗng, chuẩn hóa ID số/act_, loại trùng và từ chối cấu hình sai. Guard chung `core/meta_write.py` cho môi trường local/production + cờ ghi + account hoặc BM đích khớp; health OWNER thêm `allowlist_enabled/count`. Rỗng giữ phạm vi cũ, không thay nguồn Token/OAuth.

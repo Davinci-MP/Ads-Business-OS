@@ -16,7 +16,7 @@ from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
 from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
-from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SpendSnapshot
+from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SOURCE_META_API_DATED, SpendSnapshot
 from app.models.staff import StaffCustomerAssignment, StaffMember
 from app.models.team import StaffTeamAssignment, Team
 from app.models.telegram import TelegramBotConfig
@@ -216,7 +216,7 @@ def _customer_month_metrics(
         sub = select(SpendSnapshot.id.label("sid"), rn).where(
             SpendSnapshot.campaign_id.in_(c_ids),
             SpendSnapshot.data_status == DATA_VERIFIED,
-            SpendSnapshot.source == SOURCE_META_API,
+            SpendSnapshot.source.in_([SOURCE_META_API, SOURCE_META_API_DATED]),
         ).subquery()
         for snap in session.scalars(
             select(SpendSnapshot).join(sub, SpendSnapshot.id == sub.c.sid).where(sub.c.rn == 1)

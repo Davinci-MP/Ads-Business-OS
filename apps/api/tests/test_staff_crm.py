@@ -3,6 +3,7 @@
 import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -162,8 +163,9 @@ def test_staff_crm_tinh_hoa_hong_decimal_khach_moi_va_dong_bo_telegram_scope(db)
 
 
 def test_staff_crm_uu_tien_sheet_ky_va_fallback_synced_ad_account(db):
-    xinzhao = Customer(name="XINZHAO", fee_rate=Decimal("0.0400"), is_active=True)
-    fallback_cust = Customer(name="FALLBACK_SYNCED", fee_rate=Decimal("0.0400"), is_active=True)
+    # The shared test DB can contain orphan synced rows after other fixtures delete customers.
+    xinzhao = Customer(id=uuid4().int % 100_000_000 + 1_000_000_000, name="XINZHAO", fee_rate=Decimal("0.0400"), is_active=True)
+    fallback_cust = Customer(id=uuid4().int % 100_000_000 + 1_200_000_000, name="FALLBACK_SYNCED", fee_rate=Decimal("0.0400"), is_active=True)
     db.add_all([xinzhao, fallback_cust])
     db.flush()
 

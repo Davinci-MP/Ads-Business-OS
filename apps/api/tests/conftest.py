@@ -71,6 +71,27 @@ def db(engine):
         session.close()
 
 
+@pytest.fixture
+def isolated_dashboard_customers(db):
+    """Operational totals must not include committed customers left by unrelated tests."""
+    from app.models.app_setting import AppSetting
+    from app.services.app_settings import GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY
+    keys = [GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY]
+    original_fx = {row.key: row.encrypted_value for row in db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()}
+    db.query(AppSetting).filter(AppSetting.key.like("dashboard_frozen:%") | AppSetting.key.in_(keys)).delete(synchronize_session=False)
+    previous = {row.id: row.is_active for row in db.query(Customer).all()}
+    db.query(Customer).update({Customer.is_active: False}, synchronize_session=False)
+    db.commit()
+    yield
+    db.rollback()
+    db.query(AppSetting).filter(AppSetting.key.like("dashboard_frozen:%") | AppSetting.key.in_(keys)).delete(synchronize_session=False)
+    for key, value in original_fx.items():
+        db.merge(AppSetting(key=key, encrypted_value=value))
+    for row in db.query(Customer).all():
+        row.is_active = previous.get(row.id, False)
+    db.commit()
+
+
 def make_customer(session, name, **kwargs):
     customer = Customer(name=name, **kwargs)
     session.add(customer)

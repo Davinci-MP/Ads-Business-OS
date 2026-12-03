@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
+import pytest
+
+pytestmark = pytest.mark.usefixtures("isolated_dashboard_customers")
 
 from app.models.ad_account import AdAccount
 from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
@@ -153,10 +156,11 @@ def test_sync_assigned_live_accounts_fetches_missing_threshold_fallback(db):
     db.commit()
 
     class FakeConnector:
-        def get_batch_account_insights(self, act_ids, access_token=None, errors=None):
+        def get_batch_account_insights(self, act_ids, access_token=None, errors=None, target_date=None):
             return {
                 "888777666": {
                     "spend_today": Decimal("120000"),
+                    "spend_today_date_start": str(target_date), "spend_today_date_stop": str(target_date),
                     "spend_yesterday": None,
                     "spend_this_month": None,
                     "balance": Decimal("350000"),
@@ -225,11 +229,14 @@ def test_sync_assigned_accounts_includes_recently_die_account_spend(db):
     db.commit()
 
     class FakeDieInsightsConnector:
-        def get_batch_account_insights(self, act_ids, access_token=None, errors=None):
+        def get_batch_account_insights(self, act_ids, access_token=None, errors=None, target_date=None):
             assert "123123123" in act_ids
             return {
                 "123123123": {
                     "spend_today": Decimal("750000"),
+                    "spend_today_date_start": str(target_date), "spend_today_date_stop": str(target_date),
+                    "spend_yesterday_date_start": str(target_date - timedelta(days=1)), "spend_yesterday_date_stop": str(target_date - timedelta(days=1)),
+                    "spend_this_month_date_start": str(target_date.replace(day=1)), "spend_this_month_date_stop": str(target_date),
                     "spend_yesterday": Decimal("400000"),
                     "spend_this_month": Decimal("1150000"),
                     "balance": Decimal("200000"),
