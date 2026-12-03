@@ -16,6 +16,7 @@ Nguyên tắc bất biến:
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import date, timedelta
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from app.core.meta_proof import with_appsecret_proof
 
 from app.core.config import settings as _settings
 from app.core.meta_write import require_meta_write, writes_enabled
+from app.core.meta_dates import vn_now
 
 logger = logging.getLogger(__name__)
 
@@ -710,6 +712,7 @@ class MetaAdsConnector:
         *,
         access_token: Optional[str] = None,
         errors: Optional[list[str]] = None,
+        target_date: Optional[date] = None,
     ) -> dict[str, dict[str, Any]]:
         """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
         clean_ids = [
@@ -727,22 +730,27 @@ class MetaAdsConnector:
         ).strip()
         if not tok:
             return {}
+        day = target_date or vn_now().date()
+        periods = {"spend_today": (day, day), "spend_yesterday": (day - timedelta(days=1), day - timedelta(days=1)),
+                   "spend_this_month": (day.replace(day=1), day)}
+        def insight(field, alias):
+            since, until = periods[field]
+            window = json.dumps({"since": since.isoformat(), "until": until.isoformat()}, separators=(",", ":"))
+            return f"insights.time_range({window}){alias}{{spend,date_start,date_stop}}"
+        insight_fields = [insight("spend_today", ""), insight("spend_yesterday", ".as(insights_yesterday)"),
+                          insight("spend_this_month", ".as(insights_month)")]
         full_fields = ",".join([
             "currency",
             "balance",
             "adspaymentcycle{threshold_amount,next_billing_date}",
             "is_prepay_account",
-            "insights.date_preset(today){spend}",
-            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
-            "insights.date_preset(this_month).as(insights_month){spend}",
+            *insight_fields,
         ])
         fallback_fields = ",".join([
             "currency",
             "amount_spent",
             "balance",
-            "insights.date_preset(today){spend}",
-            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
-            "insights.date_preset(this_month).as(insights_month){spend}",
+            *insight_fields,
         ])
         out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(clean_ids), 50):
@@ -818,9 +826,16 @@ class MetaAdsConnector:
                     ("insights_month", "spend_this_month"),
                 ):
                     blk = item.get(src_field)
-                    if isinstance(blk, dict) and isinstance(blk.get("data"), list) and blk["data"]:
+                    if isinstance(blk, dict) and isinstance(blk.get("data"), list) and not blk["data"]:
+                        parsed[dst_field] = Decimal("0")
+                        parsed[f"{dst_field}_date_start"] = periods[dst_field][0].isoformat()
+                        parsed[f"{dst_field}_date_stop"] = periods[dst_field][1].isoformat()
+                    elif isinstance(blk, dict) and isinstance(blk.get("data"), list) and blk["data"]:
+                        data = blk["data"][0]
+                        parsed[f"{dst_field}_date_start"] = data.get("date_start")
+                        parsed[f"{dst_field}_date_stop"] = data.get("date_stop")
                         try:
-                            parsed[dst_field] = Decimal(str(blk["data"][0].get("spend") or "0"))
+                            parsed[dst_field] = Decimal(str(data["spend"])) if data.get("spend") is not None else None
                         except InvalidOperation:
                             pass
                 out[plain] = parsed
@@ -1293,127 +1308,8 @@ class MockMetaConnector:
             return None
         return dict(row)
 
-    def get_batch_account_insights(
-        self,
-        act_ids: list[str],
-        *,
-        access_token: Optional[str] = None,
-        errors: Optional[list[str]] = None,
-    ) -> dict[str, dict[str, Any]]:
-        """Lấy nhanh insights today/yesterday/this_month + balance + adspaymentcycle cho tối đa 50 TKQC/request qua /?ids=..."""
-        clean_ids = [
-            f"act_{str(a).replace('act_', '').strip()}"
-            for a in act_ids
-            if str(a or "").strip()
-        ]
-        if not clean_ids or self.mode == "mock":
-            return {}
-        tok = (
-            access_token
-            or getattr(self, "_default_token", None)
-            or (self._discovery_tokens[0] if getattr(self, "_discovery_tokens", None) else "")
-            or ""
-        ).strip()
-        if not tok:
-            return {}
-        full_fields = ",".join([
-            "currency",
-            "balance",
-            "adspaymentcycle{threshold_amount,next_billing_date}",
-            "is_prepay_account",
-            "insights.date_preset(today){spend}",
-            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
-            "insights.date_preset(this_month).as(insights_month){spend}",
-        ])
-        fallback_fields = ",".join([
-            "currency",
-            "amount_spent",
-            "balance",
-            "insights.date_preset(today){spend}",
-            "insights.date_preset(yesterday).as(insights_yesterday){spend}",
-            "insights.date_preset(this_month).as(insights_month){spend}",
-        ])
-        out: dict[str, dict[str, Any]] = {}
-        for i in range(0, len(clean_ids), 50):
-            chunk = clean_ids[i : i + 50]
-            payload: Optional[dict[str, Any]] = None
-            try:
-                payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": full_fields, "access_token": tok})
-            except Exception:
-                try:
-                    payload = self._graph_get_object("", {"ids": ",".join(chunk), "fields": fallback_fields, "access_token": tok})
-                except Exception:
-                    payload = None
-
-            if not isinstance(payload, dict):
-                # Fallback gọi từng tài khoản riêng lẻ để 1 TKQC lỗi không làm chết cả batch
-                payload = {}
-                for single_id in chunk:
-                    try:
-                        single_obj = self._graph_get_object(single_id, {"fields": full_fields, "access_token": tok})
-                        if isinstance(single_obj, dict):
-                            payload[single_id] = single_obj
-                            continue
-                    except Exception:
-                        pass
-                    try:
-                        single_obj = self._graph_get_object(single_id, {"fields": fallback_fields, "access_token": tok})
-                        if isinstance(single_obj, dict):
-                            payload[single_id] = single_obj
-                    except Exception as exc:
-                        logger.warning("get_batch_account_insights skip %s: %s", single_id, exc)
-                        if errors is not None:
-                            errors.append(f"{single_id.removeprefix('act_')}: {exc}")
-
-            for raw_key, item in payload.items():
-                if not isinstance(item, dict):
-                    continue
-                plain = str(raw_key).replace("act_", "").strip()
-                currency = str(item.get("currency") or "USD").upper()
-                parsed: dict[str, Any] = {
-                    "spend_today": None,
-                    "spend_yesterday": None,
-                    "spend_this_month": None,
-                    "balance": None,
-                    "threshold_amount": None,
-                    "is_prepay_account": bool(item.get("is_prepay_account", False)),
-                }
-                if item.get("balance") is not None:
-                    try:
-                        parsed["balance"] = _parse_meta_minor_amount(item["balance"], currency)
-                    except Exception:
-                        pass
-                cycle_data = item.get("adspaymentcycle")
-                cycle_item = None
-                if isinstance(cycle_data, list) and cycle_data:
-                    cycle_item = cycle_data[0]
-                elif isinstance(cycle_data, dict):
-                    cycle_item = (
-                        cycle_data["data"][0]
-                        if isinstance(cycle_data.get("data"), list) and cycle_data["data"]
-                        else cycle_data
-                    )
-                if isinstance(cycle_item, dict):
-                    if cycle_item.get("threshold_amount") is not None:
-                        try:
-                            parsed["threshold_amount"] = _parse_meta_minor_amount(cycle_item["threshold_amount"], currency)
-                        except Exception:
-                            pass
-                    if cycle_item.get("next_billing_date"):
-                        parsed["next_billing_date"] = str(cycle_item["next_billing_date"])
-                for src_field, dst_field in (
-                    ("insights", "spend_today"),
-                    ("insights_yesterday", "spend_yesterday"),
-                    ("insights_month", "spend_this_month"),
-                ):
-                    blk = item.get(src_field)
-                    if isinstance(blk, dict) and isinstance(blk.get("data"), list) and blk["data"]:
-                        try:
-                            parsed[dst_field] = Decimal(str(blk["data"][0].get("spend") or "0"))
-                        except InvalidOperation:
-                            pass
-                out[plain] = parsed
-        return out
+    def get_batch_account_insights(self, act_ids, *, access_token=None, errors=None, target_date=None):
+        return {}  # Mock asset scans do not claim verified live account-day insights.
 
     def get_single_account_billing_cycle(
         self,

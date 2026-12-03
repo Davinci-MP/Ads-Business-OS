@@ -32,7 +32,7 @@ from app.models import (
     SyncedAdAccount,
 )
 from app.models.campaign import RECOGNITION_CONFIRMED
-from app.models.spend import DATA_VERIFIED, SOURCE_META_API
+from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SOURCE_META_API_DATED
 
 logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -82,7 +82,7 @@ def build_customer_rows(db: Session, customer: Customer, report_date) -> tuple[l
             snapshot = db.scalar(select(SpendSnapshot).where(
                 SpendSnapshot.campaign_id == campaign.id,
                 SpendSnapshot.data_status == DATA_VERIFIED,
-                SpendSnapshot.source == SOURCE_META_API,
+                SpendSnapshot.source.in_([SOURCE_META_API, SOURCE_META_API_DATED]),
             ).order_by(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()).limit(1))
             if snapshot is None:
                 continue

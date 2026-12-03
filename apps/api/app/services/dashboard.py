@@ -20,7 +20,7 @@ from app.models import (
     DriftRecord, RemoteViaCommand, SpendSnapshot, SyncedAdAccount,
 )
 from app.models.campaign import RECOGNITION_CONFIRMED
-from app.models.spend import DATA_UNVERIFIED, DATA_VERIFIED, SOURCE_META_API
+from app.models.spend import DATA_UNVERIFIED, DATA_VERIFIED, SOURCE_META_API, SOURCE_META_API_DATED
 from app.services import treasury as treasury_service
 
 
@@ -396,7 +396,7 @@ def operational_dashboard(
         range_start, range_end = range_end, range_start
 
     is_past_range = range_end < today
-    frozen_key = f"dashboard_frozen:{range_start.isoformat()}:{range_end.isoformat()}"
+    frozen_key = f"dashboard_frozen:v2:{range_start.isoformat()}:{range_end.isoformat()}"
     if is_past_range and not force_refresh:
         from app.services.spend_reconciliation import _load_json_setting
 
@@ -404,7 +404,6 @@ def operational_dashboard(
         if isinstance(frozen, dict) and "metrics" in frozen:
             return {**frozen, "frozen_cache": True}
     includes_today = range_start <= today <= range_end
-    is_today_month = (range_start.year, range_start.month) <= (today.year, today.month) <= (range_end.year, range_end.month)
     start = date_from
     end = range_end
 
@@ -452,9 +451,8 @@ def operational_dashboard(
         clean_act = account.act_id.replace("act_", "").strip()
         ad_acc_id = act_to_ad_account_id.get(clean_act)
         is_live = (account.account_status == 1) or (str(account.status_dot or "").upper() == "LIVE")
-        has_today_spend = is_today_month and Decimal(str(account.spend_today or 0)) > 0
         has_month_snap = ad_acc_id is not None and ad_acc_id in month_active_ad_account_ids
-        if is_live or has_today_spend or has_month_snap:
+        if is_live or has_month_snap:
             assigned_pairs.append((account, customer))
 
     synced_by_act = {
@@ -512,7 +510,7 @@ def operational_dashboard(
     today_fee: dict[str, Decimal] = {}
     top_accounts: dict[tuple[str, str], dict[str, Any]] = {}
     breakdown_map: dict[tuple[str, str], dict[str, Any]] = {}
-    snapshot_today_by_act: dict[str, Decimal] = {}
+    dated_today_acts: set[str] = set()
     from app.services.app_settings import get_customer_fee_for_month, get_fx_rates_for_month
 
     for campaign in session.scalars(campaigns_query.order_by(Campaign.report_period_end, Campaign.id)).all():
@@ -531,10 +529,13 @@ def operational_dashboard(
         snapshot = session.scalar(select(SpendSnapshot).where(
             SpendSnapshot.campaign_id == campaign.id,
             SpendSnapshot.data_status == DATA_VERIFIED,
-            SpendSnapshot.source == SOURCE_META_API,
+            SpendSnapshot.source.in_([SOURCE_META_API, SOURCE_META_API_DATED]),
         ).order_by(SpendSnapshot.snapshot_at.desc(), SpendSnapshot.id.desc()).limit(1))
         if snapshot is None:
             continue
+        if (campaign.meta_campaign_id.startswith("daily_sync_") and campaign.report_period_end == today
+                and snapshot.source != SOURCE_META_API_DATED):
+            continue  # Legacy account-day rows have no verified Meta date provenance.
         currency = (snapshot.currency or synced.currency or "").upper()
         spend = Decimal(snapshot.spend_amount)
         fee_rate = (
@@ -549,7 +550,8 @@ def operational_dashboard(
         add_money(day["fee"], currency, fee)
         if range_start <= campaign.report_period_end <= range_end:
             if campaign.report_period_end == today:
-                snapshot_today_by_act[clean_act] = snapshot_today_by_act.get(clean_act, Decimal("0")) + spend
+                if snapshot.source == SOURCE_META_API_DATED:
+                    dated_today_acts.add(clean_act)
             add_money(today_spend, currency, spend)
             add_money(today_fee, currency, fee)
             key = (clean_act, currency)
@@ -574,49 +576,15 @@ def operational_dashboard(
             b_row["spend_native"] += spend
             b_row["fee_native"] += fee
 
-    # Bổ sung chi tiêu hôm nay trực tiếp từ SyncedAdAccount.spend_today nếu khoảng ngày bao gồm hôm nay
+    # Raw spend_today is an unversioned asset cache; only dated snapshots enter totals.
+    unverified_today = []
     if includes_today:
-        for synced, customer in assigned_pairs:
+        for synced, _ in assigned_pairs:
+            stamp = synced.last_report_synced_at
+            fresh = stamp and (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).astimezone(vn_tz).date() == today
             clean_act = synced.act_id.replace("act_", "").strip()
-            snap_today_dec = snapshot_today_by_act.get(clean_act, Decimal("0"))
-            spend_today_dec = Decimal(str(synced.spend_today or 0))
-            delta_today = spend_today_dec - snap_today_dec
-            if delta_today <= 0:
-                continue
-            currency = (synced.currency or "VND").upper()
-            fee_rate = (
-                Decimal(str(synced.service_fee_rate))
-                if synced.service_fee_rate is not None
-                else get_customer_fee_for_month(session, customer.id, today.strftime("%Y-%m"), customer.fee_rate)
-            )
-            fee_dec = delta_today * fee_rate
-            add_money(today_spend, currency, delta_today)
-            add_money(today_fee, currency, fee_dec)
-            today_iso = today.isoformat()
-            day = chart.setdefault(today_iso, {"spend": {}, "fee": {}})
-            add_money(day["spend"], currency, delta_today)
-            add_money(day["fee"], currency, fee_dec)
-            key = (clean_act, currency)
-            row = top_accounts.setdefault(key, {
-                "act_id": clean_act,
-                "account_name": synced.name,
-                "customer_name": customer.name,
-                "currency": currency,
-                "spend": Decimal("0"),
-            })
-            row["spend"] += delta_today
-            b_row = breakdown_map.setdefault(key, {
-                "customer_id": customer.id,
-                "customer_name": customer.name,
-                "meta_ad_account_id": clean_act,
-                "account_name": synced.name or clean_act,
-                "currency": currency,
-                "spend_native": Decimal("0"),
-                "fee_native": Decimal("0"),
-                "fee_rate": fee_rate,
-            })
-            b_row["spend_native"] += delta_today
-            b_row["fee_native"] += fee_dec
+            if synced.spend_today is not None and (not fresh or clean_act not in dated_today_acts):
+                unverified_today.append(clean_act)
 
     # Quy đổi spend_breakdown_accounts sang VND (Decimal + ROUND_HALF_UP) & đối chiếu nhanh Sheet
     periods: list[str] = []
@@ -773,6 +741,8 @@ def operational_dashboard(
         "date_from": range_start.isoformat(),
         "date_to": range_end.isoformat(),
         "frozen_cache": False,
+        "spend_data_status": "UNVERIFIED" if unverified_today else "VERIFIED",
+        "unverified_today_accounts": unverified_today,
         "meta_mode": meta_mode,
         "metrics": {
             "today_spend_by_currency": {key: str(value) for key, value in sorted(today_spend.items())},

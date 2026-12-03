@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import pytest
+
+pytestmark = pytest.mark.usefixtures("isolated_dashboard_customers")
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -564,7 +567,11 @@ def test_bridge_sync_yesterday_snapshot_shows_on_dashboard_date(db):
                     "currency": "USD",
                     "amount_spent": 75.0,
                     "spend_today": 25.0,
+                    "spend_today_date_start": str(datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()),
+                    "spend_today_date_stop": str(datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()),
                     "spend_yesterday": 50.0,
+                    "spend_yesterday_date_start": str(datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=1)),
+                    "spend_yesterday_date_stop": str(datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=1)),
                 }
             ],
         },
@@ -766,11 +773,14 @@ def test_batch_insights_sync_today_yesterday_this_month_and_reconcile(db, monkey
     db.commit()
 
     class FakeBatchConn:
-        def get_batch_account_insights(self, act_ids):
+        def get_batch_account_insights(self, act_ids, target_date=None, **kwargs):
             assert "9900000001" in act_ids
             return {
                 "9900000001": {
                     "spend_today": Decimal("500000"),
+                    "spend_today_date_start": str(target_date), "spend_today_date_stop": str(target_date),
+                    "spend_yesterday_date_start": str(target_date - timedelta(days=1)), "spend_yesterday_date_stop": str(target_date - timedelta(days=1)),
+                    "spend_this_month_date_start": str(target_date.replace(day=1)), "spend_this_month_date_stop": str(target_date),
                     "spend_yesterday": Decimal("300000"),
                     "spend_this_month": Decimal("800000"),
                 }

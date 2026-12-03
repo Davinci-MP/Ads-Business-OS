@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import pytest
+
+pytestmark = pytest.mark.usefixtures("isolated_dashboard_customers")
+from sqlalchemy import select
+from app.core.meta_dates import vn_now
 
 from app.core import security
 from app.core.config import settings
@@ -11,6 +16,13 @@ from app.services.daily_customer_report import run_daily_customer_report_job
 from app.services.dashboard import operational_dashboard
 from app.services.realtime_monitor import notify_customer_ad_account_changes
 from app.services.task_dispatcher import get_verified_customer
+from app.services.via_manager import upsert_daily_account_snapshot
+from app.models import Campaign, SpendSnapshot, AdAccount
+
+
+def _daily_insight(spend):
+    day = vn_now().date().isoformat()
+    return {"data": [{"spend": spend, "date_start": day, "date_stop": day}]}
 
 
 def test_operational_dashboard_uses_assigned_synced_accounts_only(db):
@@ -62,6 +74,9 @@ def test_operational_dashboard_uses_assigned_synced_accounts_only(db):
         threshold_amount=777777.0,
     )
     db.add_all([acc1, acc2, acc_unassigned])
+    for account in (acc1, acc2):
+        upsert_daily_account_snapshot(db, account, vn_now().date(), Decimal(str(account.spend_today)))
+        account.last_report_synced_at = datetime.now(timezone.utc)
     db.commit()
 
     try:
@@ -73,6 +88,10 @@ def test_operational_dashboard_uses_assigned_synced_accounts_only(db):
         assert Decimal(metrics["threshold_limit_by_currency"]["VND"]) == Decimal("200000")
         assert "5500000099" not in {row["act_id"] for row in res["top_accounts"]}
     finally:
+        camp_ids = db.scalars(select(Campaign.id).where(Campaign.customer_id == cust.id)).all()
+        db.query(SpendSnapshot).filter(SpendSnapshot.campaign_id.in_(camp_ids)).delete(synchronize_session=False)
+        db.query(Campaign).filter(Campaign.id.in_(camp_ids)).delete(synchronize_session=False)
+        db.query(AdAccount).filter(AdAccount.meta_ad_account_id.in_(["act_5500000001", "act_5500000002"])).delete(synchronize_session=False)
         db.delete(acc1)
         db.delete(acc2)
         db.delete(acc_unassigned)
@@ -349,7 +368,7 @@ def test_threshold_preserved_when_fallback_zero_and_batch_updates_threshold(db, 
                 "currency": "VND",
                 "balance": "1500000",
                 "adspaymentcycle": {"data": [{"threshold_amount": "7500000"}]},
-                "insights": {"data": [{"spend": "250000"}]},
+                "insights": _daily_insight("250000"),
             }
         },
     )
@@ -397,9 +416,9 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         if path == "act_9933000002":
             raise MetaAPIError("No permission", status_code=400, error_code=200)
         if path == "act_9933000001":
-            return {"currency": "VND", "balance": "50000", "insights": {"data": [{"spend": "120000"}]}}
+            return {"currency": "VND", "balance": "50000", "insights": _daily_insight("120000")}
         if path == "act_9933000003":
-            return {"currency": "VND", "balance": "70000", "insights": {"data": [{"spend": "230000"}]}}
+            return {"currency": "VND", "balance": "70000", "insights": _daily_insight("230000")}
         return {}
 
     monkeypatch.setattr(conn, "_graph_get_object", fake_graph_get_object)
@@ -412,7 +431,7 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         res = client.post("/api/v1/dashboard/refresh-live-spend")
         assert res.status_code == 200
         body = res.json()
-        assert body["ok"] is True
+        assert body["ok"] is False
         assert body["updated_count"] >= 2
         assert body["failed_count"] >= 1
 
@@ -492,6 +511,8 @@ def test_extension_bridge_sync_to_operational_dashboard_today(db):
                     "account_status": 1,
                     "currency": "VND",
                     "spend_today": 350000.0,
+                    "spend_today_date_start": str(vn_now().date()),
+                    "spend_today_date_stop": str(vn_now().date()),
                     "balance": 100000.0,
                     "threshold_amount": 500000.0,
                 }
@@ -551,9 +572,9 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         if path == "act_9933000002":
             raise MetaAPIError("No permission", status_code=400, error_code=200)
         if path == "act_9933000001":
-            return {"currency": "VND", "balance": "50000", "insights": {"data": [{"spend": "120000"}]}}
+            return {"currency": "VND", "balance": "50000", "insights": _daily_insight("120000")}
         if path == "act_9933000003":
-            return {"currency": "VND", "balance": "70000", "insights": {"data": [{"spend": "230000"}]}}
+            return {"currency": "VND", "balance": "70000", "insights": _daily_insight("230000")}
         return {}
 
     monkeypatch.setattr(conn, "_graph_get_object", fake_graph_get_object)
@@ -566,7 +587,7 @@ def test_batch_insights_resilient_when_one_account_raises_meta_400_and_refresh_r
         res = client.post("/api/v1/dashboard/refresh-live-spend")
         assert res.status_code == 200
         body = res.json()
-        assert body["ok"] is True
+        assert body["ok"] is False
         assert body["updated_count"] >= 2
         assert body["failed_count"] >= 1
 
