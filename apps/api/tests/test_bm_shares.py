@@ -642,3 +642,47 @@ def test_invite_without_id_or_link_fails_instead_of_empty_pending_accept(flow, m
     assert row["error_code"] == "META_INVITE_EMPTY"
     assert row["error_message"]
     assert row["business_user_id"] is None and row["invite_link"] is None
+
+
+def test_http_400_meta_error_preserves_code_subcode_and_message_without_token(flow, monkeypatch):
+    f = flow; f["state"]["member"] = False
+    act = f["body"]["ad_account_id"]
+
+    def handler(req):
+        if req.url.path.endswith(f"/act_{act}"):
+            return httpx.Response(200, json={"id": f"act_{act}", "account_status": 1, "business": {"id": "456"}, "user_tasks": ["MANAGE"]})
+        if req.url.path.endswith("/owned_ad_accounts"):
+            return httpx.Response(200, json={"data": []})
+        if req.url.path.endswith("/client_ad_accounts"):
+            return httpx.Response(200, json={"data": [{"id": f"act_{act}"}]})
+        if req.url.path.endswith("/business_users") and req.method == "POST":
+            return httpx.Response(400, json={
+                "error": {
+                    "message": "(#100) Invalid parameter fixture-token EAAFixtureSecretToken1234567890 fb_dtsg=secret_dtsg",
+                    "type": "OAuthException",
+                    "code": 100,
+                    "error_subcode": 1487390,
+                    "error_user_title": "Không thể mời email",
+                    "error_user_msg": "Email này không hợp lệ hoặc đã đạt giới hạn.",
+                    "fbtrace_id": "AbCdEf123456",
+                }
+            })
+        return httpx.Response(200, json={"data": []})
+
+    @contextmanager
+    def connector(*args, **kwargs):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            yield MetaBmShareConnector(MetaReviewConnector("fixture-token", client, lambda *args: None))
+
+    monkeypatch.setattr(service, "share_connector", connector)
+    row = create(f)
+    assert row["status"] == "FAILED"
+    assert row["error_code"] == "100"
+    msg = row["error_message"]
+    assert "HTTP=400" in msg and "code=100" in msg and "subcode=1487390" in msg and "fbtrace_id=AbCdEf123456" in msg
+    assert "(#100) Invalid parameter" in msg
+    assert "Không thể mời email" in msg
+    assert "Email này không hợp lệ hoặc đã đạt giới hạn." in msg
+    assert "fixture-token" not in msg
+    assert "EAAFixtureSecretToken1234567890" not in msg
+    assert "secret_dtsg" not in msg

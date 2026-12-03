@@ -106,15 +106,40 @@ class MetaBmShareConnector:
             method="DELETE", fields={"user" if mode == "email" else "business": target}, shape="write")
 
 
+def _meta_error_detail(error: MetaAPIError) -> str:
+    parts = []
+    for raw in (
+        getattr(error, "error_user_title", None),
+        getattr(error, "error_user_msg", None),
+        str(error),
+    ):
+        text = str(raw or "").strip()
+        if text and text not in parts:
+            parts.append(text)
+    return " — ".join(parts)
+
+
+def meta_error_tags(error: MetaAPIError) -> str:
+    tags = [f"HTTP={error.status_code}", f"code={error.error_code}"]
+    subcode = getattr(error, "error_subcode", None)
+    if subcode is not None:
+        tags.append(f"subcode={subcode}")
+    fbtrace_id = getattr(error, "fbtrace_id", None)
+    if fbtrace_id:
+        tags.append(f"fbtrace_id={fbtrace_id}")
+    return ", ".join(tags)
+
+
 def meta_error_message(error: MetaAPIError):
     code = error.error_code
+    detail = _meta_error_detail(error)
     if code in {4, 17, 32, 613, 80004, 80009} or error.status_code == 429:
-        return "Meta giới hạn tần suất. Yêu cầu được giữ lại; thử kiểm tra sau."
+        return f"Meta giới hạn tần suất ({detail}). Yêu cầu được giữ lại; thử kiểm tra sau." if detail else "Meta giới hạn tần suất. Yêu cầu được giữ lại; thử kiểm tra sau."
     if code in {10, 190, 200, 283} or error.status_code in {401, 403}:
-        return f"Meta từ chối quyền hoặc token hết hạn: {error}. Có thể chọn Extension Bridge dự phòng."
+        return f"Meta từ chối quyền hoặc token hết hạn: {detail}. Có thể chọn Extension Bridge dự phòng."
     if error.status_code == 400:
-        return "Meta từ chối tham số hoặc quyền BM (HTTP 400). Kiểm tra BM nguồn, email và quyền của token."
-    return "Meta chưa xác nhận kết quả. Không tự gửi lại lời mời; kiểm tra trạng thái trên Meta rồi bấm Kiểm tra lại."
+        return f"Meta từ chối tham số hoặc quyền BM (HTTP 400): {detail}. Kiểm tra BM nguồn, email và quyền của token."
+    return f"Meta chưa xác nhận kết quả: {detail}. Không tự gửi lại lời mời; kiểm tra trạng thái trên Meta rồi bấm Kiểm tra lại."
 
 
 class BmShareValidationError(ValueError):

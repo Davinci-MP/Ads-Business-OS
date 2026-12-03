@@ -68,12 +68,16 @@ def _default_api_version() -> str:
 
 
 def redact_sensitive(text: str) -> str:
-    """Loại bỏ access_token và appsecret_proof khỏi chuỗi log/error."""
+    """Loại bỏ access_token, appsecret_proof và fb_dtsg khỏi chuỗi log/error."""
     if not text:
         return ""
     text = re.sub(r'(access_token=)[^&"\'\s]+', r'\1[REDACTED]', text)
     text = re.sub(r'(appsecret_proof=)[^&"\'\s]+', r'\1[REDACTED]', text)
+    text = re.sub(r'(fb_dtsg=)[^&"\'\s]+', r'\1[REDACTED]', text)
     text = re.sub(r'("access_token"\s*:\s*")[^"]+(")', r'\1[REDACTED]\2', text)
+    text = re.sub(r'("fb_dtsg"\s*:\s*")[^"]+(")', r'\1[REDACTED]\2', text)
+    text = re.sub(r'(Bearer\s+)[A-Za-z0-9._-]+', r'\1[REDACTED]', text)
+    text = re.sub(r'\bEAA[A-Za-z0-9]{16,}\b', '[REDACTED]', text)
     return text
 
 
@@ -105,11 +109,25 @@ def encrypt_meta_token(token: str) -> str:
 class MetaAPIError(Exception):
     """Lỗi từ Meta Graph API hoặc cấu hình connector."""
 
-    def __init__(self, message: str, *, status_code: Optional[int] = None, error_code: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        error_code: Optional[int] = None,
+        error_subcode: Optional[int] = None,
+        error_user_title: Optional[str] = None,
+        error_user_msg: Optional[str] = None,
+        fbtrace_id: Optional[str] = None,
+    ) -> None:
         sanitized = redact_sensitive(message)
         super().__init__(sanitized)
         self.status_code = status_code
         self.error_code = error_code
+        self.error_subcode = error_subcode
+        self.error_user_title = redact_sensitive(error_user_title) if error_user_title else None
+        self.error_user_msg = redact_sensitive(error_user_msg) if error_user_msg else None
+        self.fbtrace_id = redact_sensitive(fbtrace_id) if fbtrace_id else None
 
 
 class MetaAuthError(MetaAPIError):

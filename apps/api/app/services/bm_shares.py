@@ -12,7 +12,7 @@ from sqlalchemy import or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.connectors.meta import MetaAPIError
-from app.connectors.meta_bm_share import BmShareValidationError, MetaBmShareConnector, meta_error_message, safe_invite_link
+from app.connectors.meta_bm_share import BmShareValidationError, MetaBmShareConnector, meta_error_message, meta_error_tags, safe_invite_link
 from app.connectors.meta_review import MetaReviewConnector
 from app.connectors.telegram import TelegramAPIError, TelegramDeliveryPaused
 from app.core.config import settings
@@ -89,7 +89,7 @@ def share_connector(db, row, staff, *, revoke=False):
                         graph.assert_oauth_access(row.business_id)
                     graph.assert_account(aid, row.business_id, live=not revoke)
                 except (ValueError, MetaAPIError) as exc:
-                    message = meta_error_message(exc) + f" HTTP={exc.status_code}, code={exc.error_code}." if isinstance(exc, MetaAPIError) else str(exc)
+                    message = f"{meta_error_message(exc)} {meta_error_tags(exc)}." if isinstance(exc, MetaAPIError) else str(exc)
                     code = str(exc.error_code or exc.status_code or "META_ACCESS") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "META_ACCESS")
                     failures.append((code, f"VIA #{via.id} ({source}): {message}"))
                     if isinstance(exc, MetaAPIError) and (exc.status_code == 429 or exc.error_code in {4, 17, 32, 613, 80004, 80009} or exc.status_code is None):
@@ -361,7 +361,7 @@ def process(db, request_id, graph, *, revoke=False):
             row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN")
             if exc.status_code in {401, 403} and exc.error_code not in {10, 190, 200, 283}:
                 row.error_code = str(exc.status_code)
-            row.error_message = f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} HTTP={exc.status_code}, code={exc.error_code}."
+            row.error_message = f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} {meta_error_tags(exc)}."
             if exc.status_code in {400, 401, 403} and row.phase == "INVITE_ATTEMPTED":
                 row.phase = "NEW"
         elif isinstance(exc, httpx.HTTPError):
