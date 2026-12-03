@@ -17,13 +17,14 @@ def safe_invite_link(value):
 class MetaBmShareConnector:
     def __init__(self, graph: MetaReviewConnector):
         self.graph = graph
+        self.graph.include_error_details = True
 
     def assert_account(self, account, business, *, live=True):
         info = self.graph.request("account", f"act_{account}", fields={"fields": "id,account_status,user_tasks,business{id}"}, shape="created")
         status = str(info.get("account_status") or "UNKNOWN")
-        if live and status not in {"1", "3"}:
-            label = {"2": "DISABLED/Die", "7": "PENDING_RISK_REVIEW", "9": "IN_GRACE_PERIOD", "100": "PENDING_CLOSURE", "101": "CLOSED"}.get(status, "không hợp lệ")
-            raise BmShareValidationError("ACCOUNT_STATUS_UNVERIFIED" if status == "UNKNOWN" else "ACCOUNT_STATUS", f"TKQC {account}: account_status={status} ({label}); chỉ cấp quyền khi ACTIVE=1 hoặc UNSETTLED=3 (Cần thanh toán).")
+        warnings = []
+        if status != "1":
+            warnings.append(f"account_status={status}; Meta quyết định có cho phép chia sẻ hay không.")
         owner = str((info.get("business") or {}).get("id") or "")
         relation = "owned" if owner == business else None
         if relation is None:
@@ -45,10 +46,10 @@ class MetaBmShareConnector:
                     f"TKQC {account}: BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}; {reason}.")
         tasks = info.get("user_tasks")
         if not isinstance(tasks, list):
-            raise BmShareValidationError("MANAGE_UNVERIFIED", f"TKQC {account}: Meta không trả user_tasks; chưa xác minh được MANAGE của token trên BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}, quan hệ={relation}.")
-        if "MANAGE" not in tasks:
-            raise BmShareValidationError("MISSING_MANAGE", f"TKQC {account}: token không có MANAGE; user_tasks={','.join(str(t) for t in tasks) or 'rỗng'}, BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}, quan hệ={relation}.")
-        return {**info, "owner_business_id": owner or (business if relation == "owned" else ""), "source_relation": relation}
+            warnings.append("Meta không trả user_tasks; chưa xác minh được MANAGE.")
+        elif "MANAGE" not in tasks:
+            warnings.append(f"Chưa xác minh được MANAGE; user_tasks={','.join(str(t) for t in tasks) or 'rỗng'}.")
+        return {**info, "owner_business_id": owner or (business if relation == "owned" else ""), "source_relation": relation, "warnings": warnings}
 
     def _contains(self, path, target):
         params = {"fields": "id", "limit": "100"}
@@ -110,7 +111,7 @@ def meta_error_message(error: MetaAPIError):
     if code in {4, 17, 32, 613, 80004, 80009} or error.status_code == 429:
         return "Meta giới hạn tần suất. Yêu cầu được giữ lại; thử kiểm tra sau."
     if code in {10, 190, 200, 283} or error.status_code in {401, 403}:
-        return "Meta từ chối quyền hoặc token hết hạn. Kiểm tra OAuth/quyền quản lý BM, hoặc chọn Extension Bridge."
+        return f"Meta từ chối quyền hoặc token hết hạn: {error}. Có thể chọn Extension Bridge dự phòng."
     if error.status_code == 400:
         return "Meta từ chối tham số hoặc quyền BM (HTTP 400). Kiểm tra BM nguồn, email và quyền của token."
     return "Meta chưa xác nhận kết quả. Không tự gửi lại lời mời; kiểm tra trạng thái trên Meta rồi bấm Kiểm tra lại."

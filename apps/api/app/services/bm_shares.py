@@ -90,10 +90,8 @@ def share_connector(db, row, staff, *, revoke=False):
                     graph.assert_account(aid, row.business_id, live=not revoke)
                 except (ValueError, MetaAPIError) as exc:
                     message = meta_error_message(exc) + f" HTTP={exc.status_code}, code={exc.error_code}." if isinstance(exc, MetaAPIError) else str(exc)
-                    failures.append((getattr(exc, "code", "META_ACCESS"), f"VIA #{via.id} ({source}): {message}"))
-                    if getattr(exc, "code", None) == "ACCOUNT_STATUS":
-                        failures = failures[-1:]
-                        break
+                    code = str(exc.error_code or exc.status_code or "META_ACCESS") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "META_ACCESS")
+                    failures.append((code, f"VIA #{via.id} ({source}): {message}"))
                     if isinstance(exc, MetaAPIError) and (exc.status_code == 429 or exc.error_code in {4, 17, 32, 613, 80004, 80009} or exc.status_code is None):
                         break
                     continue
@@ -119,7 +117,9 @@ def serialize(db, row):
     return {name: getattr(row, name) for name in (
         "id", "customer_id", "business_id", "share_mode", "target_value", "role", "tasks", "business_user_id",
         "invite_link", "status", "error_code", "error_message", "attempts", "created_by", "created_at", "updated_at", "completed_at")
-    } | {"ad_account_id": account.meta_ad_account_id.removeprefix("act_"), "via_id": row.via_id}
+    } | {"ad_account_id": account.meta_ad_account_id.removeprefix("act_"), "via_id": row.via_id,
+         "backup_available": row.status == "FAILED" and row.phase in {"NEW", "ASSIGN_ATTEMPTED"}
+         and row.error_code in {"10", "190", "200", "283", "401", "403", "MISSING_SCOPES", "BM_ACCESS"}}
 
 
 def _ownership(db, row, *, lock=False):
@@ -254,15 +254,9 @@ def process(db, request_id, graph, *, revoke=False):
         account = db.get(AdAccount, row.ad_account_id)
         act = account.meta_ad_account_id.removeprefix("act_")
         verified = graph.assert_account(act, row.business_id, live=not revoke)
-        if isinstance(verified, dict) and str(verified.get("owner_business_id") or "").isdigit():
-            synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"]))).all()
-            if len(synced_rows) == 1:
-                synced = synced_rows[0]
-                synced.owner_bm_id = verified["owner_business_id"]
-                if not synced.bm_id and verified["source_relation"] == "owned":
-                    synced.bm_id = verified["owner_business_id"]
-            if not account.business_manager_id:
-                account.business_manager_id = verified["owner_business_id"]
+        if isinstance(verified, dict) and verified.get("warnings"):
+            log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_PRECHECK_WARNING",
+                target_account_ids=[act], detail=f"request:{row.id}:business:{row.business_id}:" + " | ".join(verified["warnings"]))
         if revoke:
             shared_grant = db.scalar(select(BmShareRequest.id).where(
                 BmShareRequest.ad_account_id == row.ad_account_id, BmShareRequest.id != row.id,
@@ -323,12 +317,23 @@ def process(db, request_id, graph, *, revoke=False):
                         row.error_code = "INVITE_UNCONFIRMED"
                         row.error_message = "Chưa xác nhận được lời mời trước đó trên Meta. Không tự gửi lại để tránh trùng; kiểm tra Business Settings."
                     _notice(db, row, customer, False)
+        if isinstance(verified, dict) and str(verified.get("owner_business_id") or "").isdigit():
+            synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"]))).all()
+            if len(synced_rows) == 1:
+                synced = synced_rows[0]
+                synced.owner_bm_id = verified["owner_business_id"]
+                if not synced.bm_id:
+                    synced.bm_id = row.business_id
+            if not account.business_manager_id:
+                account.business_manager_id = row.business_id
         row.updated_at = utcnow()
         log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_STATUS", target_account_ids=[act], detail=f"request:{row.id}:{row.status}")
         db.commit()
     except (MetaAPIError, ValueError, AccountError) as exc:
         row.status = "FAILED" if row.status != "ASSIGNED" else row.status
         row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "VALIDATION")
+        if isinstance(exc, MetaAPIError) and exc.status_code in {401, 403} and exc.error_code not in {10, 190, 200, 283}:
+            row.error_code = str(exc.status_code)
         row.error_message = (f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} HTTP={exc.status_code}, code={exc.error_code}."
                              if isinstance(exc, MetaAPIError) else str(exc))
         if isinstance(exc, MetaAPIError) and exc.status_code in {400, 401, 403} and row.phase == "INVITE_ATTEMPTED":

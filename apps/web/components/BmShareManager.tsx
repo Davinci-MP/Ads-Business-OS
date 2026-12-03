@@ -6,11 +6,12 @@ type Ref = { id: number; name: string };
 type BM = { bm_id: string; name: string };
 type Request = { id: number; customer_id: number; ad_account_id: string; business_id: string; target_value: string;
   share_mode: "email" | "partner_bm"; status: string; invite_link: string | null; tasks: string[];
-  attempts: number; error_message: string | null; created_at: string };
+  attempts: number; error_message: string | null; backup_available: boolean; created_at: string };
+export type BmShareBackup = { businessId: string; accountIds: string[]; email: string; customerId: number; tasks: string[]; error: string | null };
 const labels: Record<string, string> = { PENDING_ACCEPT: "Chờ Accept", ASSIGNED: "Đã cấp quyền", FAILED: "Thất bại", REVOKED: "Đã thu hồi", EXPIRED: "Hết hạn" };
 
 export function BmShareManager({ accountIds = [], sourceBm = "", customers: initialCustomers, bms: initialBms, onBridge }: {
-  accountIds?: string[]; sourceBm?: string; customers?: Ref[]; bms?: BM[]; onBridge?: () => void;
+  accountIds?: string[]; sourceBm?: string; customers?: Ref[]; bms?: BM[]; onBridge?: (backup?: BmShareBackup) => void;
 }) {
   const [customers, setCustomers] = useState<Ref[]>(initialCustomers || []);
   const [bms, setBms] = useState<BM[]>(initialBms || []);
@@ -46,6 +47,7 @@ export function BmShareManager({ accountIds = [], sourceBm = "", customers: init
   const fallback = onBridge || (() => { window.location.href = "/accounts?share=bridge"; });
   return <section className="space-y-4 text-sm">
     <p>Email BM sẽ mời khách vào BM nguồn, sau đó tự gán TKQC khi khách Accept. Lời mời chờ tối đa 72 giờ.</p>
+    <p className="text-xs opacity-75">TKQC thuộc BM nguồn qua owned/client đều có thể gửi lệnh, kể cả Cần thanh toán hoặc DIE. Trạng thái và user_tasks chỉ là cảnh báo; Meta quyết định quyền thực tế.</p>
     <form className="space-y-3" onSubmit={event => {
       event.preventDefault(); void action(async () => {
         const accounts = [...new Set(ids.split(/[\s,;]+/).map(id => id.replace(/^act_/, "")).filter(Boolean))];
@@ -96,6 +98,12 @@ export function BmShareManager({ accountIds = [], sourceBm = "", customers: init
       <tbody>{rows.map(row => <tr key={row.id} className="border-t"><td className="p-2 font-mono tabular-nums">{row.ad_account_id}<br />BM {row.business_id}</td>
         <td className="p-2">{customers.find(c => c.id === row.customer_id)?.name || `Khách #${row.customer_id}`}<br />{row.target_value}<br />{row.tasks.join(", ")}</td><td className="p-2"><strong>{labels[row.status] || row.status}</strong><br />Lượt xử lý: {row.attempts}{row.error_message && <p className="text-rose-600">{row.error_message}</p>}</td>
         <td className="space-y-1 p-2">{["PENDING_ACCEPT", "FAILED"].includes(row.status) && <button type="button" className="btn" disabled={busy} onClick={() => void action(async () => { const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/verify`, {}); setNotice(labels[r.status]); if(r.error_message) setError(r.error_message); })}>Kiểm tra lại</button>}
+          {row.backup_available && row.share_mode === "email" && onBridge && <button type="button" className="btn" disabled={busy} onClick={() => {
+            if (rows.some(other => other.status === "PENDING_ACCEPT" && other.business_id === row.business_id && other.target_value === row.target_value)) {
+              setError("Có lời mời đang chờ Accept cho email/BM này. Kiểm tra trên Meta trước khi chuyển kênh."); return;
+            }
+            onBridge({ businessId: row.business_id, accountIds: [row.ad_account_id], email: row.target_value, customerId: row.customer_id, tasks: row.tasks, error: row.error_message });
+          }}>Dùng Extension dự phòng</button>}
           {row.invite_link && <button type="button" className="btn" onClick={() => void navigator.clipboard.writeText(row.invite_link!).then(() => setNotice("Đã copy link mời.")).catch(() => setError("Không sao chép được link."))}>Copy link mời</button>}
           {row.status !== "REVOKED" && <button type="button" className="btn text-rose-600" disabled={busy} onClick={() => { if(window.confirm(`Thu hồi quyền TKQC ${row.ad_account_id} của ${row.target_value}?`)) void action(async () => { const r = await postJson<Request>(`/ad-accounts/share-bm/${row.id}/revoke`, {}); setNotice(labels[r.status]); if(r.error_message) setError(r.error_message); }); }}>Thu hồi</button>}
         </td></tr>)}</tbody></table>{!rows.length && <p>Chưa có yêu cầu phù hợp.</p>}</div>

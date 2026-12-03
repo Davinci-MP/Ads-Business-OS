@@ -257,3 +257,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-073 | Chủ dự án yêu cầu bot tiếp nhận email/ID TKQC trong nhóm map duy nhất một khách active, chỉ giữ tài khoản hợp lệ đang gán đúng khách, lưu đề xuất chờ duyệt và gửi thẻ Admin 1-click. Xác nhận bổ sung: Leader phải có hồ sơ nhân viên CRM active liên kết tài khoản vận hành active, phụ trách đúng Team với quyền quản lý toàn Team; OWNER/ADMIN duyệt toàn bộ. Không dùng danh sách Leader đối tác gửi bill làm quyền duyệt. Callback xác thực from.id, chống bấm đúp, gọi service Email BM PR #47 và tuân thủ guard PR #48; không bật ghi thật khi deploy hoặc gửi lời mời thật trong kiểm thử. Giữ Token/Extension backup và ID hiển thị số thuần. |
+
+## Đã duyệt — 2026-12-03: pre-check Share BM chỉ cảnh báo trạng thái/quyền
+
+| Mã | Quyết định |
+|---|---|
+| D-074 | Chủ dự án yêu cầu trên nền PR #51: TKQC thuộc owned_ad_accounts hoặc client_ad_accounts của BM nguồn vẫn được gửi lệnh share khi Meta thiếu user_tasks/MANAGE hoặc account_status khác 1 (kể cả Cần thanh toán/DIE). Những trường này chỉ là metadata/cảnh báo; Meta quyết định quyền khi thực thi. Giữ quan hệ client/BM quản lý, owner_bm_id tách riêng. OAuth bị từ chối quyền được dùng Token dự phòng hoặc trả tùy chọn Extension backup kèm lỗi gốc. Không tự bật ghi thật, không đổi guard môi trường/allowlist hoặc quy tắc phân công khách trong CRM. |

@@ -47,10 +47,11 @@ def graph_money(amount: Decimal, currency: str, *, minor_units: bool) -> str:
 
 
 class MetaReviewConnector:
-    def __init__(self, token: str, client: httpx.Client, observe: Observation) -> None:
+    def __init__(self, token: str, client: httpx.Client, observe: Observation, *, include_error_details: bool = False) -> None:
         self.token = token
         self.client = client
         self.observe = observe
+        self.include_error_details = include_error_details
 
     def request(
         self, operation: str, path: str, *, method: str = "GET",
@@ -60,6 +61,7 @@ class MetaReviewConnector:
         fields = with_appsecret_proof(fields, credential) or {}
         options = {"data": fields} if method == "POST" else {"params": fields}
         status = code = None
+        message = "Meta không xác nhận yêu cầu."
         ok = False
         try:
             response = self.client.request(
@@ -70,6 +72,12 @@ class MetaReviewConnector:
             body = response.json()
             if isinstance(body, dict):
                 error = body.get("error")
+                if self.include_error_details and isinstance(error, dict) and isinstance(error.get("message"), str):
+                    message = error["message"].replace(credential, "[REDACTED]")
+                    proof = fields.get("appsecret_proof")
+                    if proof:
+                        message = message.replace(str(proof), "[REDACTED]")
+                    message = message[:2000]
                 if isinstance(error, dict) and type(error.get("code")) is int:
                     code = error["code"]
                 valid = (
@@ -84,7 +92,7 @@ class MetaReviewConnector:
             pass
         finally:
             self.observe(operation, ok, status, code)
-        raise MetaAPIError("Meta không xác nhận yêu cầu.", status_code=status, error_code=code)
+        raise MetaAPIError(message, status_code=status, error_code=code)
 
     def list(self, operation: str, asset_id: str = "", *, after: str | None = None) -> dict[str, Any]:
         path, fields = READS[operation]
