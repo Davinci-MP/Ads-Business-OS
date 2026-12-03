@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import or_, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.connectors.meta import MetaAPIError
 from app.connectors.meta_bm_share import BmShareValidationError, MetaBmShareConnector, meta_error_message, meta_error_tags, safe_invite_link
@@ -20,7 +20,7 @@ from app.core.meta_write import require_meta_write, writes_enabled
 from app.core.security import log_staff_action
 from app.db import SessionLocal
 from app.models.ad_account import AdAccount, AdAccountAssignment
-from app.models.app_setting import AppSetting
+from app.models.app_setting import AppSetting, hashed_setting_key
 from app.models.bm_share import BmShareRequest
 from app.models.customer import Customer, utcnow
 from app.models.finance import TelegramOutbox
@@ -107,7 +107,12 @@ def share_connector(db, row, staff, *, revoke=False):
                 raise BmShareValidationError(failures[0][0] if failures else "NO_TOKEN",
                     f"TKQC {aid}, BM nguồn={row.business_id}, BM DB={db_bm or 'chưa có'}, BM sở hữu DB={owner or 'chưa có'}: không tìm thấy token đủ quyền sau {len(seen)} ứng viên. {details}")
             yield chosen
+        except SQLAlchemyError as exc:
+            db.rollback()
+            raise BmShareValidationError("DATABASE_ERROR", "Không lưu được yêu cầu chia sẻ vào DB; đã rollback. Kiểm tra cấu hình database trước khi thử lại.") from exc
         finally:
+            if not db.is_active:
+                db.rollback()
             for event in events:
                 record_call(db, staff, *event)
 
@@ -191,7 +196,11 @@ def _notice(db, row, customer, assigned):
 
 
 def _email_lock(db, business, target):
-    key = "BM_SHARE_EMAIL:" + sha256(f"{business}:{target}".encode()).hexdigest()
+    key = hashed_setting_key("BM_SHARE_EMAIL:", f"{business}:{target}")
+    legacy = db.get(AppSetting, "BM_SHARE_EMAIL:" + sha256(f"{business}:{target}".encode()).hexdigest(), populate_existing=True)
+    previous = decrypt_via_credentials(legacy.encrypted_value) if legacy else {}
+    if previous.get("until") and previous["until"] > utcnow().isoformat():
+        return None
     existing = db.get(AppSetting, key, populate_existing=True)
     current = decrypt_via_credentials(existing.encrypted_value) if existing else {}
     if current.get("until") and current["until"] > utcnow().isoformat():
@@ -237,13 +246,15 @@ def process(db, request_id, graph, *, revoke=False):
     guard(request_target_ids(db, row))
     if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
         return row
-    claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
-        BmShareRequest.status == row.status,
-        or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
-        .values(processing_at=utcnow(), attempts=BmShareRequest.attempts + 1))
-    db.commit()
-    if claimed.rowcount != 1:
-        return db.get(BmShareRequest, request_id, populate_existing=True)
+    # Local cancellation must not wait for a lease left behind by a timed-out worker.
+    if not (revoke and row.status == "PENDING_ACCEPT"):
+        claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
+            BmShareRequest.status == row.status,
+            or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
+            .values(processing_at=utcnow(), attempts=BmShareRequest.attempts + 1))
+        db.commit()
+        if claimed.rowcount != 1:
+            return db.get(BmShareRequest, request_id, populate_existing=True)
     lock = None
     try:
         db.refresh(row)
@@ -257,6 +268,7 @@ def process(db, request_id, graph, *, revoke=False):
         if revoke and row.status == "PENDING_ACCEPT":
             verified = None
             row.status = "REVOKED"; row.active_key = None; row.completed_at = utcnow()
+            row.processing_at = None
             row.error_code = None
             row.error_message = ("Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings."
                                  if row.share_mode == "email" else None)
@@ -371,7 +383,12 @@ def process(db, request_id, graph, *, revoke=False):
             row.error_code = getattr(exc, "code", "VALIDATION")
             row.error_message = str(exc)
         db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
     finally:
+        if not db.is_active:
+            db.rollback()
         row.processing_at = None
         if lock:
             db.execute(update(AppSetting).where(AppSetting.key == lock[0], AppSetting.encrypted_value == lock[1])

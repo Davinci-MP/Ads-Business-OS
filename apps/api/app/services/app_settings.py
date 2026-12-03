@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR, _parse_service_account_json
-from app.models.app_setting import AppSetting
+from app.models.app_setting import AppSetting, hashed_setting_key
 
 logger = logging.getLogger(__name__)
 
@@ -1115,6 +1115,11 @@ UI_PREFERENCES_KEY_PREFIX = "UI_PREFERENCES:"
 GLOBAL_FX_RATES_KEY = "UI_GLOBAL_FX_RATES"
 
 
+def ui_preferences_key(user_key: str) -> str:
+    key = f"{UI_PREFERENCES_KEY_PREFIX}{user_key}"
+    return key if len(key) <= 64 else hashed_setting_key(UI_PREFERENCES_KEY_PREFIX, user_key)
+
+
 def get_fx_rates(session: Session) -> dict[str, float]:
     """Đọc tỷ giá quy đổi ngoại tệ -> VND (mặc định USD=25450, EUR=27200, GBP=32100, THB=740)."""
     rates = dict(DEFAULT_FX_RATES)
@@ -1148,7 +1153,9 @@ def get_ui_preferences(session: Session, user_key: str = "default") -> dict[str,
         "staff_month": "",
         "filters": {},
     }
-    row = session.get(AppSetting, f"{UI_PREFERENCES_KEY_PREFIX}{user_key}")
+    row = session.get(AppSetting, ui_preferences_key(user_key))
+    if row is None and len(f"{UI_PREFERENCES_KEY_PREFIX}{user_key}") > 64:
+        row = session.get(AppSetting, f"{UI_PREFERENCES_KEY_PREFIX}{user_key}")
     if row is not None and row.encrypted_value:
         try:
             loaded = json.loads(_decrypt(row.encrypted_value))
@@ -1212,7 +1219,7 @@ def update_ui_preferences(
         "staff_month": current["staff_month"],
         "filters": current["filters"],
     }
-    pref_key = f"{UI_PREFERENCES_KEY_PREFIX}{user_key}"
+    pref_key = ui_preferences_key(user_key)
     token = _encrypt(json.dumps(pref_payload))
     row = session.get(AppSetting, pref_key)
     if row is None:

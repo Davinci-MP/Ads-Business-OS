@@ -15,7 +15,7 @@ from app.connectors.meta import MetaAPIError
 from app.connectors.meta_review import MetaReviewConnector
 from app.core.config import settings
 from app.db import SessionLocal
-from app.models.app_setting import AppSetting
+from app.models.app_setting import AppSetting, hashed_setting_key
 from app.models.customer import utcnow
 from app.models.staff import StaffUser
 from app.models.via import ViaProfile
@@ -75,13 +75,12 @@ def oauth_sources(db):
 
 
 def cooldown_key(token, account):
-    fingerprint = hashlib.sha256(token.encode()).hexdigest()
-    return f"META_TIER_COOLDOWN:{fingerprint}:{account}"
+    return hashed_setting_key("META_TIER_COOLDOWN:", f"{token}:{account}")
 
 
 def cooling(db, token, account):
     for target in ("*", account):
-        value = read(db, cooldown_key(token, target))
+        value = read(db, cooldown_key(token, target)) or read(db, f"META_TIER_COOLDOWN:{hashlib.sha256(token.encode()).hexdigest()}:{target}")
         if value.get("until") and datetime.fromisoformat(value["until"]) > utcnow():
             return True
     return False

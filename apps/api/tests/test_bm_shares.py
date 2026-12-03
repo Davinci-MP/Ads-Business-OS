@@ -686,3 +686,189 @@ def test_http_400_meta_error_preserves_code_subcode_and_message_without_token(fl
     assert "fixture-token" not in msg
     assert "EAAFixtureSecretToken1234567890" not in msg
     assert "secret_dtsg" not in msg
+
+
+@pytest.mark.parametrize("lock_minutes", [0, 14, 16, -5])
+@pytest.mark.parametrize("business_user_id", [None, "999"])
+def test_revoke_pending_bypasses_processing_lease(flow, monkeypatch, lock_minutes, business_user_id):
+    f = flow; f["state"]["member"] = False
+    created = create(f)
+    row = f["db"].get(BmShareRequest, created["id"])
+    before = utcnow() - timedelta(days=1)
+    row.business_user_id = business_user_id
+    row.processing_at = utcnow() - timedelta(minutes=lock_minutes)
+    row.updated_at = before
+    row.attempts = 7
+    f["db"].commit()
+    calls_before = len(f["calls"])
+    monkeypatch.setattr(service, "share_connector", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("pending revoke must not call Meta")))
+    response = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "REVOKED", response.text
+    f["db"].refresh(row)
+    assert row.status == "REVOKED" and row.active_key is None and row.processing_at is None
+    assert row.completed_at > before and row.updated_at >= row.completed_at
+    assert row.attempts == 7 and len(f["calls"]) == calls_before
+    again = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert again.status_code == 200 and again.json()["status"] == "REVOKED"
+    assert again.json()["updated_at"] == response.json()["updated_at"]
+    history = f["client"].get(f["base"], params={"customer_id": f["customer"].id}).json()
+    assert next(item for item in history["items"] if item["id"] == row.id)["status"] == "REVOKED"
+
+
+@pytest.mark.parametrize("size", [1, 32, 254, 1000])
+def test_generated_setting_keys_fit_legacy_limit(flow, size):
+    from app.models.app_setting import AppSetting, hashed_setting_key
+    from app.services.app_settings import ui_preferences_key, REGISTRY
+    from app.services.meta_access_tier import cooldown_key, STATE_KEY
+    business, email = "9" * size, "x" * size + "@example.test"
+    lock = service._email_lock(flow["db"], business, email)
+    assert lock is not None and len(lock[0]) <= 64
+    assert flow["db"].get(AppSetting, lock[0]) is not None
+    assert service._email_lock(flow["db"], business, email) is None
+    keys = [lock[0], cooldown_key("fixture-token", "9" * size), cooldown_key("fixture-token", "*"),
+            ui_preferences_key("u" * size), STATE_KEY, "META_TIER_STOP:" + uuid4().hex,
+            "META_REVIEW_OAUTH_" + str(2**63 - 1), "META_ACCESS_OAUTH_" + str(2**63 - 1)]
+    keys.extend(spec.key for spec in REGISTRY)
+    assert all(len(key) <= 64 for key in keys)
+    assert ui_preferences_key("default") == "UI_PREFERENCES:default"
+    assert cooldown_key("fixture-token", "1") != cooldown_key("fixture-token", "2")
+    assert cooldown_key("fixture-token", "1") != cooldown_key("other-fixture", "1")
+    with pytest.raises(ValueError):
+        hashed_setting_key("x" * 33, "value")
+    flow["db"].delete(flow["db"].get(AppSetting, lock[0])); flow["db"].commit()
+
+
+@pytest.mark.parametrize("propagate_db_error", [False, True])
+def test_share_connector_recovers_failed_flush_before_recording_audit(flow, monkeypatch, propagate_db_error):
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+    from app.models.app_setting import AppSetting
+    f = flow; db = f["db"]
+    row = service.create(db, SimpleNamespace(**f["body"], tasks=["ADVERTISE", "ANALYZE"]), f["staff"])
+    f["via"].token_status = "ACTIVE"; f["via"].access_token = "manual-fixture"; db.commit()
+    monkeypatch.setattr(service, "review_token", lambda *args: None)
+    original = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kwargs: original(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={
+        "id": "act_" + f["body"]["ad_account_id"], "business": {"id": "456"}, "account_status": 1}))))
+    with pytest.raises(ValueError) as failure:
+        with REAL_SHARE_CONNECTOR(db, row, f["staff"]):
+            db.add(AppSetting(key="flush-fixture", encrypted_value=None))
+            if propagate_db_error:
+                db.flush()
+            with pytest.raises(IntegrityError):
+                db.flush()
+            assert not db.is_active
+            raise ValueError("original failure")
+    assert db.is_active and db.get(AppSetting, "flush-fixture") is None
+    assert db.scalar(select(StaffAuditLog.id).where(StaffAuditLog.staff_id == f["staff"].id,
+        StaffAuditLog.action_type == "META_REVIEW_MARKETING_CALL"))
+    assert getattr(failure.value, "code", None) == ("DATABASE_ERROR" if propagate_db_error else None)
+
+
+def test_database_flush_failure_returns_failed_request_instead_of_http500(flow, monkeypatch):
+    from app.models.app_setting import AppSetting
+    f = flow; db = f["db"]
+    f["via"].token_status = "ACTIVE"; f["via"].access_token = "manual-fixture"; db.commit()
+    monkeypatch.setattr(service, "review_token", lambda *args: None)
+    monkeypatch.setattr(service, "share_connector", REAL_SHARE_CONNECTOR)
+    original = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **kwargs: original(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={
+        "id": "act_" + f["body"]["ad_account_id"], "business": {"id": "456"}, "account_status": 1}))))
+    monkeypatch.setattr(MetaBmShareConnector, "find_email", lambda *args, **kwargs: {"id": "789"})
+    def failed_assign(*args):
+        db.add(AppSetting(key="flush-endpoint-fixture", encrypted_value=None))
+        db.flush()
+    monkeypatch.setattr(MetaBmShareConnector, "assign", failed_assign)
+    response = create(f)
+    assert response["status"] == "FAILED" and response["error_code"] == "DATABASE_ERROR"
+    assert db.is_active and db.get(AppSetting, "flush-endpoint-fixture") is None
+    assert db.get(BmShareRequest, response["id"]).processing_at is None
+    assert db.scalar(select(StaffAuditLog.id).where(StaffAuditLog.staff_id == f["staff"].id,
+        StaffAuditLog.action_type == "META_REVIEW_MARKETING_CALL"))
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+def test_app_settings_key_migration_roundtrip(tmp_path, backend):
+    import importlib.util
+    import os
+    from pathlib import Path
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    if backend == "postgresql":
+        url = os.environ.get("ADSOS_TEST_KEY_MIGRATION_URL")
+        if not url:
+            pytest.skip("Set ADSOS_TEST_KEY_MIGRATION_URL to a separate empty test database.")
+    else:
+        url = f"sqlite:///{tmp_path / 'setting-key.db'}"
+    engine = sa.create_engine(url)
+    table = sa.Table("app_settings", sa.MetaData(), sa.Column("key", sa.String(64), primary_key=True),
+                     sa.Column("encrypted_value", sa.Text(), nullable=False))
+    table.create(engine)
+    path = Path(__file__).resolve().parents[1] / "alembic/versions/p5e6f7a8b9c0_expand_app_settings_key.py"
+    spec = importlib.util.spec_from_file_location("setting_key_migration", path)
+    migration = importlib.util.module_from_spec(spec); spec.loader.exec_module(migration)
+    def migrate(direction):
+        with engine.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                getattr(migration, direction)()
+    def length():
+        return next(column["type"].length for column in sa.inspect(engine).get_columns("app_settings") if column["name"] == "key")
+    try:
+        with engine.begin() as conn:
+            conn.execute(table.insert().values(key="preserved", encrypted_value="fixture-ciphertext"))
+        migrate("upgrade")
+        assert length() == 128
+        with engine.begin() as conn:
+            conn.execute(table.insert().values(key="x" * 128, encrypted_value="fixture-long"))
+        with pytest.raises(RuntimeError, match="longer than 64"):
+            migrate("downgrade")
+        assert length() == 128
+        with engine.begin() as conn:
+            conn.execute(table.delete().where(table.c.key == "x" * 128))
+        migrate("downgrade")
+        assert length() == 64
+        migrate("upgrade")
+        assert length() == 128
+        with engine.connect() as conn:
+            assert conn.scalar(sa.select(table.c.encrypted_value).where(table.c.key == "preserved")) == "fixture-ciphertext"
+    finally:
+        table.drop(engine)
+        engine.dispose()
+
+
+def test_legacy_email_lease_and_cooldown_remain_effective(flow):
+    from hashlib import sha256
+    from app.models.app_setting import AppSetting
+    from app.services.meta_access_tier import cooling
+    from app.services.via_manager import encrypt_via_credentials
+    f = flow; db = f["db"]
+    token = uuid4().hex
+    legacy_lock = "BM_SHARE_EMAIL:" + sha256(f"456:{f['body']['target_value']}".encode()).hexdigest()
+    legacy_cooldown = f"META_TIER_COOLDOWN:{sha256(token.encode()).hexdigest()}:*"
+    encoded = encrypt_via_credentials({"until": (utcnow() + timedelta(minutes=15)).isoformat()})
+    for key in (legacy_lock, legacy_cooldown):
+        db.add(AppSetting(key=key, encrypted_value=encoded))
+    db.commit()
+    assert service._email_lock(db, "456", f["body"]["target_value"]) is None
+    assert cooling(db, token, "123") is True
+    for key in (legacy_lock, legacy_cooldown):
+        db.delete(db.get(AppSetting, key))
+    db.commit()
+
+
+def test_long_ui_preference_key_preserves_legacy_values(flow):
+    import json
+    from app.models.app_setting import AppSetting
+    from app.services.app_settings import _encrypt, get_ui_preferences, update_ui_preferences, ui_preferences_key
+    db = flow["db"]; user = uuid4().hex * 3
+    legacy = AppSetting(key="UI_PREFERENCES:" + user, encrypted_value=_encrypt(json.dumps({"display_currency": "USD"})))
+    db.add(legacy); db.commit()
+    assert get_ui_preferences(db, user)["display_currency"] == "USD"
+    update_ui_preferences(db, {"display_currency": "VND"}, user_key=user)
+    assert get_ui_preferences(db, user)["display_currency"] == "VND"
+    assert db.get(AppSetting, ui_preferences_key(user)) is not None
+    for key in (legacy.key, ui_preferences_key(user)):
+        db.delete(db.get(AppSetting, key))
+    db.commit()
