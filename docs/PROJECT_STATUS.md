@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## App settings: key giới hạn và rollback BM Shares — 2026-12-03
+
+- Rà soát app/: BM_SHARE_EMAIL ghép SHA-256 đầy đủ dài 79 ký tự; META_TIER_COOLDOWN ghép fingerprint/account cũng vượt VARCHAR(64). Key mới dùng helper hash có prefix, tổng <=64 ký tự; UI preferences giữ nguyên key ngắn, hash username dài. Giữ đọc lease/cooldown/preferences legacy, không xóa lịch sử hoặc bỏ cooldown còn hiệu lực. Các hash content/review/proposal còn lại không ghi app_settings.key.
+- Model AppSetting.key mở 128; migration p5e6f7a8b9c0 (sau o4d5e6f7a8b9) đổi VARCHAR(64) thành VARCHAR(128). Downgrade kiểm tra dữ liệu và từ chối nếu còn key >64 thay vì cắt key. Upgrade/downgrade/upgrade và giữ giá trị đã thử trên SQLite và PostgreSQL 16 localhost riêng ngoài repo; cũng thử từ chối downgrade khi có key 128 ký tự. Không migration DB production hoặc DB local vận hành.
+- share_connector rollback SQLAlchemyError và session inactive trước record_call; đổi lỗi DB sang DATABASE_ERROR để router lưu FAILED thay vì PendingRollbackError/HTTP500. process rollback trước cleanup lease khi có lỗi SQLAlchemy. Test dùng flush NOT NULL lỗi thật, xác minh session phục hồi, audit vẫn ghi được, endpoint trả FAILED và bỏ processing marker.
+- Lệnh riêng pytest -q tests/test_bm_shares.py đạt 82 bài (gồm PostgreSQL migration); 143 test liên quan đạt (BM Shares, schema migration, Access Tier, Meta Review, Telegram BM và UI preferences). Một cảnh báo Starlette/httpx có sẵn. PostgreSQL thử nghiệm đã dừng. Không đổi frontend/dependencies; không chạy lại build hoặc full suite ngoài phạm vi. Chủ dự án yêu cầu push thẳng main; không gửi yêu cầu Meta/Telegram thật hoặc thay dữ liệu production khi kiểm thử.
+
 ## Thu hồi pending bỏ qua lease processing — 2026-12-03
 
 - Tái hiện bằng TestClient: PENDING_ACCEPT có processing_at vừa đặt (lease còn hạn) trả HTTP 200 nhưng status và updated_at không đổi vì claim chạy trước nhánh thu hồi. Lượt kiểm tra trước chỉ chứng minh trường hợp không có lease; không bao phủ lỗi này.
