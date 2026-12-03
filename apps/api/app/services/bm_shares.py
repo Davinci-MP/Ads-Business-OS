@@ -237,13 +237,15 @@ def process(db, request_id, graph, *, revoke=False):
     guard(request_target_ids(db, row))
     if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
         return row
-    claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
-        BmShareRequest.status == row.status,
-        or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
-        .values(processing_at=utcnow(), attempts=BmShareRequest.attempts + 1))
-    db.commit()
-    if claimed.rowcount != 1:
-        return db.get(BmShareRequest, request_id, populate_existing=True)
+    # Local cancellation must not wait for a lease left behind by a timed-out worker.
+    if not (revoke and row.status == "PENDING_ACCEPT"):
+        claimed = db.execute(update(BmShareRequest).where(BmShareRequest.id == row.id,
+            BmShareRequest.status == row.status,
+            or_(BmShareRequest.processing_at.is_(None), BmShareRequest.processing_at < utcnow() - timedelta(minutes=15)))
+            .values(processing_at=utcnow(), attempts=BmShareRequest.attempts + 1))
+        db.commit()
+        if claimed.rowcount != 1:
+            return db.get(BmShareRequest, request_id, populate_existing=True)
     lock = None
     try:
         db.refresh(row)
@@ -257,6 +259,7 @@ def process(db, request_id, graph, *, revoke=False):
         if revoke and row.status == "PENDING_ACCEPT":
             verified = None
             row.status = "REVOKED"; row.active_key = None; row.completed_at = utcnow()
+            row.processing_at = None
             row.error_code = None
             row.error_message = ("Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings."
                                  if row.share_mode == "email" else None)

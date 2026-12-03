@@ -1,5 +1,18 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Thu hồi pending bỏ qua lease processing — 2026-12-03
+
+- Tái hiện bằng TestClient: PENDING_ACCEPT có processing_at vừa đặt (lease còn hạn) trả HTTP 200 nhưng status và updated_at không đổi vì claim chạy trước nhánh thu hồi. Lượt kiểm tra trước chỉ chứng minh trường hợp không có lease; không bao phủ lỗi này.
+- process bỏ qua claim riêng cho revoke PENDING_ACCEPT, xóa processing_at/active_key, đặt REVOKED/completed_at và cập nhật updated_at tại commit chung. Giữ guard ghi/quyền/allowlist, audit và claim cho các thao tác còn lại; thu hồi pending không gọi Meta và không tăng attempts.
+- Thêm 8 ca endpoint với business_user_id=None/có ID, processing_at 0/14/16 phút trước hoặc 5 phút tương lai; xác nhận JSON/DB REVOKED, key/processing được xóa, timestamps cập nhật, lịch sử GET trả REVOKED và gọi lại idempotent. Test hồi quy thất bại trước sửa, sau sửa toàn bộ test_bm_shares.py đạt 71 bài; một cảnh báo Starlette/httpx có sẵn. Không ảnh hưởng frontend, không chạy lại build/full suite ngoài yêu cầu.
+- Chủ dự án yêu cầu push thẳng main trong phiên này, thay quy trình PR mặc định. Không migration hoặc chỉnh bản ghi production id=3/id=4; không gửi lời mời hay yêu cầu Meta thật. Thay đổi AGENTS.md và Extension dist được giữ ngoài commit.
+
+## Kiểm chứng lại nút Thu hồi BM — 2026-12-03
+
+- Kiểm tra mã tại `987728f`: ShareBmAccountsModal dùng BmShareManager; nút Thu hồi gọi postJson `/ad-accounts/share-bm/{id}/revoke` (client thêm `/api/v1`), sau thao tác thành công action gọi lại load/GET và setRows. Nút Kiểm tra lại riêng mới gọi verify. Đây là kiểm tra mã, chưa bấm UI trong trình duyệt.
+- Router chuyển PENDING_ACCEPT sang process(..., None, revoke=True); nhánh local REVOKED chạy trước graph.assert_account, giải phóng active_key, đặt completed_at. Không có nhánh graph/connector None trả sớm; expiry chỉ áp dụng khi not revoke. Khóa processing có thể trả sớm khi lượt khác đang chạy, nhưng UPDATE không claim được thì không tăng attempts.
+- Chạy riêng test TestClient POST `/api/v1/ad-accounts/share-bm/{id}/revoke` với business_user_id=None: đạt, JSON status=REVOKED; test chặn share_connector để xác nhận không gọi Meta, kiểm tra DB/key/completed_at và tạo lại yêu cầu. Chạy toàn bộ test_bm_shares.py: 63 đạt, một cảnh báo Starlette/httpx có sẵn. Không sửa logic, không gửi yêu cầu Meta thật, không commit/push/deploy trong lượt kiểm tra này. Thu hồi PENDING_ACCEPT chỉ dừng theo dõi nội bộ; lời mời Meta vẫn quản lý tại Business Settings.
+
 ## Share BM nhiều khách/email, giữ chủ công nợ — 2026-12-03
 
 - D-075: bỏ giữ chỗ độc quyền theo TKQC và chặn do chủ CRM khác khỏi luồng cấp quyền Meta. Chống trùng theo TKQC + loại share + email/Partner BM khi PENDING_ACCEPT còn hạn 72h hoặc lượt đang xử lý còn lease. Cho tạo yêu cầu mới sau thành công/lỗi/hết hạn, giữ lịch sử và đối chiếu lời mời trước POST để tránh gửi lặp khi kết quả chưa rõ. Không thêm force.

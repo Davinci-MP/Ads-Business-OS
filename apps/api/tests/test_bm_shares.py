@@ -642,3 +642,31 @@ def test_invite_without_id_or_link_fails_instead_of_empty_pending_accept(flow, m
     assert row["error_code"] == "META_INVITE_EMPTY"
     assert row["error_message"]
     assert row["business_user_id"] is None and row["invite_link"] is None
+
+
+@pytest.mark.parametrize("lock_minutes", [0, 14, 16, -5])
+@pytest.mark.parametrize("business_user_id", [None, "999"])
+def test_revoke_pending_bypasses_processing_lease(flow, monkeypatch, lock_minutes, business_user_id):
+    f = flow; f["state"]["member"] = False
+    created = create(f)
+    row = f["db"].get(BmShareRequest, created["id"])
+    before = utcnow() - timedelta(days=1)
+    row.business_user_id = business_user_id
+    row.processing_at = utcnow() - timedelta(minutes=lock_minutes)
+    row.updated_at = before
+    row.attempts = 7
+    f["db"].commit()
+    calls_before = len(f["calls"])
+    monkeypatch.setattr(service, "share_connector", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("pending revoke must not call Meta")))
+    response = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "REVOKED", response.text
+    f["db"].refresh(row)
+    assert row.status == "REVOKED" and row.active_key is None and row.processing_at is None
+    assert row.completed_at > before and row.updated_at >= row.completed_at
+    assert row.attempts == 7 and len(f["calls"]) == calls_before
+    again = f["client"].post(f"{f['base']}/{row.id}/revoke")
+    assert again.status_code == 200 and again.json()["status"] == "REVOKED"
+    assert again.json()["updated_at"] == response.json()["updated_at"]
+    history = f["client"].get(f["base"], params={"customer_id": f["customer"].id}).json()
+    assert next(item for item in history["items"] if item["id"] == row.id)["status"] == "REVOKED"
