@@ -76,16 +76,28 @@ export default function ShareBmAccountsModal({
   }, [open, initialAccountIds, bms]);
 
   if (!open) return null;
-  if (channel === "official") return <Modal title="Chia sẻ TKQC cho khách hàng" onClose={onClose}>
-    <BmShareManager accountIds={initialAccountIds} customers={customers} bms={bms} onBridge={backup => {
-      if (backup) {
-        setBmId(backup.businessId); setManualIds(backup.accountIds.join("\n")); setEmails(backup.email);
-        setCustomerId(String(backup.customerId)); setTasks(backup.tasks); setRole("EMPLOYEE");
-        setFeedback({ text: backup.error || "Meta từ chối quyền; có thể gửi qua Extension dự phòng.", error: true });
-      }
-      setChannel("bridge");
-    }} />
-  </Modal>;
+  if (channel === "official") {
+    const bmsQuery = initialAccountIds?.length
+      ? `/bms?accountIds=${encodeURIComponent(initialAccountIds.map((id) => id.replace(/^act_/, "").trim()).filter(Boolean).join(","))}`
+      : "/bms";
+    return (
+      <Modal title="Chia sẻ TKQC cho khách hàng" className="!w-[min(1152px,calc(100vw-2rem))] !max-w-6xl" onClose={onClose}>
+        <div className="mb-3 flex justify-end">
+          <a href={bmsQuery} className="btn text-xs">
+            Mở workspace /bms đầy đủ ↗
+          </a>
+        </div>
+        <BmShareManager accountIds={initialAccountIds} customers={customers} bms={bms} onBridge={backup => {
+          if (backup) {
+            setBmId(backup.businessId); setManualIds(backup.accountIds.join("\n")); setEmails(backup.email);
+            setCustomerId(String(backup.customerId)); setTasks(backup.tasks); setRole("EMPLOYEE");
+            setFeedback({ text: backup.error || "Meta từ chối quyền; có thể gửi qua Extension dự phòng.", error: true });
+          }
+          setChannel("bridge");
+        }} />
+      </Modal>
+    );
+  }
 
   const toggleTask = (task: string) => {
     setTasks((current) =>
