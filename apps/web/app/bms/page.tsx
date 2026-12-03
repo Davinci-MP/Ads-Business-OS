@@ -81,7 +81,7 @@ function BusinessManagersContent() {
       </div>
 
       {/* Khu vực làm việc chính: Chia sẻ TKQC cho khách hàng */}
-      <section ref={shareSectionRef} className="panel space-y-4">
+      <section ref={shareSectionRef} className="panel space-y-4 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">Chia sẻ TKQC cho khách hàng</h2>

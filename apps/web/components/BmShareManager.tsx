@@ -123,8 +123,8 @@ export function BmShareManager({
   }, [load]);
 
   useEffect(() => {
-    if (!initialCustomers) fetchJson<Ref[]>("/customers").then(setCustomers).catch((e) => setError(String(e)));
-    if (!initialBms) getAdsCheckData({ tab: "group", page_size: 1000 }).then((r) => setBms(r.items as BM[])).catch((e) => setError(String(e)));
+    if (!initialCustomers?.length) fetchJson<Ref[]>("/customers").then(setCustomers).catch((e) => setError(String(e)));
+    if (!initialBms?.length) getAdsCheckData({ tab: "group", page_size: 1000 }).then((r) => setBms(r.items as BM[])).catch((e) => setError(String(e)));
   }, [initialCustomers, initialBms]);
 
   async function action(run: () => Promise<void>) {
@@ -152,9 +152,9 @@ export function BmShareManager({
   const showCode100Hint = isCode100Error(null, error);
 
   return (
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-sm">
+    <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start text-sm">
       {/* Cột trái: Form thao tác */}
-      <div className="lg:col-span-5 space-y-4">
+      <div className="xl:col-span-4 min-w-0 space-y-4">
         <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600">
           <p>Email BM sẽ mời khách vào BM nguồn, sau đó cấp quyền Meta khi khách Accept. Một TKQC có thể chia sẻ cho nhiều khách/email (chờ tối đa 72 giờ).</p>
           <p>Chủ công nợ, phí và phân công hiện có được giữ nguyên. Chỉ TKQC chưa có chủ mới được tự gán cho khách đã chọn.</p>
@@ -349,9 +349,9 @@ export function BmShareManager({
       </div>
 
       {/* Cột phải: Bảng lịch sử & trạng thái rộng rãi */}
-      <div className="lg:col-span-7 space-y-3 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="xl:col-span-8 min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <select
               aria-label="Lọc trạng thái Share"
               disabled={busy}
@@ -368,18 +368,18 @@ export function BmShareManager({
               ↻ Tải lại
             </button>
           </div>
-          <span className="text-xs text-slate-500 tabular-nums">{rows.length} yêu cầu</span>
+          <span className="shrink-0 text-xs text-slate-500 tabular-nums">{rows.length} yêu cầu</span>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full text-left text-xs border-collapse">
+        <div className="w-full overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          <table className="w-full table-fixed text-left text-xs border-collapse">
             <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
               <tr>
-                <th className="p-2.5 font-semibold whitespace-nowrap">TKQC / BM nguồn</th>
-                <th className="p-2.5 font-semibold">Khách hàng / Người nhận / Quyền</th>
-                <th className="p-2.5 font-semibold whitespace-nowrap">Trạng thái</th>
-                <th className="p-2.5 font-semibold min-w-[240px]">Chi tiết kết quả / Link mời / Lỗi Meta</th>
-                <th className="p-2.5 font-semibold whitespace-nowrap text-right">Thao tác</th>
+                <th className="w-[155px] p-2.5 font-semibold whitespace-nowrap">TKQC / BM nguồn</th>
+                <th className="w-[180px] p-2.5 font-semibold">Khách hàng / Người nhận / Quyền</th>
+                <th className="w-[120px] p-2.5 font-semibold whitespace-nowrap">Trạng thái</th>
+                <th className="p-2.5 font-semibold whitespace-normal break-words">Chi tiết kết quả / Link mời / Lỗi Meta</th>
+                <th className="w-[120px] p-2.5 font-semibold whitespace-nowrap text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -389,40 +389,40 @@ export function BmShareManager({
                 const rowBmUrl = /^\d+$/.test(row.business_id)
                   ? `https://business.facebook.com/settings/people/?business_id=${row.business_id}`
                   : null;
+                const matchedCustomer = customers.find((c) => Number(c.id) === Number(row.customer_id));
+                const customerLabel = matchedCustomer ? `${matchedCustomer.name} (#${row.customer_id})` : `Khách #${row.customer_id}`;
                 return (
                   <tr key={row.id} className="align-top hover:bg-slate-50/70">
-                    <td className="p-2.5 font-mono tabular-nums whitespace-nowrap">
+                    <td className="w-[155px] p-2.5 font-mono tabular-nums break-all">
                       <div className="font-semibold text-slate-900">{row.ad_account_id}</div>
                       <div className="text-[11px] text-slate-500">BM {row.business_id}</div>
                     </td>
-                    <td className="p-2.5">
-                      <div className="font-medium text-slate-900">
-                        {customers.find((c) => c.id === row.customer_id)?.name || `Khách #${row.customer_id}`}
-                      </div>
+                    <td className="w-[180px] p-2.5 whitespace-normal break-words">
+                      <div className="font-medium text-slate-900">{customerLabel}</div>
                       <div className={`text-slate-700 break-all ${row.share_mode === "partner_bm" ? "font-mono tabular-nums" : ""}`}>
                         {row.target_value}
                       </div>
                       <div className="text-[11px] text-slate-500">{row.tasks.join(", ")}</div>
                     </td>
-                    <td className="p-2.5 whitespace-nowrap">
+                    <td className="w-[120px] p-2.5 whitespace-nowrap">
                       <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClasses[row.status] || "bg-slate-100 text-slate-700 border-slate-200"}`}>
                         {labels[row.status] || row.status}
                       </span>
                       <div className="mt-1 text-[11px] text-slate-500 tabular-nums">Lượt xử lý: {row.attempts}</div>
                     </td>
-                    <td className="p-2.5 min-w-[240px] space-y-1.5">
+                    <td className="p-2.5 whitespace-normal break-words [overflow-wrap:anywhere] space-y-1.5">
                       {row.error_message && (
                         isRevokedNote ? (
-                          <p className="rounded border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] text-slate-700 whitespace-pre-wrap break-words">
+                          <p className="rounded border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] text-slate-700 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                             {row.error_message}
                           </p>
                         ) : (
                           <div className="space-y-1">
-                            <p className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-700 whitespace-pre-wrap break-words">
+                            <p className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-700 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                               {row.error_message}
                             </p>
                             {rowCode100 && (
-                              <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                              <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 whitespace-normal break-words">
                                 Gợi ý: mời qua Extension Bridge hoặc{" "}
                                 {rowBmUrl ? (
                                   <a href={rowBmUrl} target="_blank" rel="noopener noreferrer" className="underline font-medium">
@@ -438,7 +438,7 @@ export function BmShareManager({
                         )
                       )}
                       {row.invite_link && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             className="btn"
@@ -455,7 +455,7 @@ export function BmShareManager({
                       )}
                       {!row.error_message && !row.invite_link && <span className="text-slate-400">—</span>}
                     </td>
-                    <td className="p-2.5 text-right whitespace-nowrap">
+                    <td className="w-[120px] p-2.5 text-right whitespace-nowrap">
                       <div className="flex flex-col items-end gap-1.5">
                         {["PENDING_ACCEPT", "FAILED"].includes(row.status) && (
                           <button
