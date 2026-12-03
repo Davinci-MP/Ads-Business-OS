@@ -254,70 +254,95 @@ def process(db, request_id, graph, *, revoke=False):
             row.completed_at = utcnow(); db.commit(); return row
         account = db.get(AdAccount, row.ad_account_id)
         act = account.meta_ad_account_id.removeprefix("act_")
-        verified = graph.assert_account(act, row.business_id, live=not revoke)
-        if isinstance(verified, dict) and verified.get("warnings"):
-            log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_PRECHECK_WARNING",
-                target_account_ids=[act], detail=f"request:{row.id}:business:{row.business_id}:" + " | ".join(verified["warnings"]))
-        if revoke:
-            shared_grant = db.scalar(select(BmShareRequest.id).where(
-                BmShareRequest.ad_account_id == row.ad_account_id, BmShareRequest.id != row.id,
-                BmShareRequest.status == "ASSIGNED", BmShareRequest.share_mode == row.share_mode,
-                BmShareRequest.business_user_id == row.business_user_id,
-                BmShareRequest.target_value == row.target_value if row.share_mode == "partner_bm" else True).limit(1)) if row.business_user_id or row.share_mode == "partner_bm" else None
-            if not shared_grant and (row.share_mode == "partner_bm" or row.business_user_id):
-                graph.revoke(act, row.share_mode, row.business_user_id if row.share_mode == "email" else row.target_value)
+        if revoke and row.status == "PENDING_ACCEPT":
+            verified = None
             row.status = "REVOKED"; row.active_key = None; row.completed_at = utcnow()
-            remaining = db.scalar(select(BmShareRequest.id).where(BmShareRequest.ad_account_id == row.ad_account_id,
-                BmShareRequest.customer_id == row.customer_id, BmShareRequest.id != row.id,
-                BmShareRequest.status == "ASSIGNED").limit(1))
-            owned = db.scalar(select(BmShareRequest.id).where(BmShareRequest.assignment_id == row.assignment_id,
-                BmShareRequest.assignment_created.is_(True)).limit(1)) if row.assignment_id else None
-            assignment = db.get(AdAccountAssignment, row.assignment_id) if row.assignment_id else None
-            if not remaining and owned and assignment and assignment.valid_to is None:
-                synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"])))
-                if synced and synced.customer_id == row.customer_id:
-                    synced.customer_id = None
-                    assignment.valid_to = utcnow()
             row.error_code = None
-            row.error_message = ("Quyền Meta còn được giữ bởi yêu cầu đã cấp khác của cùng TKQC." if shared_grant else
-                "Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings." if not row.business_user_id and row.share_mode == "email" else None)
+            row.error_message = ("Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings."
+                                 if row.share_mode == "email" else None)
         else:
-            account, customer, synced = _ownership(db, row, lock=True)
-            if row.share_mode == "partner_bm":
-                graph.partner(act, row.target_value, row.tasks)
-                _assigned(db, row, customer, synced, account)
+            verified = graph.assert_account(act, row.business_id, live=not revoke)
+            if isinstance(verified, dict) and verified.get("warnings"):
+                log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_PRECHECK_WARNING",
+                    target_account_ids=[act], detail=f"request:{row.id}:business:{row.business_id}:" + " | ".join(verified["warnings"]))
+            if revoke:
+                shared_grant = db.scalar(select(BmShareRequest.id).where(
+                    BmShareRequest.ad_account_id == row.ad_account_id, BmShareRequest.id != row.id,
+                    BmShareRequest.status == "ASSIGNED", BmShareRequest.share_mode == row.share_mode,
+                    BmShareRequest.business_user_id == row.business_user_id,
+                    BmShareRequest.target_value == row.target_value if row.share_mode == "partner_bm" else True).limit(1)) if row.business_user_id or row.share_mode == "partner_bm" else None
+                if not shared_grant and (row.share_mode == "partner_bm" or row.business_user_id):
+                    graph.revoke(act, row.share_mode, row.business_user_id if row.share_mode == "email" else row.target_value)
+                row.status = "REVOKED"; row.active_key = None; row.completed_at = utcnow()
+                remaining = db.scalar(select(BmShareRequest.id).where(BmShareRequest.ad_account_id == row.ad_account_id,
+                    BmShareRequest.customer_id == row.customer_id, BmShareRequest.id != row.id,
+                    BmShareRequest.status == "ASSIGNED").limit(1))
+                owned = db.scalar(select(BmShareRequest.id).where(BmShareRequest.assignment_id == row.assignment_id,
+                    BmShareRequest.assignment_created.is_(True)).limit(1)) if row.assignment_id else None
+                assignment = db.get(AdAccountAssignment, row.assignment_id) if row.assignment_id else None
+                if not remaining and owned and assignment and assignment.valid_to is None:
+                    synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"])))
+                    if synced and synced.customer_id == row.customer_id:
+                        synced.customer_id = None
+                        assignment.valid_to = utcnow()
+                row.error_code = None
+                row.error_message = ("Quyền Meta còn được giữ bởi yêu cầu đã cấp khác của cùng TKQC." if shared_grant else
+                    "Đã dừng theo dõi; lời mời BM chưa Accept vẫn cần quản lý trong Meta Business Settings." if not row.business_user_id and row.share_mode == "email" else None)
             else:
-                lock = _email_lock(db, row.business_id, row.target_value)
-                if not lock:
-                    return row
-                user = graph.find_email(row.business_id, row.target_value)
-                if user:
-                    row.business_user_id = str(user["id"])
-                    account, customer, synced = _ownership(db, row, lock=True)
-                    row.phase = "ASSIGN_ATTEMPTED"; db.commit()
-                    graph.assign(act, row.business_id, row.business_user_id, row.tasks)
+                account, customer, synced = _ownership(db, row, lock=True)
+                if row.share_mode == "partner_bm":
+                    graph.partner(act, row.target_value, row.tasks)
                     _assigned(db, row, customer, synced, account)
                 else:
-                    pending = graph.find_email(row.business_id, row.target_value, pending=True)
-                    prior_invite = db.scalar(select(BmShareRequest.id).where(
-                        BmShareRequest.business_id == row.business_id, BmShareRequest.target_value == row.target_value,
-                        BmShareRequest.share_mode == "email", BmShareRequest.phase != "NEW",
-                        BmShareRequest.created_at > utcnow() - timedelta(hours=72)).limit(1))
-                    if pending is None and not prior_invite:
-                        row.phase = "INVITE_ATTEMPTED"; db.commit()
-                        invitation = graph.invite(row.business_id, row.target_value)
-                        row.phase = "INVITED"
-                        row.invite_link = safe_invite_link(invitation.get("invite_link")); db.commit()
+                    lock = _email_lock(db, row.business_id, row.target_value)
+                    if not lock:
+                        return row
+                    user = graph.find_email(row.business_id, row.target_value)
+                    if user:
+                        row.business_user_id = str(user["id"])
+                        account, customer, synced = _ownership(db, row, lock=True)
+                        row.phase = "ASSIGN_ATTEMPTED"; db.commit()
+                        graph.assign(act, row.business_id, row.business_user_id, row.tasks)
+                        _assigned(db, row, customer, synced, account)
+                    else:
                         pending = graph.find_email(row.business_id, row.target_value, pending=True)
-                    if pending:
-                        row.invite_link = safe_invite_link(pending.get("invite_link")) or row.invite_link
-                    row.phase = "INVITED" if pending or row.phase == "INVITED" else "INVITE_ATTEMPTED"
-                    row.status = "PENDING_ACCEPT"
-                    row.error_code = row.error_message = None
-                    if not pending and row.phase == "INVITE_ATTEMPTED":
-                        row.error_code = "INVITE_UNCONFIRMED"
-                        row.error_message = "Chưa xác nhận được lời mời trước đó trên Meta. Không tự gửi lại để tránh trùng; kiểm tra Business Settings."
-                    _notice(db, row, customer, False)
+                        prior_invite = db.scalar(select(BmShareRequest.id).where(
+                            BmShareRequest.business_id == row.business_id, BmShareRequest.target_value == row.target_value,
+                            BmShareRequest.share_mode == "email", BmShareRequest.phase != "NEW",
+                            BmShareRequest.created_at > utcnow() - timedelta(hours=72)).limit(1))
+                        invite_id = None
+                        invite_link = None
+                        if pending is None and not prior_invite:
+                            row.phase = "INVITE_ATTEMPTED"; db.commit()
+                            invitation = graph.invite(row.business_id, row.target_value)
+                            invitation = invitation if isinstance(invitation, dict) else {}
+                            invite_id = str(invitation.get("id") or invitation.get("pending_user_id") or invitation.get("business_user_id") or "").strip() or None
+                            invite_link = safe_invite_link(invitation.get("invite_link"))
+                            if invite_id or invite_link:
+                                row.phase = "INVITED"
+                                row.business_user_id = invite_id
+                                row.invite_link = invite_link
+                                db.commit()
+                            pending = graph.find_email(row.business_id, row.target_value, pending=True)
+                        if pending:
+                            invite_id = str(pending.get("id") or "").strip() or invite_id
+                            invite_link = safe_invite_link(pending.get("invite_link")) or invite_link
+                        if invite_id or invite_link:
+                            row.business_user_id = invite_id or row.business_user_id
+                            row.invite_link = invite_link or row.invite_link
+                            row.phase = "INVITED"
+                            row.status = "PENDING_ACCEPT"
+                            row.error_code = row.error_message = None
+                            _notice(db, row, customer, False)
+                        else:
+                            row.status = "FAILED"
+                            if row.phase == "INVITE_ATTEMPTED" and prior_invite:
+                                row.error_code = "INVITE_UNCONFIRMED"
+                                row.error_message = "Chưa xác nhận được lời mời trước đó trên Meta. Không tự gửi lại để tránh trùng; kiểm tra Business Settings."
+                            else:
+                                row.phase = "NEW"
+                                row.error_code = "META_INVITE_EMPTY"
+                                row.error_message = f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: Meta trả HTTP 2xx nhưng không có id lời mời hoặc invite_link."
         if isinstance(verified, dict) and str(verified.get("owner_business_id") or "").isdigit():
             synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"]))).all()
             if len(synced_rows) == 1:
@@ -330,15 +355,21 @@ def process(db, request_id, graph, *, revoke=False):
         row.updated_at = utcnow()
         log_staff_action(db, db.get(StaffUser, row.created_by), "BM_SHARE_STATUS", target_account_ids=[act], detail=f"request:{row.id}:{row.status}")
         db.commit()
-    except (MetaAPIError, ValueError, AccountError) as exc:
+    except (MetaAPIError, ValueError, AccountError, httpx.HTTPError) as exc:
         row.status = "FAILED" if row.status != "ASSIGNED" else row.status
-        row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN") if isinstance(exc, MetaAPIError) else getattr(exc, "code", "VALIDATION")
-        if isinstance(exc, MetaAPIError) and exc.status_code in {401, 403} and exc.error_code not in {10, 190, 200, 283}:
-            row.error_code = str(exc.status_code)
-        row.error_message = (f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} HTTP={exc.status_code}, code={exc.error_code}."
-                             if isinstance(exc, MetaAPIError) else str(exc))
-        if isinstance(exc, MetaAPIError) and exc.status_code in {400, 401, 403} and row.phase == "INVITE_ATTEMPTED":
-            row.phase = "NEW"
+        if isinstance(exc, MetaAPIError):
+            row.error_code = str(exc.error_code or exc.status_code or "META_UNKNOWN")
+            if exc.status_code in {401, 403} and exc.error_code not in {10, 190, 200, 283}:
+                row.error_code = str(exc.status_code)
+            row.error_message = f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: {meta_error_message(exc)} HTTP={exc.status_code}, code={exc.error_code}."
+            if exc.status_code in {400, 401, 403} and row.phase == "INVITE_ATTEMPTED":
+                row.phase = "NEW"
+        elif isinstance(exc, httpx.HTTPError):
+            row.error_code = "META_TIMEOUT" if isinstance(exc, httpx.TimeoutException) else "META_HTTP_ERROR"
+            row.error_message = f"VIA #{row.via_id}, TKQC {act}, BM nguồn={row.business_id}: Meta API lỗi kết nối/timeout ({type(exc).__name__}): {exc}"
+        else:
+            row.error_code = getattr(exc, "code", "VALIDATION")
+            row.error_message = str(exc)
         db.commit()
     finally:
         row.processing_at = None
