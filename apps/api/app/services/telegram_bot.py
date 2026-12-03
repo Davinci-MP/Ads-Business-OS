@@ -1056,10 +1056,11 @@ class TelegramBotAgent:
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
             is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
             is_msg_read_cb = cb_data.startswith("msg_read:")
+            is_bmshare_cb = cb_data.startswith("bms:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb:
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -1074,6 +1075,9 @@ class TelegramBotAgent:
                     update_id,
                 )
 
+            if is_bmshare_cb:
+                from app.services.telegram_bm_shares import handle_callback
+                return handle_callback(session, callback, update.get("update_id"), self.telegram)
             self.telegram.answer_callback_query(callback.get("id"))
             cb_username = cb_from.get("username") or cb_from.get("first_name") or str(cb_chat_id)
             if is_public_myid:
@@ -1291,6 +1295,12 @@ class TelegramBotAgent:
 
         if telegram_delivery_paused(session):
             return self._record_paused_update(session, message, update_id)
+
+        if chat.get("type") in {"group", "supergroup"}:
+            from app.services.telegram_bm_shares import receive
+            proposal_result = receive(session, message, update.get("update_id"), self.telegram)
+            if proposal_result is not None:
+                return proposal_result
 
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast"}

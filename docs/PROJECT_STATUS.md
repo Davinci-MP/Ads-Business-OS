@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Telegram nhóm khách duyệt Share Email BM — 2026-12-03
+
+- Thêm đề xuất bền vững và migration reversible `o4d5e6f7a8b9`; đọc intent/email/ID trong nhóm map duy nhất một khách active, lọc LIVE và đối chiếu assignment CRM. Chống trùng 10 phút, thẻ duyệt đúng chat/message/nonce; kiểm tra lại sở hữu và guard PR #48 trước PR #47. Không sửa Token/Extension, API/TOKEN toggle, Access Tier hoặc công thức tài chính.
+- Quyền theo D-073: from.id phải liên kết hồ sơ nhân viên/tài khoản vận hành active; OWNER/ADMIN toàn bộ, STAFF_OPS phải quản lý đúng Team. Admin Chat ID chỉ là đích thông báo. Claim trạng thái chống bấm đúp, lưu kết quả từng TKQC, thông báo không nhầm lời mời thành cấp quyền. Outbox riêng và scheduler một phút tôn trọng Ngưng gửi, không tự retry kết quả gửi Telegram chưa rõ.
+- Migration upgrade/downgrade/upgrade đã đạt trên SQLite riêng và PostgreSQL riêng chỉ clone schema. Kiểm thử dùng Graph/Telegram mock, có staging/ghi tắt/ngoài allowlist; không thay biến Railway hoặc gửi lời mời thật. Hướng dẫn cấu hình nhóm, nhân viên, thẻ duyệt và đối chiếu lỗi tại `docs/BM_SHARE_WORKFLOW.md`.
+- 215 test liên quan đạt (Telegram, PR #45/#47/#48, Staff/Team, scheduler, import smoke); build Next.js đạt. Sửa hai kỳ vọng test cũ: phiên bản Extension đọc manifest hiện hành và đếm outbox báo cáo theo đúng chat; fixture đề xuất dọn outbox riêng. Một cảnh báo Starlette/httpx có sẵn. Backup PostgreSQL đã xác minh header/end marker và SHA256 ngoài repo, khóa SSH tạm thu hồi trước phát hành. Không chạy full suite ngoài phạm vi hoặc thử gửi tin/mail thật.
+
 ## Dashboard không mang chi tiêu qua nửa đêm VN — 2026-12-03
 
 - Xác định lỗi cộng raw `spend_today` chưa kiểm tra ngày và batch `date_preset(today)` bị gán vào ngày VN không đối chiếu date_start/date_stop. Ngày hiện tại trong Dashboard vốn đã là VN, không phải lỗi trực tiếp do `date.today()` UTC.

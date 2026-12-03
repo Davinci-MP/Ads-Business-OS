@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from app.connectors.telegram import TelegramBotConnector
 from app.models.customer import Customer
 from app.models.extension_auth import ExtensionAccessKey
@@ -127,7 +130,8 @@ def test_telegram_ext_download_guest_customer_staff_and_version(db):
             v_res = client.get("/api/v1/ext/version")
             assert v_res.status_code == 200
             v_data = v_res.json()
-            assert v_data["latest_bridge_version"] == "2.3.3"
+            manifest = Path(__file__).resolve().parents[3] / "extensions" / "adsos-check-bridge" / "manifest.json"
+            assert v_data["latest_bridge_version"] == json.loads(manifest.read_text(encoding="utf-8"))["version"]
             assert bool(v_data["web_build_id"])
             client.close()
         finally:

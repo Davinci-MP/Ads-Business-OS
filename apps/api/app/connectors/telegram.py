@@ -99,7 +99,7 @@ class TelegramBotConnector:
             if reply_markup is not None:
                 entry["reply_markup"] = reply_markup
             self.sent_messages.append(entry)
-            return {"mode": "mock", "queued": True, "chat_id": cid_str}
+            return {"mode": "mock", "queued": True, "chat_id": cid_str, "message_id": len(self.sent_messages)}
 
         if not cid_str:
             raise TelegramAPIError("Thiếu chat_id để gửi tin nhắn Telegram")
@@ -127,7 +127,40 @@ class TelegramBotConnector:
             raise TelegramAPIError(
                 f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi tới chat {cid_str}"
             )
-        return {"mode": "live", "queued": False, "chat_id": cid_str}
+        result = {"mode": "live", "queued": False, "chat_id": cid_str}
+        try:
+            message_id = (response.json().get("result") or {}).get("message_id")
+            if message_id is not None:
+                result["message_id"] = message_id
+        except (ValueError, AttributeError):
+            pass
+        return result
+
+    def edit_message_text(self, chat_id, message_id, text, reply_markup=None):
+        text = _display_account_ids(text)
+        if self._use_mock:
+            self.sent_messages.append({"chat_id": str(chat_id), "message_id": str(message_id), "text": text,
+                                       "method": "editMessageText", "reply_markup": reply_markup})
+            return {"mode": "mock"}
+        from app.db import SessionLocal
+        from app.services.app_settings import telegram_delivery_paused
+        try:
+            with SessionLocal() as session:
+                if telegram_delivery_paused(session):
+                    raise TelegramDeliveryPaused("Đang tạm ngưng gửi tin nhắn Telegram.")
+        except SQLAlchemyError:
+            raise TelegramDeliveryPaused("Chưa xác minh được trạng thái gửi Telegram.") from None
+        payload = {"chat_id": str(chat_id), "message_id": message_id, "text": text, "parse_mode": "HTML"}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        try:
+            response = httpx.post(f"https://api.telegram.org/bot{self._token}/editMessageText", json=payload, timeout=self._timeout)
+            body = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise TelegramAPIError("Telegram chưa xác nhận sửa thẻ duyệt.") from None
+        if response.status_code != 200 or body.get("ok") is not True:
+            raise TelegramAPIError("Telegram từ chối sửa thẻ duyệt.")
+        return {"mode": "live"}
 
     def answer_callback_query(self, callback_query_id: Any, text: Optional[str] = None) -> dict[str, Any]:
         """Xác nhận callback_query để tắt trạng thái loading trên nút bấm Telegram."""
