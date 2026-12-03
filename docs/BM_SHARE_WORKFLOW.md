@@ -66,6 +66,8 @@ Tái sử dụng `TelegramOutbox` với trạng thái riêng `BM_SHARE_PENDING` 
 
 Giữ nguyên `APP_ENV` và `ADSOS_META_WRITES_ENABLED`. Deploy không tự bật ghi thật. Kiểm thử dùng Graph/Telegram giả lập, không gửi mail mời hoặc thao tác tài khoản thật. Migration đã thử upgrade/downgrade/upgrade trên SQLite riêng và PostgreSQL riêng sao chép schema, không dữ liệu khách; sao lưu PostgreSQL trước phát hành đặt ngoài repo.
 
+Guard chung bổ sung `ADSOS_META_WRITE_ALLOWLIST_IDS`: danh sách ID số hoặc `act_ID`, phân cách dấu phẩy. Rỗng giữ phạm vi cũ; có danh sách thì account hoặc BM đích phải khớp. Email BM xét account và BM nguồn nhận người; Partner xét account và BM đối tác, không dùng BM nguồn để bỏ qua giới hạn. Verify/revoke cũng chịu giới hạn; worker chỉ lấy các yêu cầu hợp lệ trước khi mở kết nối, giữ nguyên yêu cầu ngoài danh sách. Không dùng username/email/user ID làm ID được phép ghi. Hướng dẫn thử: `docs/META_WRITE_GUARD.md`.
+
 ## Tham chiếu contract
 
 Đối chiếu [Business SDK v26.0 Business](https://github.com/facebook/facebook-python-business-sdk/blob/26.0.0/facebook_business/adobjects/business.py), [BusinessRoleRequest](https://github.com/facebook/facebook-python-business-sdk/blob/26.0.0/facebook_business/adobjects/businessrolerequest.py) và [AdAccount](https://github.com/facebook/facebook-python-business-sdk/blob/26.0.0/facebook_business/adobjects/adaccount.py). Việc API thực tế cấp quyền còn phụ thuộc quyền ứng dụng, token, BM và chính sách Meta.

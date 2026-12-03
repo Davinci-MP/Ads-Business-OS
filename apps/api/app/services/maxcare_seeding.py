@@ -32,7 +32,8 @@ SEEDING_ACTIONS = {
 
 
 def _writes_enabled() -> bool:
-    return os.getenv("ADSOS_META_WRITES_ENABLED", "").strip().lower() in ("true", "1", "yes")
+    from app.core.meta_write import writes_enabled
+    return writes_enabled()
 
 
 def normalize_action(action: str) -> str:
@@ -88,6 +89,9 @@ def _graph_post(
     fields: dict[str, Any],
     transport: Optional[httpx.BaseTransport] = None,
 ) -> dict[str, Any]:
+    from app.connectors.meta import guard_meta_write
+    # Page/post writes cannot establish an ad-account or BM target for this allowlist.
+    guard_meta_write([])
     api_version = (os.getenv("ADSOS_META_API_VERSION", "v26.0")).strip()
     with httpx.Client(timeout=15.0, transport=transport) as client:
         resp = client.post(

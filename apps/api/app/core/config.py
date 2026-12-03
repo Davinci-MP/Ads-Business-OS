@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Optional
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,6 +47,23 @@ class Settings(BaseSettings):
     # Hạn mức ngân sách ngày tối đa cho campaign tạo mới qua bot/pipeline (VND hoặc tương đương)
     meta_max_daily_budget: float = 50_000_000.0
     meta_writes_enabled: bool = False
+    meta_write_allowlist_ids: str = ""
+
+    @field_validator("meta_write_allowlist_ids")
+    @classmethod
+    def normalize_meta_write_allowlist(cls, raw: str) -> str:
+        ids = {part.strip().removeprefix("act_").strip() for part in raw.split(",") if part.strip()}
+        if raw.strip() and not ids:
+            raise ValueError("ADSOS_META_WRITE_ALLOWLIST_IDS không có ID hợp lệ.")
+        if any(not value.isascii() or not value.isdigit() or len(value) > 32 for value in ids):
+            raise ValueError("ADSOS_META_WRITE_ALLOWLIST_IDS chỉ nhận ID số, có thể có tiền tố act_.")
+        return ",".join(sorted(ids))
+
+    @property
+    def meta_write_allowlist(self) -> set[str]:
+        clean = self.normalize_meta_write_allowlist(self.meta_write_allowlist_ids)
+        return set(clean.split(",")) if clean else set()
+
     tron_wallet_address: str = ""
     # API key TrongGrid tùy chọn (server-side, không truyền ra frontend/log)
     tron_api_key: str = ""

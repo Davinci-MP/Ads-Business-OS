@@ -124,10 +124,12 @@ def test_staging_refuses_lock(risk_db, monkeypatch):
 def test_live_write_disabled_by_default(monkeypatch):
     monkeypatch.setattr(settings, "meta_writes_enabled", False)
     connector = MetaAdsConnector()
-    with pytest.raises(MetaAPIError, match="chưa được bật"):
+    with pytest.raises(MetaAPIError) as denied:
         connector._graph_post("123", {"status": "PAUSED"}, "")
-    with pytest.raises(MetaAPIError, match="chỉ được đọc"):
+    assert denied.value.status_code == 403
+    with pytest.raises(MetaAPIError) as denied:
         connector.batch_request([{"method": "DELETE", "relative_url": "123"}])
+    assert denied.value.status_code == 403
     connector.close()
 
 

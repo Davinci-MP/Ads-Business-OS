@@ -14,6 +14,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.meta_write import require_meta_write
 from app.db import get_db
 from app.models.extension_remote import ExtensionReportShare, ExtensionReportSnapshot
 from app.services.metaos_extension import (
@@ -257,8 +258,10 @@ def queue_report_share_edit(
     request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    if not settings.meta_writes_enabled:
-        raise HTTPException(status_code=403, detail="Meta writes đang tắt; chưa xếp lệnh chỉnh sửa.")
+    try:
+        require_meta_write([body.account_id])
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     client_key = _require_client_key(request, db, body.key)
     try:
         row = create_edit(
@@ -271,6 +274,8 @@ def queue_report_share_edit(
             params=body.params,
             client_key=client_key,
         )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"success": True, "editId": row.public_id, "status": row.status}

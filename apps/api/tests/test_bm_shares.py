@@ -252,6 +252,38 @@ def test_staging_blocks_real_writes(flow, monkeypatch):
     assert f["calls"] == [] and service.run_pending_shares(f["db"])["status"] == "READ_ONLY"
 
 
+@pytest.mark.parametrize("scope", ["account", "business", "empty", "outside"])
+@pytest.mark.parametrize("mode", ["email", "partner_bm"])
+def test_share_allowlist_checks_account_or_destination_before_meta(flow, monkeypatch, scope, mode):
+    f = flow
+    monkeypatch.setattr(settings, "app_env", "production")
+    allowed = {"account": f["body"]["ad_account_id"], "business": "456" if mode == "email" else "555", "empty": "", "outside": "999999999"}[scope]
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", allowed)
+    body = {**f["body"], "share_mode": mode, "target_value": f["body"]["target_value"] if mode == "email" else "555"}
+    result = f["client"].post(f["base"], json=body)
+    assert result.status_code == (403 if scope == "outside" else 200), result.text
+    if scope == "outside":
+        assert not f["calls"] and f["synced"].customer_id is None
+    else:
+        assert result.json()["status"] == "ASSIGNED"
+
+
+def test_allowlist_change_blocks_verify_revoke_and_worker_without_changing_request(flow, monkeypatch):
+    f = flow; f["state"]["member"] = False
+    row = create(f)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "999999999")
+    f["state"]["member"] = True
+    count = len(f["calls"])
+    for action in ("verify", "revoke"):
+        assert f["client"].post(f"{f['base']}/{row['id']}/{action}").status_code == 403
+    assert service.run_pending_shares(f["db"], connector_factory=f["connector"])["checked"] == 0
+    assert len(f["calls"]) == count
+    assert f["db"].get(BmShareRequest, row["id"]).status == "PENDING_ACCEPT"
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", f["body"]["ad_account_id"])
+    assert service.run_pending_shares(f["db"], connector_factory=f["connector"])["checked"] == 1
+    assert f["db"].get(BmShareRequest, row["id"]).status == "ASSIGNED"
+
+
 def test_notifications_are_single_flight_and_revalidate_contact(flow):
     f = flow; f["state"]["member"] = False
     row = create(f)
