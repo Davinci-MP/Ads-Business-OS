@@ -77,7 +77,9 @@ def serialize(db, row):
 def _ownership(db, row, *, lock=False):
     account = db.scalar(select(AdAccount).where(AdAccount.id == row.ad_account_id).with_for_update()) if lock else db.get(AdAccount, row.ad_account_id)
     customer = db.get(Customer, row.customer_id)
-    synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == account.meta_ad_account_id.removeprefix("act_")))
+    plain = account.meta_ad_account_id.removeprefix("act_")
+    synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([plain, f"act_{plain}"]))).all()
+    synced = synced_rows[0] if len(synced_rows) == 1 else None
     if not customer or not customer.is_active or not synced:
         raise ValueError("Không tìm thấy khách hoạt động hoặc TKQC đồng bộ.")
     if account.status != "ACTIVE":
@@ -94,7 +96,8 @@ def create(db, payload, staff):
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("BEGIN IMMEDIATE"))
     account_id = payload.ad_account_id.removeprefix("act_")
-    synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == account_id))
+    synced_rows = db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([account_id, f"act_{account_id}"]))).all()
+    synced = synced_rows[0] if len(synced_rows) == 1 else None
     if not synced:
         raise ValueError("Không tìm thấy ID TKQC trong danh sách đồng bộ.")
     account = db.scalar(select(AdAccount).where(AdAccount.meta_ad_account_id.in_([account_id, f"act_{account_id}"])).with_for_update())
@@ -219,7 +222,7 @@ def process(db, request_id, graph, *, revoke=False):
                 BmShareRequest.assignment_created.is_(True)).limit(1)) if row.assignment_id else None
             assignment = db.get(AdAccountAssignment, row.assignment_id) if row.assignment_id else None
             if not remaining and owned and assignment and assignment.valid_to is None:
-                synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act))
+                synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act, f"act_{act}"])))
                 if synced and synced.customer_id == row.customer_id:
                     synced.customer_id = None
                     assignment.valid_to = utcnow()

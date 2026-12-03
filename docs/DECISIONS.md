@@ -251,3 +251,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-072 | Chủ dự án yêu cầu guard môi trường/cờ ghi dùng chung cho PR #45, PR #47, Spend Cap cũ, batch ghi và metaOs edit. `ADSOS_META_WRITE_ALLOWLIST_IDS` rỗng giữ hành vi cũ; có ID chỉ cho ghi khi TKQC hoặc BM đích khớp, chuẩn hóa ID số bỏ act_. ID khác trả 403, worker không thực hiện yêu cầu ngoài phạm vi. Giữ Token/Extension backup, Decimal/ROUND_HALF_UP và VND offset 1. Không tự bật cờ ghi thật khi triển khai mã. |
+
+## Đã duyệt — 2026-12-03: Share Email BM từ nhóm khách qua Admin/Leader
+
+| Mã | Quyết định |
+|---|---|
+| D-073 | Chủ dự án yêu cầu bot tiếp nhận email/ID TKQC trong nhóm map duy nhất một khách active, chỉ giữ tài khoản hợp lệ đang gán đúng khách, lưu đề xuất chờ duyệt và gửi thẻ Admin 1-click. Xác nhận bổ sung: Leader phải có hồ sơ nhân viên CRM active liên kết tài khoản vận hành active, phụ trách đúng Team với quyền quản lý toàn Team; OWNER/ADMIN duyệt toàn bộ. Không dùng danh sách Leader đối tác gửi bill làm quyền duyệt. Callback xác thực from.id, chống bấm đúp, gọi service Email BM PR #47 và tuân thủ guard PR #48; không bật ghi thật khi deploy hoặc gửi lời mời thật trong kiểm thử. Giữ Token/Extension backup và ID hiển thị số thuần. |

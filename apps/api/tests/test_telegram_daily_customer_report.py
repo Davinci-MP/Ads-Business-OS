@@ -143,5 +143,5 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert res2["sent"] == 0
     assert res2["skipped_duplicate"] == 1
     assert len(tg.sent_messages) == 1
-    outbox_count = db.scalar(select(func.count(TelegramOutbox.id)))
+    outbox_count = db.scalar(select(func.count(TelegramOutbox.id)).where(TelegramOutbox.chat_id == "70001001"))
     assert outbox_count == 1

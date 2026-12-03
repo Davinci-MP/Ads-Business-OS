@@ -42,6 +42,7 @@ def acquire_scheduler_port_lock(port: int) -> socket.socket | None:
 
 
 def build_scheduler() -> BackgroundScheduler:
+    from app.services.telegram_bm_shares import run_group_share_notifications
     from app.services.bm_shares import run_pending_shares
     from app.jobs.asset_sync import scheduled_asset_sync
     from app.jobs.meta_sync_job import checkpoint_9h_job, meta_sync_job, realtime_campaign_monitor_job
@@ -52,6 +53,8 @@ def build_scheduler() -> BackgroundScheduler:
     from app.services.daily_customer_report import run_daily_customer_report_job
 
     scheduler = BackgroundScheduler(timezone=VN_TZ)
+    scheduler.add_job(run_group_share_notifications, "interval", minutes=1, id="telegram_bm_share_notifications",
+                      max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(run_pending_shares, "interval", minutes=2, id="bm_share_accept_sync",
                       max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(prepaid_billing_job, "interval", minutes=1, id="prepaid_billing",
