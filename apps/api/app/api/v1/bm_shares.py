@@ -48,12 +48,12 @@ def execute(db, row, staff, *, revoke=False):
             return row
         log_staff_action(db, staff, "REVOKE_BM_SHARE" if revoke else "VERIFY_BM_SHARE", detail=f"request:{row.id}")
         db.commit()
-        with service.share_connector(db, row, staff) as graph:
+        with service.share_connector(db, row, staff, revoke=revoke) as graph:
             return service.process(db, row.id, graph, revoke=revoke)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
-        row.error_code = "CONNECTION"; row.error_message = str(exc)
+        row.error_code = getattr(exc, "code", "CONNECTION"); row.error_message = str(exc)
         if row.status != "ASSIGNED":
             row.status = "FAILED"
         db.commit()

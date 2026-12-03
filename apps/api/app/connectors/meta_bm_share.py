@@ -20,10 +20,58 @@ class MetaBmShareConnector:
 
     def assert_account(self, account, business, *, live=True):
         info = self.graph.request("account", f"act_{account}", fields={"fields": "id,account_status,user_tasks,business{id}"}, shape="created")
-        if (str((info.get("business") or {}).get("id")) != business or
-                "MANAGE" not in (info.get("user_tasks") or []) or
-                (live and str(info.get("account_status")) != "1")):
-            raise ValueError("TKQC không thuộc BM nguồn, chưa LIVE hoặc token thiếu quyền MANAGE.")
+        status = str(info.get("account_status") or "UNKNOWN")
+        if live and status not in {"1", "3"}:
+            label = {"2": "DISABLED/Die", "7": "PENDING_RISK_REVIEW", "9": "IN_GRACE_PERIOD", "100": "PENDING_CLOSURE", "101": "CLOSED"}.get(status, "không hợp lệ")
+            raise BmShareValidationError("ACCOUNT_STATUS_UNVERIFIED" if status == "UNKNOWN" else "ACCOUNT_STATUS", f"TKQC {account}: account_status={status} ({label}); chỉ cấp quyền khi ACTIVE=1 hoặc UNSETTLED=3 (Cần thanh toán).")
+        owner = str((info.get("business") or {}).get("id") or "")
+        relation = "owned" if owner == business else None
+        if relation is None:
+            unread = []
+            for edge, kind in (("owned_ad_accounts", "owned"), ("client_ad_accounts", "client")):
+                try:
+                    if self._contains(f"{business}/{edge}", account):
+                        relation = kind
+                        break
+                except MetaAPIError as exc:
+                    if exc.status_code in {429, None} or exc.error_code in {4, 17, 32, 613, 80004, 80009}:
+                        raise
+                    unread.append(f"{edge}: HTTP {exc.status_code}, code {exc.error_code}")
+                except BmShareValidationError as exc:
+                    unread.append(f"{edge}: {exc}")
+            if relation is None:
+                reason = ("chưa xác minh được quan hệ BM: " + "; ".join(unread)) if unread else "không có trong owned_ad_accounts hoặc client_ad_accounts của BM nguồn"
+                raise BmShareValidationError("BM_RELATION_UNVERIFIED" if unread else "BM_MISMATCH",
+                    f"TKQC {account}: BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}; {reason}.")
+        tasks = info.get("user_tasks")
+        if not isinstance(tasks, list):
+            raise BmShareValidationError("MANAGE_UNVERIFIED", f"TKQC {account}: Meta không trả user_tasks; chưa xác minh được MANAGE của token trên BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}, quan hệ={relation}.")
+        if "MANAGE" not in tasks:
+            raise BmShareValidationError("MISSING_MANAGE", f"TKQC {account}: token không có MANAGE; user_tasks={','.join(str(t) for t in tasks) or 'rỗng'}, BM nguồn={business}, BM sở hữu Meta={owner or 'không trả về'}, quan hệ={relation}.")
+        return {**info, "owner_business_id": owner or (business if relation == "owned" else ""), "source_relation": relation}
+
+    def _contains(self, path, target):
+        params = {"fields": "id", "limit": "100"}
+        for _ in range(30):
+            result = self.graph.request("bm-access", path, fields=params, shape="list")
+            page = self.graph.page(result)
+            if any(str(item.get("id") or "").removeprefix("act_") == target for item in page["items"]):
+                return True
+            if not page["next"]:
+                if (result.get("paging") or {}).get("next"):
+                    raise BmShareValidationError("BM_RELATION_UNVERIFIED", "Meta không trả cursor hợp lệ; chưa xác minh hết danh sách BM/TKQC.")
+                return False
+            params["after"] = page["next"]
+        raise BmShareValidationError("BM_RELATION_UNVERIFIED", "Danh sách BM/TKQC vượt giới hạn xác minh; không tự cấp quyền.")
+
+    def assert_oauth_access(self, business):
+        result = self.graph.request("permissions", "me/permissions", fields={"fields": "permission,status", "limit": "100"}, shape="list")
+        granted = {item.get("permission") for item in result["data"] if item.get("status") == "granted"}
+        missing = {"business_management", "ads_management"} - granted
+        if missing:
+            raise BmShareValidationError("MISSING_SCOPES", "OAuth thiếu scope đã cấp: " + ", ".join(sorted(missing)) + ". Hãy kết nối lại OAuth với quyền phù hợp.")
+        if not self._contains("me/businesses", business):
+            raise BmShareValidationError("BM_ACCESS", f"OAuth không có BM nguồn {business} trong /me/businesses; kiểm tra quyền truy cập BM của VIA.")
 
     def find_email(self, business, email, *, pending=False):
         edge = "pending_users" if pending else "business_users"
@@ -66,3 +114,9 @@ def meta_error_message(error: MetaAPIError):
     if error.status_code == 400:
         return "Meta từ chối tham số hoặc quyền BM (HTTP 400). Kiểm tra BM nguồn, email và quyền của token."
     return "Meta chưa xác nhận kết quả. Không tự gửi lại lời mời; kiểm tra trạng thái trên Meta rồi bấm Kiểm tra lại."
+
+
+class BmShareValidationError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
