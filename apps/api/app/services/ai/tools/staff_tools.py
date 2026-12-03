@@ -403,6 +403,8 @@ def staff_get_vias_status(
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Tra cứu tình trạng dàn VIA Farm theo các cột thật của ViaProfile (KHÔNG lộ mật khẩu, 2FA, token, cookie)."""
+    if context.allowed_customer_ids is not None:
+        return {"status": "forbidden", "message": "Dàn VIA chỉ dành cho quản trị viên."}
     try:
         limit_val = min(max(1, limit), 100)
         all_vias = db.scalars(select(ViaProfile).order_by(desc(ViaProfile.id))).all()
@@ -546,7 +548,10 @@ def staff_audit_crm_anomalies(
 
     # 3. Nguồn Sheet bị PARTIAL hoặc lỗi sync gần nhất
     sheet_issues: list[dict[str, Any]] = []
-    active_sources = db.scalars(select(SheetReportSource).where(SheetReportSource.active == True)).all()
+    active_sources = (
+        db.scalars(select(SheetReportSource).where(SheetReportSource.active == True)).all()
+        if context.allowed_customer_ids is None else []
+    )
     for src in active_sources:
         snap = db.scalar(
             select(SheetReportSnapshot)
@@ -665,6 +670,8 @@ def staff_get_recent_activity_logs(
     **kwargs: Any,
 ) -> dict[str, Any]:
     """Xem nhật ký tương tác bot và các lệnh gần nhất."""
+    if context.allowed_customer_ids is not None:
+        return {"status": "forbidden", "message": "Nhật ký toàn hệ thống chỉ dành cho quản trị viên."}
     limit_val = min(max(1, limit), 20)
     logs = db.scalars(
         select(TelegramActivityLog).order_by(desc(TelegramActivityLog.id)).limit(limit_val)

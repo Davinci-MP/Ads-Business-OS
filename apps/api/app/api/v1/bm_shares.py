@@ -82,8 +82,10 @@ def share(
             raise HTTPException(403, "Nhân viên chỉ được phép gán quyền ADVERTISE và ANALYZE.")
         act_id = payload.ad_account_id.removeprefix("act_")
         synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act_id, f"act_{act_id}"])))
-        if synced and synced.customer_id is not None and synced.customer_id not in allowed_customers:
+        if not synced or synced.customer_id not in allowed_customers:
             raise HTTPException(403, "TKQC thuộc khách hàng ngoài phạm vi được phân công.")
+        if payload.business_id not in {synced.bm_id, synced.owner_bm_id}:
+            raise HTTPException(403, "BM nguồn nằm ngoài phạm vi được phân công.")
     try:
         row = service.create(db, payload, staff)
         if row.attempts == 0:
@@ -114,7 +116,7 @@ def share_bms(db: DB, staff: StaffUser = Depends(get_current_staff)):
                 if acc.owner_bm_id:
                     bm_ids.add(acc.owner_bm_id)
         all_bms = db.scalars(select(SyncedBM).order_by(SyncedBM.is_primary_rental.desc(), SyncedBM.id.desc())).all()
-        bms = [b for b in all_bms if b.bm_id in bm_ids or b.is_primary_rental]
+        bms = [b for b in all_bms if b.bm_id in bm_ids]
     return [{"bm_id": b.bm_id, "name": b.name, "is_primary_rental": b.is_primary_rental, "status": b.status} for b in bms]
 
 
@@ -125,10 +127,10 @@ def history(db: DB, staff: StaffUser = Depends(get_current_staff), customer_id: 
     query = select(BmShareRequest).order_by(BmShareRequest.id.desc())
     if not scope["is_admin"]:
         allowed_customers = set(scope["customer_ids"])
-        if not allowed_customers:
-            return {"items": []}
         if customer_id is not None and customer_id not in allowed_customers:
             raise HTTPException(403, "Khách hàng nằm ngoài phạm vi được phân công.")
+        if not allowed_customers:
+            return {"items": []}
         query = query.where(BmShareRequest.customer_id.in_(allowed_customers))
     if customer_id is not None:
         query = query.where(BmShareRequest.customer_id == customer_id)
@@ -146,7 +148,7 @@ def get_request(db, request_id):
 
 @router.post("/{request_id}/verify")
 def verify(request_id: int, db: DB, background_tasks: BackgroundTasks, staff: StaffUser = Depends(get_current_staff)):
-    if not (has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm")):
+    if not has_permission(staff, "can_share_bm"):
         raise HTTPException(403, "Tài khoản không có quyền kiểm tra yêu cầu chia sẻ BM.")
     row = get_request(db, request_id)
     scope = resolve_staff_scope(db, staff)

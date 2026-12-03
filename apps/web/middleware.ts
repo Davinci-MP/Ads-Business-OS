@@ -1,71 +1,43 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { canAccessPath, type AuthUser } from "./lib/rbac";
 
-const ADMIN_ONLY_PREFIXES = [
-  "/config",
-  "/staff",
-  "/vias",
-  "/system",
-  "/settings",
-  "/teams",
-  "/telegram",
-  "/analytics",
-  "/vcc-risk",
-  "/risk",
-];
-
-function staffAllowedForPath(pathname: string, perms: Set<string>): boolean {
-  if (ADMIN_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
-    return false;
-  }
-  if (pathname.startsWith("/bms")) {
-    return perms.has("can_share_bm") || perms.has("can_revoke_bm");
-  }
-  if (pathname.startsWith("/sheets")) {
-    return perms.has("can_sync_sheets");
-  }
-  if (pathname.startsWith("/auto-set-camp") || pathname.startsWith("/ads/")) {
-    return perms.has("can_auto_set_camp");
-  }
-  if (pathname.startsWith("/balances") || pathname.startsWith("/reports") || pathname.startsWith("/reviews")) {
-    return perms.has("can_view_finance");
-  }
-  return true;
-}
-
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
   const { pathname } = request.nextUrl;
+  const publicPath = pathname.startsWith("/_next/") || pathname.startsWith("/api/") ||
+    pathname === "/favicon.ico" || pathname === "/login" || pathname.startsWith("/portal/");
 
   if (host === "app.vextech.vn") {
-    if (
-      pathname.startsWith("/_next") ||
-      pathname.startsWith("/api") ||
-      pathname === "/favicon.ico" ||
-      pathname.startsWith("/adscheck")
-    ) {
-      return NextResponse.next();
-    }
+    if (publicPath || pathname === "/adscheck") return NextResponse.next();
     const target = request.nextUrl.clone();
     target.pathname = "/adscheck";
-    if (!target.searchParams.has("ext") && !target.searchParams.has("popup")) {
-      target.searchParams.set("ext", "1");
-    }
+    if (!target.searchParams.has("ext") && !target.searchParams.has("popup")) target.searchParams.set("ext", "1");
     return NextResponse.redirect(target);
   }
-
-  const roleCookie = request.cookies.get("adsos_role")?.value;
-  if (roleCookie === "staff") {
-    const rawPerms = decodeURIComponent(request.cookies.get("adsos_perms")?.value || "");
-    const perms = new Set(rawPerms.split(",").map((p) => p.trim()).filter(Boolean));
-    if (!staffAllowedForPath(pathname, perms)) {
-      const target = request.nextUrl.clone();
-      target.pathname = "/dashboard";
-      target.search = "";
-      return NextResponse.redirect(target);
-    }
+  if (publicPath || (pathname === "/adscheck" && request.nextUrl.searchParams.get("ext") === "1")) {
+    return NextResponse.next();
   }
-
-  return NextResponse.next();
+  const token = request.cookies.get("adsos_session")?.value;
+  if (!token) return NextResponse.redirect(new URL("/login", request.url));
+  try {
+    const base = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+    const response = await fetch(`${base}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 401) {
+      const redirect = NextResponse.redirect(new URL("/login", request.url));
+      redirect.cookies.delete("adsos_session");
+      return redirect;
+    }
+    if (!response.ok) return new NextResponse("Không thể xác minh phiên đăng nhập.", { status: 503 });
+    const user = await response.json() as AuthUser;
+    if (!canAccessPath(user, pathname)) return new NextResponse("403 — Bạn không có quyền truy cập trang này.", { status: 403 });
+    return NextResponse.next();
+  } catch {
+    return new NextResponse("Không thể xác minh phiên đăng nhập.", { status: 503 });
+  }
 }
 
 export const config = {

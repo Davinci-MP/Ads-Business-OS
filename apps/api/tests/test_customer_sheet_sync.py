@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import pytest
 
 from sqlalchemy import delete, select
 
@@ -90,6 +91,7 @@ def test_customer_sheet_job_filters_exact_sync_time_and_is_idempotent(db):
     db.commit()
 
 
+@pytest.mark.usefixtures("isolated_dashboard_customers")
 def test_operational_dashboard_excludes_unassigned_accounts(db):
     customer = Customer(name="Khách dashboard gán", fee_rate=Decimal("0.04"), is_active=True)
     db.add(customer)

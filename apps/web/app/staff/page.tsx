@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import StaffAccessManager from "../../components/StaffAccessManager";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Empty, ErrorNotice, Metric, Modal, PageHeading } from "../../components/admin-ui";
 import { fetchJson, postJson } from "../../lib/api";
@@ -133,6 +134,7 @@ export default function StaffCrmPage() {
 
   return (
     <>
+      <StaffAccessManager />
       <PageHeading
         eyebrow="CRM NHÂN SỰ & HOA HỒNG"
         title="Quản lý Nhân viên"

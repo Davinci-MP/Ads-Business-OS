@@ -269,3 +269,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-075 | Chủ dự án yêu cầu cho phép cùng TKQC share cho nhiều khách/email/Partner BM, bỏ giữ chỗ độc quyền theo ad_account_id. Chỉ chống trùng cặp TKQC + email/Partner BM cùng loại đang PENDING_ACCEPT còn hạn 72h (và bảo vệ lượt đang xử lý); trạng thái hoàn tất/lỗi/hết hạn được tạo yêu cầu mới, giữ lịch sử. Share thành công trên TKQC đã có customer_id hoặc assignment hiện hành chỉ cấp quyền Meta và lưu lịch sử, không thay chủ công nợ, phí hoặc assignment; chuyển chủ dùng thao tác CRM riêng có xác nhận. TKQC chưa có cả chủ lẫn assignment giữ tự gán sau khi Meta xác nhận theo D-071. Telegram báo cấp quyền truy cập, không suy quyền truy cập là quyền sở hữu công nợ. Không bật ghi thật hoặc thay đổi dữ liệu production khi kiểm thử. |
+
+## Đã duyệt — 2026-12-04: Staff Dashboard dùng chung giao diện Admin
+
+| Mã | Quyết định |
+|---|---|
+| D-076 | Chủ dự án yêu cầu tiếp tục nhánh codex/staff-dashboard-rbac từ main 2bda3ee: Staff dùng chung UI /dashboard của Admin, dữ liệu giới hạn theo Team/Customer được giao, backend và middleware trả 403 cho tuyến ngoài quyền, không trả raw Meta Token và hoàn thiện quản lý nhân viên tại /staff. Sau khi test liên quan và build đạt, commit, merge main và push origin/main trực tiếp theo yêu cầu phiên này. Không tự bật ghi Meta/Sheets hoặc thay dữ liệu production khi kiểm thử. |

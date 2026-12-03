@@ -5,9 +5,10 @@ import alembic.command
 import alembic.config
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from app.models import AdAccount, AdAccountAssignment, Campaign, Customer
+from app.models import AdAccount, AdAccountAssignment, Base, Campaign, Customer
 from app.models.campaign import RECOGNITION_CONFIRMED, RECOGNITION_UNRECOGNIZED
 from app.models.customer import RECON_PROFIT_SHARE
 from app.core.config import settings
@@ -72,11 +73,21 @@ def db(engine):
 
 
 @pytest.fixture
+def isolated_db():
+    """Exact aggregate tests must not count committed rows from unrelated fixtures."""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as session:
+        yield session
+    engine.dispose()
+
+
+@pytest.fixture
 def isolated_dashboard_customers(db):
     """Operational totals must not include committed customers left by unrelated tests."""
     from app.models.app_setting import AppSetting
-    from app.services.app_settings import GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY
-    keys = [GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY]
+    from app.services.app_settings import GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY, CUSTOMER_FEE_BY_MONTH_KEY
+    keys = [GLOBAL_FX_RATES_KEY, FX_RATES_BY_MONTH_KEY, CUSTOMER_FEE_BY_MONTH_KEY]
     original_fx = {row.key: row.encrypted_value for row in db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()}
     db.query(AppSetting).filter(AppSetting.key.like("dashboard_frozen:%") | AppSetting.key.in_(keys)).delete(synchronize_session=False)
     previous = {row.id: row.is_active for row in db.query(Customer).all()}

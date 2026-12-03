@@ -52,25 +52,19 @@ export function hasUserPermission(user: AuthUser | null | undefined, perm: Staff
 
 export function syncAuthCookies(user: AuthUser | null): void {
   if (typeof document === "undefined") return;
-  if (!user) {
-    document.cookie = "adsos_role=; path=/; max-age=0; SameSite=Lax";
-    document.cookie = "adsos_perms=; path=/; max-age=0; SameSite=Lax";
-    return;
-  }
-  const roleType = isAdminUser(user) ? "admin" : "staff";
-  const perms = (user.permissions || []).join(",");
-  document.cookie = `adsos_role=${encodeURIComponent(roleType)}; path=/; SameSite=Lax`;
-  document.cookie = `adsos_perms=${encodeURIComponent(perms)}; path=/; SameSite=Lax`;
+  document.cookie = "adsos_role=; path=/; max-age=0; SameSite=Lax";
+  document.cookie = "adsos_perms=; path=/; max-age=0; SameSite=Lax";
+  const token = user ? localStorage.getItem("adsos_auth_token") : null;
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `adsos_session=${encodeURIComponent(token || "")}; path=/; SameSite=Lax${secure}${token ? "" : "; max-age=0"}`;
 }
 
 export function canAccessPath(user: AuthUser | null | undefined, pathname: string): boolean {
-  if (!user) return true;
+  if (!user) return false;
   if (isAdminUser(user)) return true;
   if (
     pathname === "/" ||
-    pathname.startsWith("/dashboard") ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/portal")
+    pathname === "/dashboard"
   ) {
     return true;
   }
@@ -88,17 +82,9 @@ export function canAccessPath(user: AuthUser | null | undefined, pathname: strin
   ) {
     return false;
   }
-  if (pathname.startsWith("/bms")) {
+  if (pathname === "/bms") {
     return hasUserPermission(user, "can_share_bm") || hasUserPermission(user, "can_revoke_bm");
   }
-  if (pathname.startsWith("/sheets")) {
-    return hasUserPermission(user, "can_sync_sheets");
-  }
-  if (pathname.startsWith("/auto-set-camp") || pathname.startsWith("/ads/")) {
-    return hasUserPermission(user, "can_auto_set_camp");
-  }
-  if (pathname.startsWith("/balances") || pathname.startsWith("/reports") || pathname.startsWith("/reviews")) {
-    return hasUserPermission(user, "can_view_finance");
-  }
-  return true;
+  // Global tools remain admin-only until their APIs enforce customer scope.
+  return false;
 }

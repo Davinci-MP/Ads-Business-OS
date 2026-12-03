@@ -10,7 +10,7 @@ import secrets
 import time
 from typing import Any
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -179,7 +179,9 @@ def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
     customer_ids = {int(cid) for cid in (getattr(user, "assigned_customer_ids", None) or []) if cid is not None}
     team_ids = {int(tid) for tid in (getattr(user, "team_ids", None) or []) if tid is not None}
 
-    member_ids = db.scalars(select(StaffMember.id).where(StaffMember.user_id == user.id)).all()
+    member_ids = db.scalars(select(StaffMember.id).where(
+        StaffMember.user_id == user.id, StaffMember.status == "ACTIVE",
+    )).all()
     if member_ids:
         customer_ids.update(
             db.scalars(
@@ -194,6 +196,7 @@ def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
                 select(StaffTeamAssignment.team_id).where(
                     StaffTeamAssignment.staff_id.in_(member_ids),
                     StaffTeamAssignment.is_active.is_(True),
+                    StaffTeamAssignment.manage_full_team.is_(True),
                 )
             ).all()
         )
@@ -206,6 +209,36 @@ def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
         "customer_ids": sorted(customer_ids),
         "team_ids": sorted(team_ids),
     }
+
+
+def authorize_staff_route(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> None:
+    """Staff may only use endpoints that enforce their customer scope."""
+    if credentials is None:
+        return  # Existing login, portal, local-admin and extension guards still apply.
+    path = request.url.path.removeprefix("/api/v1")
+    # Extension Bearer keys have their own verifier and cannot authenticate as staff.
+    if path.startswith(("/bridge/", "/ext/")):
+        return
+    staff = get_current_staff(credentials, db)
+    if is_admin_staff(staff):
+        return
+    read_paths = {
+        "/auth/me", "/dashboard/overview", "/dashboard/operational",
+        "/dashboard/accounts", "/customers", "/preferences/ui", "/preferences/monthly-rates",
+        "/copilot/status",
+    }
+    if request.method == "GET" and path in read_paths:
+        return
+    if (request.method, path) in {("POST", "/auth/change-password"), ("PUT", "/preferences/ui"), ("POST", "/copilot/chat")}:
+        return
+    if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):
+        if has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm"):
+            return
+    raise HTTPException(403, "Chức năng nằm ngoài quyền và phạm vi được phân công.")
 
 
 def require_owner(current_staff: StaffUser = Depends(get_current_staff)) -> StaffUser:

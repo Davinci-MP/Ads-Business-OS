@@ -65,7 +65,7 @@ def dashboard_operational(
         target_date=target_date,
         force_refresh=force_refresh,
         allowed_customer_ids=allowed_ids,
-        include_treasury=has_permission(current_staff, "can_view_finance"),
+        include_treasury=scope["is_admin"],
     )
     if not res.get("frozen_cache"):
         db.commit()
@@ -271,7 +271,11 @@ def dashboard_accounts(
     if scope["is_admin"]:
         return rows
     allowed = set(scope["customer_ids"])
-    return [row for row in rows if row.get("customer_id") in allowed]
+    return [
+        {**row, "purchase_cost": None,
+         "assignment_history": [entry for entry in row["assignment_history"] if entry["customer_id"] in allowed]}
+        for row in rows if row.get("customer_id") in allowed
+    ]
 
 
 @router.get("/dashboard/system", dependencies=[Depends(get_current_staff)])

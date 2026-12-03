@@ -114,30 +114,15 @@ def test_import_raw_vias_and_sync_rbac(db: Session):
 
     raw_text = "100099887766|SecretPassFB|JBSWY3DPEHPK3PXP|client@hotmail.com|HotmailPass|rec@gmail.com|RecPass"
 
-    # 1. Staff Import (no live auto_login_and_scan to avoid network call in unit test)
+    # Staff cannot import credentials or enter the global VIA administration workflow.
     resp_staff = client.post(
         "/api/v1/ads-check/import-raw-vias-and-sync",
         headers={"Authorization": f"Bearer {staff_token}"},
         json={"raw_vias_text": raw_text, "auto_login_and_scan": False},
     )
-    assert resp_staff.status_code == 200
-    data_staff = resp_staff.json()
-    assert data_staff["success"] is True
-    assert data_staff["imported_count"] == 1
-    res0_staff = data_staff["results"][0]
-
-    # Verify sensitive fields are masked for STAFF
-    assert res0_staff["has_2fa"] is True
-    assert res0_staff["has_mail"] is True
-    assert "fb_password" not in res0_staff or res0_staff.get("fb_password") == ""
-    assert "two_fa_secret" not in res0_staff or res0_staff.get("two_fa_secret") == ""
-    assert "email_password" not in res0_staff or res0_staff.get("email_password") == ""
-    assert "backup_email_password" not in res0_staff or res0_staff.get("backup_email_password") == ""
-
-    # Verify model alias ViaAccount works
-    via_db = db.query(ViaAccount).filter(ViaAccount.uid == "100099887766").first()
-    assert via_db is not None
-    assert via_db.fb_uid == "100099887766"
+    assert resp_staff.status_code == 403
+    assert "SecretPassFB" not in resp_staff.text
+    assert db.query(ViaAccount).filter(ViaAccount.uid == "100099887766").first() is None
 
     # 2. Owner Import/Query sees full sensitive fields
     resp_owner = client.post(
@@ -151,5 +136,7 @@ def test_import_raw_vias_and_sync_rbac(db: Session):
     assert res0_owner["two_fa_secret"] == "JBSWY3DPEHPK3PXP"
     assert res0_owner["email_password"] == "HotmailPass"
     assert res0_owner["backup_email_password"] == "RecPass"
+    via_db = db.query(ViaAccount).filter(ViaAccount.uid == "100099887766").one()
+    assert via_db.fb_uid == "100099887766"
 
     app.dependency_overrides.clear()

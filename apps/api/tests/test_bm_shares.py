@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.api.v1.bm_shares import router
-from app.api.v1.official_marketing import operator
+from app.core.security import get_current_staff as operator
 from app.connectors.meta_bm_share import MetaBmShareConnector
 from app.connectors.meta_review import MetaReviewConnector
 from app.connectors.telegram import TelegramBotConnector
@@ -109,6 +109,21 @@ def create(f, **changes):
     response = f["client"].post(f["base"], json={**f["body"], **changes})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_staff_can_share_scoped_account_and_revoke_without_admin_access(flow):
+    f = flow
+    f["staff"].role = "STAFF_OPS"
+    f["staff"].assigned_customer_ids = [f["customer"].id]
+    f["staff"].permissions = ["can_share_bm", "can_revoke_bm"]
+    f["synced"].customer_id = f["customer"].id
+    f["db"].commit()
+    row = create(f)
+    assert row["status"] == "ASSIGNED"
+    assert any(method == "POST" and path.endswith("/assigned_users") for method, path, _ in f["calls"])
+    revoked = f["client"].post(f"{f['base']}/{row['id']}/revoke")
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["status"] == "REVOKED"
 
 
 def test_existing_email_assigned_and_monthly_fee(flow):

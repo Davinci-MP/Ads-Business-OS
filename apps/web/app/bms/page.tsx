@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useAdminData } from "../../components/admin-data";
+import { AdminDataProvider, useAdminData } from "../../components/admin-data";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { BmShareManager } from "../../components/BmShareManager";
 import { Empty, ErrorNotice, Metric, PageHeading, Pagination, useToast } from "../../components/admin-ui";
 import { togglePrimaryRentalBM } from "../../lib/api";
@@ -188,9 +189,15 @@ function BusinessManagersContent() {
 }
 
 export default function BusinessManagersPage() {
+  const [admin, setAdmin] = useState<boolean | null>(null);
+  useEffect(() => setAdmin(isAdminUser(readStoredAuthUser())), []);
+  if (admin === null) return <p role="status">Đang tải quyền truy cập…</p>;
+  if (!admin) return <section className="panel p-6"><h1>Chia sẻ TKQC</h1><div className="mt-5"><BmShareManager /></div></section>;
   return (
+    <AdminDataProvider>
     <Suspense fallback={<p className="p-6 text-sm text-slate-500">Đang tải trang Business Manager…</p>}>
       <BusinessManagersContent />
     </Suspense>
+    </AdminDataProvider>
   );
 }

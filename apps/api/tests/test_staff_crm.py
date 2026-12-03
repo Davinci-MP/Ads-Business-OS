@@ -162,7 +162,8 @@ def test_staff_crm_tinh_hoa_hong_decimal_khach_moi_va_dong_bo_telegram_scope(db)
         app.dependency_overrides.clear()
 
 
-def test_staff_crm_uu_tien_sheet_ky_va_fallback_synced_ad_account(db):
+def test_staff_crm_uu_tien_sheet_ky_va_fallback_synced_ad_account(isolated_db):
+    db = isolated_db
     # The shared test DB can contain orphan synced rows after other fixtures delete customers.
     xinzhao = Customer(id=uuid4().int % 100_000_000 + 1_000_000_000, name="XINZHAO", fee_rate=Decimal("0.0400"), is_active=True)
     fallback_cust = Customer(id=uuid4().int % 100_000_000 + 1_200_000_000, name="FALLBACK_SYNCED", fee_rate=Decimal("0.0400"), is_active=True)

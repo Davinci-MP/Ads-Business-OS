@@ -29,7 +29,8 @@ def test_approval_required_idempotent_and_currency_separate(db):
     assert balance_for(db, c.id, "USDT").amount == Decimal("0")
 
 
-def test_final_source_debit_separate_and_negative_allowed(db):
+def test_final_source_debit_separate_and_negative_allowed(isolated_db):
+    db = isolated_db
     c = make_customer(db, "prepaid-debit")
     source = LedgerEntry(customer_id=c.id, currency="VND", amount=Decimal("500"), entry_kind="SERVICE_FEE", period_start=date(2026, 10, 30), period_end=date(2026, 10, 30), state="TEMP")
     db.add(source); db.flush()

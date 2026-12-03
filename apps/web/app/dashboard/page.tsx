@@ -8,6 +8,7 @@ import { DateRangePicker, todayInHCM } from "../../components/DateRangePicker";
 import { SpendChart } from "../../components/spend-chart";
 import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { fetchJson, postJson } from "../../lib/api";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { moneyText } from "../../lib/admin-utils.mjs";
 import { convertAmount, formatMoney, plainAccountId, sumConvertedAmounts } from "../../lib/currency";
 import type { OperationalDashboard } from "../../types/admin";
@@ -137,6 +138,8 @@ function KpiCard({
 }
 
 export default function DashboardPage() {
+  const [authUser] = useState(readStoredAuthUser);
+  const isAdmin = isAdminUser(authUser);
   const { prefs, displayCurrency, fxRates, updatePreferences, getPageCache, setPageCache } = useUiPreferences();
   const [dateFrom, setDateFrom] = useState<string>(() => prefs.dashboard_date_from || prefs.dashboard_date || todayInHCM());
   const [dateTo, setDateTo] = useState<string>(() => prefs.dashboard_date_to || prefs.dashboard_date || todayInHCM());
@@ -197,7 +200,7 @@ export default function DashboardPage() {
   const range = useMemo(() => rangeFor(filter, customFrom, customTo), [filter, customFrom, customTo]);
 
   const reload = useCallback((force = false) => {
-    const cacheKey = `dashboard:${dateFrom}:${dateTo}`;
+    const cacheKey = `dashboard:${authUser?.id}:${dateFrom}:${dateTo}`;
     const cached = getPageCache<{ dash: OperationalDashboard; bills: typeof pendingBills }>(cacheKey);
     if (cached && !force) {
       setData(cached.data.dash);
@@ -218,9 +221,9 @@ export default function DashboardPage() {
       fetchJson<OperationalDashboard>(`/dashboard/operational${query.size ? `?${query}` : ""}`, {
         signal: controller.signal,
       }),
-      fetchJson<typeof pendingBills>("/telegram/topup-submissions?status=PENDING&limit=10", {
+      isAdmin ? fetchJson<typeof pendingBills>("/telegram/topup-submissions?status=PENDING&limit=10", {
         signal: controller.signal,
-      }).catch(() => [] as typeof pendingBills),
+      }).catch(() => [] as typeof pendingBills) : Promise.resolve([] as typeof pendingBills),
     ])
       .then(([res, bills]) => {
         setData(res);
@@ -244,7 +247,7 @@ export default function DashboardPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return controller;
-  }, [dateFrom, dateTo, getPageCache, setPageCache]);
+  }, [dateFrom, dateTo, getPageCache, setPageCache, authUser?.id, isAdmin]);
 
   useEffect(() => {
     const controller = reload();
@@ -355,7 +358,7 @@ export default function DashboardPage() {
                 Đang cập nhật…
               </span>
             )}
-            <Link className="btn" href="/adscheck">
+            {isAdmin && <><Link className="btn" href="/adscheck">
               ADS CHECK ↗
             </Link>
             <Link className="btn" href="/sheets">
@@ -363,11 +366,12 @@ export default function DashboardPage() {
             </Link>
             <Link className="btn" href="/customers/finance">
               Tổng tài chính ↗
-            </Link>
+            </Link></>}
             <button
               className="btn primary"
               disabled={loading}
               onClick={() => {
+                if (!isAdmin) { reload(true); return; }
                 void postJson("/dashboard/refresh-live-spend", {})
                   .catch(() => null)
                   .finally(() => { reload(true); });
@@ -471,9 +475,9 @@ export default function DashboardPage() {
               "—"
             ) : (
               <div className="space-y-0.5 text-lg leading-tight">
-                <div>{metrics?.binance_accounts ? twoDecimals(metrics.binance_usdt, "USDT") : "Binance: Chưa nối"}</div>
+                <div>{!isAdmin ? "Binance: Ngoài phạm vi" : metrics?.binance_accounts ? twoDecimals(metrics.binance_usdt, "USDT") : "Binance: Chưa nối"}</div>
                 <div className="text-base font-bold text-slate-700 dark:text-slate-200">
-                  {metrics?.pingpong_accounts ? twoDecimals(metrics.pingpong_usd, "USD") : "PingPong: Chưa nối"}
+                  {!isAdmin ? "PingPong: Ngoài phạm vi" : metrics?.pingpong_accounts ? twoDecimals(metrics.pingpong_usd, "USD") : "PingPong: Chưa nối"}
                 </div>
               </div>
             )
@@ -668,7 +672,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 className="btn"
-                disabled={markingRead}
+                disabled={!isAdmin || markingRead}
                 onClick={async () => {
                   setMarkingRead(true);
                   try {
@@ -682,9 +686,9 @@ export default function DashboardPage() {
                 {markingRead ? "Đang xử lý…" : "✓ Đã xong tất cả"}
               </button>
             )}
-            <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
+            {isAdmin && <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
               Quản lý Khách giao việc →
-            </Link>
+            </Link>}
           </div>
         </div>
         {!data?.recent_telegram_messages?.items?.length ? (
@@ -745,7 +749,7 @@ export default function DashboardPage() {
                           type="button"
                           className="btn"
                           style={{ padding: "2px 8px", fontSize: 11 }}
-                          disabled={replyBusyId === msg.id}
+                          disabled={!isAdmin || replyBusyId === msg.id}
                           onClick={async () => {
                             setReplyBusyId(msg.id);
                             try {
@@ -764,6 +768,7 @@ export default function DashboardPage() {
                         className="btn"
                         style={{ padding: "2px 8px", fontSize: 11 }}
                         onClick={() => setOpenReplyKey(isOpen ? null : draftKey)}
+                        disabled={!isAdmin}
                       >
                         {isOpen ? "Đóng" : "Trả lời"}
                       </button>

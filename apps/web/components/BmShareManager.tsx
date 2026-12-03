@@ -89,9 +89,9 @@ export function BmShareManager({
     setAuthUser(readStoredAuthUser());
   }, []);
 
-  const isAdmin = !authUser || isAdminUser(authUser);
-  const canShareBm = !authUser || hasUserPermission(authUser, "can_share_bm");
-  const canRevokeBm = !authUser || hasUserPermission(authUser, "can_revoke_bm");
+  const isAdmin = isAdminUser(authUser);
+  const canShareBm = hasUserPermission(authUser, "can_share_bm");
+  const canRevokeBm = hasUserPermission(authUser, "can_revoke_bm");
   const availableTasks = isAdmin ? ["ADVERTISE", "ANALYZE", "MANAGE"] : ["ADVERTISE", "ANALYZE"];
 
   useEffect(() => {

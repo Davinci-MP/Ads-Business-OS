@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import httpx
+import pytest
 
 from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportSnapshot, SheetReportSource, SheetReportSyncAttempt
@@ -24,6 +25,11 @@ from app.services.ai.tools.staff_tools import (
 )
 from app.services.spend_reconciliation import _save_json_setting
 from app.services.via_manager import encrypt_via_credentials
+
+
+@pytest.fixture
+def db(isolated_db):
+    return isolated_db
 
 
 def _make_via(uid: str, name: str, uid_status: str, tok_status: str, ad_cnt: int = 0, bm_cnt: int = 0, page_cnt: int = 0) -> ViaProfile:
@@ -229,6 +235,13 @@ def test_audit_crm_anomalies_and_telegram_tasks(db):
     assert audit["sheet_issues_count"] == 1
     assert audit["pending_topups_count"] == 1
     assert audit["pending_topups"][0]["txid"] == "TX999"
+
+    scoped_context = ToolContext(role="staff", staff_role="STAFF_OPS", allowed_customer_ids=[cust_ok.id])
+    scoped_audit = staff_audit_crm_anomalies(db, scoped_context, month="2026-12")
+    assert scoped_audit["via_issues"] == []
+    assert scoped_audit["sheet_issues"] == []
+    assert scoped_audit["mismatched_customers_count"] == 1
+    assert scoped_audit["pending_topups_count"] == 1
 
     tasks = staff_read_customer_telegram_tasks(db, ctx)
     assert tasks["status"] == "success"

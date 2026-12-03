@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_staff
+from app.core.security import get_current_staff, resolve_staff_scope
 from app.db import get_db
 from app.models.staff import StaffUser
 from app.services.ai.orchestrator import AIOrchestrator
@@ -76,6 +76,7 @@ def copilot_chat_endpoint(
 ) -> dict[str, Any]:
     """Gửi câu hỏi từ Web CRM Copilot Drawer tới AI Orchestrator với STAFF_TOOLS."""
     orchestrator = AIOrchestrator()
+    scope = resolve_staff_scope(db, current_staff)
     res = orchestrator.process_chat(
         db=db,
         message=req.message,
@@ -84,11 +85,7 @@ def copilot_chat_endpoint(
         staff_user_id=current_staff.id,
         staff_username=current_staff.username,
         staff_role=current_staff.role,
-        allowed_customer_ids=(
-            current_staff.assigned_customer_ids
-            if current_staff.role not in ("OWNER", "ADMIN") and current_staff.assigned_customer_ids is not None
-            else None
-        ),
+        allowed_customer_ids=scope["customer_ids"],
     )
     return {
         "reply": res.get("reply", "Không có nội dung phản hồi."),

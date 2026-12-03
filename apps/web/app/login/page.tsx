@@ -17,9 +17,23 @@ export default function LoginPage() {
     const storedToken = localStorage.getItem("adsos_auth_token");
     const storedUser = localStorage.getItem("adsos_auth_user");
     if (storedToken && storedUser) {
-      setTimeout(() => {
-        window.location.href = targetUrl;
-      }, 300);
+      const controller = new AbortController();
+      fetch(`${API_BASE}/api/v1/auth/me`, {
+        headers: { Authorization: `Bearer ${storedToken}` }, signal: controller.signal,
+      }).then(async (response) => {
+        if (response.status === 401) {
+          localStorage.removeItem("adsos_auth_token");
+          localStorage.removeItem("adsos_auth_user");
+          syncAuthCookies(null);
+        } else if (response.ok) {
+          const user = await response.json();
+          if (controller.signal.aborted) return;
+          localStorage.setItem("adsos_auth_user", JSON.stringify(user));
+          syncAuthCookies(user);
+          window.location.href = targetUrl;
+        }
+      }).catch(() => {});
+      return () => controller.abort();
     }
   }, []);
 

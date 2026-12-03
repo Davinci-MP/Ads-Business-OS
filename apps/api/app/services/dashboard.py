@@ -109,9 +109,10 @@ def overview(session: Session, *, allowed_customer_ids: set[int] | None = None) 
             if allowed_customer_ids
             else []
         )
-    last_sync = session.execute(
-        select(SpendSnapshot.snapshot_at).order_by(SpendSnapshot.snapshot_at.desc()).limit(1)
-    ).scalar_one_or_none()
+    last_sync_query = select(SpendSnapshot.snapshot_at)
+    if allowed_customer_ids is not None:
+        last_sync_query = last_sync_query.where(SpendSnapshot.campaign_id.in_([c.id for c in campaigns]))
+    last_sync = session.execute(last_sync_query.order_by(SpendSnapshot.snapshot_at.desc()).limit(1)).scalar_one_or_none()
     from app.models.ad_account import (
         ACCOUNT_ACTIVE,
         ACCOUNT_DEAD,

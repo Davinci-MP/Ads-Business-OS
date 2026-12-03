@@ -196,6 +196,10 @@ def update_staff(
     user = db.get(StaffUser, staff_id)
     if user is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên.")
+    if payload.is_active is False and user.role == "OWNER" and user.is_active:
+        owner_count = db.query(StaffUser).filter(StaffUser.role == "OWNER", StaffUser.is_active.is_(True)).count()
+        if owner_count <= 1:
+            raise HTTPException(status_code=409, detail="Không thể vô hiệu hóa OWNER cuối cùng.")
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
     if payload.email is not None:

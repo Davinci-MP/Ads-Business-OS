@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
@@ -43,6 +43,7 @@ from app.api.v1.teams import router as teams_router
 from app.api.v1.copilot import ai_router as ai_providers_router, router as copilot_router
 from app.api.v1.metaos_extension import router as metaos_extension_router
 from app.core.config import settings
+from app.core.security import authorize_staff_route
 
 
 @asynccontextmanager
@@ -81,7 +82,7 @@ async def lifespan(_: FastAPI):
         stop_scheduler()
 
 
-app = FastAPI(title="Ads Business OS API", lifespan=lifespan)
+app = FastAPI(title="Ads Business OS API", lifespan=lifespan, dependencies=[Depends(authorize_staff_route)])
 app.mount(
     "/metaos-assets",
     StaticFiles(directory=Path(__file__).resolve().parent / "static" / "metaos"),

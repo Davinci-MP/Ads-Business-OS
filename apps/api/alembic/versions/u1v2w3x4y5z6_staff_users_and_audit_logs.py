@@ -9,10 +9,6 @@ from alembic import op
 import os
 import sqlalchemy as sa
 from sqlalchemy.dialects import sqlite
-from sqlalchemy.orm import Session
-
-from app.models.staff import StaffUser
-from app.core.config import settings
 
 
 def _hash_password(password: str) -> str:
@@ -25,33 +21,25 @@ def _hash_password(password: str) -> str:
 # Auto-seed default OWNER account if none exists
 def _seed_default_owner() -> None:
     bind = op.get_bind()
-    session = Session(bind=bind)
-    try:
-        existing = session.query(StaffUser).filter_by(username="admin").first()
-        if not existing:
-            # Không dùng mật khẩu cứng ngoài local: môi trường thật phải đặt
-            # ADSOS_DEFAULT_OWNER_PASSWORD (tránh tài khoản admin mật khẩu mặc định đã lộ).
-            app_env = (os.getenv("APP_ENV") or os.getenv("ADSOS_APP_ENV") or os.getenv("ENV") or "local").strip().lower()
-            pw = os.getenv("ADSOS_DEFAULT_OWNER_PASSWORD", "")
-            if not pw:
-                if app_env != "local":
-                    raise RuntimeError(
-                        "Chưa đặt ADSOS_DEFAULT_OWNER_PASSWORD. Môi trường thật không dùng mật khẩu "
-                        "admin mặc định; hãy đặt biến này rồi deploy lại."
-                    )
-                pw = "Admin@123"  # chỉ dùng cho máy local/dev
-            admin = StaffUser(
-                username="admin",
-                full_name="Administrator",
-                role="OWNER",
-                password_hash=_hash_password(pw),
-                is_active=True,
+    # Historical migrations must not query columns added by later revisions.
+    staff_users = sa.Table("staff_users", sa.MetaData(), autoload_with=bind)
+    existing = bind.execute(sa.select(staff_users.c.id).where(staff_users.c.username == "admin")).first()
+    if existing:
+        return
+    app_env = (os.getenv("APP_ENV") or os.getenv("ADSOS_APP_ENV") or os.getenv("ENV") or "local").strip().lower()
+    pw = os.getenv("ADSOS_DEFAULT_OWNER_PASSWORD", "")
+    if not pw:
+        if app_env != "local":
+            raise RuntimeError(
+                "Chưa đặt ADSOS_DEFAULT_OWNER_PASSWORD. Môi trường thật không dùng mật khẩu "
+                "admin mặc định; hãy đặt biến này rồi deploy lại."
             )
-            session.add(admin)
-            session.commit()
-            print("[Seed] Default OWNER created: username=admin")
-    finally:
-        session.close()
+        pw = "Admin@123"  # chỉ dùng cho máy local/dev
+    bind.execute(staff_users.insert().values(
+        username="admin", full_name="Administrator", role="OWNER",
+        password_hash=_hash_password(pw), is_active=True, created_at=sa.func.now(),
+    ))
+    print("[Seed] Default OWNER created: username=admin")
 
 
 # revision identifiers, used by Alembic.

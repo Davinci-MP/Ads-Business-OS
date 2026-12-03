@@ -74,6 +74,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     }
     const token = localStorage.getItem("adsos_auth_token");
     if (!token) {
+      syncAuthCookies(null);
       window.location.replace("/login");
       return;
     }
@@ -95,7 +96,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           window.location.replace("/dashboard");
           return;
         }
-        if (pathname.startsWith("/adscheck")) setVerifiedWorkspacePath(pathname);
+        setVerifiedWorkspacePath(pathname);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -119,6 +120,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
   if (pathname === "/login" || pathname.startsWith("/portal/")) {
     return <>{children}</>;
+  }
+
+  if (verifiedWorkspacePath !== pathname) {
+    return <p role="status" style={{ margin: 24 }}>Đang kiểm tra phiên đăng nhập…</p>;
   }
 
   if (pathname.startsWith("/adscheck")) {
