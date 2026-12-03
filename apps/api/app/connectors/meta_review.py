@@ -60,9 +60,20 @@ class MetaReviewConnector:
         credential = token or self.token
         fields = with_appsecret_proof(fields, credential) or {}
         options = {"data": fields} if method == "POST" else {"params": fields}
-        status = code = None
+        status = code = subcode = None
+        user_title = user_msg = fbtrace_id = None
         message = "Meta không xác nhận yêu cầu."
         ok = False
+        proof = fields.get("appsecret_proof")
+
+        def _clean(value: Any, limit: int = 2000) -> str | None:
+            if not isinstance(value, str) or not value.strip():
+                return None
+            cleaned = value.strip().replace(credential, "[REDACTED]")
+            if proof:
+                cleaned = cleaned.replace(str(proof), "[REDACTED]")
+            return cleaned[:limit]
+
         try:
             response = self.client.request(
                 method, f"https://graph.facebook.com/{VERSION}/{path}",
@@ -72,12 +83,13 @@ class MetaReviewConnector:
             body = response.json()
             if isinstance(body, dict):
                 error = body.get("error")
-                if self.include_error_details and isinstance(error, dict) and isinstance(error.get("message"), str):
-                    message = error["message"].replace(credential, "[REDACTED]")
-                    proof = fields.get("appsecret_proof")
-                    if proof:
-                        message = message.replace(str(proof), "[REDACTED]")
-                    message = message[:2000]
+                if self.include_error_details and isinstance(error, dict):
+                    message = _clean(error.get("message")) or message
+                    if type(error.get("error_subcode")) is int:
+                        subcode = error["error_subcode"]
+                    user_title = _clean(error.get("error_user_title"))
+                    user_msg = _clean(error.get("error_user_msg"))
+                    fbtrace_id = _clean(error.get("fbtrace_id"), limit=128)
                 if isinstance(error, dict) and type(error.get("code")) is int:
                     code = error["code"]
                 valid = (
@@ -92,7 +104,15 @@ class MetaReviewConnector:
             pass
         finally:
             self.observe(operation, ok, status, code)
-        raise MetaAPIError(message, status_code=status, error_code=code)
+        raise MetaAPIError(
+            message,
+            status_code=status,
+            error_code=code,
+            error_subcode=subcode,
+            error_user_title=user_title,
+            error_user_msg=user_msg,
+            fbtrace_id=fbtrace_id,
+        )
 
     def list(self, operation: str, asset_id: str = "", *, after: str | None = None) -> dict[str, Any]:
         path, fields = READS[operation]
