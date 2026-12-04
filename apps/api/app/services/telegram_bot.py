@@ -37,6 +37,13 @@ from app.services.telegram_groups import (
     is_admin_or_staff,
     sync_group_command,
 )
+from app.services.telegram_menu import (
+    ADMIN_TOOLS_ROW,
+    GROUP_MENU_MARKUP,
+    LIMITED_STAFF_MARKUP,
+    MENU_CALLBACK_PREFIX,
+    menu_button_denial,
+)
 from app.services.telegram_sync import (
     SYNC_BUTTON_ROW,
     SYNC_CALLBACK,
@@ -91,6 +98,7 @@ _STAFF_MENU_MARKUP = {
         [{"text": "📘 Hướng dẫn sử dụng", "callback_data": "staff:help"}],
     ]
 }
+_ADMIN_MENU_MARKUP = {"inline_keyboard": [*_STAFF_MENU_MARKUP["inline_keyboard"], ADMIN_TOOLS_ROW]}
 _STAFF_BACK_MARKUP = {
     "inline_keyboard": [[{"text": "⬅️ Quay lại Menu", "callback_data": "staff:menu"}]],
 }
@@ -612,6 +620,30 @@ class TelegramBotAgent:
             else None
         )
         return is_staff, False, staff_customer_ids
+
+    def _open_menu(self, session: Session, chat: dict[str, Any], from_user: dict[str, Any]) -> Any:
+        """None: để luồng /menu hiện có xử lý (Admin/nhân viên whitelist ở chat riêng)."""
+        chat_id = chat.get("id")
+        trusted = is_admin_or_staff(session, self.telegram, str(from_user.get("id") or ""))
+        if chat.get("type") in ("group", "supergroup"):
+            if not trusted:
+                return {"status": "ignored", "chat_id": chat_id}
+            text, markup = "🎛 <b>BẢNG CHỨC NĂNG</b>\nChọn thao tác bên dưới:", GROUP_MENU_MARKUP
+        else:
+            role = self._public_role(session, chat, from_user)
+            if role in ("admin", "staff"):
+                return None
+            if not trusted:
+                return "as_start"
+            # Nhân viên CRM chưa nằm trong whitelist: không mở dữ liệu, chỉ lấy ID và hướng dẫn đồng bộ nhóm.
+            text = ("🎛 <b>BẢNG CHỨC NĂNG (Nhân viên)</b>\n"
+                    "Trong nhóm khách, gõ <code>/sync_group</code> để đẩy nhóm về Admin.")
+            markup = LIMITED_STAFF_MARKUP
+        deny = self._check_role_permission(session, "staff", "cmd_start_menu")
+        if deny:
+            return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny}
+        self.telegram.send_message(chat_id, text, reply_markup=markup)
+        return {"status": "processed", "chat_id": chat_id, "text": text}
 
     def _public_role(self, session: Session, chat: dict[str, Any], from_user: dict[str, Any]) -> str:
         from app.services.task_dispatcher import get_verified_customer
@@ -1166,6 +1198,7 @@ class TelegramBotAgent:
             is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
             is_msg_read_cb = cb_data.startswith("msg_read:")
             is_sync_admin_cb = cb_data.startswith(ADMIN_CALLBACK_PREFIXES + GROUP_CALLBACK_PREFIXES)
+            is_menu_cb = cb_data.startswith(MENU_CALLBACK_PREFIX)
             is_bmshare_cb = cb_data.startswith("bms:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
@@ -1174,7 +1207,7 @@ class TelegramBotAgent:
             is_sync_cb = cb_data == SYNC_CALLBACK
             if is_sync_cb and (cb_chat_type != "private" or cb_from.get("id") != cb_chat_id):
                 return None
-            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb and not is_sync_admin_cb:
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb and not is_sync_admin_cb and not is_menu_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -1192,7 +1225,14 @@ class TelegramBotAgent:
             if is_bmshare_cb:
                 from app.services.telegram_bm_shares import handle_callback
                 return handle_callback(session, callback, update.get("update_id"), self.telegram)
-            self.telegram.answer_callback_query(callback.get("id"))
+            menu_denial = None
+            if is_menu_cb:  # kiểm tra quyền tại thời điểm bấm, không tin nút đã gửi trước đó
+                _, menu_is_admin, _ = self._staff_actor_context(session, cb_chat, cb_from)
+                menu_denial = menu_button_denial(
+                    cb_data, is_admin=menu_is_admin, chat_type=cb_chat_type,
+                    is_trusted=is_admin_or_staff(session, self.telegram, str(cb_from.get("id") or "")),
+                )
+            self.telegram.answer_callback_query(callback.get("id"), menu_denial)
             cb_username = cb_from.get("username") or cb_from.get("first_name") or str(cb_chat_id)
             if is_public_myid:
                 reply_text = self._format_myid_reply(cb_chat_id, cb_from)
@@ -1201,6 +1241,22 @@ class TelegramBotAgent:
                     markup = {"inline_keyboard": [*markup["inline_keyboard"], SYNC_BUTTON_ROW]}
                 self.telegram.send_message(cb_chat_id, reply_text, reply_markup=markup)
                 status_val = "SUCCESS"
+            elif is_menu_cb:
+                command = cb_data.removeprefix(MENU_CALLBACK_PREFIX)
+                if menu_denial:
+                    reply_text, status_val = menu_denial, "REJECTED"
+                elif command == "sync_group":
+                    reply_text = sync_group_command(session, self.telegram, {
+                        "chat": cb_chat, "from": cb_from, "message_id": cb_msg.get("message_id"),
+                    })
+                    status_val = "SUCCESS"
+                else:
+                    reply_text = (
+                        format_unsynced(session, self.telegram) if command == "unsynced"
+                        else f"ℹ️ {remind_next(session, self.telegram, manual=True)}"
+                    )
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "SUCCESS"
             elif is_sync_cb:
                 deny_sync = self._check_role_permission(
                     session, self._public_role(session, cb_chat, cb_from), "cmd_myid_private"
@@ -1376,7 +1432,7 @@ class TelegramBotAgent:
                     self.telegram.send_message(cb_chat_id, reply_text)
                     status_val = "REJECTED"
                 elif is_admin and cb_data == "staff:menu":
-                    reply_text, markup = self._admin_menu_message(), _STAFF_MENU_MARKUP
+                    reply_text, markup = self._admin_menu_message(), _ADMIN_MENU_MARKUP
                     self.telegram.send_message(cb_chat_id, reply_text, reply_markup=markup)
                     status_val = "SUCCESS"
                 else:
@@ -1452,6 +1508,13 @@ class TelegramBotAgent:
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
         ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast", "/kiemtranhom", "/next_remind", "/unsynced"}
         cmd_first = text.split()[0].lower().split("@")[0] if text else ""
+
+        if cmd_first == "/menu":
+            menu_result = self._open_menu(session, chat, from_user)
+            if menu_result == "as_start":  # khách ở chat riêng: /menu giống /start
+                text = cmd_first = "/start"
+            elif menu_result is not None:
+                return menu_result
 
         # Lệnh công khai (/myid): chỉ hoạt động ở chat riêng; bỏ qua hoàn toàn trong group/supergroup.
         chat_type = (chat.get("type") or "").strip().lower()
@@ -1911,7 +1974,7 @@ class TelegramBotAgent:
             else:
                 markup = None
                 if is_staff and cmd_first in ("/start", "/menu"):
-                    markup = _STAFF_MENU_MARKUP
+                    markup = _ADMIN_MENU_MARKUP if is_admin else _STAFF_MENU_MARKUP
                 elif customer_scope is not None and cmd_first in ("/start", "/help", "/balance", "/accounts"):
                     markup = _CUSTOMER_MENU_MARKUP
                 elif not is_staff and cmd_first == "/start":

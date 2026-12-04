@@ -17,6 +17,8 @@ from app.models.customer import Customer
 from app.models.staff import StaffCustomerAssignment, StaffMember, StaffUser
 from app.models.team import StaffTeamAssignment, Team
 from app.services import staff_crm as service
+from app.services.telegram_bot import get_configured_telegram_connector
+from app.services.telegram_menu import refresh_staff_menus
 
 router = APIRouter(
     prefix="/staff-crm",
@@ -110,6 +112,10 @@ def _link_user(db: Session, member: StaffMember, user_id: int) -> None:
             raise HTTPException(422, str(exc)) from exc
 
 
+def _refresh_menus(db: Session, chat_ids: set[str]) -> None:
+    refresh_staff_menus(db, get_configured_telegram_connector(db), chat_ids)
+
+
 def _member_for_edit(db: Session, staff_id: int) -> StaffMember:
     member = db.get(StaffMember, staff_id)
     if member is None:
@@ -141,6 +147,7 @@ def create_staff(payload: StaffCreate, db: Session = Depends(get_db)) -> dict[st
     service.sync_staff_telegram_scope(db)
     db.commit()
     db.refresh(member)
+    _refresh_menus(db, {member.telegram_chat_id or ""})
     return {"id": member.id, "name": member.name, "status": member.status}
 
 
@@ -161,6 +168,7 @@ def get_staff(
 @router.patch("/{staff_id}")
 def update_staff(staff_id: int, payload: StaffUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
     member = _member_for_edit(db, staff_id)
+    before = (member.telegram_chat_id or "", member.status)
 
     if "user_id" in payload.model_fields_set:
         if payload.user_id is None:
@@ -193,6 +201,8 @@ def update_staff(staff_id: int, payload: StaffUpdate, db: Session = Depends(get_
     db.flush()
     service.sync_staff_telegram_scope(db)
     db.commit()
+    if before != (member.telegram_chat_id or "", member.status):
+        _refresh_menus(db, {before[0], member.telegram_chat_id or ""})
     return {"id": member.id, "name": member.name, "status": member.status}
 
 

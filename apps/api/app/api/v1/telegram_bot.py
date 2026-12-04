@@ -52,6 +52,7 @@ from app.services.daily_customer_report import (
     format_customer_daily_report_html,
 )
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
+from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
 from app.services import telegram_group_watch as group_watch
 
@@ -441,9 +442,12 @@ def sync_private_commands(
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
     admin_cid = str(connector.admin_chat_id or "").strip()
-    target_cids = set(connector.allowed_chat_ids)
-    if admin_cid:
-        target_cids.add(admin_cid)
+    target_cids, former_cids = staff_menu_targets(db, set(connector.allowed_chat_ids), admin_cid)
+    for cid in sorted(former_cids):
+        try:
+            connector.delete_my_commands(scope={"type": "chat", "chat_id": int(cid) if cid.isdigit() else cid})
+        except TelegramAPIError:
+            continue
 
     staff_synced = 0
     for cid in sorted(target_cids):

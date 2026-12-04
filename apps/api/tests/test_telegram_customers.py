@@ -691,14 +691,17 @@ def test_sync_private_commands_bao_gom_myid(remote, db, monkeypatch):
     monkeypatch.setattr(TelegramBotConnector, "delete_my_commands", lambda self, scope=None: deleted_scopes.append(scope))
     monkeypatch.setattr(TelegramBotConnector, "set_default_commands", lambda self, cmds: captured.append(cmds))
     monkeypatch.setattr(TelegramBotConnector, "set_private_commands", lambda self, cmds: captured.append(cmds))
+    group_cmds: list[list[dict[str, str]]] = []
+    monkeypatch.setattr(TelegramBotConnector, "set_group_commands", lambda self, cmds: group_cmds.append(cmds))
     monkeypatch.setattr(TelegramBotConnector, "set_chat_commands", lambda self, cid, cmds: chat_cmds.append((str(cid), cmds)))
     res = remote.post("/api/v1/telegram/commands/sync", headers=_owner_headers(db))
     assert res.status_code == 200
     assert "/myid" in res.json()["message"]
     assert {"type": "all_group_chats"} in deleted_scopes
     assert {"type": "all_private_chats"} in deleted_scopes
-    assert [cmd["command"] for cmd in captured[0]] == ["start", "myid", "balance", "accounts", "nap", "stopads", "ext"]
+    assert [cmd["command"] for cmd in captured[0]] == ["start", "menu", "myid", "balance", "accounts", "nap", "stopads", "ext"]
     assert any(c["command"] == "menu" for _, cmds in chat_cmds for c in cmds)
+    assert [c["command"] for c in group_cmds[0]] == ["menu"]
 
 
 # --------------------------------------------------------------------- phân quyền nhân viên theo phạm vi khách hàng

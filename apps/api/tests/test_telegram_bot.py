@@ -47,19 +47,21 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
     finally:
         app.dependency_overrides.pop(get_db, None)
 
-    deleted = [payload for ep, payload in calls if ep == "deleteMyCommands"]
+    # Lệnh gỡ menu theo chat (nhân viên đã nghỉ) tuỳ dữ liệu có sẵn, không tính ở đây.
+    deleted = [payload for ep, payload in calls
+               if ep == "deleteMyCommands" and payload.get("scope", {}).get("type") != "chat"]
     assert len(deleted) == 9
     assert {p.get("scope", {}).get("type") for p in deleted} == {"all_group_chats", "default", "all_private_chats"}
 
     private_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope") == {"type": "all_private_chats"}]
     assert [data.get("language_code") for data in private_reqs] == [None, "vi", "en"]
-    assert all([item["command"] for item in data["commands"]] == ["start", "myid", "balance", "accounts", "nap", "stopads", "ext"] for data in private_reqs)
+    assert all([item["command"] for item in data["commands"]] == ["start", "menu", "myid", "balance", "accounts", "nap", "stopads", "ext"] for data in private_reqs)
 
     chat_reqs = [payload for ep, payload in calls if ep == "setMyCommands" and payload.get("scope", {}).get("type") == "chat"]
-    assert len(chat_reqs) == 2
     by_chat = {str(d["scope"]["chat_id"]): [item["command"] for item in d["commands"]] for d in chat_reqs}
-    assert by_chat["100"] == ["menu", "start", "myid", "balance", "accounts", "nap", "stopads", "ext"]
-    assert by_chat["200"] == ["menu", "myid", "ext"]
+    assert by_chat["100"] == ["menu", "unsynced", "next_remind", "sync_group",
+                              "start", "myid", "balance", "accounts", "nap", "stopads", "ext"]
+    assert by_chat["200"] == ["menu", "sync_group", "myid", "ext"]
 
 
 def test_telegram_agent_unauthorized_rejection(db):

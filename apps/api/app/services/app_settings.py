@@ -887,6 +887,7 @@ TELEGRAM_COMMAND_SCOPES = ("private_customer", "group", "staff", "admin")
 _DEFAULT_COMMAND_MENUS: dict[str, list[dict[str, Any]]] = {
     "private_customer": [
         {"command": "start", "description": "Bắt đầu / Xem hướng dẫn kết nối tài khoản", "enabled": True},
+        {"command": "menu", "description": "Hiện các nút chức năng", "enabled": True},
         {"command": "myid", "description": "Lấy Chat ID và Username Telegram của bạn", "enabled": True},
         {"command": "balance", "description": "Kiểm tra ngân sách còn lại & ngày cập nhật Sheet", "enabled": True},
         {"command": "accounts", "description": "Số account còn live được gán cho bạn", "enabled": True},
@@ -894,14 +895,18 @@ _DEFAULT_COMMAND_MENUS: dict[str, list[dict[str, Any]]] = {
         {"command": "stopads", "description": "Tắt khẩn cấp toàn bộ quảng cáo đang chạy", "enabled": True},
         {"command": "ext", "description": "Tải Extension ADS & Lấy Key cá nhân", "enabled": True},
     ],
-    "group": [],
+    "group": [{"command": "menu", "description": "Mở nút chức năng", "enabled": True}],
     "staff": [
         {"command": "menu", "description": "Mở bảng nút chức năng nhân viên", "enabled": True},
+        {"command": "sync_group", "description": "Đồng bộ nhóm hiện tại về Admin", "enabled": True},
         {"command": "myid", "description": "Xem Chat ID và Username Telegram", "enabled": True},
         {"command": "ext", "description": "Tải Extension ADS & Lấy Key cá nhân", "enabled": True},
     ],
     "admin": [
         {"command": "menu", "description": "Mở bảng nút chức năng Admin", "enabled": True},
+        {"command": "unsynced", "description": "Danh sách thành viên chưa đồng bộ", "enabled": True},
+        {"command": "next_remind", "description": "Nhắc người tiếp theo trong hàng đợi", "enabled": True},
+        {"command": "sync_group", "description": "Đồng bộ nhóm hiện tại", "enabled": True},
         {"command": "start", "description": "Bắt đầu & kiểm tra kết nối", "enabled": True},
         {"command": "myid", "description": "Xem Chat ID và Username Telegram", "enabled": True},
         {"command": "balance", "description": "Tra cứu ngân sách & Sheet", "enabled": True},
