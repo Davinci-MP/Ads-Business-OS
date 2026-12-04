@@ -3,7 +3,8 @@
 import Link from "next/link";
 import StaffAccessManager from "../../components/StaffAccessManager";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Empty, ErrorNotice, Metric, Modal, PageHeading } from "../../components/admin-ui";
+import { Empty, ErrorNotice, Metric, PageHeading } from "../../components/admin-ui";
+import { StaffFormModal } from "../../components/StaffFormModal";
 import { fetchJson, postJson } from "../../lib/api";
 import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 
@@ -24,6 +25,7 @@ type StaffListItem = {
   joined_at: string | null;
   base_salary: string;
   status: "ACTIVE" | "INACTIVE";
+  user_id: number | null;
   note: string | null;
   customers_count: number;
   new_brought_count: number;
@@ -57,6 +59,7 @@ export default function StaffCrmPage() {
   const [data, setData] = useState<StaffOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [accessRequest, setAccessRequest] = useState<{ crmStaffId: number } | null>(null);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -134,7 +137,7 @@ export default function StaffCrmPage() {
 
   return (
     <>
-      <StaffAccessManager />
+      <StaffAccessManager accessRequest={accessRequest} onSaved={() => load(true)} />
       <PageHeading
         eyebrow="CRM NHÂN SỰ & HOA HỒNG"
         title="Quản lý Nhân viên"
@@ -244,6 +247,9 @@ export default function StaffCrmPage() {
                       {fmtMoney(item.total_income)}
                     </td>
                     <td>
+                      <button type="button" className="btn" disabled={item.status !== "ACTIVE"} onClick={() => setAccessRequest({ crmStaffId: item.id })}>
+                        {item.user_id ? "Phân quyền tài khoản" : "Cấp tài khoản / Phân quyền"}
+                      </button>
                       <Link href={`/staff/${item.id}`} className="btn">
                         Chi tiết →
                       </Link>
@@ -257,8 +263,8 @@ export default function StaffCrmPage() {
       </section>
 
       {showAddModal && (
-        <Modal title="Thêm nhân viên mới" onClose={() => { if (!saving) setShowAddModal(false); }}>
-          <form className="admin-form" onSubmit={(e) => void handleCreate(e)}>
+        <StaffFormModal title="Thêm nhân viên mới" onClose={() => { if (!saving) setShowAddModal(false); }} onSubmit={(e) => void handleCreate(e)}
+          footer={<><button type="button" className="btn" disabled={saving} onClick={() => setShowAddModal(false)}>Hủy</button><button type="submit" className="btn primary" disabled={saving}>{saving ? "Đang lưu…" : "Lưu nhân viên"}</button></>}>
             <div className="form-grid">
               <label>
                 Họ tên nhân viên
@@ -298,16 +304,7 @@ export default function StaffCrmPage() {
               <input value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
             <ErrorNotice message={formError} />
-            <div className="form-footer">
-              <button type="button" className="btn" disabled={saving} onClick={() => setShowAddModal(false)}>
-                Hủy
-              </button>
-              <button type="submit" className="btn primary" disabled={saving}>
-                {saving ? "Đang lưu…" : "Lưu nhân viên"}
-              </button>
-            </div>
-          </form>
-        </Modal>
+        </StaffFormModal>
       )}
     </>
   );

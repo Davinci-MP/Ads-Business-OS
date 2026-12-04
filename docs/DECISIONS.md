@@ -275,3 +275,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-076 | Chủ dự án yêu cầu tiếp tục nhánh codex/staff-dashboard-rbac từ main 2bda3ee: Staff dùng chung UI /dashboard của Admin, dữ liệu giới hạn theo Team/Customer được giao, backend và middleware trả 403 cho tuyến ngoài quyền, không trả raw Meta Token và hoàn thiện quản lý nhân viên tại /staff. Sau khi test liên quan và build đạt, commit, merge main và push origin/main trực tiếp theo yêu cầu phiên này. Không tự bật ghi Meta/Sheets hoặc thay dữ liệu production khi kiểm thử. |
+
+## Đã duyệt — 2026-12-04: Đồng bộ hồ sơ CRM và tài khoản nhân viên
+
+| Mã | Quyết định |
+|---|---|
+| D-077 | Chủ dự án yêu cầu liên kết hồ sơ CRM hiện có với login để tránh tạo bản ghi rời trùng lặp, kế thừa họ tên/Team/Khách đang quản lý và đồng bộ khách phụ trách khi sửa phân quyền. Các bộ chọn nhiều khách/team dùng danh sách thu gọn có tìm kiếm, chọn tất cả/bỏ chọn; modal tạo/sửa có header/footer cố định, chỉ thân cuộn và chống autofill nhầm. Giữ cấu hình hoa hồng và lịch sử phân công hiện hữu, không tạo công thức tài chính mới hoặc tự sửa dữ liệu production. Chạy test/build rồi commit và push trực tiếp main theo yêu cầu phiên này. |

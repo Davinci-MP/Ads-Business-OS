@@ -176,12 +176,11 @@ def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
     from app.models.staff import StaffCustomerAssignment, StaffMember
     from app.models.team import StaffTeamAssignment
 
-    customer_ids = {int(cid) for cid in (getattr(user, "assigned_customer_ids", None) or []) if cid is not None}
-    team_ids = {int(tid) for tid in (getattr(user, "team_ids", None) or []) if tid is not None}
-
-    member_ids = db.scalars(select(StaffMember.id).where(
-        StaffMember.user_id == user.id, StaffMember.status == "ACTIVE",
-    )).all()
+    linked_members = db.scalars(select(StaffMember).where(StaffMember.user_id == user.id)).all()
+    # Once linked, CRM assignments are authoritative; stale JSON must not restore revoked access.
+    customer_ids = set() if linked_members else {int(cid) for cid in (user.assigned_customer_ids or [])}
+    team_ids = set() if linked_members else {int(tid) for tid in (user.team_ids or [])}
+    member_ids = [member.id for member in linked_members if member.status == "ACTIVE"]
     if member_ids:
         customer_ids.update(
             db.scalars(

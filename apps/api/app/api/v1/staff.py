@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer
-from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.models.staff import StaffCustomerAssignment, StaffMember, StaffUser
 from app.models.team import StaffTeamAssignment, Team
 from app.services import staff_crm as service
 
@@ -86,6 +86,33 @@ def list_staff(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/access-profiles")
+def access_profiles(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return service.staff_access_profiles(db)
+
+
+def _link_user(db: Session, member: StaffMember, user_id: int) -> None:
+    user = db.get(StaffUser, user_id)
+    if user is None:
+        db.rollback()
+        raise HTTPException(404, "Không tìm thấy tài khoản đăng nhập.")
+    try:
+        service.bind_login_account(db, member, user)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _member_for_edit(db: Session, staff_id: int) -> StaffMember:
+    member = db.get(StaffMember, staff_id)
+    if member is None:
+        raise HTTPException(404, "Không tìm thấy nhân viên")
+    # Use the same account-before-assignment lock order as the permission editor.
+    if member.user_id is not None:
+        service.lock_login_account(db, member.user_id)
+    return member
+
+
 @router.post("", status_code=201)
 def create_staff(payload: StaffCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
     member = StaffMember(
@@ -98,10 +125,14 @@ def create_staff(payload: StaffCreate, db: Session = Depends(get_db)) -> dict[st
         base_salary=payload.base_salary,
         status=payload.status,
         note=(payload.note or "").strip() or None,
-        user_id=payload.user_id,
     )
     db.add(member)
     db.flush()
+    if payload.user_id is not None:
+        _link_user(db, member, payload.user_id)
+        user = db.get(StaffUser, payload.user_id)
+        service.sync_crm_access_from_login(db, user, customer_ids=user.assigned_customer_ids or [], team_ids=user.team_ids or [])
+        db.flush()
     service.sync_staff_telegram_scope(db)
     db.commit()
     db.refresh(member)
@@ -124,9 +155,17 @@ def get_staff(
 
 @router.patch("/{staff_id}")
 def update_staff(staff_id: int, payload: StaffUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
-    member = db.get(StaffMember, staff_id)
-    if member is None:
-        raise HTTPException(404, "Không tìm thấy nhân viên")
+    member = _member_for_edit(db, staff_id)
+
+    if "user_id" in payload.model_fields_set:
+        if payload.user_id is None:
+            previous_user = db.get(StaffUser, member.user_id) if member.user_id else None
+            member.user_id = None
+            if previous_user:
+                previous_user.assigned_customer_ids = []
+                previous_user.team_ids = []
+        else:
+            _link_user(db, member, payload.user_id)
 
     if payload.name is not None:
         member.name = payload.name.strip()
@@ -146,9 +185,6 @@ def update_staff(staff_id: int, payload: StaffUpdate, db: Session = Depends(get_
         member.status = payload.status
     if payload.note is not None:
         member.note = payload.note.strip() or None
-    if payload.user_id is not None:
-        member.user_id = payload.user_id
-
     db.flush()
     service.sync_staff_telegram_scope(db)
     db.commit()
@@ -161,9 +197,7 @@ def set_staff_customers(
     payload: StaffCustomerAssignRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    member = db.get(StaffMember, staff_id)
-    if member is None:
-        raise HTTPException(404, "Không tìm thấy nhân viên")
+    member = _member_for_edit(db, staff_id)
 
     existing = {
         a.customer_id: a
@@ -212,6 +246,7 @@ def unassign_staff_customer(
     customer_id: int,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    _member_for_edit(db, staff_id)
     asg = db.scalar(
         select(StaffCustomerAssignment).where(
             StaffCustomerAssignment.staff_id == staff_id,
@@ -234,9 +269,7 @@ def set_staff_teams(
     payload: StaffTeamAssignRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    member = db.get(StaffMember, staff_id)
-    if member is None:
-        raise HTTPException(404, "Không tìm thấy nhân viên")
+    member = _member_for_edit(db, staff_id)
 
     incoming_ids = [item.team_id for item in payload.team_assignments]
     if incoming_ids:

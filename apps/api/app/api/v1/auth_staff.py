@@ -18,8 +18,9 @@ from app.core.security import (
 )
 from app.db import get_db
 from app.models.customer import Customer
-from app.models.staff import KNOWN_DEFAULT_ADMIN_PASSWORD, StaffAuditLog, StaffUser, hash_password, verify_password
+from app.models.staff import KNOWN_DEFAULT_ADMIN_PASSWORD, StaffAuditLog, StaffMember, StaffUser, hash_password, verify_password
 from app.models.team import Team
+from app.services import staff_crm
 
 StaffRole = Literal["OWNER", "ADMIN", "STAFF_OPS", "STAFF_SUPPORT", "ACCOUNTANT", "admin", "staff"]
 
@@ -52,6 +53,8 @@ class StaffCreateRequest(BaseModel):
     team_ids: list[int] = Field(default_factory=list)
     assigned_customer_ids: list[int] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
+    crm_staff_id: int | None = Field(default=None, gt=0)
+    create_crm_profile: bool = False
 
 
 class StaffUpdateRequest(BaseModel):
@@ -64,6 +67,7 @@ class StaffUpdateRequest(BaseModel):
     assigned_customer_ids: list[int] | None = None
     permissions: list[str] | None = None
     is_active: bool | None = None
+    crm_staff_id: int | None = Field(default=None, gt=0)
 
 
 class StaffResetPasswordRequest(BaseModel):
@@ -98,6 +102,35 @@ def _validate_permissions(permissions: list[str]) -> list[str]:
     if invalid:
         raise HTTPException(status_code=422, detail=f"Quyền không hợp lệ: {', '.join(invalid)}.")
     return cleaned
+
+
+def _sync_account_crm(db: Session, user: StaffUser, payload: StaffCreateRequest | StaffUpdateRequest) -> int | None:
+    existing = db.scalars(select(StaffMember).where(StaffMember.user_id == user.id)).all()
+    if len(existing) > 1:
+        raise ValueError("Tài khoản đã liên kết nhiều hồ sơ CRM; cần gỡ liên kết trùng trước khi sửa quyền.")
+    member = existing[0] if existing else None
+    new_link = False
+    if payload.crm_staff_id is not None:
+        target = db.get(StaffMember, payload.crm_staff_id)
+        if target is None:
+            raise HTTPException(404, "Không tìm thấy nhân viên CRM.")
+        new_link = member is None
+        staff_crm.bind_login_account(db, target, user)
+        member = target
+    elif isinstance(payload, StaffCreateRequest) and payload.create_crm_profile:
+        member = StaffMember(name=user.full_name, status="ACTIVE")
+        db.add(member); db.flush()
+        staff_crm.bind_login_account(db, member, user)
+    if member is None:
+        return None
+    profile = next(p for p in staff_crm.staff_access_profiles(db) if p["id"] == member.id)
+    customer_ids = (user.assigned_customer_ids or []) if "assigned_customer_ids" in payload.model_fields_set else profile["assigned_customer_ids"]
+    team_ids = (user.team_ids or []) if "team_ids" in payload.model_fields_set else profile["team_ids"]
+    staff_crm.sync_crm_access_from_login(db, user,
+        customer_ids=_validate_customer_ids(db, customer_ids), team_ids=_validate_team_ids(db, team_ids),
+        full_name=member.name if new_link else payload.full_name)
+    staff_crm.sync_staff_telegram_scope(db)
+    return member.id
 
 
 auth_router = APIRouter(prefix="/auth", tags=["Xác thực nhân sự"])
@@ -149,7 +182,17 @@ def list_staff(
     _: StaffUser = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    return [mask_sensitive_data(user) for user in db.scalars(select(StaffUser).order_by(StaffUser.id)).all()]
+    linked = {p["user_id"]: p for p in staff_crm.staff_access_profiles(db) if p["user_id"] is not None}
+    rows = []
+    for user in db.scalars(select(StaffUser).order_by(StaffUser.id)):
+        profile = linked.get(user.id)
+        row = {**mask_sensitive_data(user), "crm_staff_id": profile["id"] if profile else None}
+        if profile:
+            row.update(full_name=profile["name"], name=profile["name"],
+                       assigned_customer_ids=profile["assigned_customer_ids"] if profile["status"] == "ACTIVE" else [],
+                       team_ids=profile["team_ids"] if profile["status"] == "ACTIVE" else [])
+        rows.append(row)
+    return rows
 
 
 @staff_router.post("", status_code=status.HTTP_201_CREATED)
@@ -180,10 +223,17 @@ def create_staff(
     )
     db.add(user)
     db.flush()
+    try:
+        crm_staff_id = _sync_account_crm(db, user, payload)
+    except (ValueError, HTTPException) as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(409, str(exc)) from exc
     log_staff_action(db, current_staff, "STAFF_CRUD", detail=f"Đã tạo nhân sự {username} với vai trò {normalized_role}.")
     db.commit()
     db.refresh(user)
-    return {**mask_sensitive_data(user), "message": "Tạo nhân viên thành công."}
+    return {**mask_sensitive_data(user), "crm_staff_id": crm_staff_id, "message": "Tạo nhân viên thành công."}
 
 
 @staff_router.patch("/{staff_id}")
@@ -228,10 +278,17 @@ def update_staff(
     if payload.password:
         user.password_hash = hash_password(payload.password)
         user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
+    try:
+        crm_staff_id = _sync_account_crm(db, user, payload)
+    except (ValueError, HTTPException) as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(409, str(exc)) from exc
     log_staff_action(db, current_staff, "STAFF_CRUD", detail=f"Đã cập nhật nhân sự {user.username}.")
     db.commit()
     db.refresh(user)
-    return {**mask_sensitive_data(user), "message": "Cập nhật nhân viên thành công."}
+    return {**mask_sensitive_data(user), "crm_staff_id": crm_staff_id, "message": "Cập nhật nhân viên thành công."}
 
 
 @staff_router.post("/{staff_id}/reset-password")

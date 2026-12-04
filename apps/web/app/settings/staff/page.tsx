@@ -1,3 +1,7 @@
 "use client";
 
-export { default } from "@/components/StaffAccessManager";
+import StaffAccessManager from "@/components/StaffAccessManager";
+
+export default function StaffSettingsPage() {
+  return <StaffAccessManager />;
+}

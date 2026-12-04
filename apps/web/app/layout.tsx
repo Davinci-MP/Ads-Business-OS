@@ -2,10 +2,10 @@ import "./globals.css";
 import "./admin.css";
 import "./vibrant.css";
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Be_Vietnam_Pro, Geist_Mono } from "next/font/google";
 import { AppShell } from "./shell";
 
-const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
+const beVietnamPro = Be_Vietnam_Pro({ subsets: ["latin", "vietnamese"], weight: ["400", "500", "600", "700", "800"], variable: "--font-be-vietnam-pro", display: "swap" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
 
 export const viewport: Viewport = {
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="vi" data-theme="light" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
+    <html lang="vi" data-theme="light" className={`${beVietnamPro.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <body suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem('adsos.theme')||'light';document.documentElement.dataset.theme=t;document.documentElement.classList.toggle('dark',t==='dark')}catch(e){}` }} />
         <AppShell>{children}</AppShell>

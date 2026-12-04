@@ -76,7 +76,7 @@ export default function LoginPage() {
         background:
           "radial-gradient(900px 500px at 15% 10%, #6c5ce722, transparent 60%), radial-gradient(800px 500px at 90% 90%, #4f7df922, transparent 60%), var(--page)",
         color: "var(--ink)",
-        fontFamily: "var(--font-geist), -apple-system, system-ui, sans-serif",
+        fontFamily: "var(--font-be-vietnam-pro), -apple-system, system-ui, sans-serif",
       }}
     >
       <div

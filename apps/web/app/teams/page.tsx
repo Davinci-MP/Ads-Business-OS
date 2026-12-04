@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
 import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
@@ -84,7 +85,6 @@ export default function TeamsPage() {
   const { invalidateCustomersCache, getPageCache, setPageCache } = useUiPreferences();
   const [showAssign, setShowAssign] = useState(false);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
-  const [customerSearch, setCustomerSearch] = useState("");
   const [syncDiagnostic, setSyncDiagnostic] = useState<{
     visible_tab_titles: string[];
     hidden_tabs_skipped: number;
@@ -109,14 +109,6 @@ export default function TeamsPage() {
   const [editingLinkCust, setEditingLinkCust] = useState<TeamCustomerRow | null>(null);
   const [linkInput, setLinkInput] = useState("");
   const [linkLocked, setLinkLocked] = useState(true);
-
-  const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    if (!q) return allCustomers;
-    return allCustomers.filter(
-      (c) => c.name.toLowerCase().includes(q) || String(c.id).includes(q.replace(/^#/, ""))
-    );
-  }, [allCustomers, customerSearch]);
 
   const loadTeams = useCallback(async (force = false) => {
     const cacheKey = "teams:list";
@@ -455,7 +447,6 @@ export default function TeamsPage() {
                     className="btn"
                     onClick={() => {
                       setSelectedCustomerIds(detail.customers.map((c) => c.id));
-                      setCustomerSearch("");
                       setShowAssign(true);
                     }}
                   >
@@ -701,58 +692,7 @@ export default function TeamsPage() {
       {showAssign && detail && (
         <Modal title={`Chọn khách hàng cho ${detail.team.name}`} onClose={() => setShowAssign(false)}>
           <form className="admin-form" onSubmit={(e) => void handleSaveTeamCustomers(e)}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <input
-                type="search"
-                value={customerSearch}
-                onChange={(e) => setCustomerSearch(e.target.value)}
-                placeholder="Tìm nhanh theo tên khách hàng hoặc #ID…"
-                className="min-w-0 flex-1"
-              />
-              <span className="pill good tabular-nums">Đã chọn {selectedCustomerIds.length} khách</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn"
-                onClick={() =>
-                  setSelectedCustomerIds((prev) => {
-                    const next = new Set(prev);
-                    filteredCustomers.forEach((c) => next.add(c.id));
-                    return Array.from(next);
-                  })
-                }
-              >
-                Chọn tất cả đang lọc ({filteredCustomers.length})
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setSelectedCustomerIds([])}
-              >
-                Bỏ chọn hết
-              </button>
-            </div>
-            <div className="grid max-h-72 grid-cols-1 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-3 text-xs sm:grid-cols-2 dark:border-slate-700">
-              {filteredCustomers.length === 0 ? (
-                <p className="col-span-full m-0 text-center text-slate-500">Không có khách hàng nào khớp tìm kiếm.</p>
-              ) : (
-                filteredCustomers.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <input
-                      type="checkbox"
-                      checked={selectedCustomerIds.includes(c.id)}
-                      onChange={(e) =>
-                        setSelectedCustomerIds((prev) =>
-                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
-                        )
-                      }
-                    />
-                    <span className="truncate">#{c.id} {c.name}</span>
-                  </label>
-                ))
-              )}
-            </div>
+            <CompactMultiSelectList label="Khách hàng của Team" options={allCustomers} selectedIds={selectedCustomerIds} onChange={setSelectedCustomerIds} />
             <div className="form-footer">
               <button type="button" className="btn" onClick={() => setShowAssign(false)}>Hủy</button>
               <button type="submit" className="btn primary">Lưu danh sách</button>

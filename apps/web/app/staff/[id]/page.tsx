@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ErrorNotice, Modal } from "../../../components/admin-ui";
+import { ErrorNotice } from "../../../components/admin-ui";
+import { StaffFormModal } from "../../../components/StaffFormModal";
 import { ExtensionKeyBox } from "../../../components/ExtensionKeyBox";
 import { deleteJson, fetchJson, patchJson, putJson } from "../../../lib/api";
 import type { Customer } from "../../../types/admin";
@@ -645,8 +646,8 @@ export default function StaffDetailPage() {
       </section>
 
       {showEditModal && (
-        <Modal title="Chỉnh sửa hồ sơ nhân viên" onClose={() => { if (!saving) setShowEditModal(false); }}>
-          <form className="admin-form" onSubmit={(e) => void saveEditProfile(e)}>
+        <StaffFormModal title="Chỉnh sửa hồ sơ nhân viên" onClose={() => { if (!saving) setShowEditModal(false); }} onSubmit={(e) => void saveEditProfile(e)}
+          footer={<><button type="button" className="btn" disabled={saving} onClick={() => setShowEditModal(false)}>Hủy</button><button type="submit" className="btn primary" disabled={saving}>{saving ? "Đang lưu…" : "Lưu thay đổi"}</button></>}>
             <div className="form-grid">
               <label>
                 Họ tên nhân viên
@@ -695,21 +696,12 @@ export default function StaffDetailPage() {
               <input value={editNote} onChange={(e) => setEditNote(e.target.value)} />
             </label>
             <ErrorNotice message={modalError} />
-            <div className="form-footer">
-              <button type="button" className="btn" disabled={saving} onClick={() => setShowEditModal(false)}>
-                Hủy
-              </button>
-              <button type="submit" className="btn primary" disabled={saving}>
-                {saving ? "Đang lưu…" : "Lưu thay đổi"}
-              </button>
-            </div>
-          </form>
-        </Modal>
+        </StaffFormModal>
       )}
 
       {showAssignModal && (
-        <Modal title="Gán khách hàng & chia sẻ hoa hồng" onClose={() => { if (!saving) setShowAssignModal(false); }}>
-          <form className="admin-form" onSubmit={(e) => void saveAssignment(e)}>
+        <StaffFormModal title="Gán khách hàng & chia sẻ hoa hồng" onClose={() => { if (!saving) setShowAssignModal(false); }} onSubmit={(e) => void saveAssignment(e)}
+          footer={<><button type="button" className="btn" disabled={saving} onClick={() => setShowAssignModal(false)}>Hủy</button><button type="submit" className="btn primary" disabled={saving || !draft.customer_id}>{saving ? "Đang lưu…" : "Lưu phân công"}</button></>}>
             <label>
               Khách hàng
               <select
@@ -784,16 +776,7 @@ export default function StaffDetailPage() {
               <input value={draft.note} onChange={(e) => setDraft((p) => ({ ...p, note: e.target.value }))} />
             </label>
             <ErrorNotice message={modalError} />
-            <div className="form-footer">
-              <button type="button" className="btn" disabled={saving} onClick={() => setShowAssignModal(false)}>
-                Hủy
-              </button>
-              <button type="submit" className="btn primary" disabled={saving || !draft.customer_id}>
-                {saving ? "Đang lưu…" : "Lưu phân công"}
-              </button>
-            </div>
-          </form>
-        </Modal>
+        </StaffFormModal>
       )}
     </div>
   );

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { MonoIcon } from "@/components/mono-icon";
 import { STAFF_PERMISSION_OPTIONS } from "@/lib/rbac";
 import { staffAuditCsv, type StaffAuditLog } from "@/lib/staff-audit";
+import { CompactMultiSelectList } from "./CompactMultiSelectList";
+import { StaffFormModal } from "./StaffFormModal";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const ROLES = ["OWNER", "ADMIN", "STAFF_OPS", "STAFF_SUPPORT", "ACCOUNTANT"] as const;
@@ -18,6 +20,7 @@ type Staff = {
   assigned_customer_ids: number[];
   team_ids: number[];
   permissions: string[];
+  crm_staff_id: number | null;
   is_active: boolean;
   last_login_at: string | null;
   created_at: string | null;
@@ -25,6 +28,7 @@ type Staff = {
 
 type Customer = { id: number; name: string };
 type Team = { id: number; name: string };
+type CrmProfile = { id: number; name: string; user_id: number | null; status: string; assigned_customer_ids: number[]; team_ids: number[] };
 type StaffDraft = {
   username: string;
   full_name: string;
@@ -34,6 +38,8 @@ type StaffDraft = {
   assigned_customer_ids: number[];
   team_ids: number[];
   permissions: string[];
+  crm_staff_id: number | null;
+  create_crm_profile: boolean;
 };
 
 const EMPTY_DRAFT: StaffDraft = {
@@ -45,6 +51,8 @@ const EMPTY_DRAFT: StaffDraft = {
   assigned_customer_ids: [],
   team_ids: [],
   permissions: [],
+  crm_staff_id: null,
+  create_crm_profile: true,
 };
 
 async function staffRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -69,13 +77,19 @@ function toDraft(staff?: Staff): StaffDraft {
     assigned_customer_ids: staff.assigned_customer_ids || [],
     team_ids: staff.team_ids || [],
     permissions: staff.permissions || [],
+    crm_staff_id: staff.crm_staff_id,
+    create_crm_profile: false,
   };
 }
 
-export default function StaffAccessManager() {
+export default function StaffAccessManager({ accessRequest, onSaved }: {
+  accessRequest?: { crmStaffId: number } | null;
+  onSaved?: () => void | Promise<void>;
+}) {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [crmProfiles, setCrmProfiles] = useState<CrmProfile[]>([]);
   const [exportingLogs, setExportingLogs] = useState(false);
   const [editing, setEditing] = useState<Staff | "new" | null>(null);
   const [draft, setDraft] = useState<StaffDraft>({ ...EMPTY_DRAFT });
@@ -120,10 +134,48 @@ export default function StaffAccessManager() {
     }
   };
 
-  const openEditor = (value: Staff | "new") => {
-    setEditing(value);
-    setDraft(toDraft(value === "new" ? undefined : value));
+  const openEditor = useCallback(async (value: Staff | "new", crmStaffId?: number) => {
     setFeedback(null);
+    setBusy(true);
+    try {
+      const [profiles, accounts] = await Promise.all([
+        staffRequest<CrmProfile[]>("/staff-crm/access-profiles"), staffRequest<Staff[]>("/staff"),
+      ]);
+      setCrmProfiles(profiles); setStaff(accounts);
+      const profile = profiles.find((p) => p.id === (crmStaffId ?? (value === "new" ? null : value.crm_staff_id)));
+      if (crmStaffId && !profile) throw new Error("Không tìm thấy hồ sơ CRM. Hãy tải lại danh sách.");
+      const account = profile?.user_id ? accounts.find((a) => a.id === profile.user_id) : value === "new" ? undefined : value;
+      if (profile?.user_id && !account) throw new Error("Không tìm thấy tài khoản đã liên kết.");
+      setEditing(account || "new");
+      setDraft({ ...toDraft(account), ...(profile ? {
+        crm_staff_id: profile.id, create_crm_profile: false, full_name: profile.name,
+        team_ids: profile.team_ids, assigned_customer_ids: profile.assigned_customer_ids,
+      } : {}) });
+    } catch (error) {
+      setFeedback({ text: error instanceof Error ? error.message : "Không mở được phân quyền nhân viên.", error: true });
+    } finally { setBusy(false); }
+  }, []);
+
+  useEffect(() => {
+    if (accessRequest) void openEditor("new", accessRequest.crmStaffId);
+  }, [accessRequest, openEditor]);
+
+  const selectCrmProfile = (crmStaffId: number) => {
+    const profile = crmProfiles.find((p) => p.id === crmStaffId);
+    setDraft((current) => ({ ...current, crm_staff_id: profile?.id || null,
+      create_crm_profile: !profile && editing === "new", full_name: profile?.name || "",
+      assigned_customer_ids: profile?.assigned_customer_ids || [], team_ids: profile?.team_ids || [],
+    }));
+  };
+
+  const selectedProfile = crmProfiles.find((p) => p.id === draft.crm_staff_id);
+  const linkingProfile = !!selectedProfile && (editing === "new" || !editing?.crm_staff_id);
+
+  const selectExistingAccount = (accountId: number) => {
+    const account = staff.find((row) => row.id === accountId);
+    setEditing(account || "new");
+    setDraft({ ...toDraft(account), crm_staff_id: selectedProfile!.id, create_crm_profile: false,
+      full_name: selectedProfile!.name, assigned_customer_ids: selectedProfile!.assigned_customer_ids, team_ids: selectedProfile!.team_ids });
   };
 
   const save = async (event: React.FormEvent) => {
@@ -140,6 +192,7 @@ export default function StaffAccessManager() {
       }
       setEditing(null);
       await load();
+      await onSaved?.();
     } catch (error) {
       setFeedback({ text: error instanceof Error ? error.message : "Không lưu được nhân viên.", error: true });
     } finally {
@@ -174,15 +227,6 @@ export default function StaffAccessManager() {
     }
   };
 
-  const toggleCustomer = (customerId: number) => {
-    setDraft((current) => ({
-      ...current,
-      assigned_customer_ids: current.assigned_customer_ids.includes(customerId)
-        ? current.assigned_customer_ids.filter((id) => id !== customerId)
-        : [...current.assigned_customer_ids, customerId],
-    }));
-  };
-
   const revokeSessions = async (row: Staff) => {
     try {
       setBusy(true);
@@ -200,7 +244,7 @@ export default function StaffAccessManager() {
     <div className="space-y-6">
       <div className="page-heading">
         <div><span className="eyebrow">Cài đặt hệ thống</span><h1>Nhân viên và phân quyền</h1><p>Quản lý vai trò, khách hàng phụ trách và nhật ký thao tác thực tế.</p></div>
-        <button className="btn primary" onClick={() => openEditor("new")}><MonoIcon name="customer" width={16} />Tạo nhân viên mới</button>
+        <button className="btn primary" disabled={busy} onClick={() => void openEditor("new")}><MonoIcon name="customer" width={16} />Tạo / Cấp tài khoản</button>
       </div>
 
       {feedback && <div className={`notice ${feedback.error ? "error-box" : ""}`} role="status">{feedback.text}</div>}
@@ -221,24 +265,36 @@ export default function StaffAccessManager() {
             <td>{row.assigned_customer_ids.length} khách · {row.team_ids.length} team<small className="table-muted">{row.permissions.map((p) => STAFF_PERMISSION_OPTIONS.find((option) => option.key === p)?.label || p).join(", ")}</small></td>
             <td><span className={`pill ${row.is_active ? "good" : "warn"}`}>{row.is_active ? "Hoạt động" : "Đã khóa"}</span></td>
             <td>{row.last_login_at ? new Date(row.last_login_at).toLocaleString("vi-VN") : "Chưa đăng nhập"}</td>
-            <td><div className="page-actions"><button className="btn" disabled={busy} onClick={() => openEditor(row)}><MonoIcon name="edit" width={14} />Sửa / Phân quyền</button><button className="btn" disabled={busy} onClick={() => void toggleActive(row)}>{row.is_active ? "Khóa" : "Mở khóa"}</button><button className="btn" disabled={busy} onClick={() => void revokeSessions(row)}>Đăng xuất thiết bị</button><button className="btn danger" disabled={busy} onClick={() => void remove(row)}><MonoIcon name="trash" width={14} />Xóa</button></div></td>
+            <td><div className="page-actions"><button className="btn" disabled={busy} onClick={() => void openEditor(row)}><MonoIcon name="edit" width={14} />Sửa / Phân quyền</button><button className="btn" disabled={busy} onClick={() => void toggleActive(row)}>{row.is_active ? "Khóa" : "Mở khóa"}</button><button className="btn" disabled={busy} onClick={() => void revokeSessions(row)}>Đăng xuất thiết bị</button><button className="btn danger" disabled={busy} onClick={() => void remove(row)}><MonoIcon name="trash" width={14} />Xóa</button></div></td>
           </tr>)}
           {!staff.length && <tr><td colSpan={6}>{busy ? "Đang tải…" : "Chưa có nhân viên."}</td></tr>}
         </tbody></table></div>
       </section>
 
-      {editing && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"><form className="admin-modal" onSubmit={save}>
-        <div className="modal-heading"><div><h2>{editing === "new" ? "Tạo nhân viên" : `Phân quyền ${editing.username}`}</h2><p className="muted">Mật khẩu để trống khi chỉnh sửa nếu không muốn thay đổi.</p></div><button type="button" className="btn icon-btn" onClick={() => setEditing(null)} aria-label="Đóng"><MonoIcon name="close" width={18} /></button></div>
-        <div className="admin-form">
-          <div className="form-grid"><label>Tên đăng nhập<input required disabled={editing !== "new"} value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label><label>Họ tên<input required value={draft.full_name} onChange={(event) => setDraft({ ...draft, full_name: event.target.value })} /></label></div>
-          <div className="form-grid"><label>Email<input type="email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} /></label><label>{editing === "new" ? "Mật khẩu" : "Mật khẩu mới"}<input type="password" required={editing === "new"} minLength={8} value={draft.password} onChange={(event) => setDraft({ ...draft, password: event.target.value })} /></label></div>
+      {editing && <StaffFormModal title={editing === "new" ? "Tạo / Cấp tài khoản nhân viên" : `Phân quyền ${editing.username}`}
+        onClose={() => { if (!busy) setEditing(null); }} onSubmit={save}
+        footer={<><button type="button" className="btn" disabled={busy} onClick={() => setEditing(null)}>Hủy</button><button type="submit" className="btn primary" disabled={busy}>{busy ? "Đang lưu…" : editing === "new" ? "Tạo / Cấp tài khoản" : "Lưu phân quyền"}</button></>}>
+          {feedback?.error && <div className="error-box" role="alert">{feedback.text}</div>}
+          <label>Liên kết nhân viên CRM có sẵn<select name="staff_crm_profile" value={draft.crm_staff_id || ""}
+            disabled={editing !== "new" && !!editing.crm_staff_id} onChange={(event) => selectCrmProfile(Number(event.target.value))}>
+            <option value="">{editing === "new" ? "Tạo hồ sơ CRM mới cùng tài khoản" : "Chưa liên kết hồ sơ CRM"}</option>
+            {crmProfiles.map((profile) => <option key={profile.id} value={profile.id}
+              disabled={profile.status !== "ACTIVE" || (profile.user_id !== null && profile.user_id !== (editing === "new" ? null : editing.id))}>
+              {profile.name}{profile.user_id !== null ? " · Đã có tài khoản" : ""}
+            </option>)}
+          </select></label>
+          {linkingProfile && <label>Tài khoản đăng nhập<select name="staff_existing_login" value={editing === "new" ? "" : editing.id}
+            onChange={(event) => selectExistingAccount(Number(event.target.value))}>
+            <option value="">Cấp tài khoản mới</option>
+            {staff.filter((account) => !account.crm_staff_id).map((account) => <option key={account.id} value={account.id}>Liên kết tài khoản có sẵn: {account.username}</option>)}
+          </select></label>}
+          <div className="form-grid"><label>Tên đăng nhập<input name="staff_account_username" autoComplete="off" required disabled={editing !== "new"} value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label><label>Họ tên<input name="staff_account_full_name" autoComplete="off" required readOnly={linkingProfile} value={draft.full_name} onChange={(event) => setDraft({ ...draft, full_name: event.target.value })} /></label></div>
+          <div className="form-grid"><label>Email<input name="staff_account_email" autoComplete="off" type="email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} /></label><label>{editing === "new" ? "Mật khẩu" : "Mật khẩu mới (để trống nếu giữ nguyên)"}<input name="staff_account_new_password" autoComplete="new-password" type="password" required={editing === "new"} minLength={8} value={draft.password} onChange={(event) => setDraft({ ...draft, password: event.target.value })} /></label></div>
           <label>Vai trò<select value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value as StaffRole })}>{ROLES.map((role) => <option key={role}>{role}</option>)}</select></label>
-          <fieldset className="panel-body"><legend>Team được giao (toàn bộ khách hàng trong team)</legend><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{teams.map((team) => <label key={team.id} className="flex items-center gap-2"><input type="checkbox" checked={draft.team_ids.includes(team.id)} onChange={() => setDraft((current) => ({ ...current, team_ids: current.team_ids.includes(team.id) ? current.team_ids.filter((id) => id !== team.id) : [...current.team_ids, team.id] }))} />{team.name}</label>)}</div></fieldset>
-          <fieldset className="panel-body"><legend>Quyền thao tác</legend><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{STAFF_PERMISSION_OPTIONS.map((option) => <label key={option.key} className="flex items-center gap-2"><input type="checkbox" disabled={draft.role === "OWNER" || draft.role === "ADMIN"} checked={draft.role === "OWNER" || draft.role === "ADMIN" || draft.permissions.includes(option.key)} onChange={() => setDraft((current) => ({ ...current, permissions: current.permissions.includes(option.key) ? current.permissions.filter((p) => p !== option.key) : [...current.permissions, option.key] }))} />{option.label}</label>)}</div><p className="muted">Dashboard chỉ hiển thị khách hàng được giao. Các trang quản trị dữ liệu toàn hệ thống chỉ dành cho Admin.</p></fieldset>
-          <fieldset className="panel-body"><legend>Khách hàng phụ trách</legend><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{customers.map((customer) => <label key={customer.id} className="flex items-center gap-2"><input type="checkbox" checked={draft.assigned_customer_ids.includes(customer.id)} onChange={() => toggleCustomer(customer.id)} />{customer.name}</label>)}</div></fieldset>
-          <div className="form-footer"><button type="button" className="btn" onClick={() => setEditing(null)}>Hủy</button><button className="btn primary" disabled={busy}>{busy ? "Đang lưu…" : editing === "new" ? "Tạo nhân viên" : "Lưu phân quyền"}</button></div>
-        </div>
-      </form></div>}
+          <CompactMultiSelectList label="Team được giao (quản lý toàn Team)" noun="team" options={teams} selectedIds={draft.team_ids} disabled={busy} onChange={(ids) => setDraft((current) => ({ ...current, team_ids: ids }))} />
+          <fieldset className="staff-permissions panel-body"><legend>Quyền thao tác</legend><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{STAFF_PERMISSION_OPTIONS.map((option) => <label key={option.key} className="staff-permission-option"><input type="checkbox" disabled={busy || draft.role === "OWNER" || draft.role === "ADMIN"} checked={draft.role === "OWNER" || draft.role === "ADMIN" || draft.permissions.includes(option.key)} onChange={() => setDraft((current) => ({ ...current, permissions: current.permissions.includes(option.key) ? current.permissions.filter((p) => p !== option.key) : [...current.permissions, option.key] }))} />{option.label}</label>)}</div><p className="muted">Dashboard chỉ hiển thị khách hàng được giao. Các trang quản trị dữ liệu toàn hệ thống chỉ dành cho Admin.</p></fieldset>
+          <CompactMultiSelectList label="Khách hàng phụ trách trực tiếp" options={customers} selectedIds={draft.assigned_customer_ids} disabled={busy} onChange={(ids) => setDraft((current) => ({ ...current, assigned_customer_ids: ids }))} />
+      </StaffFormModal>}
     </div>
   );
 }

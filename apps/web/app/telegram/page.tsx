@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { useCallback, useEffect, useRef, useState } from "react";
 import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
@@ -55,7 +56,7 @@ export default function TelegramManagementPage() {
   const [allowedChatsInput, setAllowedChatsInput] = useState("");
   const [webhookUrlInput, setWebhookUrlInput] = useState("");
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [botInboxSearch, setBotInboxSearch] = useState("");
+
   const [botInboxFilter, setBotInboxFilter] = useState<"all" | "linked" | "enabled">("all");
   const [savingBotInbox, setSavingBotInbox] = useState(false);
   const [crmStaff, setCrmStaff] = useState<
@@ -945,27 +946,15 @@ export default function TelegramManagementPage() {
               </div>
               {inboxExpanded && (() => {
                 const enabledCount = customers.filter((c) => Boolean(c.allow_bot_inbox)).length;
-                const q = botInboxSearch.trim().toLowerCase();
                 const filtered = customers.filter((c) => {
                   if (botInboxFilter === "linked" && !(c.telegram_chat_id && c.telegram_username)) return false;
                   if (botInboxFilter === "enabled" && !c.allow_bot_inbox) return false;
-                  if (!q) return true;
-                  return (
-                    c.name.toLowerCase().includes(q) ||
-                    String(c.id).includes(q.replace(/^#/, "")) ||
-                    (c.telegram_username || "").toLowerCase().includes(q.replace(/^@/, ""))
-                  );
+                  return true;
                 });
                 return (
                   <div className="mt-3 border-t border-slate-200 pt-3">
                     <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <input
-                        type="search"
-                        value={botInboxSearch}
-                        onChange={(e) => setBotInboxSearch(e.target.value)}
-                        placeholder="Tìm theo tên khách, #ID hoặc @username…"
-                        className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs"
-                      />
+
                       <div className="flex flex-wrap gap-1">
                         {(
                           [
@@ -988,34 +977,7 @@ export default function TelegramManagementPage() {
                     </div>
 
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() => {
-                            const fSet = new Set(filtered.map((c) => c.id));
-                            setCustomers((prev) =>
-                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: true } : item))
-                            );
-                          }}
-                        >
-                          Chọn tất cả đang lọc ({filtered.length})
-                        </button>
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: "3px 8px", fontSize: 11 }}
-                          onClick={() => {
-                            const fSet = new Set(filtered.map((c) => c.id));
-                            setCustomers((prev) =>
-                              prev.map((item) => (fSet.has(item.id) ? { ...item, allow_bot_inbox: false } : item))
-                            );
-                          }}
-                        >
-                          Bỏ chọn đang lọc
-                        </button>
-                      </div>
+
                       <button
                         type="button"
                         className="btn primary"
@@ -1046,50 +1008,15 @@ export default function TelegramManagementPage() {
                       </button>
                     </div>
 
-                    {filtered.length === 0 ? (
-                      <div style={{ fontSize: 12, color: "#666666" }}>Không có khách hàng nào khớp bộ lọc.</div>
-                    ) : (
-                      <div className="grid max-h-60 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                        {filtered.map((c) => {
-                          const hasTg = Boolean(c.telegram_chat_id && c.telegram_username);
-                          return (
-                            <label
-                              key={c.id}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 8,
-                                background: "#fff",
-                                border: "1px solid rgba(0,0,0,0.08)",
-                                borderRadius: 6,
-                                padding: "6px 8px",
-                                fontSize: 12,
-                                cursor: "pointer",
-                              }}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={Boolean(c.allow_bot_inbox)}
-                                onChange={(e) => {
-                                  const nextVal = e.target.checked;
-                                  setCustomers((prev) =>
-                                    prev.map((item) => (item.id === c.id ? { ...item, allow_bot_inbox: nextVal } : item))
-                                  );
-                                }}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate font-semibold">
-                                  #{c.id} {c.name}
-                                </div>
-                                <div className="truncate text-[11px] text-slate-500">
-                                  {hasTg ? `@${c.telegram_username}` : "Chưa gắn Telegram"}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <CompactMultiSelectList label="Khách hàng được giao việc qua Bot"
+                      options={filtered.map((customer) => ({ ...customer, description: customer.telegram_username ? `@${customer.telegram_username}` : "Chưa gắn Telegram" }))}
+                      selectedIds={filtered.filter((customer) => customer.allow_bot_inbox).map((customer) => customer.id)}
+                      onChange={(ids) => {
+                        const selected = new Set(ids);
+                        const visible = new Set(filtered.map((customer) => customer.id));
+                        setCustomers((current) => current.map((customer) => visible.has(customer.id)
+                          ? { ...customer, allow_bot_inbox: selected.has(customer.id) } : customer));
+                      }} />
                   </div>
                 );
               })()}

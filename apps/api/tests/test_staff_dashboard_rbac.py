@@ -116,6 +116,8 @@ def test_team_grants_and_inactive_crm_assignments(workspace):
     member.status = "INACTIVE"; w.db.commit()
     assert resolve_staff_scope(w.db, w.staff)["customer_ids"] == []
     w.staff.team_ids = [w.teams[0].id]; w.db.commit()
+    assert resolve_staff_scope(w.db, w.staff)["customer_ids"] == []
+    member.user_id = None; w.db.commit()
     assert resolve_staff_scope(w.db, w.staff)["customer_ids"] == [w.customers[0].id]
 
 

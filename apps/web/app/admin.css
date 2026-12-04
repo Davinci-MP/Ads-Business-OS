@@ -1,7 +1,19 @@
 /* AdsOS Pro: shared surfaces, accessible contrast and compact operational layouts. */
 :root { color-scheme:dark; --page:#000; --surface:#0a0a0a; --surface-2:#111; --surface-3:#1a1a1a; --ink:#ededed; --muted:#a1a1a1; --line:#262626; --accent:#3291ff; --accent-soft:#3291ff1f; --indigo:#3291ff; --danger:#ff6166; --warning:#f5a623; --shadow:0 1px 2px #00000040; --ux-page:var(--page); --ux-surface:var(--surface); --ux-surface-2:var(--surface-2); --ux-surface-3:var(--surface-3); --ux-ink:var(--ink); --ux-ink-2:var(--muted); --ux-ink-3:var(--muted); --ux-line:var(--line); --ux-line-2:var(--line); --ux-accent:var(--accent); --ux-accent-2:var(--indigo); --ux-warn:var(--warning); --ux-danger:var(--danger); }
 :root[data-theme="light"] { color-scheme:light; --page:#fff; --surface:#fff; --surface-2:#fafafa; --surface-3:#f2f2f2; --ink:#171717; --muted:#666; --line:#eaeaea; --accent:#0070f3; --accent-soft:#0070f30f; --indigo:#0070f3; --danger:#e5484d; --warning:#f5a623; --shadow:0 1px 2px #0000000a; }
-body { background:var(--page); color:var(--ink); font-family:var(--font-geist),-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:14px; line-height:1.55; }
+body { background:var(--page); color:var(--ink); font-family:var(--font-be-vietnam-pro),-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:14px; line-height:1.55; }
+
+.staff-form-modal.admin-modal { display:flex; flex-direction:column; max-height:88vh; overflow:hidden; padding:0; border-radius:16px; background:#fff; color:#0f172a; color-scheme:light; }
+body:has(.staff-form-modal[open]) .admin-sidebar nav { overflow:hidden; }
+.staff-form-modal > .modal-heading { flex-shrink:0; margin:0; padding:20px 24px; border-bottom:1px solid #e2e8f0; }
+.staff-form-modal .staff-modal-body { scrollbar-width:thin; scrollbar-color:#cbd5e1 #f8fafc; }
+.staff-form-modal .staff-modal-body::-webkit-scrollbar { width:6px; }
+.staff-form-modal .staff-modal-body::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:999px; }
+.staff-form-modal .staff-modal-footer { background:#fff; }
+.staff-form-modal input[type=number], .staff-form-modal input[type=date] { font-variant-numeric:tabular-nums; }
+.staff-form-modal input, .staff-form-modal select, .staff-form-modal textarea { background:#fff; color:#0f172a; border-color:#cbd5e1; }
+.compact-multi-select .compact-select-option, .staff-permissions .staff-permission-option { display:flex; grid-template-columns:none; align-items:center; gap:8px; margin:0; padding:8px; font-size:12px; font-weight:400; cursor:pointer; }
+.compact-multi-select input[type=checkbox], .staff-permissions input[type=checkbox] { flex:none; width:14px; height:14px; min-height:0; padding:0; }
 h1,h2,h3,h4 { color:var(--ink); letter-spacing:-.035em; } h1 { font-size:28px; font-weight:700; line-height:1.25; } h2 { font-size:17px; font-weight:650; } h3 { font-size:15px; } p { margin-top:.4em; }
 button,a,input,select,textarea { -webkit-tap-highlight-color:transparent; } button { cursor:pointer; } button:disabled { cursor:not-allowed; opacity:.5; } :focus-visible { outline:2px solid var(--indigo); outline-offset:3px; }
 input:not([type="checkbox"]):not([type="radio"]),select,textarea { border:1px solid var(--line); background:var(--surface); color:var(--ink); border-radius:8px; padding:9px 12px; min-height:39px; font:inherit; max-width:100%; } input::placeholder,textarea::placeholder { color:var(--muted); } input[type="checkbox"] { accent-color:var(--accent); width:16px; height:16px; }

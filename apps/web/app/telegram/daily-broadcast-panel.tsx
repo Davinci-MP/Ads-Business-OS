@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { fetchJson, postJson, putJson } from "../../lib/api";
 
 type BroadcastCustomer = {
@@ -95,16 +96,6 @@ export function DailyBroadcastPanel() {
     }
   }
 
-  function toggleCustomer(cid: number) {
-    setCfg((prev) => {
-      const exists = prev.customer_ids.includes(cid);
-      return {
-        ...prev,
-        customer_ids: exists ? prev.customer_ids.filter((id) => id !== cid) : [...prev.customer_ids, cid],
-      };
-    });
-  }
-
   return (
     <div
       className="min-w-0"
@@ -191,24 +182,8 @@ export function DailyBroadcastPanel() {
             </label>
 
             {cfg.recipient_mode === "selected" && (
-              <div className="max-h-32 overflow-y-auto rounded-md border border-slate-200 p-2 text-xs">
-                {customers.length === 0 ? (
-                  <span className="text-slate-500">Chưa có khách hàng nào gắn Telegram Chat ID.</span>
-                ) : (
-                  customers.map((c) => (
-                    <label key={c.id} className="flex items-center gap-2 py-0.5">
-                      <input
-                        type="checkbox"
-                        checked={cfg.customer_ids.includes(c.id)}
-                        onChange={() => toggleCustomer(c.id)}
-                      />
-                      <span>
-                        {c.name} {c.telegram_username ? `(@${c.telegram_username})` : ""}
-                      </span>
-                    </label>
-                  ))
-                )}
-              </div>
+              <CompactMultiSelectList label="Khách hàng nhận báo cáo" options={customers.map((customer) => ({ ...customer, description: customer.telegram_username ? `@${customer.telegram_username}` : "" }))}
+                selectedIds={cfg.customer_ids} onChange={(ids) => setCfg((current) => ({ ...current, customer_ids: ids }))} />
             )}
           </div>
 

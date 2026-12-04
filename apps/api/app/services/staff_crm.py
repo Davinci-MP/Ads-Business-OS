@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.ad_account import AdAccount, AdAccountAssignment
@@ -17,7 +17,7 @@ from app.models.campaign import Campaign, RECOGNITION_CONFIRMED
 from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.spend import DATA_VERIFIED, SOURCE_META_API, SOURCE_META_API_DATED, SpendSnapshot
-from app.models.staff import StaffCustomerAssignment, StaffMember
+from app.models.staff import StaffCustomerAssignment, StaffMember, StaffUser
 from app.models.team import StaffTeamAssignment, Team
 from app.models.telegram import TelegramBotConfig
 from app.models.via import SyncedAdAccount
@@ -30,6 +30,89 @@ BASIS_ON_SERVICE_FEE = "ON_SERVICE_FEE"
 BASIS_ON_SPEND = "ON_SPEND"
 STATUS_ACTIVE = "ACTIVE"
 STATUS_INACTIVE = "INACTIVE"
+
+
+def staff_access_profiles(session: Session) -> list[dict[str, Any]]:
+    """Linking metadata, without payroll calculations or credentials."""
+    customers: dict[int, list[int]] = {}
+    teams: dict[int, list[int]] = {}
+    for row in session.scalars(select(StaffCustomerAssignment).where(StaffCustomerAssignment.is_active.is_(True))):
+        customers.setdefault(row.staff_id, []).append(row.customer_id)
+    for row in session.scalars(select(StaffTeamAssignment).where(
+        StaffTeamAssignment.is_active.is_(True), StaffTeamAssignment.manage_full_team.is_(True),
+    )):
+        teams.setdefault(row.staff_id, []).append(row.team_id)
+    return [{"id": member.id, "name": member.name, "user_id": member.user_id, "status": member.status,
+             "assigned_customer_ids": sorted(customers.get(member.id, [])), "team_ids": sorted(teams.get(member.id, []))}
+            for member in session.scalars(select(StaffMember).order_by(StaffMember.name, StaffMember.id))]
+
+
+def lock_login_account(session: Session, user_id: int) -> None:
+    # Flush pending session revocations before the SQLite-compatible locking write.
+    session.flush()
+    session.execute(update(StaffUser).where(StaffUser.id == user_id).values(token_version=StaffUser.token_version))
+
+
+def bind_login_account(session: Session, member: StaffMember, user: StaffUser) -> None:
+    if member.user_id is not None and member.user_id != user.id:
+        raise ValueError("Nhân viên CRM đã có tài khoản đăng nhập. Hãy mở Phân quyền tài khoản hiện có.")
+    lock_login_account(session, user.id)
+    other = session.scalar(select(StaffMember.id).where(StaffMember.user_id == user.id, StaffMember.id != member.id))
+    if other is not None:
+        raise ValueError("Tài khoản đăng nhập đã liên kết với nhân viên CRM khác.")
+    claimed = session.execute(update(StaffMember).where(
+        StaffMember.id == member.id, or_(StaffMember.user_id.is_(None), StaffMember.user_id == user.id),
+    ).values(user_id=user.id))
+    if claimed.rowcount != 1:
+        raise ValueError("Nhân viên CRM đã có tài khoản đăng nhập. Hãy mở Phân quyền tài khoản hiện có.")
+    session.refresh(member)
+
+
+def sync_crm_access_from_login(session: Session, user: StaffUser, *, customer_ids: list[int] | None = None,
+                               team_ids: list[int] | None = None, full_name: str | None = None) -> None:
+    lock_login_account(session, user.id)
+    members = session.scalars(select(StaffMember).where(StaffMember.user_id == user.id)).all()
+    if len(members) > 1:
+        raise ValueError("Tài khoản đang liên kết nhiều hồ sơ CRM; cần gỡ liên kết trùng trước khi sửa quyền.")
+    if not members:
+        return
+    member = members[0]
+    if full_name is not None:
+        member.name = full_name.strip()
+    if customer_ids is not None:
+        existing = {a.customer_id: a for a in session.scalars(select(StaffCustomerAssignment).where(StaffCustomerAssignment.staff_id == member.id))}
+        selected = set(customer_ids)
+        for cid, assignment in existing.items():
+            assignment.is_active = cid in selected
+        for cid in selected - existing.keys():
+            session.add(StaffCustomerAssignment(staff_id=member.id, customer_id=cid))
+    if team_ids is not None:
+        existing_teams = {a.team_id: a for a in session.scalars(select(StaffTeamAssignment).where(StaffTeamAssignment.staff_id == member.id))}
+        selected_teams = set(team_ids)
+        for tid, assignment in existing_teams.items():
+            if assignment.manage_full_team:
+                assignment.is_active = tid in selected_teams
+            if tid in selected_teams:
+                assignment.is_active = assignment.manage_full_team = True
+        for tid in selected_teams - existing_teams.keys():
+            session.add(StaffTeamAssignment(staff_id=member.id, team_id=tid, manage_full_team=True))
+    session.flush()
+
+
+def sync_linked_login_access(session: Session) -> None:
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for profile in staff_access_profiles(session):
+        if profile["user_id"] is not None:
+            grouped.setdefault(profile["user_id"], []).append(profile)
+    if not grouped:
+        return
+    for user in session.scalars(select(StaffUser).where(StaffUser.id.in_(grouped))):
+        profiles = grouped[user.id]
+        active = [p for p in profiles if p["status"] == STATUS_ACTIVE]
+        user.assigned_customer_ids = sorted({cid for p in active for cid in p["assigned_customer_ids"]})
+        user.team_ids = sorted({tid for p in active for tid in p["team_ids"]})
+        if len(profiles) == 1:
+            user.full_name = profiles[0]["name"]
 
 
 def _round_money(val: Decimal) -> Decimal:
@@ -53,6 +136,7 @@ def _month_bounds(month: str) -> tuple[date, date]:
 
 def sync_staff_telegram_scope(session: Session) -> None:
     """Đồng bộ phạm vi khách hàng từ CRM Nhân viên sang TelegramBotConfig.staff_customer_scope."""
+    sync_linked_login_access(session)
     cfg = session.execute(
         select(TelegramBotConfig)
         .where(TelegramBotConfig.is_active.is_(True))
