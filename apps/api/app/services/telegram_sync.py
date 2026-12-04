@@ -21,6 +21,7 @@ from app.models.finance import AuditLog
 from app.models.staff import StaffMember
 from app.models.telegram import TelegramGroupMember
 from app.services.app_settings import telegram_delivery_paused
+from app.services.telegram_binding import SYNC_ACTION, request_markup, suggest_customer
 from app.services.telegram_group_watch import get_config
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,6 @@ ACTIVE_HOURS = range(8, 21)  # 08:00–20:59 giờ VN
 SYNC_CALLBACK = "sync_admin"
 SYNC_BUTTON_ROW = [{"text": "📤 Gửi cho Admin (Đồng bộ hệ thống)", "callback_data": SYNC_CALLBACK}]
 SYNC_MARKUP = {"inline_keyboard": [SYNC_BUTTON_ROW]}
-_SYNC_ACTION = "TELEGRAM_SYNC_REQUEST"
 
 
 # ---------------------------------------------------------------- ai còn chưa đồng bộ
@@ -41,7 +41,7 @@ def _synced_filter(db: Session, connector: TelegramBotConnector) -> tuple[set[st
     """(Telegram ID, username) đã gắn hệ thống, là nội bộ, hoặc đã bấm gửi đồng bộ."""
     ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
     ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
-    ids |= set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == _SYNC_ACTION)))
+    ids |= set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == SYNC_ACTION)))
     usernames: set[str] = set()
     for customer in db.scalars(select(Customer).where(Customer.is_active.is_(True))):
         for contact in get_customer_telegram_contacts(customer):
@@ -113,16 +113,24 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
     user_id = str(from_user.get("id"))
     since = datetime.now(timezone.utc) - REMIND_COOLDOWN
     if db.scalar(select(AuditLog.id).where(
-        AuditLog.action == _SYNC_ACTION, AuditLog.entity_id == user_id, AuditLog.created_at >= since
+        AuditLog.action == SYNC_ACTION, AuditLog.entity_id == user_id, AuditLog.created_at >= since
     ).limit(1)):
         return False, "ℹ️ Bạn đã gửi yêu cầu đồng bộ rồi. Vui lòng chờ Admin xử lý."
 
     username = (from_user.get("username") or "").strip()
     name = " ".join(filter(None, [from_user.get("first_name"), from_user.get("last_name")]))
     titles = {g["group_chat_id"]: g.get("title") or g["group_chat_id"] for g in get_config(db)}
-    groups = [titles[gid] for gid in db.scalars(select(TelegramGroupMember.group_chat_id).where(
+    group_ids = [gid for gid in db.scalars(select(TelegramGroupMember.group_chat_id).where(
         TelegramGroupMember.telegram_user_id == user_id, TelegramGroupMember.is_member.is_(True)
     )) if gid in titles]
+    groups = [titles[gid] for gid in group_ids]
+    suggested, reason = suggest_customer(
+        db, user_id=user_id, username=username, full_name=name, group_ids=group_ids
+    )
+    suggest_line = (
+        f"\n💡 <b>Gợi ý:</b> {html.escape(suggested.name)} (ID <code>{suggested.id}</code>, {reason})"
+        if suggested else ""
+    )
     try:
         connector.send_admin_message(
             "🔔 <b>YÊU CẦU ĐỒNG BỘ HỆ THỐNG</b>\n\n"
@@ -131,11 +139,13 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
             f"• Tên hiển thị: {html.escape(name or '—')}\n"
             f"• Nhóm đã thấy: {html.escape(', '.join(groups) or 'Chưa ghi nhận')}\n"
             "• Ghi chú: Đồng bộ hệ thống"
+            f"{suggest_line}",
+            reply_markup=request_markup(user_id, suggested),
         )
     except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
         logger.warning("Không gửi được yêu cầu đồng bộ cho Admin: %s", type(exc).__name__)
         return False, "⚠️ Chưa gửi được cho Admin. Vui lòng thử lại sau."
-    db.add(AuditLog(actor=f"tg:{user_id}", action=_SYNC_ACTION, entity_type="telegram_user",
+    db.add(AuditLog(actor=f"tg:{user_id}", action=SYNC_ACTION, entity_type="telegram_user",
                     entity_id=user_id, detail={"username": username or None}))
     db.commit()
     return True, "✅ <b>Đã gửi thông tin đồng bộ cho Admin.</b>"

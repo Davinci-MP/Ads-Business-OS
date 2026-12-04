@@ -185,6 +185,23 @@ class TelegramBotConnector:
             raise TelegramAPIError("Telegram từ chối sửa thẻ duyệt.")
         return {"mode": "live"}
 
+    def edit_message_reply_markup(self, chat_id: Any, message_id: Any, reply_markup: dict[str, Any]) -> None:
+        """Chỉ đổi bàn phím nút, giữ nguyên nội dung tin."""
+        if self._use_mock:
+            self.sent_messages.append({"chat_id": str(chat_id), "message_id": str(message_id), "text": "",
+                                       "method": "editMessageReplyMarkup", "reply_markup": reply_markup})
+            return
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{self._token}/editMessageReplyMarkup",
+                json={"chat_id": str(chat_id), "message_id": message_id, "reply_markup": reply_markup},
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError:
+            raise TelegramAPIError("Telegram chưa xác nhận đổi nút.") from None
+        if response.status_code != 200:
+            raise TelegramAPIError(f"Telegram từ chối đổi nút (HTTP {response.status_code}).")
+
     def answer_callback_query(self, callback_query_id: Any, text: Optional[str] = None) -> dict[str, Any]:
         """Xác nhận callback_query để tắt trạng thái loading trên nút bấm Telegram."""
         qid = str(callback_query_id or "").strip()

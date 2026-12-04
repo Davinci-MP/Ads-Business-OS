@@ -29,6 +29,7 @@ from app.models.via import SyncedAdAccount
 from app.models.telegram import TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import telegram_delivery_paused
 from app.services.remote_commands import enqueue_set_camp
+from app.services.telegram_binding import ADMIN_CALLBACK_PREFIXES, handle_admin_callback
 from app.services.telegram_sync import (
     SYNC_BUTTON_ROW,
     SYNC_CALLBACK,
@@ -1155,6 +1156,7 @@ class TelegramBotAgent:
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
             is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
             is_msg_read_cb = cb_data.startswith("msg_read:")
+            is_sync_admin_cb = cb_data.startswith(ADMIN_CALLBACK_PREFIXES)
             is_bmshare_cb = cb_data.startswith("bms:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
@@ -1163,7 +1165,7 @@ class TelegramBotAgent:
             is_sync_cb = cb_data == SYNC_CALLBACK
             if is_sync_cb and (cb_chat_type != "private" or cb_from.get("id") != cb_chat_id):
                 return None
-            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb:
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb and not is_sync_admin_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -1249,6 +1251,17 @@ class TelegramBotAgent:
                     reply_text = self._customer_accounts_text(session, verified_cust, 1)
                     self.telegram.send_message(cb_chat_id, reply_text, reply_markup=_CUSTOMER_MENU_MARKUP)
                     status_val = "SUCCESS"
+            elif is_sync_admin_cb:
+                _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
+                if not is_admin:
+                    reply_text = "⛔ Chỉ Admin mới có quyền gắn Telegram vào khách hàng."
+                    self.telegram.send_message(cb_chat_id, reply_text)
+                    status_val = "REJECTED"
+                else:
+                    ok, reply_text = handle_admin_callback(
+                        session, self.telegram, cb_data, cb_chat_id, cb_msg.get("message_id"), f"tg:{cb_username}"
+                    )
+                    status_val = "SUCCESS" if ok else "ERROR"
             elif is_bill_cb:
                 _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_admin:
