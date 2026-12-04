@@ -10,7 +10,7 @@ import hmac
 import json
 import re
 import secrets
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -23,7 +23,7 @@ from app.connectors.meta import decrypt_token_if_encrypted, encrypt_meta_token
 from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.core.local_admin import require_local_admin_or_owner
-from app.core.security import require_permission, resolve_staff_scope
+from app.core.security import get_current_staff, require_permission, resolve_staff_scope
 from app.db import get_db
 from app.models.customer import Customer
 from app.models.staff import StaffUser
@@ -54,6 +54,7 @@ from app.services.daily_customer_report import (
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
+from app.services import telegram_group_admin as group_admin
 from app.services import telegram_group_watch as group_watch
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
@@ -844,6 +845,69 @@ def update_group_watch(body: GroupWatchConfigUpdate, db: Session = Depends(get_d
 @router.post("/group-watch/check", dependencies=[Depends(require_telegram_admin)])
 def check_group_watch(db: Session = Depends(get_db)) -> dict[str, Any]:
     return group_watch.run_group_watch(db)
+
+
+# --- Quản lý nhóm bot đã ghi nhận (chỉ admin) ---
+
+
+def telegram_admin_actor(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_tg_optional_bearer),
+    db: Session = Depends(get_db),
+) -> str:
+    """Như require_telegram_admin, trả thêm tên tác nhân để ghi audit."""
+    require_telegram_admin(request, credentials, db)
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        return f"web:{get_current_staff(credentials, db).username}"[:100]
+    return "web:admin"
+
+
+class GroupAutoRemindUpdate(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
+class GroupConfigure(BaseModel):
+    mode: Literal["dedicated", "shared", "internal"]
+    customer_id: Optional[int] = Field(default=None, ge=1)
+
+
+def _group_action(call) -> dict[str, Any]:
+    try:
+        return call()
+    except group_admin.GroupNotFound:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhóm Telegram.") from None
+    except group_admin.GroupRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/groups", dependencies=[Depends(require_telegram_admin)])
+def list_telegram_groups(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return group_admin.list_groups(db, get_configured_telegram_connector(db))
+
+
+@router.patch("/groups/{group_id}/auto-remind")
+def toggle_group_auto_remind(
+    group_id: int, body: GroupAutoRemindUpdate,
+    actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _group_action(lambda: group_admin.set_auto_remind(db, str(group_id), body.enabled, actor))
+
+
+@router.post("/groups/{group_id}/configure")
+def configure_telegram_group(
+    group_id: int, body: GroupConfigure,
+    actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _group_action(lambda: group_admin.configure(
+        db, get_configured_telegram_connector(db), str(group_id), body.mode, body.customer_id, actor))
+
+
+@router.post("/groups/{group_id}/reset")
+def reset_telegram_group(
+    group_id: int, actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _group_action(lambda: group_admin.reset(
+        db, get_configured_telegram_connector(db), str(group_id), actor))
 
 
 class TopupReviewRequest(BaseModel):

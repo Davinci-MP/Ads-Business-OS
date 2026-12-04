@@ -77,14 +77,16 @@ def is_admin_or_staff(db: Session, connector: TelegramBotConnector, user_id: str
     )
 
 
-def _notify(db: Session, connector: TelegramBotConnector, text: str, markup: Optional[dict[str, Any]] = None) -> bool:
+def _notify(
+    db: Session, connector: TelegramBotConnector, text: str, markup: Optional[dict[str, Any]] = None
+) -> Optional[dict[str, Any]]:
+    """Kết quả gửi; None nếu không gửi được (đã xếp vào hàng đợi)."""
     try:
-        connector.send_admin_message(text, reply_markup=markup)
-        return True
+        return connector.send_admin_message(text, reply_markup=markup) or {}
     except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
         # Hàng đợi chỉ giữ được chữ: muốn có lại nút thì xóa bot khỏi nhóm rồi thêm lại.
         db.add(TelegramOutbox(message=text, last_error=type(exc).__name__))
-        return False
+        return None
 
 
 def handle_group_event(db: Session, update: dict[str, Any], connector: TelegramBotConnector) -> bool:
@@ -108,6 +110,10 @@ def handle_group_event(db: Session, update: dict[str, Any], connector: TelegramB
         else:
             now_in = True
         row, changed, old_title = _upsert(db, group_id, title, now_in)
+        if member_event and now_in:
+            adder = member_event.get("from") or {}
+            row.added_by_user_id = str(adder.get("id") or "") or None
+            row.added_by_name = _display_name(adder)[:255]
         if member_event and changed and not now_in:
             _notify(db, connector, (
                 "⚠️ <b>BOT ĐÃ RỜI / BỊ XÓA KHỎI NHÓM</b>\n\n"
@@ -156,6 +162,11 @@ def _undo_markup(group_id: str) -> dict[str, Any]:
     return {"inline_keyboard": [[{"text": "↩️ Hoàn tác", "callback_data": f"grp_reset:{group_id}"}]]}
 
 
+def _display_name(user: dict[str, Any]) -> str:
+    name = " ".join(filter(None, [user.get("first_name"), user.get("last_name")])) or "—"
+    return f"{name} @{user['username']}" if user.get("username") else name
+
+
 def _send_new_group_card(
     db: Session, connector: TelegramBotConnector, row: TelegramGroup, adder: dict[str, Any],
     *, heading: str = "ĐỒNG BỘ NHÓM TELEGRAM MỚI", who: str = "Người thêm bot",
@@ -163,19 +174,35 @@ def _send_new_group_card(
     adder_id = str(adder.get("id") or "")
     internal = is_admin_or_staff(db, connector, adder_id)
     suggested = suggest_customer_for_title(db, row.title) if internal else None
-    name = " ".join(filter(None, [adder.get("first_name"), adder.get("last_name")])) or "—"
-    username = f" @{adder['username']}" if adder.get("username") else ""
     text = (
         f"🆕 <b>{heading}</b>\n\n"
         f"• Tên nhóm: {html.escape(row.title)}\n"
         f"• Group ID: <code>{row.group_chat_id}</code>\n"
-        f"• {who}: {html.escape(name + username)} (<code>{html.escape(adder_id or '?')}</code>)"
+        f"• {who}: {html.escape(_display_name(adder))} (<code>{html.escape(adder_id or '?')}</code>)"
     )
     if not internal:
         text += "\n⚠️ <b>Người thêm bot không phải Admin/nhân viên.</b> Xác minh nhóm trước khi gắn."
     if suggested:
         text += f"\n💡 Gợi ý khớp tên nhóm: {html.escape(suggested.name)} (ID <code>{suggested.id}</code>)"
-    return _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
+    sent = _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
+    if sent is None:
+        return False
+    row.card_message_id = sent.get("message_id")
+    return True
+
+
+def edit_admin_card(
+    connector: TelegramBotConnector, row: Optional[TelegramGroup], text: str, markup: Optional[dict[str, Any]]
+) -> Optional[bool]:
+    """Sửa thẻ duyệt đang lưu. None: không có thẻ; False: Telegram không cho sửa."""
+    if row is None or row.card_message_id is None or not connector.admin_chat_id:
+        return None
+    try:
+        connector.edit_message_text(connector.admin_chat_id, row.card_message_id, text, markup)
+        return True
+    except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
+        logger.warning("Không sửa được thẻ duyệt nhóm: %s", type(exc).__name__)
+        return False
 
 
 # ---------------------------------------------------------------- thẻ menu trong nhóm
@@ -237,12 +264,12 @@ def sync_group_command(
     heading = f"• Tên nhóm: {html.escape(title)}\n• Group ID: <code>{group_id}</code>"
 
     team = _team(db, group_id)
-    if team is not None or _is_company_group(db, group_id):
+    customer = _linked_customer(db, group_id)
+    if team is not None or (customer is None and _is_company_group(db, group_id)):
         kind = f"Team {html.escape(team.name)}" if team else "nhóm công ty đang theo dõi"
         db.commit()
         _send_private(connector, user_id, f"ℹ️ <b>Nhóm này thuộc {kind}</b>\n\n{heading}\n• Không gắn vào khách hàng.")
         return "system_group"
-    customer = _linked_customer(db, group_id)
     if customer is not None:
         db.commit()
         _send_private(connector, user_id, (
@@ -278,9 +305,9 @@ def bind_group(db: Session, group_id: str, customer_id: int, actor: str) -> tupl
     team = _team(db, group_id)
     if team is not None:
         return False, f"❌ Đây là nhóm của Team <b>{html.escape(team.name)}</b>."
-    if _is_company_group(db, group_id):
-        return False, "❌ Đây là nhóm công ty đang theo dõi thành viên."
     other = _linked_customer(db, group_id)
+    if other is None and _is_company_group(db, group_id):
+        return False, "❌ Đây là nhóm công ty đang theo dõi thành viên. Hãy hoàn tác trước."
     if other is not None and other.id != customer.id:
         return False, f"❌ Nhóm đã gắn cho khách <b>{html.escape(other.name)}</b>."
     current = (customer.group_chat_id or "").strip()
@@ -327,6 +354,52 @@ def set_shared_group(db: Session, group_id: str, actor: str) -> tuple[bool, str]
         "• Bot cần là quản trị viên để thấy thành viên."
     )
     return True, f"{text}\n\n{html.escape(note)}" if note else text
+
+
+def _unwatch(db: Session, group_id: str) -> bool:
+    watched = get_config(db)
+    remaining = [g for g in watched if g["group_chat_id"] != group_id]
+    if len(remaining) == len(watched):
+        return False
+    save_config(db, remaining)
+    return True
+
+
+def ignore_group(db: Session, group_id: str, actor: str) -> tuple[bool, str]:
+    """Nhóm nội bộ: không gắn khách, không theo dõi, không nhắc."""
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    if row is None:
+        return False, "❌ Chưa ghi nhận nhóm này."
+    customer = _linked_customer(db, group_id)
+    if customer is not None:
+        return False, f"❌ Nhóm đang gắn cho khách <b>{html.escape(customer.name)}</b>. Hãy hoàn tác trước."
+    team = _team(db, group_id)
+    if team is not None:
+        return False, f"❌ Đây là nhóm của Team <b>{html.escape(team.name)}</b>."
+    row.is_ignored = True
+    stopped = _unwatch(db, group_id)
+    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_IGNORED", entity_type="telegram_group",
+                    entity_id=group_id, detail={"stopped_watching": stopped}))
+    db.commit()
+    return True, f"📌 <b>ĐÃ BỎ QUA NHÓM</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)"
+
+
+def reset_group(db: Session, group_id: str, actor: str) -> str:
+    """Gỡ liên kết khách (Customer.group_chat_id), bỏ theo dõi, bỏ cờ bỏ qua. Trả nội dung thẻ."""
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    unbound = []
+    for customer in _active_customers(db):
+        if (customer.group_chat_id or "").strip() == group_id:
+            customer.group_chat_id = None
+            unbound.append(customer.id)
+    stopped = _unwatch(db, group_id)
+    if row is not None:
+        row.is_ignored = False
+    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_RESET", entity_type="telegram_group",
+                    entity_id=group_id, detail={"unbound_customer_ids": unbound, "stopped_watching": stopped}))
+    db.commit()
+    title = html.escape(row.title) if row is not None else "Nhóm"
+    return f"↩️ <b>ĐÃ HOÀN TÁC</b>\n• {title} (<code>{group_id}</code>)\nChọn lại:"
 
 
 def _picker_markup(db: Session, group_id: str, page: int) -> Optional[dict[str, Any]]:
@@ -377,32 +450,12 @@ def handle_group_callback(
         return _reply(connector, chat_id, message_id if ok else None, ok, text,
                       _undo_markup(group_id) if ok else None)
 
-    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
-    if row is None:
-        return _reply(connector, chat_id, None, False, "❌ Chưa ghi nhận nhóm này.")
     if action == "grp_ignore":
-        row.is_ignored = True
-        db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_IGNORED", entity_type="telegram_group",
-                        entity_id=group_id))
-        db.commit()
-        return _reply(connector, chat_id, message_id, True, (
-            f"📌 <b>ĐÃ BỎ QUA NHÓM</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)"
-        ), _undo_markup(group_id))
+        ok, text = ignore_group(db, group_id, actor)
+        return _reply(connector, chat_id, message_id if ok else None, ok, text,
+                      _undo_markup(group_id) if ok else None)
 
-    row.is_ignored = False
-    unbound = []
-    for customer in _active_customers(db):
-        if (customer.group_chat_id or "").strip() == group_id:
-            customer.group_chat_id = None
-            unbound.append(customer.id)
-    watched = get_config(db)
-    remaining = [g for g in watched if g["group_chat_id"] != group_id]
-    if len(remaining) != len(watched):
-        save_config(db, remaining)
-    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_RESET", entity_type="telegram_group",
-                    entity_id=group_id, detail={"unbound_customer_ids": unbound,
-                                                "stopped_watching": len(remaining) != len(watched)}))
-    db.commit()
-    return _reply(connector, chat_id, message_id, True, (
-        f"↩️ <b>ĐÃ HOÀN TÁC</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)\nChọn lại:"
-    ), _card_markup(group_id, None))
+    if db.scalar(select(TelegramGroup.id).where(TelegramGroup.group_chat_id == group_id)) is None:
+        return _reply(connector, chat_id, None, False, "❌ Chưa ghi nhận nhóm này.")
+    return _reply(connector, chat_id, message_id, True, reset_group(db, group_id, actor),
+                  _card_markup(group_id, None))

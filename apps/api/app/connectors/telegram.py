@@ -319,7 +319,7 @@ class TelegramBotConnector:
             if reply_markup is not None:
                 entry["reply_markup"] = reply_markup
             self.sent_messages.append(entry)
-            return {"mode": "mock", "queued": True}
+            return {"mode": "mock", "queued": True, "message_id": len(self.sent_messages)}
         if not self.admin_chat_id:
             raise TelegramAPIError("Chưa cấu hình ADSOS_TELEGRAM_ADMIN_CHAT_ID")
         return self.send_message(self.admin_chat_id, text, reply_markup=reply_markup)

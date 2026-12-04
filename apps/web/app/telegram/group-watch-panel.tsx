@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchJson, postJson, putJson } from "../../lib/api";
+import GroupDirectoryPanel from "./group-directory-panel";
 
 type Group = { group_chat_id: string; title: string; auto_remind: boolean; known_members?: number };
 type Config = { groups: Group[]; suggestions: Array<{ group_chat_id: string; title: string }>; webhook_note?: string | null };
@@ -20,13 +21,16 @@ export default function GroupWatchPanel() {
   const [busy, setBusy] = useState<"save" | "check" | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [result, setResult] = useState<CheckResult | null>(null);
+  const [directoryVersion, setDirectoryVersion] = useState(0);
 
   const apply = (next: Config) => { setConfig(next); setGroups(next.groups); };
 
-  useEffect(() => {
+  const reload = () => {
     fetchJson<Config>("/telegram/group-watch/config").then(apply)
       .catch((error: unknown) => setFeedback({ ok: false, text: errorText(error) }));
-  }, []);
+  };
+
+  useEffect(reload, []);
 
   const dirty = JSON.stringify(groups) !== JSON.stringify(config?.groups ?? []);
   const chatIdValid = /^-\d{5,20}$/.test(chatId.trim()) && !groups.some((g) => g.group_chat_id === chatId.trim());
@@ -42,6 +46,7 @@ export default function GroupWatchPanel() {
         groups: groups.map(({ group_chat_id, title: name, auto_remind }) => ({ group_chat_id, title: name, auto_remind })),
       });
       apply(next);
+      setDirectoryVersion((version) => version + 1);
       setFeedback({ ok: true, text: next.webhook_note || "Đã lưu cấu hình theo dõi nhóm." });
     } catch (error) {
       setFeedback({ ok: false, text: errorText(error) });
@@ -63,6 +68,8 @@ export default function GroupWatchPanel() {
   };
 
   return (
+    <div className="space-y-4">
+    <GroupDirectoryPanel key={directoryVersion} locked={dirty || busy !== null} onChanged={reload} />
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-900">
       <div>
         <h2 className="text-sm font-bold">Theo dõi thành viên nhóm công ty</h2>
@@ -146,5 +153,6 @@ export default function GroupWatchPanel() {
         </ul>
       )}
     </section>
+    </div>
   );
 }

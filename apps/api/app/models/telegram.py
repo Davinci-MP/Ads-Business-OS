@@ -128,6 +128,9 @@ class TelegramGroup(Base):
     is_ignored: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     menu_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # thẻ menu của bot chờ tự xoá
     menu_sent_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    added_by_user_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # NULL: chưa ghi nhận
+    added_by_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    card_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # thẻ duyệt mới nhất ở chat Admin
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
