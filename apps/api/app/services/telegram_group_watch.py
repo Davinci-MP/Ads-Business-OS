@@ -119,9 +119,22 @@ def _upsert(db: Session, group_id: str, user: dict[str, Any], is_member: bool) -
     db.flush()
 
 
-def record_update(db: Session, update: dict[str, Any]) -> None:
-    """Gọi cho mọi update; chỉ ghi khi nhóm nằm trong cấu hình. Lỗi ở đây không được chặn bot."""
+def linked_group_titles(db: Session) -> dict[str, str]:
+    """{group_chat_id: tên khách} của các nhóm đã gắn khách."""
+    rows = db.execute(select(Customer.group_chat_id, Customer.name).where(
+        Customer.is_active.is_(True), Customer.group_chat_id.isnot(None)))
+    return {gid.strip(): name for gid, name in rows if gid and gid.strip()}
+
+
+def record_update(db: Session, update: dict[str, Any], connector: Optional[TelegramBotConnector] = None) -> None:
+    """Nghe ngầm: ghi thành viên của nhóm đang theo dõi hoặc đã gắn khách. Không gửi, không xoá gì.
+
+    Có connector thì bỏ qua Admin/nhân viên/whitelist. Lỗi ở đây không được chặn bot.
+    """
+    callback = update.get("callback_query") or {}
     event = update.get("chat_member") or update.get("message") or update.get("edited_message")
+    if not event and callback:
+        event = {"chat": (callback.get("message") or {}).get("chat"), "from": callback.get("from")}
     if not event:
         return
     chat = event.get("chat") or {}
@@ -129,16 +142,18 @@ def record_update(db: Session, update: dict[str, Any]) -> None:
         return
     try:
         group_id = str(chat.get("id"))
-        if group_id not in {g["group_chat_id"] for g in get_config(db)}:
+        if group_id not in {g["group_chat_id"] for g in get_config(db)} | set(linked_group_titles(db)):
             return
         if "chat_member" in update:
             new = event.get("new_chat_member") or {}
             present = new.get("status") not in ("left", "kicked") and new.get("is_member", True)
             _upsert(db, group_id, new.get("user") or {}, present)
         else:
-            _upsert(db, group_id, event.get("from") or {}, True)
-            for joined in event.get("new_chat_members") or []:
-                _upsert(db, group_id, joined, True)
+            from app.services.telegram_groups import is_admin_or_staff
+
+            for user in [event.get("from") or {}, *(event.get("new_chat_members") or [])]:
+                if connector is None or not is_admin_or_staff(db, connector, str(user.get("id") or "")):
+                    _upsert(db, group_id, user, True)
             if event.get("left_chat_member"):
                 _upsert(db, group_id, event["left_chat_member"], False)
         db.commit()

@@ -22,7 +22,8 @@ from app.models.staff import StaffMember
 from app.models.telegram import TelegramGroupMember
 from app.services.app_settings import telegram_delivery_paused
 from app.services.telegram_binding import SYNC_ACTION, request_markup, suggest_customer
-from app.services.telegram_group_watch import get_config
+from app.services.telegram_groups import delete_expired_menus
+from app.services.telegram_group_watch import get_config, linked_group_titles
 
 logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -92,7 +93,8 @@ def _mention(member: TelegramGroupMember) -> str:
 
 
 def format_unsynced(db: Session, connector: TelegramBotConnector, limit: int = 40) -> str:
-    members = unsynced_members(db, connector, [g["group_chat_id"] for g in get_config(db)])
+    group_ids = [g["group_chat_id"] for g in get_config(db)] + list(linked_group_titles(db))
+    members = unsynced_members(db, connector, group_ids)
     if not members:
         return "✅ Không còn thành viên nào (bot đã biết) chưa đồng bộ."
     members.sort(key=lambda m: m.id)
@@ -119,7 +121,8 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
 
     username = (from_user.get("username") or "").strip()
     name = " ".join(filter(None, [from_user.get("first_name"), from_user.get("last_name")]))
-    titles = {g["group_chat_id"]: g.get("title") or g["group_chat_id"] for g in get_config(db)}
+    titles = linked_group_titles(db)
+    titles.update({g["group_chat_id"]: g.get("title") or g["group_chat_id"] for g in get_config(db)})
     group_ids = [gid for gid in db.scalars(select(TelegramGroupMember.group_chat_id).where(
         TelegramGroupMember.telegram_user_id == user_id, TelegramGroupMember.is_member.is_(True)
     )) if gid in titles]
@@ -300,9 +303,9 @@ def run_sync_reminder_job() -> None:
     from app.services.telegram_bot import get_configured_telegram_connector
 
     with SessionLocal() as db:
-        if not get_config(db):
-            return
         connector = get_configured_telegram_connector(db)
         if connector.mode == "mock" and settings.app_env != "local":
             return
-        run_sync_reminder(db, connector=connector)
+        delete_expired_menus(db, connector, datetime.now(timezone.utc))
+        if get_config(db):
+            run_sync_reminder(db, connector=connector)

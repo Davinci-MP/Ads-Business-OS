@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -20,11 +21,13 @@ from app.models.staff import StaffMember
 from app.models.team import Team
 from app.models.telegram import TelegramGroup
 from app.services.telegram_binding import PAGE_SIZE, _active_customers, _reply
-from app.services.telegram_group_watch import _normalize, get_config
+from app.services.telegram_group_watch import _normalize, get_config, refresh_webhook, save_config
 
 logger = logging.getLogger(__name__)
-GROUP_CALLBACK_PREFIXES = ("grp_bind:", "grp_pick:", "grp_ignore:", "grp_reset:")
+GROUP_CALLBACK_PREFIXES = ("grp_bind:", "grp_pick:", "grp_ignore:", "grp_reset:", "grp_shared:")
 _IN_CHAT = ("member", "administrator", "restricted")
+MENU_CARD_TTL = timedelta(minutes=2)
+MAX_WATCHED_GROUPS = 50  # cùng giới hạn với API cấu hình trên web
 
 
 # ---------------------------------------------------------------- sự kiện nhóm
@@ -144,6 +147,7 @@ def _card_markup(group_id: str, suggested: Optional[Customer]) -> dict[str, Any]
         rows.append([{"text": f"✅ Gắn nhóm vào: {suggested.name}"[:60],
                       "callback_data": f"grp_bind:{group_id}:{suggested.id}"}])
     rows.append([{"text": "🔍 Chọn khách hàng gắn nhóm...", "callback_data": f"grp_pick:{group_id}:0"}])
+    rows.append([{"text": "👥 Nhóm chung (Chỉ quét & nhắc khách)", "callback_data": f"grp_shared:{group_id}"}])
     rows.append([{"text": "📌 Nhóm nội bộ / Bỏ qua", "callback_data": f"grp_ignore:{group_id}"}])
     return {"inline_keyboard": rows}
 
@@ -174,6 +178,42 @@ def _send_new_group_card(
     return _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
 
 
+# ---------------------------------------------------------------- thẻ menu trong nhóm
+# Chỉ xoá message_id mà chính bot nhận về khi gửi; không bao giờ xoá tin của người dùng.
+
+def send_group_menu(
+    db: Session, connector: TelegramBotConnector, chat: dict[str, Any], text: str, markup: dict[str, Any]
+) -> None:
+    group_id = str(chat.get("id"))
+    row, _changed, _old = _upsert(db, group_id, (chat.get("title") or "Nhóm không tên").strip()[:255], True)
+    if row.menu_message_id is not None:  # mỗi nhóm chỉ giữ một thẻ
+        connector.delete_message(group_id, row.menu_message_id)
+    row.menu_message_id = connector.send_message(group_id, text, reply_markup=markup).get("message_id")
+    row.menu_sent_at = datetime.now(timezone.utc)
+    db.commit()
+
+
+def delete_menu_card(db: Session, connector: TelegramBotConnector, group_id: str, message_id: Any) -> None:
+    """Thẻ vừa được bấm: xoá ngay (message_id lấy từ callback của chính tin bot gửi)."""
+    if message_id is None:
+        return
+    connector.delete_message(group_id, message_id)
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    if row is not None and row.menu_message_id == message_id:
+        row.menu_message_id = None
+        db.commit()
+
+
+def delete_expired_menus(db: Session, connector: TelegramBotConnector, now: datetime) -> int:
+    rows = list(db.scalars(select(TelegramGroup).where(
+        TelegramGroup.menu_message_id.isnot(None), TelegramGroup.menu_sent_at <= now - MENU_CARD_TTL)))
+    for row in rows:
+        connector.delete_message(row.group_chat_id, row.menu_message_id)
+        row.menu_message_id = None
+    db.commit()
+    return len(rows)
+
+
 # ---------------------------------------------------------------- lệnh /sync_group
 
 def _send_private(connector: TelegramBotConnector, user_id: str, text: str) -> None:
@@ -193,8 +233,6 @@ def sync_group_command(
         return "ignored"  # im lặng: không để lộ lệnh nội bộ cho khách
     group_id = str(chat.get("id"))
     title = (chat.get("title") or "Nhóm không tên").strip()[:255]
-    if message.get("message_id") is not None:
-        connector.delete_message(group_id, message["message_id"])
     row, _changed, _old_title = _upsert(db, group_id, title, True)
     heading = f"• Tên nhóm: {html.escape(title)}\n• Group ID: <code>{group_id}</code>"
 
@@ -262,6 +300,35 @@ def bind_group(db: Session, group_id: str, customer_id: int, actor: str) -> tupl
     )
 
 
+def set_shared_group(db: Session, group_id: str, actor: str) -> tuple[bool, str]:
+    """Nhóm nhiều khách: theo dõi thành viên + nhắc đồng bộ; không gắn khách nên không nhận số dư."""
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    if row is None or not row.is_active:
+        return False, "❌ Bot không còn trong nhóm này."
+    customer = _linked_customer(db, group_id)
+    if customer is not None:
+        return False, f"❌ Nhóm đang gắn cho khách <b>{html.escape(customer.name)}</b>. Hãy hoàn tác trước."
+    team = _team(db, group_id)
+    if team is not None:
+        return False, f"❌ Đây là nhóm của Team <b>{html.escape(team.name)}</b>."
+    watched = [g for g in get_config(db) if g["group_chat_id"] != group_id]
+    if len(watched) >= MAX_WATCHED_GROUPS:
+        return False, f"❌ Đã theo dõi tối đa {MAX_WATCHED_GROUPS} nhóm."
+    save_config(db, [*watched, {"group_chat_id": group_id, "title": row.title[:120], "auto_remind": True}])
+    row.is_ignored = False
+    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_SHARED", entity_type="telegram_group", entity_id=group_id))
+    db.commit()
+    note = refresh_webhook(db)
+    text = (
+        "👥 <b>ĐÃ CẤU HÌNH NHÓM CHUNG (NHIỀU KHÁCH)</b>\n\n"
+        f"• Tên nhóm: {html.escape(row.title)}\n"
+        f"• Group ID: <code>{group_id}</code>\n"
+        "• Quét username và nhắc thành viên chưa đồng bộ; không gửi số dư vào nhóm.\n"
+        "• Bot cần là quản trị viên để thấy thành viên."
+    )
+    return True, f"{text}\n\n{html.escape(note)}" if note else text
+
+
 def _picker_markup(db: Session, group_id: str, page: int) -> Optional[dict[str, Any]]:
     customers = [c for c in _active_customers(db) if not (c.group_chat_id or "").strip()]
     if not customers:
@@ -300,6 +367,11 @@ def handle_group_callback(
             connector.send_message(chat_id, "Chọn khách hàng để gắn nhóm:", reply_markup=markup)
         return True, "Mở danh sách khách hàng"
 
+    if action == "grp_shared":
+        ok, text = set_shared_group(db, group_id, actor)
+        return _reply(connector, chat_id, message_id if ok else None, ok, text,
+                      _undo_markup(group_id) if ok else None)
+
     if action == "grp_bind":
         ok, text = bind_group(db, group_id, int(argument), actor)
         return _reply(connector, chat_id, message_id if ok else None, ok, text,
@@ -323,8 +395,13 @@ def handle_group_callback(
         if (customer.group_chat_id or "").strip() == group_id:
             customer.group_chat_id = None
             unbound.append(customer.id)
+    watched = get_config(db)
+    remaining = [g for g in watched if g["group_chat_id"] != group_id]
+    if len(remaining) != len(watched):
+        save_config(db, remaining)
     db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_RESET", entity_type="telegram_group",
-                    entity_id=group_id, detail={"unbound_customer_ids": unbound}))
+                    entity_id=group_id, detail={"unbound_customer_ids": unbound,
+                                                "stopped_watching": len(remaining) != len(watched)}))
     db.commit()
     return _reply(connector, chat_id, message_id, True, (
         f"↩️ <b>ĐÃ HOÀN TÁC</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)\nChọn lại:"

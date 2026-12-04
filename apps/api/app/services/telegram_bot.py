@@ -32,6 +32,8 @@ from app.services.remote_commands import enqueue_set_camp
 from app.services.telegram_binding import ADMIN_CALLBACK_PREFIXES, handle_admin_callback
 from app.services.telegram_groups import (
     GROUP_CALLBACK_PREFIXES,
+    delete_menu_card,
+    send_group_menu,
     handle_group_callback,
     handle_group_event,
     is_admin_or_staff,
@@ -642,7 +644,10 @@ class TelegramBotAgent:
         deny = self._check_role_permission(session, "staff", "cmd_start_menu")
         if deny:
             return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny}
-        self.telegram.send_message(chat_id, text, reply_markup=markup)
+        if chat.get("type") in ("group", "supergroup"):
+            send_group_menu(session, self.telegram, chat, text, markup)
+        else:
+            self.telegram.send_message(chat_id, text, reply_markup=markup)
         return {"status": "processed", "chat_id": chat_id, "text": text}
 
     def _public_role(self, session: Session, chat: dict[str, Any], from_user: dict[str, Any]) -> str:
@@ -1171,7 +1176,7 @@ class TelegramBotAgent:
     def _process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
         from app.services.telegram_group_watch import record_update
 
-        record_update(session, update)  # chỉ ghi nhận thành viên nhóm đang theo dõi, không gửi gì
+        record_update(session, update, self.telegram)  # nghe ngầm thành viên nhóm, không gửi gì
         if handle_group_event(session, update, self.telegram):  # bot vào/rời nhóm, nhóm đổi tên
             return {"status": "group_update"}
         if "chat_member" in update or "my_chat_member" in update:
@@ -1246,9 +1251,8 @@ class TelegramBotAgent:
                 if menu_denial:
                     reply_text, status_val = menu_denial, "REJECTED"
                 elif command == "sync_group":
-                    reply_text = sync_group_command(session, self.telegram, {
-                        "chat": cb_chat, "from": cb_from, "message_id": cb_msg.get("message_id"),
-                    })
+                    reply_text = sync_group_command(session, self.telegram, {"chat": cb_chat, "from": cb_from})
+                    delete_menu_card(session, self.telegram, str(cb_chat_id), cb_msg.get("message_id"))
                     status_val = "SUCCESS"
                 else:
                     reply_text = (
@@ -1595,6 +1599,9 @@ class TelegramBotAgent:
             )
             if group_res is not None:
                 return group_res
+            # Khách/người ngoài trong nhóm: sau các luồng nghiệp vụ ở trên thì im lặng, không trả lời từ chối.
+            if not is_staff and not is_admin:
+                return {"status": "rejected", "chat_id": chat_id, "reason": "unauthorized"}
 
         # Phân loại 3 tầng khi nhận tin nhắn text thường (không phải lệnh /...) ở private chat
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp and chat_type == "private":

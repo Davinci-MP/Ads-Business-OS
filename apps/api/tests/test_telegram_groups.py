@@ -9,6 +9,7 @@ from app.models.finance import AuditLog
 from app.models.staff import StaffMember
 from app.models.team import Team
 from app.models.telegram import TelegramGroup
+from app.services import telegram_group_watch as watch
 from app.services.telegram_bm_shares import bound_customer
 from app.services.telegram_bot import TelegramBotAgent
 from tests.test_telegram_binding import admin, callbacks, crm  # noqa: F401
@@ -63,7 +64,7 @@ def test_outsider_added_group_never_gets_a_one_tap_suggestion(groups):
     add_customer(groups, "OPS-Shop")
     (card,) = membership(groups, by=555)
     assert "không phải Admin/nhân viên" in card["text"]
-    assert [c.split(":")[0] for c in callbacks(card)] == ["grp_pick", "grp_ignore"]
+    assert [c.split(":")[0] for c in callbacks(card)] == ["grp_pick", "grp_shared", "grp_ignore"]
 
 
 def test_bind_then_undo(groups):
@@ -142,13 +143,13 @@ def add_staff(db, user_id, status="ACTIVE"):
     db.commit()
 
 
-def test_sync_group_by_staff_sends_card_deletes_command_and_stays_out_of_the_group(groups):
+def test_sync_group_by_staff_sends_card_keeps_the_command_and_stays_out_of_the_group(groups):
     customer = add_customer(groups, "OPS-Shop")
     add_staff(groups, 6601)
     membership(groups, title="x")
     admin(groups, f"grp_ignore:{GID}")  # lệnh phải bỏ được trạng thái "bỏ qua"
     sent, deleted = command(groups, 6601, update_id=424242)
-    assert [m["chat_id"] for m in sent] == ["900", "6601"] and deleted == [(GID, 33)]
+    assert [m["chat_id"] for m in sent] == ["900", "6601"] and deleted == []
     assert callbacks(sent[0])[0] == f"grp_bind:{GID}:{customer.id}" and "Người gõ lệnh" in sent[0]["text"]
     assert groups.query(TelegramGroup).one().is_ignored is False
     assert command(groups, 6601, update_id=424242)[0] == []  # webhook gửi lại
@@ -182,3 +183,28 @@ def test_sync_group_refuses_team_group_and_private_chat(groups):
     (reply,) = command(groups, 900)[0]
     assert "Team OPS-Team" in reply["text"] and "reply_markup" not in reply
     assert "chỉ dùng bên trong nhóm" in command(groups, 900, chat_type="private")[0][-1]["text"]
+
+
+def test_shared_group_is_watched_with_reminders_and_undo_removes_it(groups):
+    watch_group(groups, auto_remind=False, group="-1007770009")  # nhóm có sẵn phải được giữ nguyên
+    membership(groups)
+    done = admin(groups, f"grp_shared:{GID}")[-1]
+    assert "NHÓM CHUNG" in done["text"] and callbacks(done) == [f"grp_reset:{GID}"]
+    config = {g["group_chat_id"]: g["auto_remind"] for g in watch.get_config(groups)}
+    assert config == {"-1007770009": False, GID: True}
+    assert bound_customer(groups, GID) is None
+    # Nhóm chung không thể gắn khách khi chưa hoàn tác.
+    customer = add_customer(groups, "OPS-Shop")
+    assert "nhóm công ty" in admin(groups, f"grp_bind:{GID}:{customer.id}")[-1]["text"]
+    admin(groups, f"grp_reset:{GID}")
+    assert [g["group_chat_id"] for g in watch.get_config(groups)] == ["-1007770009"]
+
+
+def test_shared_mode_refuses_linked_group_and_non_admin(groups):
+    customer = add_customer(groups, "OPS-Shop")
+    membership(groups)
+    assert "Chỉ Admin" in admin(groups, f"grp_shared:{GID}", user_id=555)[-1]["text"]
+    admin(groups, f"grp_bind:{GID}:{customer.id}")
+    assert "đang gắn cho khách" in admin(groups, f"grp_shared:{GID}")[-1]["text"]
+    assert watch.get_config(groups) == []
+    assert bound_customer(groups, GID).id == customer.id

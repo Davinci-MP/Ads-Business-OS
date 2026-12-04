@@ -126,6 +126,8 @@ class TelegramGroup(Base):
     title: Mapped[str] = mapped_column(String(255), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     is_ignored: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    menu_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # thẻ menu của bot chờ tự xoá
+    menu_sent_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
