@@ -1,4 +1,4 @@
-"""Xem trước và gửi tay Báo cáo ngày / Nhắc nạp cho một khách hàng.
+"""Xem trước và gửi tay Báo cáo ngày / Nhắc nạp / tin văn bản cho một khách hàng.
 
 Người gọi (router) chịu trách nhiệm kiểm tra phạm vi khách hàng trước khi vào đây.
 Người nhận luôn lấy từ bản ghi Customer, không bao giờ từ request.
@@ -6,6 +6,7 @@ Người nhận luôn lấy từ bản ghi Customer, không bao giờ từ reque
 from __future__ import annotations
 
 import hashlib
+import html
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.connectors.telegram import TelegramAPIError, TelegramDeliveryPaused, _display_account_ids
 from app.core.config import settings
 from app.models.customer import Customer
+from app.core.security import log_staff_action
 from app.models.staff import StaffAuditLog, StaffUser
 from app.services.app_settings import get_realtime_monitor_config, telegram_delivery_paused
 from app.services.daily_customer_report import VN_TZ, build_customer_daily_report, format_customer_daily_report_html
@@ -26,8 +28,10 @@ from app.services.telegram_bot import get_configured_telegram_connector
 
 logger = logging.getLogger(__name__)
 
-MessageType = Literal["daily_report", "topup_reminder"]
-TYPE_LABELS = {"daily_report": "Báo cáo ngày", "topup_reminder": "Nhắc nạp tiền"}
+MessageType = Literal["daily_report", "topup_reminder", "custom_text"]
+TYPE_LABELS = {"daily_report": "Báo cáo ngày", "topup_reminder": "Nhắc nạp tiền", "custom_text": "Tin nhắn văn bản"}
+MAX_TEXT_LENGTH = 3500  # Telegram giới hạn 4096 ký tự cho một tin
+HISTORY_LIMIT = 20
 ACTION_TYPE = "TELEGRAM_SEND"
 COOLDOWN_SECONDS = 60
 MAX_REPORT_AGE_DAYS = 62
@@ -105,10 +109,24 @@ def _topup_reminder(db: Session, customer: Customer) -> tuple[str, list[str]]:
     return build_topup_reminder_message(customer.name, title, remaining, pay_cfg), warnings
 
 
-def build_preview(db: Session, customer: Customer, kind: MessageType, report_date: Optional[date]) -> dict[str, Any]:
+def _custom_text(text: Optional[str]) -> tuple[str, list[str]]:
+    body = (text or "").strip()
+    if not body:
+        raise MessageError(422, "Nhập nội dung tin nhắn trước khi xem trước.")
+    # Gửi với parse_mode HTML nên phải escape: nhân viên chỉ gửi được chữ thuần.
+    return html.escape(body, quote=False), []
+
+
+def build_preview(
+    db: Session, customer: Customer, kind: MessageType, report_date: Optional[date], text: Optional[str] = None
+) -> dict[str, Any]:
+    if text is not None and kind != "custom_text":
+        raise MessageError(422, "Chỉ loại Tin nhắn văn bản mới nhận nội dung tự nhập.")
     if not customer.is_active:
         raise MessageError(409, "Khách hàng đã ngừng hoạt động.")
-    if kind == "daily_report":
+    if kind == "custom_text":
+        message, warnings = _custom_text(text)
+    elif kind == "daily_report":
         message, warnings = _daily_report(db, customer, report_date)
     else:
         message, warnings = _topup_reminder(db, customer)
@@ -130,7 +148,9 @@ def build_preview(db: Session, customer: Customer, kind: MessageType, report_dat
     }
 
 
-def _reserve(db: Session, staff: StaffUser, customer: Customer, kind: MessageType) -> StaffAuditLog:
+def _reserve(
+    db: Session, staff: StaffUser, customer: Customer, kind: MessageType, content: Optional[str]
+) -> StaffAuditLog:
     """Giữ chỗ trong nhật ký trước khi gọi Telegram; khóa dòng khách để hai request không cùng lọt."""
     db.execute(update(Customer).where(Customer.id == customer.id).values(is_active=Customer.is_active))
     now = datetime.now(timezone.utc)
@@ -152,20 +172,13 @@ def _reserve(db: Session, staff: StaffUser, customer: Customer, kind: MessageTyp
         wait = max(1, COOLDOWN_SECONDS - int((now - last).total_seconds()))
         db.rollback()
         raise MessageError(429, f"Tin loại này vừa được gửi cho khách. Thử lại sau {wait} giây.", retry_after=wait)
-    entry = StaffAuditLog(
-        staff_id=staff.id,
-        username=staff.username,
-        role=staff.role,
-        action_type=ACTION_TYPE,
-        recipient_info=target,
-        status="PENDING",
-        detail=(
-            f"{TYPE_LABELS[kind]} cho khách #{customer.id} {customer.name} "
-            f"(type={kind}, staff_id={staff.id})"
-        ),
-        created_at=now,
+    detail = f"{TYPE_LABELS[kind]} cho khách #{customer.id} {customer.name} (type={kind}, staff_id={staff.id})"
+    if content is not None:
+        # Tin tự soạn phải lưu nguyên văn để admin kiểm tra được đã gửi gì.
+        detail += f"\nNội dung: {content}"
+    entry = log_staff_action(
+        db, staff, ACTION_TYPE, recipient_info=target, status_value="PENDING", detail=detail
     )
-    db.add(entry)
     db.commit()
     return entry
 
@@ -177,8 +190,9 @@ def send_message(
     kind: MessageType,
     report_date: Optional[date],
     expected_digest: Optional[str] = None,
+    text: Optional[str] = None,
 ) -> dict[str, Any]:
-    preview = build_preview(db, customer, kind, report_date)
+    preview = build_preview(db, customer, kind, report_date, text)
     chat_id = (customer.telegram_chat_id or "").strip()
     if not chat_id:
         raise MessageError(409, "Khách hàng chưa liên kết Telegram.")
@@ -190,7 +204,8 @@ def send_message(
     if connector.mode == "mock" and settings.app_env != "local":
         raise MessageError(503, "Bot Telegram chưa được cấu hình token nên không gửi được.")
 
-    entry = _reserve(db, staff, customer, kind)
+    content = (text or "").strip() if kind == "custom_text" else None
+    entry = _reserve(db, staff, customer, kind, content)
     failure: Optional[MessageError] = None
     try:
         connector.send_message(chat_id, preview["preview_text"], parse_mode="HTML")
@@ -214,3 +229,32 @@ def send_message(
         "sent_at": datetime.now(timezone.utc).isoformat(),
         "mode": connector.mode,
     }
+
+
+def recent_sends(db: Session, staff: StaffUser, allowed_customer_ids: Optional[list[int]]) -> list[dict[str, Any]]:
+    """Lần gửi gần đây của chính người gọi, bỏ khách đã ra khỏi phạm vi."""
+    rows = db.scalars(
+        select(StaffAuditLog)
+        .where(StaffAuditLog.action_type == ACTION_TYPE, StaffAuditLog.staff_id == staff.id)
+        .order_by(StaffAuditLog.id.desc())
+        .limit(HISTORY_LIMIT * 3)
+    ).all()
+    parsed = []
+    for row in rows:
+        _, customer_id, kind = (row.recipient_info or "::").split(":", 2)
+        if customer_id.isdigit() and (allowed_customer_ids is None or int(customer_id) in allowed_customer_ids):
+            parsed.append((row, int(customer_id), kind))
+    parsed = parsed[:HISTORY_LIMIT]
+    names = dict(db.execute(select(Customer.id, Customer.name).where(Customer.id.in_([p[1] for p in parsed]))).all())
+    items = []
+    for row, customer_id, kind in parsed:
+        created = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=timezone.utc)
+        items.append({
+            "id": row.id,
+            "customer_id": customer_id,
+            "customer_name": names.get(customer_id, f"#{customer_id}"),
+            "type": kind,
+            "status": row.status,
+            "sent_at": created.isoformat(),
+        })
+    return items

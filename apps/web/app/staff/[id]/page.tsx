@@ -7,6 +7,7 @@ import { ErrorNotice } from "../../../components/admin-ui";
 import { StaffFormModal } from "../../../components/StaffFormModal";
 import { ExtensionKeyBox } from "../../../components/ExtensionKeyBox";
 import { deleteJson, fetchJson, patchJson, putJson } from "../../../lib/api";
+import { assignableCustomers, DEFAULT_COMMISSION_PCT } from "../../../lib/assignment.mjs";
 import type { Customer } from "../../../types/admin";
 
 type StaffDetail = {
@@ -37,6 +38,7 @@ type StaffDetail = {
     source?: "DIRECT" | "TEAM";
     team_id?: number | null;
     team_name?: string | null;
+    company_name?: string | null;
     customer_id: number;
     customer_name: string;
     customer_fee_rate: string;
@@ -53,6 +55,7 @@ type StaffDetail = {
     die_accounts: number;
     total_accounts: number;
   }>;
+  customer_teams?: Array<{ team_id: number; team_name: string; company_name: string | null }>;
   team_assignments?: Array<{
     id: number;
     team_id: number;
@@ -113,11 +116,12 @@ export default function StaffDetailPage() {
   const [editNote, setEditNote] = useState("");
 
   const [showAssignModal, setShowAssignModal] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState<number | null>(null);
   const [draft, setDraft] = useState<AssignmentDraft>({
     customer_id: 0,
     acquisition_type: "COMPANY_ASSIGNED",
     commission_basis: "ON_SERVICE_FEE",
-    commission_rate_pct: "20",
+    commission_rate_pct: DEFAULT_COMMISSION_PCT,
     effective_from: "",
     note: "",
   });
@@ -197,6 +201,7 @@ export default function StaffDetailPage() {
 
   const openAssignModal = (existingRow?: StaffDetail["customers"][number]) => {
     setModalError(null);
+    setEditingCustomerId(existingRow?.customer_id ?? null);
     if (existingRow) {
       setDraft({
         customer_id: existingRow.customer_id,
@@ -207,13 +212,12 @@ export default function StaffDetailPage() {
         note: existingRow.note || "",
       });
     } else {
-      const assignedSet = new Set((detail?.customers || []).map((c) => c.customer_id));
-      const firstUnassigned = allCustomers.find((c) => !assignedSet.has(c.id)) ?? allCustomers[0];
+      const firstUnassigned = assignableCustomers(allCustomers, detail?.customers || [])[0];
       setDraft({
         customer_id: firstUnassigned?.id ?? 0,
         acquisition_type: "COMPANY_ASSIGNED",
         commission_basis: "ON_SERVICE_FEE",
-        commission_rate_pct: "20",
+        commission_rate_pct: DEFAULT_COMMISSION_PCT,
         effective_from: new Date().toISOString().slice(0, 10),
         note: "",
       });
@@ -368,6 +372,9 @@ export default function StaffDetailPage() {
             <ExtensionKeyBox staffId={s.id} />
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums dark:text-slate-300">
               <span>Ngày vào làm: <strong>{s.joined_at || "Chưa cập nhật"}</strong></span>
+              {!!detail.customer_teams?.length && (
+                <span>Team theo khách phụ trách: <strong>{detail.customer_teams.map((t) => t.team_name).join(", ")}</strong></span>
+              )}
               <span>·</span>
               <span>
                 Telegram:{" "}
@@ -462,6 +469,7 @@ export default function StaffDetailPage() {
               <thead>
                 <tr>
                   <th>Khách hàng</th>
+                  <th>Công ty</th>
                   <th>Nguồn khách</th>
                   <th>TKQC</th>
                   <th className="text-right">Chi tiêu ({month})</th>
@@ -482,6 +490,7 @@ export default function StaffDetailPage() {
                         #{row.customer_id} · Phí khách {(Number(row.customer_fee_rate) * 100).toFixed(2)}%
                       </small>
                     </td>
+                    <td>{row.company_name || "—"}</td>
                     <td>
                       <div className="flex flex-wrap gap-1">
                         <span className={`pill ${row.acquisition_type === "STAFF_BROUGHT" ? "good" : "warn"}`}>
@@ -490,7 +499,7 @@ export default function StaffDetailPage() {
                         <span className={`pill ${row.source === "TEAM" ? "good" : ""}`}>
                           {row.source === "TEAM"
                             ? `Theo Team${row.team_name ? `: ${row.team_name}` : ""}`
-                            : "Gán trực tiếp"}
+                            : row.team_name || "—"}
                         </span>
                       </div>
                       {row.is_new_this_month && (
@@ -710,7 +719,7 @@ export default function StaffDetailPage() {
                 onChange={(e) => setDraft((p) => ({ ...p, customer_id: Number(e.target.value) }))}
               >
                 <option value={0}>-- Chọn khách hàng --</option>
-                {allCustomers.map((c) => (
+                {assignableCustomers(allCustomers, detail.customers, editingCustomerId).map((c) => (
                   <option key={c.id} value={c.id}>
                     #{c.id} {c.name}
                   </option>

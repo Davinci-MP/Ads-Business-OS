@@ -736,6 +736,7 @@ class CustomerMessageRequest(BaseModel):
     customer_id: int = Field(gt=0)
     type: customer_messages.MessageType
     report_date: date | None = None
+    text: str | None = Field(default=None, max_length=customer_messages.MAX_TEXT_LENGTH)
 
 
 class CustomerMessageSendRequest(CustomerMessageRequest):
@@ -777,13 +778,21 @@ def list_message_customers(
     ]
 
 
+@router.get("/customer-messages/history")
+def list_message_history(
+    staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db)
+) -> list[dict[str, Any]]:
+    scope = resolve_staff_scope(db, staff)
+    return customer_messages.recent_sends(db, staff, None if scope["is_admin"] else scope["customer_ids"])
+
+
 @router.post("/customer-messages/preview")
 def preview_customer_message(
     body: CustomerMessageRequest, staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db)
 ) -> dict[str, Any]:
     customer = _scoped_customer(db, staff, body.customer_id)
     try:
-        return customer_messages.build_preview(db, customer, body.type, body.report_date)
+        return customer_messages.build_preview(db, customer, body.type, body.report_date, body.text)
     except customer_messages.MessageError as exc:
         raise _message_http_error(exc) from None
 
@@ -794,7 +803,9 @@ def send_customer_message(
 ) -> dict[str, Any]:
     customer = _scoped_customer(db, staff, body.customer_id)
     try:
-        return customer_messages.send_message(db, staff, customer, body.type, body.report_date, body.preview_digest)
+        return customer_messages.send_message(
+            db, staff, customer, body.type, body.report_date, body.preview_digest, body.text
+        )
     except customer_messages.MessageError as exc:
         raise _message_http_error(exc) from None
 

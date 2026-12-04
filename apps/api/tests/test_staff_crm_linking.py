@@ -98,3 +98,23 @@ def test_switch_to_profile_owned_by_other_account_is_rejected_and_rolled_back(wo
     assert response.status_code == 409
     w.db.expire_all()
     assert mine.user_id == mover.id and taken.user_id == owner.id
+
+
+def test_staff_detail_reports_team_and_company_without_widening_scope(workspace):  # noqa: F811
+    w = workspace
+    admin = _admin(w)
+    team = w.teams[0]
+    team.company_name = "Cong Ty Demo"
+    mine, loner = w.customers[0], w.customers[1]
+    mine.team_id, loner.team_id = team.id, None
+    member = _member(w, "Detail")
+    w.db.commit()
+    response = w.client.put(f"/api/v1/staff-crm/{member.id}/customers", headers=admin, json={"assignments": [
+        {"customer_id": mine.id, "commission_rate": "0"}, {"customer_id": loner.id, "commission_rate": "0"}]})
+    assert response.status_code == 200, response.text
+    detail = w.client.get(f"/api/v1/staff-crm/{member.id}", headers=admin).json()
+    rows = {row["customer_id"]: row for row in detail["customers"]}
+    assert (rows[mine.id]["team_name"], rows[mine.id]["company_name"]) == (team.name, "Cong Ty Demo")
+    assert (rows[loner.id]["team_name"], rows[loner.id]["company_name"]) == (None, None)
+    assert detail["customer_teams"] == [{"team_id": team.id, "team_name": team.name, "company_name": "Cong Ty Demo"}]
+    assert detail["team_assignments"] == []  # chỉ hiển thị, không tạo phân công Team

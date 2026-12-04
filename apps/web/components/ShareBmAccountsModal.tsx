@@ -1,5 +1,6 @@
 "use client";
 
+import { getSessionUser } from "../lib/session.mjs";
 import { useEffect, useMemo, useState } from "react";
 import { MonoIcon } from "./mono-icon";
 import { Modal } from "./admin-ui";
@@ -39,7 +40,7 @@ export default function ShareBmAccountsModal({
   const currentRole = useMemo(() => {
     if (typeof window === "undefined") return "";
     try {
-      return JSON.parse(localStorage.getItem("adsos_auth_user") || "{}").role || "";
+      return getSessionUser()?.role || "";
     } catch {
       return "";
     }

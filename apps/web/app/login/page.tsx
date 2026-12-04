@@ -3,6 +3,8 @@
 import { useState, useEffect } from "react";
 import { API_BASE } from "../../lib/api";
 import { syncAuthCookies } from "../../lib/rbac";
+import { formatApiError } from "../../lib/api-error.mjs";
+import { clearSession, getSessionToken, saveSession } from "../../lib/session.mjs";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -14,21 +16,18 @@ export default function LoginPage() {
   useEffect(() => {
     const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
     const targetUrl = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
-    const storedToken = localStorage.getItem("adsos_auth_token");
-    const storedUser = localStorage.getItem("adsos_auth_user");
-    if (storedToken && storedUser) {
+    const storedToken = getSessionToken();
+    if (storedToken) {
       const controller = new AbortController();
       fetch(`${API_BASE}/api/v1/auth/me`, {
         headers: { Authorization: `Bearer ${storedToken}` }, signal: controller.signal,
       }).then(async (response) => {
         if (response.status === 401) {
-          localStorage.removeItem("adsos_auth_token");
-          localStorage.removeItem("adsos_auth_user");
-          syncAuthCookies(null);
+          clearSession();
         } else if (response.ok) {
           const user = await response.json();
           if (controller.signal.aborted) return;
-          localStorage.setItem("adsos_auth_user", JSON.stringify(user));
+          saveSession(storedToken, user);
           syncAuthCookies(user);
           window.location.href = targetUrl;
         }
@@ -50,13 +49,12 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        localStorage.setItem("adsos_auth_token", data.access_token);
-        localStorage.setItem("adsos_auth_user", JSON.stringify(data.user));
+        saveSession(data.access_token, data.user);
         syncAuthCookies(data.user);
         const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
         window.location.href = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
       } else {
-        setError(data.detail || "Đăng nhập thất bại");
+        setError(formatApiError(res.status, data));
       }
     } catch (e) {
       setError("Lỗi kết nối đến server");

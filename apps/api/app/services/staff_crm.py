@@ -597,6 +597,7 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             "source": "DIRECT",
             "team_id": cust.team_id,
             "team_name": t_obj.name if t_obj else None,
+            "company_name": t_obj.company_name if t_obj else None,
             "customer_id": cust.id,
             "customer_name": cust.name,
             "customer_fee_rate": str(cust.fee_rate),
@@ -635,6 +636,7 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             "source": "TEAM",
             "team_id": cust.team_id,
             "team_name": t_obj.name if t_obj else None,
+            "company_name": t_obj.company_name if t_obj else None,
             "customer_id": cust.id,
             "customer_name": cust.name,
             "customer_fee_rate": str(cust.fee_rate),
@@ -680,6 +682,11 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
             "new_brought_count": new_brought,
         },
         "customers": customer_rows,
+        # Team suy ra từ khách đang phụ trách. Chỉ để hiển thị: KHÔNG cấp quyền trên cả Team.
+        "customer_teams": [
+            {"team_id": tid, "team_name": teams_map[tid].name, "company_name": teams_map[tid].company_name}
+            for tid in sorted({row["team_id"] for row in customer_rows if row["team_id"] in teams_map})
+        ],
         "team_assignments": [
             {
                 "id": ta.id,

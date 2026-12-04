@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { MonoIcon } from "@/components/mono-icon";
 import { STAFF_PERMISSION_OPTIONS } from "@/lib/rbac";
 import { staffAuditCsv, type StaffAuditLog } from "@/lib/staff-audit";
+import { apiFetch } from "@/lib/api";
+import { formatApiError, usernameProblem } from "@/lib/api-error.mjs";
 import { CompactMultiSelectList } from "./CompactMultiSelectList";
 import { StaffFormModal } from "./StaffFormModal";
 
@@ -56,13 +58,11 @@ const EMPTY_DRAFT: StaffDraft = {
 };
 
 async function staffRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem("adsos_auth_token");
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}/api/v1${path}`, { ...options, headers, cache: "no-store" });
-  const body = await response.json().catch(() => ({})) as { detail?: string };
-  if (!response.ok) throw new Error(body.detail || `Yêu cầu thất bại (HTTP ${response.status}).`);
+  const response = await apiFetch(`${API_BASE}/api/v1${path}`, { ...options, headers, cache: "no-store" });
+  const body: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(formatApiError(response.status, body));
   return body as T;
 }
 
@@ -179,8 +179,14 @@ export default function StaffAccessManager({ accessRequest, onSaved }: {
       full_name: selectedProfile.name, assigned_customer_ids: selectedProfile.assigned_customer_ids, team_ids: selectedProfile.team_ids });
   };
 
+  const usernameError = editing === "new" ? usernameProblem(draft.username) : "";
+
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (usernameError) {
+      setFeedback({ text: usernameError, error: true });
+      return;
+    }
     try {
       setBusy(true);
       if (editing === "new") {
@@ -289,7 +295,7 @@ export default function StaffAccessManager({ accessRequest, onSaved }: {
             <option value="">Cấp tài khoản mới</option>
             {staff.filter((account) => !account.crm_staff_id).map((account) => <option key={account.id} value={account.id}>Liên kết tài khoản có sẵn: {account.username}</option>)}
           </select></label>}
-          <div className="form-grid"><label>Tên đăng nhập<input name="staff_account_username" autoComplete="off" required disabled={editing !== "new"} value={draft.username} onChange={(event) => setDraft({ ...draft, username: event.target.value })} /></label><label>Họ tên<input name="staff_account_full_name" autoComplete="off" required readOnly={linkingProfile} value={draft.full_name} onChange={(event) => setDraft({ ...draft, full_name: event.target.value })} /></label></div>
+          <div className="form-grid"><label>Tên đăng nhập<input name="staff_account_username" autoComplete="off" required disabled={editing !== "new"} value={draft.username} aria-invalid={!!usernameError} aria-describedby="staff-username-hint" onChange={(event) => setDraft({ ...draft, username: event.target.value })} />{editing === "new" && <small id="staff-username-hint" className={usernameError ? "text-red-700" : "muted"}>{usernameError || "3–120 ký tự: chữ không dấu, số, . _ -"}</small>}</label><label>Họ tên<input name="staff_account_full_name" autoComplete="off" required readOnly={linkingProfile} value={draft.full_name} onChange={(event) => setDraft({ ...draft, full_name: event.target.value })} /></label></div>
           <div className="form-grid"><label>Email<input name="staff_account_email" autoComplete="off" type="email" value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} /></label><label>{editing === "new" ? "Mật khẩu" : "Mật khẩu mới (để trống nếu giữ nguyên)"}<input name="staff_account_new_password" autoComplete="new-password" type="password" required={editing === "new"} minLength={8} value={draft.password} onChange={(event) => setDraft({ ...draft, password: event.target.value })} /></label></div>
           <label>Vai trò<select value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value as StaffRole })}>{ROLES.map((role) => <option key={role}>{role}</option>)}</select></label>
           <CompactMultiSelectList label="Team được giao (quản lý toàn Team)" noun="team" options={teams} selectedIds={draft.team_ids} disabled={busy} onChange={(ids) => setDraft((current) => ({ ...current, team_ids: ids }))} />

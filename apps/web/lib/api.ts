@@ -1,10 +1,13 @@
+import { formatValidationDetail } from "./api-error.mjs";
+import { getSessionToken } from "./session.mjs";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 export const SHEETS_REPORT_WORKBOOK_KEY = "adsos.sheets.report.workbook";
 
 export async function apiFetch(url: string, options: RequestInit): Promise<Response> {
   const headers = new Headers(options.headers);
   if (typeof window !== "undefined") {
-    const token = localStorage.getItem("adsos_auth_token");
+    const token = getSessionToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }
   try { return await fetch(url, { ...options, headers }); }
@@ -49,7 +52,7 @@ async function apiFailure(response: Response, detailedErrors = false): Promise<A
       const fields = "loc" in item && Array.isArray(item.loc) ? item.loc.slice(1).filter(part => typeof part === "string" || typeof part === "number") : [];
       return [fields.length ? `${fields.join(".")}: ${item.msg}` : item.msg];
     }) : [];
-    return new ApiError(messages.join(" · ") || "Thông tin nhập chưa hợp lệ. Kiểm tra các trường bắt buộc và định dạng.", response.status);
+    return new ApiError(messages.join(" · ") || formatValidationDetail(detail) || "Thông tin nhập chưa hợp lệ. Kiểm tra các trường bắt buộc và định dạng.", response.status);
   }
   if (typeof detail === "string" && detail.trim() && (detailedErrors || /[à-ỹđĐ]/u.test(detail))) return new ApiError(detail, response.status);
   return new ApiError(({401:"Bạn chưa xác thực với máy chủ.",403:"Bạn không có quyền thực hiện thao tác này.",404:"Không tìm thấy dữ liệu hoặc chức năng yêu cầu.",409:"Dữ liệu bị trùng hoặc đã thay đổi. Hãy tải lại.",422:"Thông tin nhập chưa hợp lệ.",429:"Đã vượt tần suất yêu cầu. Vui lòng thử lại sau.",500:"Máy chủ gặp lỗi xử lý. Dữ liệu cũ được giữ nguyên."} as Record<number,string>)[response.status] || `Không thể xử lý yêu cầu (HTTP ${response.status}).`, response.status);

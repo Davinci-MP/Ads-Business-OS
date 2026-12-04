@@ -277,6 +277,7 @@ def authorize_staff_route(
     # Gửi tin cho khách phụ trách; router kiểm tra phạm vi khách. Phần còn lại của /telegram vẫn chỉ admin.
     if (request.method, path) in {
         ("GET", "/telegram/customer-messages/customers"),
+        ("GET", "/telegram/customer-messages/history"),
         ("POST", "/telegram/customer-messages/preview"),
         ("POST", "/telegram/customer-messages/send"),
     } and has_permission(staff, "can_send_telegram"):

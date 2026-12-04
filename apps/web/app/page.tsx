@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { getSessionToken } from "../lib/session.mjs";
 
 export default function RootPage() {
   const router = useRouter();
@@ -12,9 +13,7 @@ export default function RootPage() {
       router.replace("/adscheck?ext=1");
       return;
     }
-    const token = localStorage.getItem("adsos_auth_token");
-    const storedUser = localStorage.getItem("adsos_auth_user");
-    router.replace(token && storedUser ? "/dashboard" : "/login");
+    router.replace(getSessionToken() ? "/dashboard" : "/login");
   }, [router]);
 
   return <p className="loading">Đang chuyển trang…</p>;

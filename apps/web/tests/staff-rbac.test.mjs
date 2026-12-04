@@ -12,7 +12,7 @@ function loadTs(path, imports = {}) {
   new Function("require", "module", "exports", outputText)((name) => imports[name] || require(name), module, module.exports);
   return module.exports;
 }
-const rbac = loadTs("../lib/rbac.ts");
+const rbac = loadTs("../lib/rbac.ts", { "./session.mjs": await import("../lib/session.mjs") });
 const { middleware } = loadTs("../middleware.ts", { "./lib/rbac": rbac });
 const { NextRequest } = require("next/server");
 const staff = { id: 2, role: "STAFF_OPS", permissions: ["can_share_bm", "can_view_finance"] };

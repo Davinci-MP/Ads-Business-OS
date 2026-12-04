@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { API_BASE } from "../lib/api";
 import { canAccessPath, readStoredAuthUser, syncAuthCookies, type AuthUser } from "../lib/rbac";
+import { clearSession, getSessionToken, saveSession } from "../lib/session.mjs";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
@@ -72,7 +73,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         return;
       }
     }
-    const token = localStorage.getItem("adsos_auth_token");
+    const token = getSessionToken();
     if (!token) {
       syncAuthCookies(null);
       window.location.replace("/login");
@@ -89,7 +90,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       })
       .then((user) => {
         if (controller.signal.aborted) return;
-        localStorage.setItem("adsos_auth_user", JSON.stringify(user));
+        saveSession(token, user);
         syncAuthCookies(user);
         setAuthUser(user);
         if (!canAccessPath(user, pathname)) {
@@ -100,9 +101,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        localStorage.removeItem("adsos_auth_token");
-        localStorage.removeItem("adsos_auth_user");
-        syncAuthCookies(null);
+        clearSession();
         setAuthUser(null);
         window.location.replace("/login");
       });
@@ -116,6 +115,13 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     localStorage.setItem("adsos.theme", theme);
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", nextDark);
+  };
+
+  const logout = () => {
+    clearSession();
+    sessionStorage.clear(); // cache dữ liệu theo trang của phiên này
+    // Tải lại toàn trang để bỏ cả cache dữ liệu đang giữ trong bộ nhớ.
+    window.location.replace("/login");
   };
 
   if (pathname === "/login" || pathname.startsWith("/portal/")) {
@@ -217,6 +223,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             <button className="btn icon-btn" onClick={toggleTheme} aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}>
               <MonoIcon name={dark ? "sun" : "moon"} width={18} height={18} />
             </button>
+            {authUser && <span className="max-w-[160px] truncate text-xs font-semibold" title={authUser.username}>{authUser.name || authUser.username}</span>}
+            <button type="button" className="btn" onClick={logout}>Đăng xuất</button>
           </div>
         </header>
         <main id="noi-dung-chinh" className="app-content min-w-0 w-full">{children}</main>

@@ -13,6 +13,7 @@ import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorksp
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
+import { getSessionToken, getSessionUser } from "../../lib/session.mjs";
 import { API_BASE, apiFetch, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
@@ -34,7 +35,7 @@ const errorText = (exception: unknown, fallback: string) => exception instanceof
 
 function userStorageKey() {
   try {
-    const user = JSON.parse(localStorage.getItem("adsos_auth_user") || "null");
+    const user = getSessionUser();
     return user?.id != null ? `adsos.workspace.staff.${user.id}` : null;
   } catch { return null; }
 }
@@ -48,7 +49,7 @@ function savedObject(key: string | null): Record<string, unknown> {
 }
 
 function signedInStaff(): WorkspaceIdentity {
-  const user = savedObject("adsos_auth_user");
+  const user: Record<string, unknown> = getSessionUser() || {};
   const { full_name, username, email, role } = user;
   const name = [full_name, username, email].find((value): value is string => typeof value === "string" && !!value.trim());
   return { name: name || "Nhân sự", detail: typeof role === "string" && role ? `Đã đăng nhập · ${role}` : "Đã đăng nhập" };
@@ -244,7 +245,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   });
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [hasAdminToken] = useState(() =>
-    typeof window !== "undefined" && Boolean(window.localStorage.getItem("adsos_auth_token"))
+    typeof window !== "undefined" && Boolean(getSessionToken())
   );
   const [extKey, setExtKey] = useState(() => {
     if (typeof window === "undefined") return "";
@@ -715,7 +716,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     if (extKey) {
       authHeaders["X-Extension-Key"] = extKey;
     } else {
-      const jwt = typeof window !== "undefined" ? window.localStorage.getItem("adsos_auth_token") : null;
+      const jwt = getSessionToken();
       if (jwt) authHeaders.Authorization = `Bearer ${jwt}`;
     }
 
@@ -880,7 +881,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (extKey) headers["X-Extension-Key"] = extKey;
         else {
-          const jwt = window.localStorage.getItem("adsos_auth_token");
+          const jwt = getSessionToken();
           if (jwt) headers.Authorization = `Bearer ${jwt}`;
         }
         const res = await apiFetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
@@ -1538,7 +1539,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   const headers: Record<string, string> = { "Content-Type": "application/json" };
                   if (extKey) headers["X-Extension-Key"] = extKey;
                   else {
-                    const jwt = window.localStorage.getItem("adsos_auth_token");
+                    const jwt = getSessionToken();
                     if (jwt) headers.Authorization = `Bearer ${jwt}`;
                   }
                   await apiFetch(`${API_BASE}/api/v1/adscheck/bridge-spend-cap`, {

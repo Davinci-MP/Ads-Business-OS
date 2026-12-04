@@ -207,3 +207,47 @@ def test_send_is_refused_when_content_or_prerequisites_are_wrong(ctx, monkeypatc
     w.db.commit()
     assert send().status_code == 409
     assert connector.sent_messages == [] and _logs(w) == []
+
+
+def test_custom_text_is_escaped_audited_and_listed_in_history(ctx):
+    w, mine, _, connector = ctx
+    auth = headers(w.staff)
+    body = {"customer_id": mine.id, "type": "custom_text", "text": "  Chào anh <b>A</b> & chúc ngày tốt  "}
+    preview = w.client.post(f"{BASE}/preview", headers=auth, json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["preview_text"] == "Chào anh &lt;b&gt;A&lt;/b&gt; &amp; chúc ngày tốt"
+    sent = w.client.post(f"{BASE}/send", headers=auth, json={**body, "preview_digest": preview.json()["preview_digest"]})
+    assert sent.status_code == 200, sent.text
+    assert [m["chat_id"] for m in connector.sent_messages] == [mine.telegram_chat_id]
+    (log,) = _logs(w)
+    assert log.status == "SUCCESS" and "Nội dung: Chào anh <b>A</b>" in log.detail
+    assert w.client.post(f"{BASE}/send", headers=auth, json=body).status_code == 429
+    (item,) = w.client.get(f"{BASE}/history", headers=auth).json()
+    assert (item["customer_id"], item["type"], item["status"]) == (mine.id, "custom_text", "SUCCESS")
+    assert item["customer_name"] == mine.name
+
+    # Khách ra khỏi phạm vi thì biến khỏi lịch sử.
+    w.staff.assigned_customer_ids = []
+    w.db.commit()
+    assert w.client.get(f"{BASE}/history", headers=auth).json() == []
+
+
+def test_custom_text_keeps_every_guard(ctx):
+    w, mine, other, connector = ctx
+    auth = headers(w.staff)
+
+    def post(action, **body):
+        payload = {"customer_id": mine.id, "type": "custom_text", "text": "xin chào", **body}
+        return w.client.post(f"{BASE}/{action}", headers=auth, json=payload)
+
+    for action in ("preview", "send"):
+        assert post(action, customer_id=other.id).status_code == 403
+        assert post(action, chat_id="666").status_code == 422
+        assert post(action, text="   ").status_code == 422
+        assert post(action, text="x" * 3501).status_code == 422
+        assert post(action, type="daily_report").status_code == 422  # loại khác không nhận text
+    w.staff.permissions = []
+    w.db.commit()
+    assert post("send").status_code == 403
+    assert w.client.get(f"{BASE}/history", headers=auth).status_code == 403
+    assert connector.sent_messages == [] and _logs(w) == []

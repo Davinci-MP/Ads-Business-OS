@@ -1,3 +1,5 @@
+import { clearSession, getSessionToken, getSessionUser, saveSession } from "./session.mjs";
+
 export type StaffPermission =
   | "can_share_bm"
   | "can_revoke_bm"
@@ -32,13 +34,7 @@ export const STAFF_PERMISSION_OPTIONS: Array<{ key: StaffPermission; label: stri
 ];
 
 export function readStoredAuthUser(): AuthUser | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem("adsos_auth_user");
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
-  } catch {
-    return null;
-  }
+  return getSessionUser() as AuthUser | null;
 }
 
 export function isAdminUser(user: AuthUser | null | undefined): boolean {
@@ -56,9 +52,9 @@ export function syncAuthCookies(user: AuthUser | null): void {
   if (typeof document === "undefined") return;
   document.cookie = "adsos_role=; path=/; max-age=0; SameSite=Lax";
   document.cookie = "adsos_perms=; path=/; max-age=0; SameSite=Lax";
-  const token = user ? localStorage.getItem("adsos_auth_token") : null;
-  const secure = location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `adsos_session=${encodeURIComponent(token || "")}; path=/; SameSite=Lax${secure}${token ? "" : "; max-age=0"}`;
+  const token = user ? getSessionToken() : null;
+  if (token) saveSession(token, user);
+  else clearSession();
 }
 
 export function canAccessPath(user: AuthUser | null | undefined, pathname: string): boolean {
