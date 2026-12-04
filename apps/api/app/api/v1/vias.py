@@ -17,6 +17,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.access import authorized_client_key
+from app.core.extension_bundle import extension_zip_path, find_in_repo
 from app.core.local_admin import require_bridge_token, require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer, utcnow
@@ -1145,21 +1146,17 @@ def extension_ingest_endpoint(
 @router.get("/download-extension")
 def download_extension_zip() -> Response:
     """Đóng gói và tải về toàn bộ tiện ích Chrome Extension metaOs (.zip)."""
-    ext_dir = None
-    for candidate in [
-        Path("extensions/adsos-check-bridge").resolve(),
-        Path.cwd() / "extensions" / "adsos-check-bridge",
-        Path.cwd().parent / "extensions" / "adsos-check-bridge",
-        Path.cwd().parent.parent / "extensions" / "adsos-check-bridge",
-        Path(__file__).resolve().parents[4] / "extensions" / "adsos-check-bridge",
-        Path(__file__).resolve().parents[3] / "extensions" / "adsos-check-bridge",
-    ]:
-        if candidate.is_dir():
-            ext_dir = candidate
-            break
-
-    if not ext_dir or not ext_dir.is_dir():
-        raise HTTPException(status_code=404, detail="Không tìm thấy thư mục nguồn của Extension.")
+    ext_dir = find_in_repo("extensions", "adsos-check-bridge")
+    if ext_dir is None:
+        # Container không có mã nguồn extension: trả bản đóng gói đi kèm.
+        bundled = extension_zip_path()
+        if bundled is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy gói Extension.")
+        return Response(
+            content=bundled.read_bytes(),
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="metaos-extension.zip"'},
+        )
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

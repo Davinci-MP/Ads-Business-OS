@@ -28,6 +28,10 @@ ADMIN_CHAT_ENV = "ADSOS_TELEGRAM_ADMIN_CHAT_ID"
 ALLOWED_CHATS_ENV = "ADSOS_TELEGRAM_ALLOWED_CHAT_IDS"
 
 
+# Phải khai tường minh: mặc định Telegram KHÔNG gửi chat_member.
+ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "my_chat_member", "chat_member"]
+
+
 class TelegramAPIError(Exception):
     pass
 
@@ -293,7 +297,7 @@ class TelegramBotConnector:
         """Lấy danh sách updates mới từ Telegram Bot API (cho polling)."""
         if self._use_mock:
             return []
-        params: dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit, "allowed_updates": json.dumps(ALLOWED_UPDATES)}
         if offset is not None:
             params["offset"] = offset
         if timeout_seconds > 0:
@@ -308,6 +312,20 @@ class TelegramBotConnector:
             raise TelegramAPIError(f"Không thể lấy updates từ Telegram (HTTP {response.status_code})")
         payload = response.json()
         return payload.get("result", [])
+
+    def get_chat_member(self, chat_id: Any, user_id: Any) -> Optional[dict[str, Any]]:
+        """Thông tin hiện tại của một thành viên (để thấy username mới của người ít nhắn tin)."""
+        if self._use_mock:
+            return None
+        try:
+            response = httpx.get(
+                f"https://api.telegram.org/bot{self._token}/getChatMember",
+                params={"chat_id": str(chat_id), "user_id": str(user_id)},
+                timeout=self._timeout,
+            )
+            return response.json().get("result") if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
 
     def get_me(self) -> dict[str, Any]:
         """Lấy thông tin định danh của Bot từ Telegram API (kiểm tra token còn sống)."""
@@ -336,7 +354,7 @@ class TelegramBotConnector:
         """Cấu hình Webhook URL cho bot, hỗ trợ secret token xác thực tiêu đề HTTP."""
         if self._use_mock:
             return {"ok": True, "result": True, "description": f"Mock webhook set to {webhook_url}"}
-        payload: dict[str, Any] = {"url": webhook_url}
+        payload: dict[str, Any] = {"url": webhook_url, "allowed_updates": ALLOWED_UPDATES}
         if secret_token:
             payload["secret_token"] = secret_token
         response = httpx.post(

@@ -96,6 +96,10 @@ async function main() {
   const zip = new AdmZip();
   zip.addLocalFolder(stageDir);
   zip.writeZip(outZip);
+  // Docker của API chỉ copy apps/api nên cần một bản đi kèm.
+  const bundled = path.resolve(rootDir, "..", "..", "apps", "api", "app", "static", "extension", "adsos-ads-extension.zip");
+  fs.mkdirSync(path.dirname(bundled), { recursive: true });
+  fs.copyFileSync(outZip, bundled);
 
   fs.rmSync(stageDir, { recursive: true, force: true });
   const stat = fs.statSync(outZip);

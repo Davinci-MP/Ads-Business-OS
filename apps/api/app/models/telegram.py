@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, ForeignKey, Numeric, String, Text, false
+from sqlalchemy import Boolean, Date, ForeignKey, Numeric, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -97,3 +97,33 @@ class TopupSubmission(Base):
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class TelegramGroupMember(Base):
+    """Thành viên bot đã thấy trong nhóm công ty đang theo dõi."""
+
+    __tablename__ = "telegram_group_members"
+    __table_args__ = (UniqueConstraint("group_chat_id", "telegram_user_id", name="uq_tg_group_member"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_chat_id: Mapped[str] = mapped_column(String(64), index=True)
+    telegram_user_id: Mapped[str] = mapped_column(String(32), index=True)
+    username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(255), default="")
+    is_member: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_reminded_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class TelegramGroupMemberSnapshot(Base):
+    __tablename__ = "telegram_group_member_snapshots"
+    __table_args__ = (
+        UniqueConstraint("snapshot_date", "group_chat_id", "telegram_user_id", name="uq_tg_group_member_snapshot"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    snapshot_date: Mapped[date] = mapped_column(Date, index=True)
+    group_chat_id: Mapped[str] = mapped_column(String(64), index=True)
+    telegram_user_id: Mapped[str] = mapped_column(String(32), index=True)
+    username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(255), default="")

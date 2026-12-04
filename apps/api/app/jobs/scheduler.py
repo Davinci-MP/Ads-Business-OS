@@ -51,6 +51,7 @@ def build_scheduler() -> BackgroundScheduler:
     from app.jobs.token_keepalive import auto_verify_via_tokens
     from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
     from app.services.daily_customer_report import run_daily_customer_report_job
+    from app.services.telegram_group_watch import run_group_watch_job
 
     scheduler = BackgroundScheduler(timezone=VN_TZ)
     scheduler.add_job(run_group_share_notifications, "interval", minutes=1, id="telegram_bm_share_notifications",
@@ -112,6 +113,14 @@ def build_scheduler() -> BackgroundScheduler:
         checkpoint_9h_job,
         CronTrigger(hour=9, minute=0, timezone=VN_TZ),
         id="checkpoint_9h",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        run_group_watch_job,
+        CronTrigger(hour=9, minute=15, timezone=VN_TZ),
+        id="telegram_group_watch",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

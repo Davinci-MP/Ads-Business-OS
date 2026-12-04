@@ -43,6 +43,8 @@ ACCOUNT_LIST_COMMANDS = {"/tk", "/accounts", "/taikhoan"}
 REPORT_COMMANDS = {"/baocao", "/report"}
 TREASURY_COMMANDS = {"/quy", "/treasury", "/binance", "/pingpong", "/tron"}
 ACCOUNTS_PER_PAGE = 6
+LIVE_CUSTOMERS_PER_PAGE = 8
+LIVE_ACCOUNTS_PER_PAGE = 20
 _NO_SCOPE_MSG = "⛔ Bạn chưa được phân công phụ trách khách hàng nào, vui lòng liên hệ Admin."
 _MYID_REPLY_MARKUP = {
     "inline_keyboard": [[{"text": "🆔 Lấy Chat ID & Username", "callback_data": "/myid"}]],
@@ -166,6 +168,10 @@ def get_configured_telegram_connector(db: Optional[Session] = None) -> TelegramB
             logger.warning("Không thể đọc telegram_bot_configs từ DB: %s", exc)
 
     return TelegramBotConnector()
+
+
+class ExtensionKeyRevoked(Exception):
+    pass
 
 
 class TelegramBotAgent:
@@ -684,16 +690,9 @@ class TelegramBotAgent:
 
     @staticmethod
     def _resolve_extension_zip_path() -> Optional[Path]:
-        from pathlib import Path
+        from app.core.extension_bundle import extension_zip_path
 
-        for candidate in (
-            Path(__file__).resolve().parents[4] / "extensions" / "dist" / "adsos-ads-extension.zip",
-            Path.cwd() / "extensions" / "dist" / "adsos-ads-extension.zip",
-            Path.cwd().parent.parent / "extensions" / "dist" / "adsos-ads-extension.zip",
-        ):
-            if candidate.is_file():
-                return candidate
-        return None
+        return extension_zip_path()
 
     @staticmethod
     def _get_or_create_extension_key_for_telegram(
@@ -721,6 +720,13 @@ class TelegramBotAgent:
         existing = session.scalar(q.order_by(ExtensionAccessKey.id.desc()))
         if existing is not None:
             return existing
+        owner_column = ExtensionAccessKey.customer_id if customer_id is not None else ExtensionAccessKey.staff_id
+        owner_id = customer_id if customer_id is not None else staff_id
+        if owner_id is not None and session.scalar(
+            select(ExtensionAccessKey.id).where(owner_column == owner_id).limit(1)
+        ):
+            # Admin đã khóa key của người này: không được tự cấp key mới để lách.
+            raise ExtensionKeyRevoked()
 
         new_key = ExtensionAccessKey(
             label=f"Key - {owner_name}",
@@ -808,6 +814,34 @@ class TelegramBotAgent:
         from_user: dict[str, Any],
         is_private: bool,
     ) -> tuple[str, str]:
+        """Luôn trả lời người bấm, kể cả khi lỗi."""
+        if not is_private:
+            # Key là bí mật cá nhân: không bao giờ đăng vào nhóm.
+            msg = "🔒 Vui lòng nhắn riêng cho bot rồi gõ <code>/ext</code> để nhận Extension và Key cá nhân."
+            self.telegram.send_message(chat_id, msg)
+            return "REJECTED", msg
+        try:
+            return self._issue_extension(session, chat_id, chat, from_user, is_private)
+        except TelegramDeliveryPaused:
+            raise
+        except ExtensionKeyRevoked:
+            session.rollback()
+            msg = "⛔ Key Extension của bạn đã bị khóa. Vui lòng liên hệ Admin để được cấp lại."
+        except Exception as exc:  # noqa: BLE001 - người bấm nút phải nhận được phản hồi
+            session.rollback()
+            logger.warning("Lỗi cấp Extension qua Telegram: %s", type(exc).__name__, exc_info=True)
+            msg = "⚠️ Chưa gửi được Extension/Key do lỗi hệ thống. Vui lòng thử lại hoặc liên hệ Admin."
+        self.telegram.send_message(chat_id, msg)
+        return "ERROR", msg
+
+    def _issue_extension(
+        self,
+        session: Session,
+        chat_id: Any,
+        chat: dict[str, Any],
+        from_user: dict[str, Any],
+        is_private: bool,
+    ) -> tuple[str, str]:
         from app.models.staff import StaffMember
         from app.services.task_dispatcher import get_verified_customer
 
@@ -822,18 +856,19 @@ class TelegramBotAgent:
             )
             return "SUCCESS", msg
 
-        if is_staff:
+        # Nhân viên được xác minh bằng hồ sơ CRM đang hoạt động, không phụ thuộc whitelist chat.
+        sender_id = str(from_user.get("id") or chat_id).strip()
+        staff_obj = session.scalar(
+            select(StaffMember).where(
+                StaffMember.telegram_chat_id == sender_id,
+                StaffMember.status == "ACTIVE",
+            )
+        )
+        if is_staff or staff_obj is not None:
             deny_staff = self._check_role_permission(session, "staff", "cmd_extension_download")
             if deny_staff:
                 self.telegram.send_message(chat_id, deny_staff)
                 return "REJECTED", deny_staff
-            sender_id = str(from_user.get("id") or chat_id).strip()
-            staff_obj = session.scalar(
-                select(StaffMember).where(
-                    StaffMember.telegram_chat_id == sender_id,
-                    StaffMember.status == "ACTIVE",
-                )
-            )
             owner_name = staff_obj.name if staff_obj else f"Nhân viên {sender_id}"
             msg = self._send_extension_package_and_key(
                 session,
@@ -928,30 +963,8 @@ class TelegramBotAgent:
             )
             return "\n".join(lines), _STAFF_BACK_MARKUP
 
-        if cb_data == "staff:live":
-            live_accs = session.scalars(
-                select(SyncedAdAccount)
-                .where(
-                    SyncedAdAccount.customer_id.in_(list(cust_map.keys())),
-                    SyncedAdAccount.status_dot == "LIVE",
-                )
-                .order_by(SyncedAdAccount.customer_id, SyncedAdAccount.name)
-                .limit(25)
-            ).all()
-            lines = ["📊 <b>TKQC ĐANG LIVE THEO KHÁCH HÀNG</b>\n"]
-            if not live_accs:
-                lines.append("ℹ️ Chưa có TKQC nào ở trạng thái LIVE trong phạm vi của bạn.")
-            else:
-                for acc in live_accs:
-                    cust = cust_map.get(acc.customer_id)
-                    lines.append(
-                        f"🟢 <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>)\n"
-                        f"   • Khách: {html.escape(cust.name if cust else '—')} · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
-                    )
-            lines.append(
-                "\n🧭 <b>Hướng dẫn bước tiếp theo:</b> Gõ <code>/tk</code> để xem đầy đủ hoặc <code>/baocao &lt;act_id&gt; today</code>."
-            )
-            return "\n".join(lines), _STAFF_BACK_MARKUP
+        if cb_data == "staff:live" or cb_data.startswith("staff:live:"):
+            return self._staff_live_step(session, cb_data, customers)
 
         if cb_data == "staff:spend":
             lines = ["💰 <b>CHI TIÊU, SỐ DƯ &amp; GOOGLE SHEET</b>\n"]
@@ -987,6 +1000,63 @@ class TelegramBotAgent:
             return self._format_customer_scope_detail(session, cust), _STAFF_BACK_MARKUP
 
         return self._staff_menu_message(), _STAFF_MENU_MARKUP
+
+    def _staff_live_step(
+        self, session: Session, cb_data: str, customers: list[Customer]
+    ) -> tuple[str, dict[str, Any]]:
+        """Bước 1 `staff:live[:p:<trang>]`: chọn khách. Bước 2 `staff:live:c:<id>[:<trang>]`: TKQC LIVE từ DB.
+
+        `customers` đã được lọc theo phạm vi của người bấm.
+        """
+        parts = cb_data.split(":")[2:]
+        menu_row = [{"text": "⬅️ Quay lại Menu", "callback_data": "staff:menu"}]
+
+        def pager(prefix: str, page: int, pages: int) -> list[dict[str, str]]:
+            row = []
+            if page > 1:
+                row.append({"text": "◀️ Trước", "callback_data": f"{prefix}{page - 1}"})
+            if page < pages:
+                row.append({"text": "Sau ▶️", "callback_data": f"{prefix}{page + 1}"})
+            return row
+
+        def page_of(value: str, pages: int) -> int:
+            return min(max(int(value), 1), pages) if value.isdigit() else 1
+
+        if parts[:1] == ["c"]:
+            raw_id = parts[1] if len(parts) > 1 else ""
+            customer = next((c for c in customers if str(c.id) == raw_id), None)
+            if customer is None:
+                return "⛔ Khách hàng không thuộc phạm vi của bạn hoặc đã ngừng hoạt động.", _STAFF_BACK_MARKUP
+            accounts = session.scalars(
+                select(SyncedAdAccount)
+                .where(SyncedAdAccount.customer_id == customer.id, SyncedAdAccount.status_dot == "LIVE")
+                .order_by(SyncedAdAccount.name, SyncedAdAccount.id)
+            ).all()
+            pages = max(1, -(-len(accounts) // LIVE_ACCOUNTS_PER_PAGE))
+            page = page_of(parts[2] if len(parts) > 2 else "1", pages)
+            lines = [f"📊 <b>TKQC LIVE — {html.escape(customer.name)}</b> ({len(accounts)} tài khoản)\n"]
+            if not accounts:
+                lines.append("ℹ️ Khách này chưa có TKQC nào ở trạng thái LIVE.")
+            for acc in accounts[(page - 1) * LIVE_ACCOUNTS_PER_PAGE: page * LIVE_ACCOUNTS_PER_PAGE]:
+                lines.append(
+                    f"🟢 <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>)"
+                    f" · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
+                )
+            if pages > 1:
+                lines.append(f"\nTrang {page}/{pages}")
+            rows = [pager(f"staff:live:c:{customer.id}:", page, pages),
+                    [{"text": "👥 Chọn khách khác", "callback_data": "staff:live"}], menu_row]
+            return "\n".join(lines), {"inline_keyboard": [r for r in rows if r]}
+
+        pages = max(1, -(-len(customers) // LIVE_CUSTOMERS_PER_PAGE))
+        page = page_of(parts[1] if parts[:1] == ["p"] and len(parts) > 1 else "1", pages)
+        shown = customers[(page - 1) * LIVE_CUSTOMERS_PER_PAGE: page * LIVE_CUSTOMERS_PER_PAGE]
+        rows = [[{"text": f"👤 {c.name}", "callback_data": f"staff:live:c:{c.id}"}] for c in shown]
+        rows += [pager("staff:live:p:", page, pages), menu_row]
+        title = "📊 <b>TKQC LIVE THEO KHÁCH</b>\nChọn khách hàng cần xem"
+        if pages > 1:
+            title += f" (trang {page}/{pages})"
+        return title + ":", {"inline_keyboard": [r for r in rows if r]}
 
     def _format_customer_scope_detail(self, session: Session, cust: Customer) -> str:
         accs = session.scalars(
@@ -1037,6 +1107,12 @@ class TelegramBotAgent:
         return "\n\n".join(self._format_customer_scope_detail(session, c) for c in matched_all[:3])
 
     def _process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
+        from app.services.telegram_group_watch import record_update
+
+        record_update(session, update)  # chỉ ghi nhận thành viên nhóm đang theo dõi, không gửi gì
+        if "chat_member" in update or "my_chat_member" in update:
+            return {"status": "member_update"}
+
         callback = update.get("callback_query")
         if callback:
             cb_data = (callback.get("data") or "").strip()
@@ -1303,7 +1379,7 @@ class TelegramBotAgent:
                 return proposal_result
 
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
-        ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast"}
+        ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast", "/kiemtranhom"}
         cmd_first = text.split()[0].lower().split("@")[0] if text else ""
 
         # Lệnh công khai (/myid): chỉ hoạt động ở chat riêng; bỏ qua hoàn toàn trong group/supergroup.
@@ -1671,6 +1747,10 @@ class TelegramBotAgent:
                 chat_id=str(chat_id),
                 username=verified_username,
             )
+        elif is_admin and cmd_first == "/kiemtranhom":
+            from app.services.telegram_group_watch import format_check_summary, run_group_watch
+
+            reply_text = format_check_summary(run_group_watch(session, connector=self.telegram))
         elif is_admin and cmd_first in ("/start", "/menu"):
             reply_text = self._admin_menu_message()
         elif is_staff and cmd_first in ("/start", "/menu"):

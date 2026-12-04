@@ -379,6 +379,20 @@ def get_realtime_monitor_config(session: Session) -> dict[str, Any]:
         return default
 
 
+def realtime_cron_block_reason(session: Session, now: Any) -> Optional[dict[str, str]]:
+    """None nếu job giám sát định kỳ được phép chạy; ngược lại là lý do (cờ tắt / ngoài khung giờ VN)."""
+    from zoneinfo import ZoneInfo
+
+    cfg = get_realtime_monitor_config(session)
+    if not cfg.get("cron_enabled", True):
+        return {"status": "DISABLED"}
+    vn_hhmm = now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
+    start = cfg.get("cron_active_start", "07:00")
+    end = cfg.get("cron_active_end", "23:59")
+    inside = start <= vn_hhmm <= end if start <= end else (vn_hhmm >= start or vn_hhmm <= end)
+    return None if inside else {"status": "OUTSIDE_ACTIVE_HOURS", "vn_time": vn_hhmm}
+
+
 def save_realtime_monitor_config(
     session: Session,
     data: dict[str, Any],
@@ -1029,22 +1043,9 @@ EXTENSION_DISTRIBUTION_KEY = "EXTENSION_DISTRIBUTION"
 
 
 def _read_manifest_bridge_version() -> str:
-    from pathlib import Path
+    from app.core.extension_bundle import extension_version
 
-    for candidate in (
-        Path(__file__).resolve().parents[4] / "extensions" / "adsos-check-bridge" / "manifest.json",
-        Path.cwd() / "extensions" / "adsos-check-bridge" / "manifest.json",
-        Path.cwd().parent.parent / "extensions" / "adsos-check-bridge" / "manifest.json",
-    ):
-        if candidate.is_file():
-            try:
-                data = json.loads(candidate.read_text(encoding="utf-8"))
-                ver = str(data.get("version") or "").strip()
-                if ver:
-                    return ver
-            except Exception:
-                pass
-    return "2.3.3"
+    return extension_version() or "2.3.4"
 
 
 def get_extension_distribution_config(session: Session) -> dict[str, Any]:

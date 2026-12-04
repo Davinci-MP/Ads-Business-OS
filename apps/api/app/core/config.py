@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     )
     database_url: str = "sqlite:///./adsos.db"
     staff_auth_secret: str = ""
-    staff_access_token_expires_minutes: int = 43200
+    staff_access_token_expires_minutes: int = 720  # 12 giờ; đổi bằng ADSOS_STAFF_ACCESS_TOKEN_EXPIRES_MINUTES
     staff_seed_default_owner: bool = True
     # Dev: cho request loopback không token qua guard quản trị. Vô hiệu khi APP_ENV khác "local".
     local_admin_bypass: bool = False

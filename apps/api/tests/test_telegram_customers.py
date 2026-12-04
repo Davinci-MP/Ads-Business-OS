@@ -797,7 +797,7 @@ def test_staff_menu_va_callback_query_kem_huong_dan_buoc_tiep_theo(db):
     assert "MENU NHÂN VIÊN" in menu_msg["text"]
     assert len(menu_msg["reply_markup"]["inline_keyboard"]) == 5
 
-    # Bấm nút staff:live -> chỉ thấy acc1 + hướng dẫn bước tiếp theo + nút Quay lại Menu
+    # Bước 1: staff:live chỉ liệt kê khách trong phạm vi, chưa kèm TKQC
     cb_live = {
         "update_id": next(_seq) + 5_000_000,
         "callback_query": {
@@ -808,11 +808,19 @@ def test_staff_menu_va_callback_query_kem_huong_dan_buoc_tiep_theo(db):
         },
     }
     agent.process_update(db, cb_live)
+    picker = tg.sent_messages[-1]
+    offered = [b["callback_data"] for row in picker["reply_markup"]["inline_keyboard"] for b in row]
+    assert f"staff:live:c:{acc1.customer_id}" in offered and f"staff:live:c:{c2.id}" not in offered
+    assert acc1.act_id not in picker["text"]
+    assert picker["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == "staff:menu"
+
+    # Bước 2: chọn khách -> TKQC LIVE của đúng khách đó
+    cb_pick = {**cb_live, "update_id": next(_seq) + 5_000_000,
+               "callback_query": {**cb_live["callback_query"], "id": "cb_live_2", "data": f"staff:live:c:{acc1.customer_id}"}}
+    agent.process_update(db, cb_pick)
     live_msg = tg.sent_messages[-1]
     assert acc1.act_id in live_msg["text"]
     assert acc2.act_id not in live_msg["text"]
-    assert "Hướng dẫn bước tiếp theo" in live_msg["text"]
-    assert live_msg["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == "staff:menu"
 
     # Bấm callback khách ngoài phạm vi staff:cust:<c2.id> bị từ chối
     cb_other = {

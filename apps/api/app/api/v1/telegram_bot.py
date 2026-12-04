@@ -53,6 +53,7 @@ from app.services.daily_customer_report import (
 )
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 from app.services import telegram_customer_messages as customer_messages
+from app.services import telegram_group_watch as group_watch
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
 _webhook_update_lock = Lock()
@@ -808,6 +809,37 @@ def send_customer_message(
         )
     except customer_messages.MessageError as exc:
         raise _message_http_error(exc) from None
+
+
+# --- Theo dõi thành viên nhóm công ty (chỉ admin) ---
+
+
+class WatchedGroup(BaseModel):
+    group_chat_id: str = Field(pattern=r"^-\d{5,20}$")
+    title: str = Field(default="", max_length=120)
+    auto_remind: bool = False
+
+
+class GroupWatchConfigUpdate(BaseModel):
+    groups: list[WatchedGroup] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/group-watch/config", dependencies=[Depends(require_telegram_admin)])
+def read_group_watch(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return group_watch.describe(db)
+
+
+@router.put("/group-watch/config", dependencies=[Depends(require_telegram_admin)])
+def update_group_watch(body: GroupWatchConfigUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    group_watch.save_config(db, [group.model_dump() for group in body.groups])
+    db.commit()
+    webhook_note = group_watch.refresh_webhook(db)
+    return {**group_watch.describe(db), "webhook_note": webhook_note}
+
+
+@router.post("/group-watch/check", dependencies=[Depends(require_telegram_admin)])
+def check_group_watch(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return group_watch.run_group_watch(db)
 
 
 class TopupReviewRequest(BaseModel):

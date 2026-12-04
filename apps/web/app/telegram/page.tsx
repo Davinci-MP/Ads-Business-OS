@@ -7,6 +7,7 @@ import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
 import PermissionsMatrixPanel from "./permissions-matrix-panel";
 import StaffSendPanel from "./staff-send-panel";
+import GroupWatchPanel from "./group-watch-panel";
 import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { PAGE_CACHE_TTL_MS, usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import {
@@ -35,7 +36,7 @@ export default function TelegramPage() {
 
 function TelegramManagementPage() {
   const { getPageCache, setPageCache } = useUiPreferences();
-  const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands">(
+  const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands" | "groups">(
     "adsos.telegram.tab",
     "connection"
   );
@@ -649,6 +650,7 @@ function TelegramManagementPage() {
             { id: "permissions", label: "2. Phân quyền & Khách giao việc" },
             { id: "automation", label: "3. Báo cáo & Tự động hóa" },
             { id: "commands", label: "4. Menu Lệnh & Nhật ký" },
+            { id: "groups", label: "5. Nhóm công ty" },
           ] as const
         ).map((tab) => (
           <button
@@ -661,6 +663,8 @@ function TelegramManagementPage() {
           </button>
         ))}
       </div>
+
+      {activeTab === "groups" && <GroupWatchPanel />}
 
       {/* TAB 1: KẾT NỐI & BẢO MẬT */}
       {activeTab === "connection" && (

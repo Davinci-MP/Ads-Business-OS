@@ -40,7 +40,7 @@ from app.models.app_setting import AppSetting
 from app.models.realtime_monitor import CustomerAdHabitProfile, RealtimeAlertLog
 from app.models.team import StaffTeamAssignment, Team
 from app.models.staff import StaffUser, StaffAuditLog, StaffMember, StaffCustomerAssignment
-from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage, TopupSubmission
+from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramGroupMember, TelegramGroupMemberSnapshot, TelegramMessage, TopupSubmission
 from app.models.extension_auth import ExtensionAccessKey
 from app.models.extension_remote import (
     BrowserNode,
@@ -111,6 +111,8 @@ __all__ = [
     "AutomationRule",
     "TelegramActivityLog",
     "TelegramMessage",
+    "TelegramGroupMember",
+    "TelegramGroupMemberSnapshot",
     "StaffUser",
     "StaffAuditLog",
     "AppSetting",

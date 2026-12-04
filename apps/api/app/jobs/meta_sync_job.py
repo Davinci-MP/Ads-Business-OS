@@ -212,8 +212,12 @@ def realtime_campaign_monitor_job(
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     try:
-        from zoneinfo import ZoneInfo
-        from app.services.app_settings import get_realtime_monitor_config
+        from app.services.app_settings import realtime_cron_block_reason
+
+        # Cờ tắt / ngoài khung giờ phải chặn trước mọi lần quét Meta hay gửi tin.
+        blocked = realtime_cron_block_reason(session, now)
+        if blocked:
+            return blocked
 
         try:
             from app.services.via_manager import sync_assigned_live_accounts_batch_insights
@@ -221,20 +225,6 @@ def realtime_campaign_monitor_job(
             session.commit()
         except Exception:
             pass
-
-        cfg = get_realtime_monitor_config(session)
-        if not cfg.get("cron_enabled", True):
-            return {"status": "DISABLED"}
-        vn_hhmm = now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
-        start_hhmm = cfg.get("cron_active_start", "07:00")
-        end_hhmm = cfg.get("cron_active_end", "23:59")
-        in_window = (
-            start_hhmm <= vn_hhmm <= end_hhmm
-            if start_hhmm <= end_hhmm
-            else (vn_hhmm >= start_hhmm or vn_hhmm <= end_hhmm)
-        )
-        if not in_window:
-            return {"status": "OUTSIDE_ACTIVE_HOURS", "vn_time": vn_hhmm}
 
         flush_outbox(session, notifier)
         result = run_realtime_campaign_monitor(session, connector, now=now, notifier=notifier)

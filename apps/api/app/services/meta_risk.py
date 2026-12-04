@@ -1,5 +1,5 @@
 """Giám sát sức khỏe; khóa nội bộ độc lập với cờ đặc cách vi phạm."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
 
@@ -48,6 +48,24 @@ def _notify(db, notifier, message):
         db.add(TelegramOutbox(message=message, last_error="Không gửi được cảnh báo rủi ro Telegram."))
 
 
+_LIST_ALERT_INTERVAL = timedelta(minutes=60)
+_LIST_FAILED, _LIST_OK = "META_RISK_LIST_FAILED", "META_RISK_LIST_OK"
+
+
+def _last_list_state(db):
+    return db.scalar(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "meta_risk", AuditLog.action.in_((_LIST_FAILED, _LIST_OK)))
+        .order_by(AuditLog.id.desc())
+        .limit(1)
+    )
+
+
+def _mark_list_state(db, action):
+    db.add(AuditLog(actor="meta_risk_monitor", action=action, entity_type="meta_risk", entity_id="account_list",
+                    detail={}))
+
+
 def scan_account_risks(db, connector, notifier):
     if settings.app_env == "production" and connector.mode == "mock":
         return {"checked": 0, "errors": 0, "message": "Không dùng dữ liệu giả lập trong môi trường sản xuất."}
@@ -58,9 +76,17 @@ def scan_account_risks(db, connector, notifier):
         for row in rows:
             row.data_status = "UNVERIFIED"
             row.last_error = "Không đọc được danh sách Meta; giữ nguyên dữ liệu đã có."
-        _notify(db, notifier, "⚠️ Không đọc được danh sách tài khoản Meta; giữ nguyên dữ liệu cũ và đánh dấu chưa xác minh.")
+        last = _last_list_state(db)
+        # Báo khi chuyển OK -> lỗi, hoặc lỗi kéo dài thì nhắc lại tối đa mỗi 60 phút.
+        if last is None or last.action == _LIST_OK or datetime.now(timezone.utc) - last.created_at >= _LIST_ALERT_INTERVAL:
+            _notify(db, notifier, "⚠️ Không đọc được danh sách tài khoản Meta; giữ nguyên dữ liệu cũ và đánh dấu chưa xác minh.")
+            _mark_list_state(db, _LIST_FAILED)
         db.flush()
         return {"checked": 0, "errors": len(rows) or 1}
+    last = _last_list_state(db)
+    if last is not None and last.action == _LIST_FAILED:
+        _mark_list_state(db, _LIST_OK)
+        db.flush()
     checked = errors = 0
     for account in accounts:
         row = get_risk(db, account["meta_ad_account_id"], allow_mock=connector.mode == "mock")
