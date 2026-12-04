@@ -30,7 +30,13 @@ from app.models.telegram import TelegramActivityLog, TelegramBotConfig, Telegram
 from app.services.app_settings import telegram_delivery_paused
 from app.services.remote_commands import enqueue_set_camp
 from app.services.telegram_binding import ADMIN_CALLBACK_PREFIXES, handle_admin_callback
-from app.services.telegram_groups import GROUP_CALLBACK_PREFIXES, handle_group_callback, handle_group_event
+from app.services.telegram_groups import (
+    GROUP_CALLBACK_PREFIXES,
+    handle_group_callback,
+    handle_group_event,
+    is_admin_or_staff,
+    sync_group_command,
+)
 from app.services.telegram_sync import (
     SYNC_BUTTON_ROW,
     SYNC_CALLBACK,
@@ -1421,6 +1427,21 @@ class TelegramBotAgent:
 
         if telegram_delivery_paused(session):
             return self._record_paused_update(session, message, update_id)
+
+        if text and text.split()[0].lower().split("@")[0] == "/sync_group":
+            if chat.get("type") in {"group", "supergroup"}:
+                status = sync_group_command(session, self.telegram, message)
+                if status != "ignored":
+                    session.add(TelegramActivityLog(
+                        update_id=update_id, chat_id=str(chat_id), username=username,
+                        command=text[:255], response_summary=status, status="SUCCESS",
+                    ))
+                    session.commit()
+                return {"status": status, "chat_id": chat_id}
+            if is_admin_or_staff(session, self.telegram, str(from_user.get("id") or "")):
+                notice = "ℹ️ Lệnh <code>/sync_group</code> chỉ dùng bên trong nhóm Telegram."
+                self.telegram.send_message(chat_id, notice)
+                return {"status": "processed", "chat_id": chat_id, "text": notice}
 
         if chat.get("type") in {"group", "supergroup"}:
             from app.services.telegram_bm_shares import receive

@@ -6,6 +6,7 @@ import time
 import pytest
 
 from app.models.finance import AuditLog
+from app.models.staff import StaffMember
 from app.models.team import Team
 from app.models.telegram import TelegramGroup
 from app.services.telegram_bm_shares import bound_customer
@@ -123,3 +124,61 @@ def test_rename_updates_title_and_tells_admin(groups):
     assert "Cũ" in notice["text"] and "Mới" in notice["text"] and "Chưa gắn khách" in notice["text"]
     assert groups.query(TelegramGroup).one().title == "Mới"
     assert rename(groups, "Mới") == []
+
+
+def command(db, by, chat_type="supergroup", text="/sync_group@adsbusinessos_bot", update_id=None, title="Nhóm OPS-Shop"):
+    connector, deleted = bot(), []
+    connector.delete_message = lambda chat, mid: deleted.append((chat, mid)) or True
+    chat_id = int(GID) if chat_type != "private" else by
+    TelegramBotAgent(telegram_connector=connector).process_update(db, {
+        "update_id": update_id or time.time_ns(),
+        "message": {"message_id": 33, "text": text, "from": {"id": by, "first_name": "An"},
+                    "chat": {"id": chat_id, "type": chat_type, "title": title}}})
+    return connector.sent_messages, deleted
+
+
+def add_staff(db, user_id, status="ACTIVE"):
+    db.add(StaffMember(name=f"OPS-S{user_id}", telegram_chat_id=str(user_id), status=status))
+    db.commit()
+
+
+def test_sync_group_by_staff_sends_card_deletes_command_and_stays_out_of_the_group(groups):
+    customer = add_customer(groups, "OPS-Shop")
+    add_staff(groups, 6601)
+    membership(groups, title="x")
+    admin(groups, f"grp_ignore:{GID}")  # lệnh phải bỏ được trạng thái "bỏ qua"
+    sent, deleted = command(groups, 6601, update_id=424242)
+    assert [m["chat_id"] for m in sent] == ["900", "6601"] and deleted == [(GID, 33)]
+    assert callbacks(sent[0])[0] == f"grp_bind:{GID}:{customer.id}" and "Người gõ lệnh" in sent[0]["text"]
+    assert groups.query(TelegramGroup).one().is_ignored is False
+    assert command(groups, 6601, update_id=424242)[0] == []  # webhook gửi lại
+
+
+@pytest.mark.parametrize("status", [None, "INACTIVE"])
+def test_sync_group_is_silent_for_outsiders_and_former_staff(groups, status):
+    if status:
+        add_staff(groups, 6602, status)
+    sent, deleted = command(groups, 6602)
+    assert sent == [] and deleted == []
+    assert groups.query(TelegramGroup).count() == 0
+    if status:  # người đã nghỉ thêm bot cũng không có gợi ý một chạm
+        add_customer(groups, "OPS-Shop")
+        (card,) = membership(groups, by=6602)
+        assert "không phải Admin/nhân viên" in card["text"]
+
+
+def test_sync_group_reports_existing_link_privately_and_refreshes_title(groups):
+    customer = add_customer(groups, "OPS-Shop", group_chat_id=GID)
+    membership(groups, title="Tên cũ")
+    sent, _ = command(groups, 900, title="Tên mới")
+    (reply,) = sent
+    assert reply["chat_id"] == "900" and "đã được gắn sẵn" in reply["text"] and customer.name in reply["text"]
+    assert groups.query(TelegramGroup).one().title == "Tên mới"
+
+
+def test_sync_group_refuses_team_group_and_private_chat(groups):
+    groups.add(Team(name="OPS-Team", group_chat_id=GID, is_active=True))
+    groups.commit()
+    (reply,) = command(groups, 900)[0]
+    assert "Team OPS-Team" in reply["text"] and "reply_markup" not in reply
+    assert "chỉ dùng bên trong nhóm" in command(groups, 900, chat_type="private")[0][-1]["text"]

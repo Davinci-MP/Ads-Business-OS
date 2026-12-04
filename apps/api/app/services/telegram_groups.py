@@ -60,18 +60,28 @@ def _is_company_group(db: Session, group_id: str) -> bool:
     return any(g["group_chat_id"] == group_id for g in get_config(db))
 
 
-def _is_internal(db: Session, connector: TelegramBotConnector, user_id: str) -> bool:
-    ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
-    ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
-    return bool(user_id) and user_id in ids
+def is_admin_or_staff(db: Session, connector: TelegramBotConnector, user_id: str) -> bool:
+    """Admin, nhân viên CRM đang ACTIVE, hoặc ID trong whitelist mà không phải khách hàng."""
+    if not user_id:
+        return False
+    if user_id == str(connector.admin_chat_id or "").strip():
+        return True
+    staff = db.scalars(select(StaffMember).where(StaffMember.status == "ACTIVE"))
+    if any((m.telegram_chat_id or "").strip() == user_id for m in staff):
+        return True
+    return user_id in {str(c) for c in connector.allowed_chat_ids or []} and not any(
+        x["chat_id"] == user_id for c in _active_customers(db) for x in get_customer_telegram_contacts(c)
+    )
 
 
-def _notify(db: Session, connector: TelegramBotConnector, text: str, markup: Optional[dict[str, Any]] = None) -> None:
+def _notify(db: Session, connector: TelegramBotConnector, text: str, markup: Optional[dict[str, Any]] = None) -> bool:
     try:
         connector.send_admin_message(text, reply_markup=markup)
+        return True
     except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
         # Hàng đợi chỉ giữ được chữ: muốn có lại nút thì xóa bot khỏi nhóm rồi thêm lại.
         db.add(TelegramOutbox(message=text, last_error=type(exc).__name__))
+        return False
 
 
 def handle_group_event(db: Session, update: dict[str, Any], connector: TelegramBotConnector) -> bool:
@@ -143,24 +153,79 @@ def _undo_markup(group_id: str) -> dict[str, Any]:
 
 
 def _send_new_group_card(
-    db: Session, connector: TelegramBotConnector, row: TelegramGroup, adder: dict[str, Any]
-) -> None:
+    db: Session, connector: TelegramBotConnector, row: TelegramGroup, adder: dict[str, Any],
+    *, heading: str = "ĐỒNG BỘ NHÓM TELEGRAM MỚI", who: str = "Người thêm bot",
+) -> bool:
     adder_id = str(adder.get("id") or "")
-    internal = _is_internal(db, connector, adder_id)
+    internal = is_admin_or_staff(db, connector, adder_id)
     suggested = suggest_customer_for_title(db, row.title) if internal else None
     name = " ".join(filter(None, [adder.get("first_name"), adder.get("last_name")])) or "—"
     username = f" @{adder['username']}" if adder.get("username") else ""
     text = (
-        "🆕 <b>ĐỒNG BỘ NHÓM TELEGRAM MỚI</b>\n\n"
+        f"🆕 <b>{heading}</b>\n\n"
         f"• Tên nhóm: {html.escape(row.title)}\n"
         f"• Group ID: <code>{row.group_chat_id}</code>\n"
-        f"• Người thêm bot: {html.escape(name + username)} (<code>{html.escape(adder_id or '?')}</code>)"
+        f"• {who}: {html.escape(name + username)} (<code>{html.escape(adder_id or '?')}</code>)"
     )
     if not internal:
         text += "\n⚠️ <b>Người thêm bot không phải Admin/nhân viên.</b> Xác minh nhóm trước khi gắn."
     if suggested:
         text += f"\n💡 Gợi ý khớp tên nhóm: {html.escape(suggested.name)} (ID <code>{suggested.id}</code>)"
-    _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
+    return _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
+
+
+# ---------------------------------------------------------------- lệnh /sync_group
+
+def _send_private(connector: TelegramBotConnector, user_id: str, text: str) -> None:
+    try:
+        connector.send_message(user_id, text)
+    except Exception as exc:  # noqa: BLE001 - nhân viên chưa /start bot thì không nhắn riêng được
+        logger.warning("Không nhắn riêng được kết quả /sync_group: %s", type(exc).__name__)
+
+
+def sync_group_command(
+    db: Session, connector: TelegramBotConnector, message: dict[str, Any]
+) -> str:
+    """Admin/nhân viên gõ trong nhóm để đẩy thẻ đồng bộ. Mọi phản hồi đi vào chat riêng. Trả về mã kết quả."""
+    chat, actor = message.get("chat") or {}, message.get("from") or {}
+    user_id = str(actor.get("id") or "")
+    if not is_admin_or_staff(db, connector, user_id):
+        return "ignored"  # im lặng: không để lộ lệnh nội bộ cho khách
+    group_id = str(chat.get("id"))
+    title = (chat.get("title") or "Nhóm không tên").strip()[:255]
+    if message.get("message_id") is not None:
+        connector.delete_message(group_id, message["message_id"])
+    row, _changed, _old_title = _upsert(db, group_id, title, True)
+    heading = f"• Tên nhóm: {html.escape(title)}\n• Group ID: <code>{group_id}</code>"
+
+    team = _team(db, group_id)
+    if team is not None or _is_company_group(db, group_id):
+        kind = f"Team {html.escape(team.name)}" if team else "nhóm công ty đang theo dõi"
+        db.commit()
+        _send_private(connector, user_id, f"ℹ️ <b>Nhóm này thuộc {kind}</b>\n\n{heading}\n• Không gắn vào khách hàng.")
+        return "system_group"
+    customer = _linked_customer(db, group_id)
+    if customer is not None:
+        db.commit()
+        _send_private(connector, user_id, (
+            f"✅ <b>Nhóm này đã được gắn sẵn</b>\n\n{heading}\n"
+            f"• Khách hàng: {html.escape(customer.name)} (ID <code>{customer.id}</code>)\n• Đã đồng bộ tên nhóm."
+        ))
+        return "already_linked"
+
+    row.is_ignored = False
+    delivered = _send_new_group_card(
+        db, connector, row, actor, heading="YÊU CẦU ĐỒNG BỘ NHÓM (/sync_group)", who="Người gõ lệnh"
+    )
+    db.commit()
+    if user_id != str(connector.admin_chat_id or "").strip():
+        _send_private(connector, user_id, (
+            f"📤 Đã gửi yêu cầu đồng bộ nhóm <b>{html.escape(title)}</b> (<code>{group_id}</code>) cho Admin duyệt."
+            if delivered else "⚠️ Chưa gửi được thẻ cho Admin. Vui lòng thử lại sau."
+        ))
+    elif not delivered:
+        _send_private(connector, user_id, "⚠️ Chưa gửi được thẻ duyệt. Vui lòng thử lại sau.")
+    return "card_sent" if delivered else "card_failed"
 
 
 # ---------------------------------------------------------------- Admin bấm nút
