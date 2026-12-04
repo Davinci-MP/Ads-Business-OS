@@ -1,0 +1,266 @@
+"""Đồng bộ nhóm Telegram: ghi tên/trạng thái, báo Admin, gắn nhóm vào khách hàng.
+
+Nhóm gắn vào khách sẽ nhận thông báo tài khoản của khách đó. Tên nhóm do người tạo nhóm tự đặt,
+nên gợi ý một chạm chỉ hiện khi người thêm bot là Admin/nhân viên, và không ghi đè liên kết đang có.
+"""
+from __future__ import annotations
+
+import html
+import logging
+import re
+from typing import Any, Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.connectors.telegram import TelegramBotConnector
+from app.models.customer import Customer, get_customer_telegram_contacts
+from app.models.finance import AuditLog, TelegramOutbox
+from app.models.staff import StaffMember
+from app.models.team import Team
+from app.models.telegram import TelegramGroup
+from app.services.telegram_binding import PAGE_SIZE, _active_customers, _reply
+from app.services.telegram_group_watch import _normalize, get_config
+
+logger = logging.getLogger(__name__)
+GROUP_CALLBACK_PREFIXES = ("grp_bind:", "grp_pick:", "grp_ignore:", "grp_reset:")
+_IN_CHAT = ("member", "administrator", "restricted")
+
+
+# ---------------------------------------------------------------- sự kiện nhóm
+
+def _present(chat_member: dict[str, Any]) -> bool:
+    return chat_member.get("status") in _IN_CHAT and chat_member.get("is_member", True)
+
+
+def _upsert(db: Session, group_id: str, title: str, is_active: bool) -> tuple[TelegramGroup, bool, Optional[str]]:
+    """(bản ghi, trạng thái hoạt động có đổi, tên cũ nếu đổi tên)."""
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    if row is None:
+        row = TelegramGroup(group_chat_id=group_id, title=title, is_active=is_active)
+        db.add(row)
+        db.flush()
+        return row, True, None
+    changed, old_title = row.is_active != is_active, row.title if row.title != title else None
+    row.title, row.is_active = title, is_active
+    db.flush()
+    return row, changed, old_title
+
+
+def _linked_customer(db: Session, group_id: str) -> Optional[Customer]:
+    return next((c for c in _active_customers(db) if (c.group_chat_id or "").strip() == group_id
+                 or any(x["chat_id"] == group_id for x in get_customer_telegram_contacts(c))), None)
+
+
+def _team(db: Session, group_id: str) -> Optional[Team]:
+    return db.scalar(select(Team).where(Team.group_chat_id == group_id, Team.is_active.is_(True)).limit(1))
+
+
+def _is_company_group(db: Session, group_id: str) -> bool:
+    return any(g["group_chat_id"] == group_id for g in get_config(db))
+
+
+def _is_internal(db: Session, connector: TelegramBotConnector, user_id: str) -> bool:
+    ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
+    ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
+    return bool(user_id) and user_id in ids
+
+
+def _notify(db: Session, connector: TelegramBotConnector, text: str, markup: Optional[dict[str, Any]] = None) -> None:
+    try:
+        connector.send_admin_message(text, reply_markup=markup)
+    except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
+        # Hàng đợi chỉ giữ được chữ: muốn có lại nút thì xóa bot khỏi nhóm rồi thêm lại.
+        db.add(TelegramOutbox(message=text, last_error=type(exc).__name__))
+
+
+def handle_group_event(db: Session, update: dict[str, Any], connector: TelegramBotConnector) -> bool:
+    """my_chat_member hoặc tin đổi tên nhóm. True nếu update thuộc luồng này. Lỗi không được chặn bot."""
+    member_event = update.get("my_chat_member")
+    message = update.get("message") or {}
+    event = member_event or (message if message.get("new_chat_title") else None)
+    if not event:
+        return False
+    chat = event.get("chat") or {}
+    if chat.get("type") not in ("group", "supergroup"):
+        return False
+    group_id = str(chat.get("id"))
+    title = (message.get("new_chat_title") or chat.get("title") or "Nhóm không tên").strip()[:255]
+    try:
+        if member_event:
+            was = _present(member_event.get("old_chat_member") or {})
+            now_in = _present(member_event.get("new_chat_member") or {})
+            if was == now_in:  # vd. được nâng quyền quản trị
+                return True
+        else:
+            now_in = True
+        row, changed, old_title = _upsert(db, group_id, title, now_in)
+        if member_event and changed and not now_in:
+            _notify(db, connector, (
+                "⚠️ <b>BOT ĐÃ RỜI / BỊ XÓA KHỎI NHÓM</b>\n\n"
+                f"• Tên nhóm: {html.escape(title)}\n• Group ID: <code>{group_id}</code>"
+            ))
+        elif old_title:
+            customer = _linked_customer(db, group_id)
+            note = f"Khách: <b>{html.escape(customer.name)}</b>" if customer else "Chưa gắn khách"
+            _notify(db, connector, (
+                f"✏️ <b>NHÓM ĐỔI TÊN</b> ({note})\n\n• Group ID: <code>{group_id}</code>\n"
+                f"• Tên cũ: {html.escape(old_title)}\n• Tên mới: {html.escape(title)}"
+            ))
+        if member_event and changed and now_in and not row.is_ignored and not (
+            _linked_customer(db, group_id) or _team(db, group_id) or _is_company_group(db, group_id)
+        ):
+            _send_new_group_card(db, connector, row, member_event.get("from") or {})
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("Không đồng bộ được thông tin nhóm: %s", type(exc).__name__)
+    return True
+
+
+# ---------------------------------------------------------------- thẻ cho Admin
+
+def suggest_customer_for_title(db: Session, title: str) -> Optional[Customer]:
+    """Đúng một khách chưa có nhóm, tên (≥3 ký tự) nằm trọn từ trong tên nhóm."""
+    haystack = f" {_normalize(title)} "
+    found = [c for c in _active_customers(db) if not (c.group_chat_id or "").strip()
+             and len(_normalize(c.name)) >= 3 and f" {_normalize(c.name)} " in haystack]
+    return found[0] if len(found) == 1 else None
+
+
+def _card_markup(group_id: str, suggested: Optional[Customer]) -> dict[str, Any]:
+    rows = []
+    if suggested is not None:
+        rows.append([{"text": f"✅ Gắn nhóm vào: {suggested.name}"[:60],
+                      "callback_data": f"grp_bind:{group_id}:{suggested.id}"}])
+    rows.append([{"text": "🔍 Chọn khách hàng gắn nhóm...", "callback_data": f"grp_pick:{group_id}:0"}])
+    rows.append([{"text": "📌 Nhóm nội bộ / Bỏ qua", "callback_data": f"grp_ignore:{group_id}"}])
+    return {"inline_keyboard": rows}
+
+
+def _undo_markup(group_id: str) -> dict[str, Any]:
+    return {"inline_keyboard": [[{"text": "↩️ Hoàn tác", "callback_data": f"grp_reset:{group_id}"}]]}
+
+
+def _send_new_group_card(
+    db: Session, connector: TelegramBotConnector, row: TelegramGroup, adder: dict[str, Any]
+) -> None:
+    adder_id = str(adder.get("id") or "")
+    internal = _is_internal(db, connector, adder_id)
+    suggested = suggest_customer_for_title(db, row.title) if internal else None
+    name = " ".join(filter(None, [adder.get("first_name"), adder.get("last_name")])) or "—"
+    username = f" @{adder['username']}" if adder.get("username") else ""
+    text = (
+        "🆕 <b>ĐỒNG BỘ NHÓM TELEGRAM MỚI</b>\n\n"
+        f"• Tên nhóm: {html.escape(row.title)}\n"
+        f"• Group ID: <code>{row.group_chat_id}</code>\n"
+        f"• Người thêm bot: {html.escape(name + username)} (<code>{html.escape(adder_id or '?')}</code>)"
+    )
+    if not internal:
+        text += "\n⚠️ <b>Người thêm bot không phải Admin/nhân viên.</b> Xác minh nhóm trước khi gắn."
+    if suggested:
+        text += f"\n💡 Gợi ý khớp tên nhóm: {html.escape(suggested.name)} (ID <code>{suggested.id}</code>)"
+    _notify(db, connector, text, _card_markup(row.group_chat_id, suggested))
+
+
+# ---------------------------------------------------------------- Admin bấm nút
+
+def bind_group(db: Session, group_id: str, customer_id: int, actor: str) -> tuple[bool, str]:
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    customer = db.get(Customer, customer_id)
+    if row is None or not row.is_active:
+        return False, "❌ Bot không còn trong nhóm này."
+    if customer is None or not customer.is_active:
+        return False, "❌ Không tìm thấy khách hàng đang hoạt động."
+    team = _team(db, group_id)
+    if team is not None:
+        return False, f"❌ Đây là nhóm của Team <b>{html.escape(team.name)}</b>."
+    if _is_company_group(db, group_id):
+        return False, "❌ Đây là nhóm công ty đang theo dõi thành viên."
+    other = _linked_customer(db, group_id)
+    if other is not None and other.id != customer.id:
+        return False, f"❌ Nhóm đã gắn cho khách <b>{html.escape(other.name)}</b>."
+    current = (customer.group_chat_id or "").strip()
+    if current and current != group_id:
+        return False, (f"❌ Khách <b>{html.escape(customer.name)}</b> đang gắn nhóm khác "
+                       f"(<code>{html.escape(current)}</code>).")
+    customer.group_chat_id = group_id
+    row.is_ignored = False
+    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_BOUND", entity_type="customer",
+                    entity_id=str(customer.id), detail={"group_chat_id": group_id, "title": row.title}))
+    db.commit()
+    return True, (
+        "✅ <b>ĐÃ GẮN NHÓM</b>\n\n"
+        f"• Nhóm: {html.escape(row.title)} (<code>{group_id}</code>)\n"
+        f"• Khách hàng: {html.escape(customer.name)}\n"
+        f"• Người duyệt: {html.escape(actor)}"
+    )
+
+
+def _picker_markup(db: Session, group_id: str, page: int) -> Optional[dict[str, Any]]:
+    customers = [c for c in _active_customers(db) if not (c.group_chat_id or "").strip()]
+    if not customers:
+        return None
+    page = max(0, min(page, (len(customers) - 1) // PAGE_SIZE))
+    rows = [[{"text": f"👤 {c.name}"[:60], "callback_data": f"grp_bind:{group_id}:{c.id}"}]
+            for c in customers[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]]
+    nav = []
+    if page > 0:
+        nav.append({"text": "⬅️ Trang trước", "callback_data": f"grp_pick:{group_id}:{page - 1}"})
+    if (page + 1) * PAGE_SIZE < len(customers):
+        nav.append({"text": "Trang sau ➡️", "callback_data": f"grp_pick:{group_id}:{page + 1}"})
+    if nav:
+        rows.append(nav)
+    rows.append([{"text": "📌 Nhóm nội bộ / Bỏ qua", "callback_data": f"grp_ignore:{group_id}"}])
+    return {"inline_keyboard": rows}
+
+
+def handle_group_callback(
+    db: Session, connector: TelegramBotConnector, data: str, chat_id: Any, message_id: Any, actor: str
+) -> tuple[bool, str]:
+    """Xử lý nút grp_*. Người gọi phải kiểm tra quyền Admin trước."""
+    action, _, rest = data.partition(":")
+    group_id, _, argument = rest.partition(":")
+    needs_number = action in ("grp_bind", "grp_pick")
+    if not re.fullmatch(r"-\d{5,20}", group_id) or (needs_number and not argument.isdigit()):
+        return _reply(connector, chat_id, None, False, "❌ Dữ liệu nút không hợp lệ.")
+
+    if action == "grp_pick":
+        markup = _picker_markup(db, group_id, int(argument))
+        if markup is None:
+            return _reply(connector, chat_id, None, False, "Không còn khách hàng nào chưa gắn nhóm.")
+        try:
+            connector.edit_message_reply_markup(chat_id, message_id, markup)
+        except Exception:  # noqa: BLE001
+            connector.send_message(chat_id, "Chọn khách hàng để gắn nhóm:", reply_markup=markup)
+        return True, "Mở danh sách khách hàng"
+
+    if action == "grp_bind":
+        ok, text = bind_group(db, group_id, int(argument), actor)
+        return _reply(connector, chat_id, message_id if ok else None, ok, text,
+                      _undo_markup(group_id) if ok else None)
+
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == group_id))
+    if row is None:
+        return _reply(connector, chat_id, None, False, "❌ Chưa ghi nhận nhóm này.")
+    if action == "grp_ignore":
+        row.is_ignored = True
+        db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_IGNORED", entity_type="telegram_group",
+                        entity_id=group_id))
+        db.commit()
+        return _reply(connector, chat_id, message_id, True, (
+            f"📌 <b>ĐÃ BỎ QUA NHÓM</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)"
+        ), _undo_markup(group_id))
+
+    row.is_ignored = False
+    unbound = []
+    for customer in _active_customers(db):
+        if (customer.group_chat_id or "").strip() == group_id:
+            customer.group_chat_id = None
+            unbound.append(customer.id)
+    db.add(AuditLog(actor=actor, action="TELEGRAM_GROUP_RESET", entity_type="telegram_group",
+                    entity_id=group_id, detail={"unbound_customer_ids": unbound}))
+    db.commit()
+    return _reply(connector, chat_id, message_id, True, (
+        f"↩️ <b>ĐÃ HOÀN TÁC</b>\n• {html.escape(row.title)} (<code>{group_id}</code>)\nChọn lại:"
+    ), _card_markup(group_id, None))

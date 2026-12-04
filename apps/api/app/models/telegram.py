@@ -116,6 +116,19 @@ class TelegramGroupMember(Base):
     reminder_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # tin trong nhóm chờ tự xoá
 
 
+class TelegramGroup(Base):
+    """Nhóm bot đã được thêm vào (tên, trạng thái); liên kết khách nằm ở Customer.group_chat_id."""
+
+    __tablename__ = "telegram_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_chat_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    is_ignored: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
 class TelegramGroupMemberSnapshot(Base):
     __tablename__ = "telegram_group_member_snapshots"
     __table_args__ = (

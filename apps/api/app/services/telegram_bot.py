@@ -30,6 +30,7 @@ from app.models.telegram import TelegramActivityLog, TelegramBotConfig, Telegram
 from app.services.app_settings import telegram_delivery_paused
 from app.services.remote_commands import enqueue_set_camp
 from app.services.telegram_binding import ADMIN_CALLBACK_PREFIXES, handle_admin_callback
+from app.services.telegram_groups import GROUP_CALLBACK_PREFIXES, handle_group_callback, handle_group_event
 from app.services.telegram_sync import (
     SYNC_BUTTON_ROW,
     SYNC_CALLBACK,
@@ -1133,6 +1134,8 @@ class TelegramBotAgent:
         from app.services.telegram_group_watch import record_update
 
         record_update(session, update)  # chỉ ghi nhận thành viên nhóm đang theo dõi, không gửi gì
+        if handle_group_event(session, update, self.telegram):  # bot vào/rời nhóm, nhóm đổi tên
+            return {"status": "group_update"}
         if "chat_member" in update or "my_chat_member" in update:
             welcome_new_member(session, update, self.telegram)
             return {"status": "member_update"}
@@ -1156,7 +1159,7 @@ class TelegramBotAgent:
             is_stopads_cb = cb_data.startswith("stopads_confirm:") or cb_data.startswith("stopads_cancel:")
             is_bill_cb = cb_data.startswith("bill_approve:") or cb_data.startswith("bill_reject:")
             is_msg_read_cb = cb_data.startswith("msg_read:")
-            is_sync_admin_cb = cb_data.startswith(ADMIN_CALLBACK_PREFIXES)
+            is_sync_admin_cb = cb_data.startswith(ADMIN_CALLBACK_PREFIXES + GROUP_CALLBACK_PREFIXES)
             is_bmshare_cb = cb_data.startswith("bms:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
@@ -1254,11 +1257,12 @@ class TelegramBotAgent:
             elif is_sync_admin_cb:
                 _is_staff, is_admin, _staff_customer_ids = self._staff_actor_context(session, cb_chat, cb_from)
                 if not is_admin:
-                    reply_text = "⛔ Chỉ Admin mới có quyền gắn Telegram vào khách hàng."
+                    reply_text = "⛔ Chỉ Admin mới có quyền gắn Telegram hoặc nhóm vào khách hàng."
                     self.telegram.send_message(cb_chat_id, reply_text)
                     status_val = "REJECTED"
                 else:
-                    ok, reply_text = handle_admin_callback(
+                    handler = handle_group_callback if cb_data.startswith(GROUP_CALLBACK_PREFIXES) else handle_admin_callback
+                    ok, reply_text = handler(
                         session, self.telegram, cb_data, cb_chat_id, cb_msg.get("message_id"), f"tg:{cb_username}"
                     )
                     status_val = "SUCCESS" if ok else "ERROR"

@@ -196,13 +196,14 @@ def handle_admin_callback(
 
 
 def _reply(
-    connector: TelegramBotConnector, chat_id: Any, message_id: Any, ok: bool, text: str
+    connector: TelegramBotConnector, chat_id: Any, message_id: Any, ok: bool, text: str,
+    reply_markup: Optional[dict[str, Any]] = None,
 ) -> tuple[bool, str]:
     if message_id is not None:
         try:
-            connector.edit_message_text(chat_id, message_id, text)  # không kèm reply_markup: Telegram gỡ nút
+            connector.edit_message_text(chat_id, message_id, text, reply_markup)  # None: Telegram gỡ nút
             return ok, text
         except TelegramAPIError as exc:
             logger.warning("Không sửa được thẻ duyệt đồng bộ: %s", type(exc).__name__)
-    connector.send_message(chat_id, text)
+    connector.send_message(chat_id, text, reply_markup=reply_markup)
     return ok, text
