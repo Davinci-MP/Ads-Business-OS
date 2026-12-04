@@ -121,7 +121,7 @@ def test_scheduler_has_hourly_and_checkpoint_jobs_vn_tz():
         "daily_customer_telegram_report",
         "bm_share_accept_sync",
         "telegram_bm_share_notifications",
-        "telegram_group_watch",
+        "telegram_group_watch", "telegram_sync_reminder",
     }
     share = by_id["bm_share_accept_sync"]
     assert share.trigger.interval.total_seconds() == 120

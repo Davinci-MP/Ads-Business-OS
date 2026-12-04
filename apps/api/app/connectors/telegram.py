@@ -94,6 +94,7 @@ class TelegramBotConnector:
         text: str,
         parse_mode: str = "HTML",
         reply_markup: Optional[dict[str, Any]] = None,
+        silent: bool = False,
     ) -> dict[str, Any]:
         """Gửi tin nhắn Telegram tới chat_id cụ thể."""
         text = _display_account_ids(text)
@@ -102,6 +103,8 @@ class TelegramBotConnector:
             entry: dict[str, Any] = {"chat_id": cid_str, "text": text, "parse_mode": parse_mode}
             if reply_markup is not None:
                 entry["reply_markup"] = reply_markup
+            if silent:
+                entry["disable_notification"] = True
             self.sent_messages.append(entry)
             return {"mode": "mock", "queued": True, "chat_id": cid_str, "message_id": len(self.sent_messages)}
 
@@ -121,6 +124,8 @@ class TelegramBotConnector:
         payload: dict[str, Any] = {"chat_id": cid_str, "text": text, "parse_mode": parse_mode}
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
+        if silent:
+            payload["disable_notification"] = True
 
         response = httpx.post(
             f"https://api.telegram.org/bot{self._token}/sendMessage",
@@ -139,6 +144,20 @@ class TelegramBotConnector:
         except (ValueError, AttributeError):
             pass
         return result
+
+    def delete_message(self, chat_id: Any, message_id: int) -> bool:
+        """Xoá tin bot đã gửi; trả False thay vì raise (tin đã bị xoá hoặc thiếu quyền)."""
+        if self._use_mock:
+            return True
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{self._token}/deleteMessage",
+                json={"chat_id": str(chat_id), "message_id": message_id},
+                timeout=self._timeout,
+            )
+        except httpx.HTTPError:
+            return False
+        return response.status_code == 200
 
     def edit_message_text(self, chat_id, message_id, text, reply_markup=None):
         text = _display_account_ids(text)

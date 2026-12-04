@@ -113,6 +113,7 @@ class TelegramGroupMember(Base):
     is_member: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     last_reminded_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    reminder_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # tin trong nhóm chờ tự xoá
 
 
 class TelegramGroupMemberSnapshot(Base):

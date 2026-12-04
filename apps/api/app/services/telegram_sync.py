@@ -1,0 +1,298 @@
+"""Đồng bộ Telegram ID: chào người mới, nút "Gửi cho Admin", nhắc lần lượt từng người.
+
+Nút đồng bộ chỉ báo cho Admin, không tự gắn tài khoản vào khách hàng hay nhân viên.
+"""
+from __future__ import annotations
+
+import html
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select, update as sql_update
+from sqlalchemy.orm import Session
+
+from app.connectors.telegram import TelegramBotConnector, TelegramDeliveryPaused
+from app.core.config import settings
+from app.db import SessionLocal
+from app.models.customer import Customer, get_customer_telegram_contacts
+from app.models.finance import AuditLog
+from app.models.staff import StaffMember
+from app.models.telegram import TelegramGroupMember
+from app.services.app_settings import telegram_delivery_paused
+from app.services.telegram_group_watch import get_config
+
+logger = logging.getLogger(__name__)
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+REMIND_INTERVAL = timedelta(minutes=15)  # giữa hai lần nhắc, tính chung mọi nhóm
+REMIND_COOLDOWN = timedelta(hours=24)  # cho cùng một người
+AUTO_DELETE_AFTER = timedelta(minutes=10)  # tin trong nhóm
+ACTIVE_HOURS = range(8, 21)  # 08:00–20:59 giờ VN
+SYNC_CALLBACK = "sync_admin"
+SYNC_BUTTON_ROW = [{"text": "📤 Gửi cho Admin (Đồng bộ hệ thống)", "callback_data": SYNC_CALLBACK}]
+SYNC_MARKUP = {"inline_keyboard": [SYNC_BUTTON_ROW]}
+_SYNC_ACTION = "TELEGRAM_SYNC_REQUEST"
+
+
+# ---------------------------------------------------------------- ai còn chưa đồng bộ
+
+def _synced_filter(db: Session, connector: TelegramBotConnector) -> tuple[set[str], set[str]]:
+    """(Telegram ID, username) đã gắn hệ thống, là nội bộ, hoặc đã bấm gửi đồng bộ."""
+    ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
+    ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
+    ids |= set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == _SYNC_ACTION)))
+    usernames: set[str] = set()
+    for customer in db.scalars(select(Customer).where(Customer.is_active.is_(True))):
+        for contact in get_customer_telegram_contacts(customer):
+            ids.add(contact["chat_id"])
+            usernames.add(contact["username"].lower())
+    usernames.discard("")  # contact thiếu username không được khớp với thành viên thiếu username
+    ids.discard("")
+    return ids, usernames
+
+
+def _is_synced(member: TelegramGroupMember, ids: set[str], usernames: set[str]) -> bool:
+    return member.telegram_user_id in ids or (member.username or "").lower() in usernames
+
+
+def unsynced_members(db: Session, connector: TelegramBotConnector, group_ids: list[str]) -> list[TelegramGroupMember]:
+    """Mỗi người một dòng; người chưa từng được nhắc đứng đầu, sau đó người bị nhắc lâu nhất."""
+    ids, usernames = _synced_filter(db, connector)
+    rows = db.scalars(select(TelegramGroupMember).where(
+        TelegramGroupMember.group_chat_id.in_(group_ids), TelegramGroupMember.is_member.is_(True)
+    ).order_by(TelegramGroupMember.id))
+    unique: dict[str, TelegramGroupMember] = {}
+    for member in rows:
+        if not _is_synced(member, ids, usernames):
+            unique.setdefault(member.telegram_user_id, member)
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    last = _last_reminded(db)
+    return sorted(unique.values(), key=lambda m: (last.get(m.telegram_user_id, never), m.id))
+
+
+def _last_reminded(db: Session) -> dict[str, datetime]:
+    latest: dict[str, datetime] = {}
+    for member in db.scalars(select(TelegramGroupMember).where(TelegramGroupMember.last_reminded_at.isnot(None))):
+        previous = latest.get(member.telegram_user_id)
+        if previous is None or member.last_reminded_at > previous:
+            latest[member.telegram_user_id] = member.last_reminded_at
+    return latest
+
+
+def label(member: TelegramGroupMember) -> str:
+    return f"@{member.username}" if member.username else (member.full_name or member.telegram_user_id)
+
+
+def _mention(member: TelegramGroupMember) -> str:
+    if member.username:
+        return f"@{html.escape(member.username)}"
+    name = html.escape(member.full_name or "bạn")
+    return f'<a href="tg://user?id={int(member.telegram_user_id)}">{name}</a>'
+
+
+def format_unsynced(db: Session, connector: TelegramBotConnector, limit: int = 40) -> str:
+    members = unsynced_members(db, connector, [g["group_chat_id"] for g in get_config(db)])
+    if not members:
+        return "✅ Không còn thành viên nào (bot đã biết) chưa đồng bộ."
+    members.sort(key=lambda m: m.id)
+    lines = [f"📊 <b>CHƯA ĐỒNG BỘ: {len(members)} người</b>"]
+    lines += [
+        f"{index}. {html.escape(m.full_name or '—')} | {html.escape('@' + m.username if m.username else 'không username')}"
+        f" | <code>{html.escape(m.telegram_user_id)}</code>"
+        for index, m in enumerate(members[:limit], start=1)
+    ]
+    if len(members) > limit:
+        lines.append(f"… và {len(members) - limit} người nữa.")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- khách bấm "Gửi cho Admin"
+
+def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[str, Any]) -> tuple[bool, str]:
+    user_id = str(from_user.get("id"))
+    since = datetime.now(timezone.utc) - REMIND_COOLDOWN
+    if db.scalar(select(AuditLog.id).where(
+        AuditLog.action == _SYNC_ACTION, AuditLog.entity_id == user_id, AuditLog.created_at >= since
+    ).limit(1)):
+        return False, "ℹ️ Bạn đã gửi yêu cầu đồng bộ rồi. Vui lòng chờ Admin xử lý."
+
+    username = (from_user.get("username") or "").strip()
+    name = " ".join(filter(None, [from_user.get("first_name"), from_user.get("last_name")]))
+    titles = {g["group_chat_id"]: g.get("title") or g["group_chat_id"] for g in get_config(db)}
+    groups = [titles[gid] for gid in db.scalars(select(TelegramGroupMember.group_chat_id).where(
+        TelegramGroupMember.telegram_user_id == user_id, TelegramGroupMember.is_member.is_(True)
+    )) if gid in titles]
+    try:
+        connector.send_admin_message(
+            "🔔 <b>YÊU CẦU ĐỒNG BỘ HỆ THỐNG</b>\n\n"
+            f"• Chat ID: <code>{html.escape(user_id)}</code>\n"
+            f"• Username: {html.escape('@' + username if username else 'Không có')}\n"
+            f"• Tên hiển thị: {html.escape(name or '—')}\n"
+            f"• Nhóm đã thấy: {html.escape(', '.join(groups) or 'Chưa ghi nhận')}\n"
+            "• Ghi chú: Đồng bộ hệ thống"
+        )
+    except Exception as exc:  # noqa: BLE001 - chuỗi lỗi có thể chứa token
+        logger.warning("Không gửi được yêu cầu đồng bộ cho Admin: %s", type(exc).__name__)
+        return False, "⚠️ Chưa gửi được cho Admin. Vui lòng thử lại sau."
+    db.add(AuditLog(actor=f"tg:{user_id}", action=_SYNC_ACTION, entity_type="telegram_user",
+                    entity_id=user_id, detail={"username": username or None}))
+    db.commit()
+    return True, "✅ <b>Đã gửi thông tin đồng bộ cho Admin.</b>"
+
+
+# ---------------------------------------------------------------- nhắc trong nhóm / nhắn riêng
+
+def _deep_link_markup(connector: TelegramBotConnector) -> Optional[dict[str, Any]]:
+    try:
+        bot_username = (connector.get_me().get("result") or {}).get("username")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Không lấy được username của bot: %s", type(exc).__name__)
+        return None
+    if not bot_username:
+        return None
+    return {"inline_keyboard": [[
+        {"text": "👉 Bấm vào đây để đồng bộ riêng", "url": f"https://t.me/{bot_username}?start=sync"}
+    ]]}
+
+
+def _mark_reminded(db: Session, user_id: str, now: datetime) -> None:
+    db.execute(sql_update(TelegramGroupMember).where(TelegramGroupMember.telegram_user_id == user_id)
+               .values(last_reminded_at=now), execution_options={"synchronize_session": "fetch"})
+
+
+def _post_in_group(
+    db: Session, connector: TelegramBotConnector, member: TelegramGroupMember, text: str, now: datetime
+) -> None:
+    sent = connector.send_message(
+        member.group_chat_id, text, reply_markup=_deep_link_markup(connector), silent=True
+    )
+    _mark_reminded(db, member.telegram_user_id, now)
+    member.reminder_message_id = sent.get("message_id")
+
+
+def welcome_new_member(
+    db: Session, update: dict[str, Any], connector: TelegramBotConnector, now: Optional[datetime] = None
+) -> None:
+    """Chào người vừa vào nhóm có bật tự động nhắc. Lỗi ở đây không được chặn bot."""
+    event = update.get("chat_member") or {}
+    old, new = event.get("old_chat_member") or {}, event.get("new_chat_member") or {}
+    user = new.get("user") or {}
+    group_id = str((event.get("chat") or {}).get("id"))
+    joined = old.get("status") in ("left", "kicked") and new.get("status") in ("member", "restricted")
+    if not joined or user.get("is_bot") or user.get("id") is None:
+        return
+    try:
+        now = now or datetime.now(timezone.utc)
+        if not any(g["group_chat_id"] == group_id and g.get("auto_remind") for g in get_config(db)):
+            return
+        if telegram_delivery_paused(db):
+            return
+        member = db.scalar(select(TelegramGroupMember).where(
+            TelegramGroupMember.group_chat_id == group_id,
+            TelegramGroupMember.telegram_user_id == str(user["id"]),
+            TelegramGroupMember.is_member.is_(True),
+        ))
+        if member is None or _is_synced(member, *_synced_filter(db, connector)):
+            return
+        last = _last_reminded(db).get(member.telegram_user_id)
+        if last and now - last < REMIND_COOLDOWN:  # webhook gửi lại hoặc ra/vào liên tục
+            return
+        _post_in_group(db, connector, member, (
+            f"👋 Chào mừng {_mention(member)}!\n"
+            "Hệ thống chưa ghi nhận Chat ID của bạn. Bấm nút bên dưới (hoặc nhắn riêng cho bot và gõ /myid), "
+            "rồi chọn <b>Gửi cho Admin</b> để đồng bộ."
+        ), now)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("Không gửi được tin chào thành viên mới: %s", type(exc).__name__)
+
+
+def delete_expired_reminders(db: Session, connector: TelegramBotConnector, now: datetime) -> int:
+    rows = list(db.scalars(select(TelegramGroupMember).where(
+        TelegramGroupMember.reminder_message_id.isnot(None),
+        TelegramGroupMember.last_reminded_at <= now - AUTO_DELETE_AFTER,
+    )))
+    for row in rows:
+        connector.delete_message(row.group_chat_id, row.reminder_message_id)
+        row.reminder_message_id = None  # chỉ thử một lần: tin quá cũ hoặc thiếu quyền sẽ không xóa được
+    db.commit()
+    return len(rows)
+
+
+def remind_next(
+    db: Session, connector: TelegramBotConnector, *, now: Optional[datetime] = None, manual: bool = False
+) -> str:
+    """Nhắc đúng một người. manual=True bỏ qua khung giờ và giãn cách 15 phút, không bỏ qua cooldown 24h."""
+    now = now or datetime.now(timezone.utc)
+    group_ids = [g["group_chat_id"] for g in get_config(db) if g.get("auto_remind")]
+    if not group_ids:
+        return "Chưa có nhóm nào bật tự động nhắc."
+    if telegram_delivery_paused(db):
+        return "Đang tạm ngưng gửi tin nhắn Telegram."
+    if not manual:
+        if now.astimezone(VN_TZ).hour not in ACTIVE_HOURS:
+            return "Ngoài khung giờ nhắc (08:00–21:00)."
+        newest = db.scalar(select(func.max(TelegramGroupMember.last_reminded_at)))
+        if newest is not None and newest.tzinfo is None:
+            newest = newest.replace(tzinfo=timezone.utc)
+        if newest is not None and now - newest < REMIND_INTERVAL:
+            return "Chưa tới lượt nhắc tiếp theo."
+    last = _last_reminded(db)
+    member = next((
+        m for m in unsynced_members(db, connector, group_ids)
+        if m.telegram_user_id not in last or now - last[m.telegram_user_id] >= REMIND_COOLDOWN
+    ), None)
+    if member is None:
+        return "Không còn ai cần nhắc lúc này."
+
+    try:
+        # Bot API chỉ cho nhắn riêng người đã từng /start bot; còn lại sẽ lỗi và chuyển sang nhắc trong nhóm.
+        connector.send_message(member.telegram_user_id, (
+            f"👋 Chào {html.escape(member.full_name or 'bạn')},\n"
+            "Tài khoản Telegram của bạn chưa được gắn vào hệ thống.\n\n"
+            f"• Chat ID: <code>{html.escape(member.telegram_user_id)}</code>\n\n"
+            "Bấm nút bên dưới để gửi đồng bộ cho Admin:"
+        ), reply_markup=SYNC_MARKUP)
+        _mark_reminded(db, member.telegram_user_id, now)
+        db.commit()
+        return f"Đã nhắn riêng cho {html.escape(label(member))}."
+    except TelegramDeliveryPaused:
+        return "Đang tạm ngưng gửi tin nhắn Telegram."
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        _post_in_group(db, connector, member, (
+            f"🔔 Chào {_mention(member)}, hệ thống chưa ghi nhận Chat ID của bạn.\n"
+            "Bấm nút bên dưới (hoặc nhắn riêng cho bot và gõ /myid) để gửi đồng bộ cho Admin."
+        ), now)
+        db.commit()
+        return f"Đã nhắc im lặng {html.escape(label(member))} trong nhóm."
+    except Exception as exc:  # noqa: BLE001
+        # Vẫn tính một lượt để một người gửi lỗi không chặn cả hàng đợi.
+        _mark_reminded(db, member.telegram_user_id, now)
+        db.commit()
+        logger.warning("Không gửi được tin nhắc đồng bộ: %s", type(exc).__name__)
+        return f"Không gửi được cho {html.escape(label(member))}; sẽ thử lại sau 24 giờ."
+
+
+def run_sync_reminder(
+    db: Session, *, connector: TelegramBotConnector, now: Optional[datetime] = None
+) -> str:
+    now = now or datetime.now(timezone.utc)
+    delete_expired_reminders(db, connector, now)
+    return remind_next(db, connector, now=now)
+
+
+def run_sync_reminder_job() -> None:
+    from app.services.telegram_bot import get_configured_telegram_connector
+
+    with SessionLocal() as db:
+        if not get_config(db):
+            return
+        connector = get_configured_telegram_connector(db)
+        if connector.mode == "mock" and settings.app_env != "local":
+            return
+        run_sync_reminder(db, connector=connector)

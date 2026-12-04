@@ -29,6 +29,15 @@ from app.models.via import SyncedAdAccount
 from app.models.telegram import TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import telegram_delivery_paused
 from app.services.remote_commands import enqueue_set_camp
+from app.services.telegram_sync import (
+    SYNC_BUTTON_ROW,
+    SYNC_CALLBACK,
+    SYNC_MARKUP,
+    format_unsynced,
+    remind_next,
+    request_sync,
+    welcome_new_member,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -596,6 +605,19 @@ class TelegramBotAgent:
         )
         return is_staff, False, staff_customer_ids
 
+    def _public_role(self, session: Session, chat: dict[str, Any], from_user: dict[str, Any]) -> str:
+        from app.services.task_dispatcher import get_verified_customer
+
+        is_staff, is_admin, _ = self._staff_actor_context(session, chat, from_user)
+        if is_admin:
+            return "admin"
+        if is_staff:
+            return "staff"
+        linked = chat.get("type") == "private" and get_verified_customer(
+            session, str(chat.get("id")), from_user.get("username")
+        )
+        return "customer_linked" if linked else "customer_guest"
+
     def _record_and_forward_inbound_message(
         self,
         session: Session,
@@ -1111,6 +1133,7 @@ class TelegramBotAgent:
 
         record_update(session, update)  # chỉ ghi nhận thành viên nhóm đang theo dõi, không gửi gì
         if "chat_member" in update or "my_chat_member" in update:
+            welcome_new_member(session, update, self.telegram)
             return {"status": "member_update"}
 
         callback = update.get("callback_query")
@@ -1136,7 +1159,11 @@ class TelegramBotAgent:
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
-            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb:
+            # Chỉ chính chủ trong chat riêng mới gửi được thông tin của mình; ID lấy từ `from`, không từ callback_data.
+            is_sync_cb = cb_data == SYNC_CALLBACK
+            if is_sync_cb and (cb_chat_type != "private" or cb_from.get("id") != cb_chat_id):
+                return None
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -1158,12 +1185,18 @@ class TelegramBotAgent:
             cb_username = cb_from.get("username") or cb_from.get("first_name") or str(cb_chat_id)
             if is_public_myid:
                 reply_text = self._format_myid_reply(cb_chat_id, cb_from)
-                self.telegram.send_message(
-                    cb_chat_id,
-                    reply_text,
-                    reply_markup=_CUSTOMER_MENU_MARKUP if cb_chat_type == "private" else None,
-                )
+                markup = _CUSTOMER_MENU_MARKUP if cb_chat_type == "private" else None
+                if markup and self._public_role(session, cb_chat, cb_from) == "customer_guest":
+                    markup = {"inline_keyboard": [*markup["inline_keyboard"], SYNC_BUTTON_ROW]}
+                self.telegram.send_message(cb_chat_id, reply_text, reply_markup=markup)
                 status_val = "SUCCESS"
+            elif is_sync_cb:
+                deny_sync = self._check_role_permission(
+                    session, self._public_role(session, cb_chat, cb_from), "cmd_myid_private"
+                )
+                sent_ok, reply_text = (False, deny_sync) if deny_sync else request_sync(session, self.telegram, cb_from)
+                self.telegram.send_message(cb_chat_id, reply_text)
+                status_val = "SUCCESS" if sent_ok else "REJECTED"
             elif is_ext_cb:
                 status_val, reply_text = self._handle_ext_command(
                     session,
@@ -1379,29 +1412,25 @@ class TelegramBotAgent:
                 return proposal_result
 
         # 1. Kiểm tra Whitelist Security Gate & Admin Policy trên BM/Khóa TK
-        ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast", "/kiemtranhom"}
+        ADMIN_COMMANDS = {"/khoatkn", "/khoatk", "/set_bm", "/setbm", "/bm_pref", "/broadcast", "/kiemtranhom", "/next_remind", "/unsynced"}
         cmd_first = text.split()[0].lower().split("@")[0] if text else ""
 
         # Lệnh công khai (/myid): chỉ hoạt động ở chat riêng; bỏ qua hoàn toàn trong group/supergroup.
         chat_type = (chat.get("type") or "").strip().lower()
+        if chat_type == "private" and text.lower().split() == ["/start", "sync"]:  # deep link trong tin nhắc
+            cmd_first = "/myid"
         if cmd_first in PUBLIC_COMMANDS:
             if chat_type in ("group", "supergroup"):
                 return None
-            from app.services.task_dispatcher import get_verified_customer
-
-            pub_staff, pub_admin, _ = self._staff_actor_context(session, chat, from_user)
-            pub_linked = (
-                None
-                if pub_admin
-                else (get_verified_customer(session, str(chat_id), from_user.get("username")) if chat_type == "private" else None)
-            )
-            pub_role = "admin" if pub_admin else ("staff" if pub_staff else ("customer_linked" if pub_linked is not None else "customer_guest"))
+            pub_role = self._public_role(session, chat, from_user)
             deny_pub = self._check_role_permission(session, pub_role, "cmd_myid_private")
             if deny_pub:
                 self.telegram.send_message(chat_id, deny_pub)
                 return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_pub}
             reply_text = self._format_myid_reply(chat_id, from_user)
-            self.telegram.send_message(chat_id, reply_text)
+            self.telegram.send_message(
+                chat_id, reply_text, reply_markup=SYNC_MARKUP if pub_role == "customer_guest" else None
+            )
             try:
                 session.add(
                     TelegramActivityLog(
@@ -1751,6 +1780,10 @@ class TelegramBotAgent:
             from app.services.telegram_group_watch import format_check_summary, run_group_watch
 
             reply_text = format_check_summary(run_group_watch(session, connector=self.telegram))
+        elif is_admin and cmd_first == "/next_remind":
+            reply_text = f"ℹ️ {remind_next(session, self.telegram, manual=True)}"
+        elif is_admin and cmd_first == "/unsynced":
+            reply_text = format_unsynced(session, self.telegram)
         elif is_admin and cmd_first in ("/start", "/menu"):
             reply_text = self._admin_menu_message()
         elif is_staff and cmd_first in ("/start", "/menu"):

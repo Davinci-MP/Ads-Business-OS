@@ -7,7 +7,7 @@ type Group = { group_chat_id: string; title: string; auto_remind: boolean; known
 type Config = { groups: Group[]; suggestions: Array<{ group_chat_id: string; title: string }>; webhook_note?: string | null };
 type CheckResult = {
   message?: string;
-  groups: Array<{ group_chat_id: string; title: string; members: number; username_changes: number; reminded: number; need_linking: string[] }>;
+  groups: Array<{ group_chat_id: string; title: string; members: number; username_changes: number; need_linking: string[] }>;
 };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "Không thực hiện được.");
@@ -68,7 +68,9 @@ export default function GroupWatchPanel() {
         <h2 className="text-sm font-bold">Theo dõi thành viên nhóm công ty</h2>
         <p className="text-xs text-slate-500">
           Bot phải là quản trị viên của nhóm. Telegram không cho liệt kê thành viên: chỉ ghi nhận người đã nhắn tin
-          hoặc vào/rời nhóm sau khi bật theo dõi. Đối chiếu chạy hằng ngày lúc 09:15; admin cũng có thể gõ /kiemtranhom.
+          hoặc vào/rời nhóm sau khi bật theo dõi. Đối chiếu username chạy hằng ngày lúc 09:15 (/kiemtranhom).
+          Bật “Tự động nhắc”: chào người mới vào, và mỗi 15 phút (08:00–21:00) nhắc một người chưa đồng bộ, mỗi người
+          tối đa 1 lần/24 giờ; tin trong nhóm gửi im lặng và tự xoá sau khoảng 10 phút. Xem trước bằng /unsynced.
         </p>
       </div>
 
@@ -138,7 +140,7 @@ export default function GroupWatchPanel() {
           {result.groups.map((group) => (
             <li key={group.group_chat_id}>
               <strong>{group.title}</strong>: {group.members} thành viên đã biết · {group.username_changes} đổi username ·
-              đã nhắc {group.reminded} · cần gán: {group.need_linking.map((u) => `@${u}`).join(", ") || "không có"}
+              chưa đồng bộ ({group.need_linking.length}): {group.need_linking.join(", ") || "không có"}
             </li>
           ))}
         </ul>

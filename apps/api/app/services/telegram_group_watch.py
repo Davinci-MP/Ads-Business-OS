@@ -1,4 +1,4 @@
-"""Theo dõi thành viên nhóm công ty: ghi nhận, nhắc gán Telegram, phát hiện đổi username.
+"""Theo dõi thành viên nhóm công ty: ghi nhận và phát hiện đổi username (nhắc đồng bộ ở telegram_sync).
 
 Bot API không liệt kê được thành viên: chỉ biết người đã nhắn tin hoặc có sự kiện chat_member
 (bot phải là quản trị viên nhóm). Người đã biết được làm mới bằng getChatMember.
@@ -11,7 +11,7 @@ import logging
 import re
 import time
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -25,16 +25,13 @@ from app.db import SessionLocal
 from app.models.app_setting import AppSetting
 from app.models.customer import Customer, get_customer_telegram_contacts
 from app.models.finance import AuditLog, TelegramOutbox
-from app.models.staff import StaffMember
 from app.models.team import Team
 from app.models.telegram import TelegramBotConfig, TelegramGroupMember, TelegramGroupMemberSnapshot
-from app.services.app_settings import _decrypt, _encrypt, telegram_delivery_paused
+from app.services.app_settings import _decrypt, _encrypt
 
 logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 CONFIG_KEY = "TELEGRAM_GROUP_WATCH"
-REMIND_COOLDOWN = timedelta(hours=24)
-MENTIONS_PER_MESSAGE = 20
 REFRESH_LIMIT_PER_GROUP = 300
 _CHANGE_ACTION = "TELEGRAM_USERNAME_CHANGED"
 
@@ -251,54 +248,11 @@ def _snapshot_and_compare(
     return changes
 
 
-def _remind(
-    db: Session, connector: TelegramBotConnector, group: dict[str, Any], members: list[TelegramGroupMember],
-    customers: list[Customer], internal_ids: set[str], now: datetime,
-) -> tuple[list[str], int]:
-    """Trả về (username cần gán, số người được nhắc lần này)."""
-    known_ids, known_usernames = set(), set()
-    for customer in customers:
-        for contact in get_customer_telegram_contacts(customer):
-            known_ids.add(contact["chat_id"])
-            known_usernames.add(contact["username"].lower())
-    pending, due = [], []
-    for member in members:
-        username = (member.username or "").lower()
-        if not username or username in known_usernames:
-            continue
-        if member.telegram_user_id in internal_ids or member.telegram_user_id in known_ids:
-            continue
-        customer = _match_by_name(customers, member)
-        if customer is None or ((customer.telegram_chat_id or "").strip() and (customer.telegram_username or "").strip()):
-            continue
-        pending.append(member.username)
-        if member.last_reminded_at is None or now - member.last_reminded_at >= REMIND_COOLDOWN:
-            due.append(member)
-    if not group.get("auto_remind") or telegram_delivery_paused(db):
-        return pending, 0
-    reminded = 0
-    for start in range(0, len(due), MENTIONS_PER_MESSAGE):
-        batch = due[start:start + MENTIONS_PER_MESSAGE]
-        mentions = " ".join(f"@{html.escape(m.username)}" for m in batch)
-        try:
-            # Không nêu tên khách trong nhóm.
-            connector.send_message(group["group_chat_id"], (
-                f"{mentions}\nTài khoản Telegram của anh/chị chưa được gắn vào hệ thống. "
-                "Vui lòng nhắn riêng cho bot, gõ /myid và gửi kết quả cho nhân viên hỗ trợ."
-            ))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Không gửi được tin nhắc vào nhóm %s: %s", group["group_chat_id"], type(exc).__name__)
-            break
-        for member in batch:
-            member.last_reminded_at = now
-        reminded += len(batch)
-    return pending, reminded
-
-
 def run_group_watch(
     db: Session, *, connector: Optional[TelegramBotConnector] = None, now: Optional[datetime] = None
 ) -> dict[str, Any]:
     from app.services.telegram_bot import get_configured_telegram_connector
+    from app.services.telegram_sync import label, unsynced_members
 
     groups = get_config(db)
     if not groups:
@@ -306,15 +260,13 @@ def run_group_watch(
     connector = connector or get_configured_telegram_connector(db)
     now = now or datetime.now(timezone.utc)
     customers = list(db.scalars(select(Customer).where(Customer.is_active.is_(True))))
-    internal_ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
-    internal_ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
     results = []
     for group in groups:
         group_id = group["group_chat_id"]
         _refresh_members(db, connector, group_id)
         members = _active_members(db, group_id)
         changes = _snapshot_and_compare(db, connector, group, members, customers, now)
-        pending, reminded = _remind(db, connector, group, members, customers, internal_ids, now)
+        pending = [label(m) for m in unsynced_members(db, connector, [group_id])]
         db.commit()
         results.append({
             "group_chat_id": group_id,
@@ -322,7 +274,6 @@ def run_group_watch(
             "members": len(members),
             "username_changes": changes,
             "need_linking": pending,
-            "reminded": reminded,
         })
     return {"groups": results}
 
@@ -332,10 +283,10 @@ def format_check_summary(result: dict[str, Any]) -> str:
         return f"ℹ️ {html.escape(result.get('message') or 'Không có nhóm nào.')}"
     lines = ["👥 <b>KIỂM TRA THÀNH VIÊN NHÓM</b>"]
     for group in result["groups"]:
-        pending = ", ".join(f"@{html.escape(u)}" for u in group["need_linking"][:15]) or "không có"
+        pending = ", ".join(html.escape(u) for u in group["need_linking"][:15]) or "không có"
         lines.append(
             f"\n<b>{html.escape(group['title'])}</b>: {group['members']} thành viên đã biết"
-            f" · {group['username_changes']} đổi username · đã nhắc {group['reminded']}\n• Cần gán: {pending}"
+            f" · {group['username_changes']} đổi username\n• Chưa đồng bộ ({len(group['need_linking'])}): {pending}"
         )
     return "\n".join(lines)
 

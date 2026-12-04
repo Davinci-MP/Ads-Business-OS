@@ -52,6 +52,7 @@ def build_scheduler() -> BackgroundScheduler:
     from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
     from app.services.daily_customer_report import run_daily_customer_report_job
     from app.services.telegram_group_watch import run_group_watch_job
+    from app.services.telegram_sync import run_sync_reminder_job
 
     scheduler = BackgroundScheduler(timezone=VN_TZ)
     scheduler.add_job(run_group_share_notifications, "interval", minutes=1, id="telegram_bm_share_notifications",
@@ -125,6 +126,8 @@ def build_scheduler() -> BackgroundScheduler:
         max_instances=1,
         coalesce=True,
     )
+    scheduler.add_job(run_sync_reminder_job, "interval", minutes=1, id="telegram_sync_reminder",
+                      max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(
         run_internal_sheet_daily_backup_job,
         CronTrigger(hour=23, minute=50, timezone=VN_TZ),

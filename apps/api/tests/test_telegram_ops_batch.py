@@ -245,32 +245,6 @@ def test_only_watched_groups_are_recorded(clean):
     assert "chat_member" in ALLOWED_UPDATES
 
 
-def test_unlinked_namesake_is_reminded_once_a_day(clean):
-    watch_group(clean)
-    add_customer(clean, "OPS-Hunter")
-    add_customer(clean, "OPS-Linked", telegram_chat_id="22", telegram_username="linked_user")
-    agent = TelegramBotAgent(telegram_connector=bot())
-    for user_id, name, username in [(11, "OPS Hunter", "hunter_x"), (22, "OPS Linked", "linked_user"),
-                                    (33, "Người Lạ", "stranger"), (900, "OPS Hunter", "admin_acc")]:
-        agent.process_update(clean, group_message(user_id, name, username))
-    connector = bot()
-    first = watch.run_group_watch(clean, connector=connector, now=NOON_VN)["groups"][0]
-    assert first["need_linking"] == ["hunter_x"] and first["reminded"] == 1
-    (reminder,) = connector.sent_messages
-    assert reminder["chat_id"] == GROUP and "@hunter_x" in reminder["text"] and "OPS-Hunter" not in reminder["text"]
-    assert watch.run_group_watch(clean, connector=connector, now=NOON_VN + timedelta(hours=23))["groups"][0]["reminded"] == 0
-    assert watch.run_group_watch(clean, connector=connector, now=NOON_VN + timedelta(hours=25))["groups"][0]["reminded"] == 1
-
-
-def test_auto_remind_off_sends_nothing(clean):
-    watch_group(clean, auto_remind=False)
-    add_customer(clean, "OPS-Hunter")
-    TelegramBotAgent(telegram_connector=bot()).process_update(clean, group_message(11, "OPS Hunter", "hunter_x"))
-    connector = bot()
-    result = watch.run_group_watch(clean, connector=connector, now=NOON_VN)["groups"][0]
-    assert result["need_linking"] == ["hunter_x"] and connector.sent_messages == []
-
-
 def test_username_change_is_reported_to_admin_once(clean):
     watch_group(clean, auto_remind=False)
     add_customer(clean, "OPS-Alex", telegram_chat_id="44", telegram_username="alex_old")
