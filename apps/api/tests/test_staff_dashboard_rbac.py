@@ -209,3 +209,25 @@ def test_copilot_reuses_team_scope_and_blocks_global_tools(workspace, monkeypatc
     context = ToolContext(role="staff", allowed_customer_ids=[w.customers[0].id])
     assert staff_get_vias_status(w.db, context)["status"] == "forbidden"
     assert staff_get_recent_activity_logs(w.db, context)["status"] == "forbidden"
+
+
+def test_audit_log_download_keeps_admin_access_and_recorded_history(workspace):
+    from app.core.security import log_staff_action
+    from app.models.staff import StaffAuditLog
+    w = workspace
+    entry = log_staff_action(w.db, w.staff, "STAFF_CRUD", target_bm_id="9000",
+                             target_account_ids=["1234567890"], detail='Đã sửa "Nhân viên", giữ lịch sử')
+    w.db.commit()
+    count = w.db.query(StaffAuditLog).count()
+    for role in ("OWNER", "ADMIN"):
+        w.owner.role = role; w.db.commit()
+        response = w.client.get(f"/api/v1/staff/audit-logs?staff_id={w.staff.id}", headers=headers(w.owner))
+        assert response.status_code == 200, response.text
+        row = next(item for item in response.json() if item["id"] == entry.id)
+        assert row["username"] == w.staff.username
+        assert row["role"] == "STAFF_OPS"
+        assert row["detail"] == entry.detail
+        assert row["target_account_ids"] == ["1234567890"]
+        assert row["created_at"]
+    assert w.client.get("/api/v1/staff/audit-logs", headers=headers(w.staff)).status_code == 403
+    assert w.db.query(StaffAuditLog).count() == count

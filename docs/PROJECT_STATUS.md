@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Staff: tải nhật ký CSV theo nút bấm — 2026-12-04
+
+- Component dùng chung `StaffAccessManager` của `/staff` và `/settings/staff` bỏ bảng Nhật ký thao tác, bỏ request audit-logs khỏi load/refresh dữ liệu nhân viên. Thêm nút Tải nhật ký thao tác cạnh Tải lại, có trạng thái đang tải và thông báo lỗi/thành công riêng.
+- Chỉ khi bấm nút mới gọi GET `/api/v1/staff/audit-logs`, xuất CSV UTF-8 có BOM, đủ 7 cột Thời gian/Người thực hiện/Vai trò/Hành động/Đối tượng/Trạng thái/Chi tiết. Dùng lại `csvCell` để escape dấu phẩy, xuống dòng, dấu nháy và chặn công thức Excel; thời gian hiển thị Asia/Ho_Chi_Minh. Giữ giới hạn API hiện tại là 500 sự kiện mới nhất.
+- Backend ghi `log_staff_action`, dữ liệu lịch sử và guard OWNER/ADMIN giữ nguyên. Thêm test xác nhận OWNER/ADMIN đọc được log đã ghi, Staff nhận 403 và tải log không thay đổi số bản ghi.
+- Kiểm chứng: 27 test backend Staff/auth/RBAC đạt; 21 test frontend đạt; `npm.cmd run build` đạt TypeScript và 36 routes. Chrome local với DB fixture riêng xác nhận mở trang/tải lại không gọi audit API, bấm tải gọi đúng 1 GET, file tải thực có BOM EFBBBF và đủ 7 cột; không lỗi JavaScript. Không chạy lại full backend suite cho thay đổi UI này; không dùng dữ liệu production hoặc gọi Meta/Sheets/Telegram thật.
+- Chủ dự án yêu cầu commit và push trực tiếp main trong phiên này. Script QA, file CSV mẫu và log test/build giữ ngoài Git.
+
 ## Staff Dashboard RBAC và quản lý nhân viên — 2026-12-04
 
 - Tiếp tục WIP `91e4b83` trên `codex/staff-dashboard-rbac`, tách từ `main` tại `2bda3ee`. Kiểm kê ban đầu: working tree sạch, diff main có 33 file (bao gồm AGENTS.md và Extension dist đã nằm trong commit WIP của chủ dự án).

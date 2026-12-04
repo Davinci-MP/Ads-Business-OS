@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MonoIcon } from "@/components/mono-icon";
 import { STAFF_PERMISSION_OPTIONS } from "@/lib/rbac";
+import { staffAuditCsv, type StaffAuditLog } from "@/lib/staff-audit";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const ROLES = ["OWNER", "ADMIN", "STAFF_OPS", "STAFF_SUPPORT", "ACCOUNTANT"] as const;
@@ -24,19 +25,6 @@ type Staff = {
 
 type Customer = { id: number; name: string };
 type Team = { id: number; name: string };
-type AuditLog = {
-  id: number;
-  username: string | null;
-  role: string | null;
-  action_type: string;
-  target_bm_id: string | null;
-  target_account_ids: string[] | null;
-  recipient_info: string | null;
-  status: string;
-  detail: string | null;
-  created_at: string | null;
-};
-
 type StaffDraft = {
   username: string;
   full_name: string;
@@ -88,7 +76,7 @@ export default function StaffAccessManager() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [exportingLogs, setExportingLogs] = useState(false);
   const [editing, setEditing] = useState<Staff | "new" | null>(null);
   const [draft, setDraft] = useState<StaffDraft>({ ...EMPTY_DRAFT });
   const [busy, setBusy] = useState(false);
@@ -97,15 +85,13 @@ export default function StaffAccessManager() {
   const load = useCallback(async () => {
     try {
       setBusy(true);
-      const [staffRows, customerRows, auditRows, teamRows] = await Promise.all([
+      const [staffRows, customerRows, teamRows] = await Promise.all([
         staffRequest<Staff[]>("/staff"),
         staffRequest<Customer[]>("/customers"),
-        staffRequest<AuditLog[]>("/staff/audit-logs"),
         staffRequest<{ items: Team[] }>("/teams"),
       ]);
       setStaff(staffRows);
       setCustomers(customerRows);
-      setLogs(auditRows);
       setTeams(teamRows.items);
     } catch (error) {
       setFeedback({ text: error instanceof Error ? error.message : "Không tải được dữ liệu nhân sự.", error: true });
@@ -115,6 +101,24 @@ export default function StaffAccessManager() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const downloadAuditLogs = async () => {
+    setExportingLogs(true);
+    try {
+      const logs = await staffRequest<StaffAuditLog[]>("/staff/audit-logs");
+      const url = URL.createObjectURL(new Blob([staffAuditCsv(logs)], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `nhat-ky-thao-tac-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setFeedback({ text: `Đã xuất ${logs.length} sự kiện mới nhất.` });
+    } catch (error) {
+      setFeedback({ text: error instanceof Error ? error.message : "Không tải được nhật ký thao tác.", error: true });
+    } finally {
+      setExportingLogs(false);
+    }
+  };
 
   const openEditor = (value: Staff | "new") => {
     setEditing(value);
@@ -209,7 +213,7 @@ export default function StaffAccessManager() {
       </section>
 
       <section className="panel">
-        <div className="panel-heading"><div><h2>Danh sách nhân viên</h2><p>Mọi thay đổi được lưu trực tiếp vào cơ sở dữ liệu.</p></div><button className="btn" disabled={busy} onClick={() => void load()}><MonoIcon name="refresh" width={15} />Tải lại</button></div>
+        <div className="panel-heading"><div><h2>Danh sách nhân viên</h2><p>Mọi thay đổi được lưu trực tiếp vào cơ sở dữ liệu.</p></div><div className="page-actions"><button className="btn" disabled={exportingLogs} onClick={() => void downloadAuditLogs()}>{exportingLogs ? "Đang tải nhật ký…" : "Tải nhật ký thao tác"}</button><button className="btn" disabled={busy} onClick={() => void load()}><MonoIcon name="refresh" width={15} />Tải lại</button></div></div>
         <div className="table-scroll"><table><thead><tr><th>Nhân viên</th><th>Vai trò</th><th>Khách phụ trách</th><th>Trạng thái</th><th>Đăng nhập cuối</th><th>Thao tác</th></tr></thead><tbody>
           {staff.map((row) => <tr key={row.id}>
             <td><strong>{row.full_name || row.username}</strong><small className="table-muted">{row.username} · {row.email || "Chưa có email"}</small></td>
@@ -220,14 +224,6 @@ export default function StaffAccessManager() {
             <td><div className="page-actions"><button className="btn" disabled={busy} onClick={() => openEditor(row)}><MonoIcon name="edit" width={14} />Sửa / Phân quyền</button><button className="btn" disabled={busy} onClick={() => void toggleActive(row)}>{row.is_active ? "Khóa" : "Mở khóa"}</button><button className="btn" disabled={busy} onClick={() => void revokeSessions(row)}>Đăng xuất thiết bị</button><button className="btn danger" disabled={busy} onClick={() => void remove(row)}><MonoIcon name="trash" width={14} />Xóa</button></div></td>
           </tr>)}
           {!staff.length && <tr><td colSpan={6}>{busy ? "Đang tải…" : "Chưa có nhân viên."}</td></tr>}
-        </tbody></table></div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-heading"><div><h2>Nhật ký thao tác</h2><p>500 sự kiện mới nhất từ backend.</p></div></div>
-        <div className="table-scroll"><table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>Đối tượng</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead><tbody>
-          {logs.map((log) => <tr key={log.id}><td>{log.created_at ? new Date(log.created_at).toLocaleString("vi-VN") : "—"}</td><td>{log.username || "Hệ thống"}<small className="table-muted">{log.role || "—"}</small></td><td>{log.action_type}</td><td>{log.target_bm_id || log.target_account_ids?.join(", ") || "—"}</td><td><span className={`pill ${log.status === "SUCCESS" ? "good" : "bad"}`}>{log.status}</span></td><td>{log.detail || log.recipient_info || "—"}</td></tr>)}
-          {!logs.length && <tr><td colSpan={6}>Chưa có nhật ký.</td></tr>}
         </tbody></table></div>
       </section>
 
