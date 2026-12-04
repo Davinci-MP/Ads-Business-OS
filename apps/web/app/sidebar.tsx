@@ -114,7 +114,7 @@ export function Sidebar({
             <small>KHÔNG GIAN ĐIỀU HÀNH</small>
           </span>
         </Link>
-        <nav className="flex-1 overflow-y-auto">
+        <nav className="flex-1 overflow-y-auto flex flex-col justify-start gap-5 pt-5">
           {navigationGroups
             .map((group) => ({
               ...group,
@@ -122,7 +122,7 @@ export function Sidebar({
             }))
             .filter((group) => group.items.length > 0)
             .map((group) => (
-            <div key={group.label} className="mb-2">
+            <div key={group.label} className="shrink-0">
               <div className="nav-section-label">{group.label}</div>
               {group.items.map((item) => (
                 <Link
