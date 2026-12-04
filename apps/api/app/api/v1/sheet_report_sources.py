@@ -31,7 +31,7 @@ from app.services.customer_sheets import (
 from app.services.customer_setup import SetupError, apply_setup, setup_proposals
 from app.services.link_review import build_link_review
 
-router = APIRouter(prefix="/sheets/sources", tags=["sheet-report-sources"])
+router = APIRouter(prefix="/sheets/sources", tags=["sheet-report-sources"], dependencies=[Depends(require_local_admin_or_owner)])
 
 
 class SourceCreate(BaseModel):

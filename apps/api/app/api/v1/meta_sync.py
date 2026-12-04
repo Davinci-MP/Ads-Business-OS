@@ -16,13 +16,14 @@ from sqlalchemy.orm import Session
 
 from app.connectors.meta import MetaAPIError
 from app.services.meta_tokens import build_job_connector, mock_blocked
+from app.core.local_admin import require_local_admin_or_owner
 from app.db import get_db
 from app.models import Campaign, SpendSnapshot
 from app.models.campaign import RECOGNITION_CONFIRMED, RECOGNITION_UNRECOGNIZED
 from app.models.spend import DriftRecord
 from app.services.meta_sync import run_meta_sync
 
-router = APIRouter(prefix="/meta-sync", tags=["meta-sync"])
+router = APIRouter(prefix="/meta-sync", tags=["meta-sync"], dependencies=[Depends(require_local_admin_or_owner)])
 
 _NO_TOKEN_DETAIL = (
     "Chưa có token Meta thật: trên server hãy vào Dàn VIA → Cấp quyền Facebook cho ít nhất một VIA "

@@ -41,7 +41,7 @@ def test_sync_private_commands_requires_admin_and_registers_short_menu(db, monke
     app.dependency_overrides[get_db] = lambda: db
     try:
         remote = TestClient(app, base_url="https://api.example.com", client=("203.0.113.9", 50000))
-        assert remote.post("/api/v1/telegram/commands/sync").status_code == 403
+        assert remote.post("/api/v1/telegram/commands/sync").status_code == 401
         assert calls == []
         assert TestClient(app).post("/api/v1/telegram/commands/sync").status_code == 200
     finally:

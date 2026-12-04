@@ -34,7 +34,7 @@ def test_emergency_lock_cannot_be_overridden():
 def test_financial_and_meta_admin_endpoints_reject_remote_clients():
     client = TestClient(app, client=("192.0.2.1", 1234))
     for path in ("/api/v1/meta-risk", "/api/v1/prepaid", "/api/v1/meta/accounts/billing"):
-        assert client.get(path).status_code == 403
+        assert client.get(path).status_code == 401
 
 
 def test_new_validation_errors_are_vietnamese():

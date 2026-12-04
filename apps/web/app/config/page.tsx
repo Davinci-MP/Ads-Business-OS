@@ -284,11 +284,7 @@ export default function ConfigPage() {
       setWalletMsg(null);
       setWalletError(null);
       try {
-        await fetch("/api/v1/usdt/wallet", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ auto_sync: next }),
-        });
+        await putJson("/usdt/wallet", { auto_sync: next });
         setWalletMsg(next ? "Đã BẬT tự đồng bộ." : "Đã TẮT tự đồng bộ.");
         await loadWallet();
       } catch (e) {

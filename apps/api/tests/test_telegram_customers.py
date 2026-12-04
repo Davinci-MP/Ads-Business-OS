@@ -413,14 +413,14 @@ def _owner_headers(db) -> dict:
     ("get", "/api/v1/telegram/config"),
 ])
 def test_endpoint_telegram_doc_bi_chan_voi_nguoi_la(remote, db, method, path):
-    assert getattr(remote, method)(path).status_code == 403
+    assert getattr(remote, method)(path).status_code == 401
     assert getattr(remote, method)(path, headers=_owner_headers(db)).status_code == 200
 
 
 def test_dispatch_khong_con_tin_chat_id_tu_khai(remote, db):
     # Trước đây chỉ cần biết một chat_id nằm trong whitelist là chạy được lệnh quản trị.
     res = remote.post("/api/v1/telegram/dispatch", json={"command": "/khoatk act_1", "chat_id": STAFF_CHAT, "actor": "ke_xau"})
-    assert res.status_code == 403
+    assert res.status_code == 401
     ok = remote.post("/api/v1/telegram/dispatch", json={"command": "/help", "actor": "owner"}, headers=_owner_headers(db))
     assert ok.status_code == 200
 
@@ -441,8 +441,8 @@ def test_delivery_pause_requires_admin_and_webhook_does_not_replay(remote, db, m
     _customer(db, "Khach tam ngung", chat)
     update = _update(chat, "/tk")
 
-    assert remote.get(delivery).status_code == 403
-    assert remote.put(delivery, json={"paused": True}).status_code == 403
+    assert remote.get(delivery).status_code == 401
+    assert remote.put(delivery, json={"paused": True}).status_code == 401
     assert remote.get(delivery, headers=headers).json() == {"paused": False}
     assert remote.put(delivery, headers=headers, json={"paused": True}).json() == {"paused": True}
     assert remote.get(delivery, headers=headers).json() == {"paused": True}

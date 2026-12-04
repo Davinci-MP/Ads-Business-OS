@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.local_admin import require_bridge_token, require_local_admin, require_local_admin_or_owner
+from app.core.access import authorized_client_key
+from app.core.local_admin import require_bridge_token, require_local_admin_or_owner
 from app.db import get_db
 from app.models.customer import Customer, utcnow
 from app.models.extension_remote import (
@@ -1182,6 +1183,7 @@ class CreateClientKeyRequest(BaseModel):
     client_id: Optional[int] = None
     client_name: str = Field(..., min_length=1)
     api_key: Optional[str] = None
+    is_internal: bool = False
 
 
 @router.get("/extension-client-keys")
@@ -1195,6 +1197,7 @@ def list_extension_client_keys(db: Session = Depends(get_db)) -> list[dict[str, 
             "client_name": k.client_name,
             "api_key": k.api_key,
             "is_active": k.is_active,
+            "is_internal": k.is_internal,
             "last_seen_at": k.last_seen_at.isoformat() if k.last_seen_at else None,
             "created_at": k.created_at.isoformat() if k.created_at else None,
         }
@@ -1208,12 +1211,15 @@ def create_extension_client_key(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Tạo mới mã Binding Key Extension (VD: ADSOS-CLI-A1B2C3D4) để giao cho khách hàng."""
+    if req.is_internal and req.client_id is not None:
+        raise HTTPException(422, "Khóa nội bộ không gắn với một khách hàng.")
     key_str = req.api_key.strip() if req.api_key else f"ADSOS-CLI-{secrets.token_hex(4).upper()}"
     new_key = ExtensionClientKey(
         client_id=req.client_id,
         client_name=req.client_name.strip(),
         api_key=key_str,
         is_active=True,
+        is_internal=req.is_internal,
     )
     db.add(new_key)
     db.commit()
@@ -1224,6 +1230,7 @@ def create_extension_client_key(
         "client_name": new_key.client_name,
         "api_key": new_key.api_key,
         "is_active": new_key.is_active,
+        "is_internal": new_key.is_internal,
         "created_at": new_key.created_at.isoformat() if new_key.created_at else None,
     }
 
@@ -1705,11 +1712,20 @@ def complete_remote_command(
 
 @router.get("/customer-spend-summary")
 def get_customer_spend_summary(
+    request: Request,
     customer_id: Optional[int] = Query(None, description="Lọc theo mã khách hàng cụ thể"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Tính toán bảng kê đối soát chi tiêu cho từng khách hàng theo quy tắc 4% phí dịch vụ.
     Tổng phải thanh toán = Chi tiêu Meta + Phí dịch vụ (4% hoặc theo tỷ lệ riêng của khách)."""
+    # Bearer (đã được guard xác nhận là admin) thắng; còn lại, khóa khách chỉ thấy đúng khách của nó.
+    client_key = None if request.headers.get("authorization") else authorized_client_key(request, db)
+    if client_key is not None and not client_key.is_internal:
+        if client_key.client_id is None:
+            raise HTTPException(403, "Client Key chưa gắn khách hàng nên không xem được đối soát.")
+        if customer_id is not None and customer_id != client_key.client_id:
+            raise HTTPException(403, "Client Key không được xem dữ liệu của khách hàng khác.")
+        customer_id = client_key.client_id
     customers_query = select(Customer).order_by(Customer.id.asc())
     if customer_id:
         customers_query = customers_query.where(Customer.id == customer_id)

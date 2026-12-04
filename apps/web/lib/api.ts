@@ -1,7 +1,7 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 export const SHEETS_REPORT_WORKBOOK_KEY = "adsos.sheets.report.workbook";
 
-async function apiFetch(url: string, options: RequestInit): Promise<Response> {
+export async function apiFetch(url: string, options: RequestInit): Promise<Response> {
   const headers = new Headers(options.headers);
   if (typeof window !== "undefined") {
     const token = localStorage.getItem("adsos_auth_token");
@@ -2205,6 +2205,7 @@ export type ExtensionClientKeyItem = {
   client_name: string;
   api_key: string;
   is_active: boolean;
+  is_internal: boolean;
   last_seen_at: string | null;
   created_at: string;
 };
@@ -2235,8 +2236,16 @@ export type ExtensionRemoteTaskItem = {
   created_at: string;
 };
 
-export function getExtensionDownloadUrl(): string {
-  return `${API_BASE}/api/v1/vias/download-extension`;
+export async function downloadExtensionZip(): Promise<void> {
+  // Thẻ <a href> không gửi được Bearer nên phải tải qua fetch.
+  const response = await apiFetch(`${API_BASE}/api/v1/vias/download-extension`, { cache: "no-store" });
+  if (!response.ok) throw await apiFailure(response);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "metaos-extension.zip";
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function listExtensionClientKeys(): Promise<ExtensionClientKeyItem[]> {
@@ -2247,6 +2256,7 @@ export async function createExtensionClientKey(body: {
   client_name: string;
   client_id?: number | null;
   api_key?: string;
+  is_internal?: boolean;
 }): Promise<ExtensionClientKeyItem> {
   return postJson<ExtensionClientKeyItem>("/vias/extension-client-keys", body);
 }

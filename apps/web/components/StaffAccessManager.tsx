@@ -172,10 +172,11 @@ export default function StaffAccessManager({ accessRequest, onSaved }: {
   const linkingProfile = !!selectedProfile && (editing === "new" || !editing?.crm_staff_id);
 
   const selectExistingAccount = (accountId: number) => {
+    if (!selectedProfile) return;
     const account = staff.find((row) => row.id === accountId);
     setEditing(account || "new");
-    setDraft({ ...toDraft(account), crm_staff_id: selectedProfile!.id, create_crm_profile: false,
-      full_name: selectedProfile!.name, assigned_customer_ids: selectedProfile!.assigned_customer_ids, team_ids: selectedProfile!.team_ids });
+    setDraft({ ...toDraft(account), crm_staff_id: selectedProfile.id, create_crm_profile: false,
+      full_name: selectedProfile.name, assigned_customer_ids: selectedProfile.assigned_customer_ids, team_ids: selectedProfile.team_ids });
   };
 
   const save = async (event: React.FormEvent) => {
@@ -186,7 +187,7 @@ export default function StaffAccessManager({ accessRequest, onSaved }: {
         await staffRequest<Staff>("/staff", { method: "POST", body: JSON.stringify(draft) });
         setFeedback({ text: "Đã tạo nhân viên và lưu phân quyền." });
       } else if (editing) {
-        const payload = { ...draft, username: undefined, password: draft.password || undefined };
+        const payload = { ...draft, username: undefined, password: draft.password || undefined, crm_staff_id: draft.crm_staff_id ?? undefined };
         await staffRequest<Staff>(`/staff/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
         setFeedback({ text: "Đã lưu vai trò, khách hàng phụ trách và thông tin nhân viên." });
       }

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  apiFetch,
   API_BASE,
   bulkAssignAccountsCustomer,
   fetchJson,
@@ -678,7 +679,7 @@ export default function AccountsPage() {
               onClick={async () => {
                 try {
                   setBusy(true);
-                  const res = await fetch(`${API_BASE}/api/v1/customers`, {
+                  const res = await apiFetch(`${API_BASE}/api/v1/customers`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -733,7 +734,7 @@ export default function AccountsPage() {
               onClick={async () => {
                 try {
                   setBusy(true);
-                  const res = await fetch(`${API_BASE}/api/v1/ad-accounts`, {
+                  const res = await apiFetch(`${API_BASE}/api/v1/ad-accounts`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({

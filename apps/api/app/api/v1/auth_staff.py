@@ -105,19 +105,43 @@ def _validate_permissions(permissions: list[str]) -> list[str]:
 
 
 def _sync_account_crm(db: Session, user: StaffUser, payload: StaffCreateRequest | StaffUpdateRequest) -> int | None:
+    """crm_staff_id: không gửi = giữ nguyên; null (PATCH) = gỡ liên kết; ID khác = chuyển hồ sơ."""
+    fields = payload.model_fields_set
     existing = db.scalars(select(StaffMember).where(StaffMember.user_id == user.id)).all()
-    if len(existing) > 1:
-        raise ValueError("Tài khoản đã liên kết nhiều hồ sơ CRM; cần gỡ liên kết trùng trước khi sửa quyền.")
-    member = existing[0] if existing else None
-    new_link = False
+    target = None
     if payload.crm_staff_id is not None:
         target = db.get(StaffMember, payload.crm_staff_id)
         if target is None:
             raise HTTPException(404, "Không tìm thấy nhân viên CRM.")
-        new_link = member is None
+    unlink = isinstance(payload, StaffUpdateRequest) and "crm_staff_id" in fields and target is None
+    if len(existing) > 1 and target is None and not unlink:
+        raise ValueError("Tài khoản đã liên kết nhiều hồ sơ CRM; cần gỡ liên kết trùng trước khi sửa quyền.")
+
+    new_link = target is not None and target.user_id != user.id
+    was_linked = bool(existing)
+    if unlink or target is not None:
+        staff_crm.lock_login_account(db, user.id)
+        for old in existing:
+            if target is None or old.id != target.id:
+                old.user_id = None
+        db.flush()
+    if unlink:
+        # Phạm vi cũ thuộc về hồ sơ CRM vừa gỡ; chỉ giữ những gì request gửi tường minh.
+        if "assigned_customer_ids" not in fields:
+            user.assigned_customer_ids = []
+        if "team_ids" not in fields:
+            user.team_ids = []
+        if was_linked:
+            staff_crm.sync_staff_telegram_scope(db)
+        return None
+
+    member = target or (existing[0] if existing else None)
+    if target is not None:
         staff_crm.bind_login_account(db, target, user)
-        member = target
-    elif isinstance(payload, StaffCreateRequest) and payload.create_crm_profile:
+        # Liên kết lần đầu: không xóa trắng phạm vi login. Chuyển hồ sơ: theo hồ sơ mới.
+        if new_link and not was_linked and not fields & {"assigned_customer_ids", "team_ids"}:
+            staff_crm.adopt_login_access(db, target, user)
+    elif member is None and isinstance(payload, StaffCreateRequest) and payload.create_crm_profile:
         member = StaffMember(name=user.full_name, status="ACTIVE")
         db.add(member); db.flush()
         staff_crm.bind_login_account(db, member, user)

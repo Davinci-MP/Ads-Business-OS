@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from typing import Any
@@ -14,10 +15,19 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.access import (
+    CLIENT_KEY_ROUTES,
+    PUBLIC_ROUTES,
+    SELF_AUTHENTICATED_ROUTES,
+    is_local_bypass,
+    route_matches,
+    authorized_client_key,
+)
 from app.core.config import settings
 from app.db import get_db
 from app.models.staff import StaffAuditLog, StaffUser, hash_password, verify_password
 
+logger = logging.getLogger(__name__)
 _bearer = HTTPBearer(auto_error=False)
 _local_signing_key = secrets.token_bytes(32)
 _cached_db_signing_key: bytes | None = None
@@ -64,8 +74,17 @@ def _load_or_create_db_signing_key(db: Session | None = None) -> bytes:
         finally:
             if own_session:
                 session.close()
-    except Exception:
-        return _local_signing_key
+    except Exception as exc:
+        if settings.app_env != "local":
+            # Key ngẫu nhiên sẽ làm token vô hiệu giữa các process/lần khởi động: từ chối rõ ràng.
+            logger.error("Không nạp được khóa ký phiên từ DB; hãy đặt ADSOS_STAFF_AUTH_SECRET.", exc_info=True)
+            raise HTTPException(503, "Máy chủ chưa sẵn sàng xác thực. Liên hệ quản trị viên.") from exc
+        logger.warning(
+            "Dùng khóa ký tạm cho process này (token mất hiệu lực khi khởi động lại). Đặt ADSOS_STAFF_AUTH_SECRET.",
+            exc_info=True,
+        )
+        _cached_db_signing_key = _local_signing_key
+        return _cached_db_signing_key
 
 
 def _signing_key() -> bytes:
@@ -210,21 +229,41 @@ def resolve_staff_scope(db: Session, user: StaffUser) -> dict[str, Any]:
     }
 
 
+def _valid_telegram_admin_token(request: Request) -> bool:
+    supplied = request.headers.get("x-admin-token") or request.headers.get("x-adsos-admin-token") or ""
+    expected = settings.exchange_admin_token
+    return (
+        request.scope["path"].startswith("/api/v1/telegram/")
+        and len(expected) >= 16
+        and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+    )
+
+
 def authorize_staff_route(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: Session = Depends(get_db),
 ) -> None:
-    """Staff may only use endpoints that enforce their customer scope."""
-    if credentials is None:
-        return  # Existing login, portal, local-admin and extension guards still apply.
-    path = request.url.path.removeprefix("/api/v1")
-    # Extension Bearer keys have their own verifier and cannot authenticate as staff.
-    if path.startswith(("/bridge/", "/ext/")):
+    """Mặc định từ chối. Ngoại lệ phải khai tường minh trong app.core.access."""
+    if route_matches(request, PUBLIC_ROUTES) or route_matches(request, SELF_AUTHENTICATED_ROUTES):
         return
+    # Có Bearer thì xét theo nhân sự; header Client Key đi kèm bị bỏ qua.
+    if credentials is None and route_matches(request, CLIENT_KEY_ROUTES) and authorized_client_key(request, db):
+        return
+    if _valid_telegram_admin_token(request):
+        return
+    if credentials is None:
+        if is_local_bypass(request):
+            return  # Guard riêng của từng route vẫn chạy tiếp.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bạn chưa đăng nhập.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     staff = get_current_staff(credentials, db)
     if is_admin_staff(staff):
         return
+    path = request.scope["path"].removeprefix("/api/v1")
     read_paths = {
         "/auth/me", "/dashboard/overview", "/dashboard/operational",
         "/dashboard/accounts", "/customers", "/preferences/ui", "/preferences/monthly-rates",

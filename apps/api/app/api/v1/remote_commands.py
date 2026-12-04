@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import secrets
 from html import escape
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,9 +23,11 @@ from app.services.remote_commands import (
     serialize_command,
 )
 from app.services.telegram_bot import get_configured_telegram_connector
+from app.core.access import authorized_client_key
 from app.core.local_admin import require_local_admin_or_owner
 
 router = APIRouter(prefix="/remote-commands", tags=["remote-commands"])
+_optional_bearer = HTTPBearer(auto_error=False)
 
 
 class CommandStatusRequest(BaseModel):
@@ -35,36 +36,18 @@ class CommandStatusRequest(BaseModel):
     result_log: str | None = Field(default=None, max_length=4000)
 
 
-def _is_local(request: Request) -> bool:
-    if not request.client or request.client.host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-        return False
-    origin = request.headers.get("origin")
-    if not origin:
-        return True
-    parsed = urlsplit(origin)
-    return parsed.scheme == "chrome-extension" or parsed.hostname in {"127.0.0.1", "::1", "localhost"}
-
-
-def require_local_queue_admin(request: Request) -> None:
-    if not _is_local(request):
-        raise HTTPException(status_code=403, detail="Hàng đợi lệnh chỉ được quản trị từ máy local.")
-
-
 def require_extension_or_local(
     request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
     db: Session = Depends(get_db),
 ) -> ExtensionClientKey | None:
-    if _is_local(request):
-        return None
-    supplied = (request.headers.get("x-adsos-client-key") or "").strip()
-    if supplied:
-        active_keys = db.scalars(
-            select(ExtensionClientKey).where(ExtensionClientKey.is_active.is_(True))
-        ).all()
-        for client_key in active_keys:
-            if secrets.compare_digest(supplied, client_key.api_key):
-                return client_key
-    raise HTTPException(status_code=403, detail="Client Key của Extension không hợp lệ.")
+    """Trả về Client Key (để giới hạn theo khách) hoặc None khi người gọi là admin."""
+    if credentials is None:
+        client_key = authorized_client_key(request, db)
+        if client_key is not None:
+            return client_key
+    require_local_admin_or_owner(request, credentials, db)
+    return None
 
 
 @router.get("", dependencies=[Depends(require_local_admin_or_owner)])
@@ -164,7 +147,7 @@ def report_command_status(
     return {"success": True, "command": serialize_command(command)}
 
 
-@router.post("/{command_id}/cancel", dependencies=[Depends(require_local_queue_admin)])
+@router.post("/{command_id}/cancel", dependencies=[Depends(require_local_admin_or_owner)])
 def cancel_remote_command(command_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         command = cancel_pending(db, command_id)

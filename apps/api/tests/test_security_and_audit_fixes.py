@@ -66,7 +66,7 @@ def test_telegram_config_endpoint_admin_guard(client, monkeypatch):
     # 1. Non-local / unauthorized access bị từ chối 403
     unauth_client = TestClient(app, base_url="http://remote.hacker.com")
     res_unauth = unauth_client.get("/api/v1/telegram/config", headers={"host": "remote.hacker.com", "origin": "http://evil.com"})
-    assert res_unauth.status_code == 403
+    assert res_unauth.status_code == 401
 
     # 2. Local admin access thành công
     res_auth = client.get("/api/v1/telegram/config")
@@ -83,7 +83,7 @@ def test_telegram_dispatch_requires_valid_chat_id_or_admin(client):
         json={"command": "/status", "actor": "stranger"},
         headers={"host": "external.domain.com", "origin": "http://stranger.com"},
     )
-    assert res_no_chat.status_code == 403
+    assert res_no_chat.status_code == 401
 
     # 2. Caller gửi chat_id lạ không nằm trong whitelist -> 403
     res_unwhitelisted = client.post(

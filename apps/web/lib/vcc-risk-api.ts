@@ -2,6 +2,8 @@
  * Client API kết nối Động cơ Quản trị Rủi ro Thẻ VCC PingPong và Meta Ad Accounts
  */
 
+import { apiFetch } from "./api";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export interface VccRiskCard {
@@ -67,13 +69,13 @@ export interface VccTransactionItem {
 }
 
 export async function getVccRiskOverview(): Promise<VccRiskOverview> {
-  const res = await fetch(`${API_URL}/api/v1/vcc-risk/overview`, { cache: "no-store" });
+  const res = await apiFetch(`${API_URL}/api/v1/vcc-risk/overview`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Lỗi tải dữ liệu rủi ro VCC: ${res.statusText}`);
   return res.json();
 }
 
 export async function syncVccRisk(): Promise<VccRiskOverview> {
-  const res = await fetch(`${API_URL}/api/v1/vcc-risk/sync`, {
+  const res = await apiFetch(`${API_URL}/api/v1/vcc-risk/sync`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     cache: "no-store",
@@ -83,7 +85,7 @@ export async function syncVccRisk(): Promise<VccRiskOverview> {
 }
 
 export async function updateVccCardThreshold(cardId: string, threshold: number): Promise<{ ok: boolean; message: string }> {
-  const res = await fetch(`${API_URL}/api/v1/vcc-risk/cards/${encodeURIComponent(cardId)}/threshold`, {
+  const res = await apiFetch(`${API_URL}/api/v1/vcc-risk/cards/${encodeURIComponent(cardId)}/threshold`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ threshold }),
@@ -94,7 +96,7 @@ export async function updateVccCardThreshold(cardId: string, threshold: number):
 }
 
 export async function getVccCardTransactions(cardId: string, limit: number = 50): Promise<VccTransactionItem[]> {
-  const res = await fetch(`${API_URL}/api/v1/vcc-risk/cards/${encodeURIComponent(cardId)}/transactions?limit=${limit}`, {
+  const res = await apiFetch(`${API_URL}/api/v1/vcc-risk/cards/${encodeURIComponent(cardId)}/transactions?limit=${limit}`, {
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`Lỗi tải lịch sử giao dịch thẻ: ${res.statusText}`);

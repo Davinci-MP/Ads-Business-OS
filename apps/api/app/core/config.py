@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     staff_auth_secret: str = ""
     staff_access_token_expires_minutes: int = 43200
     staff_seed_default_owner: bool = True
+    # Dev: cho request loopback không token qua guard quản trị. Vô hiệu khi APP_ENV khác "local".
+    local_admin_bypass: bool = False
     meta_access_token: str = ""
     meta_token_map: str = ""
     # Phiên bản Marketing API mặc định — S16 (v21.0 đã hết hạn hỗ trợ; v26.0 đang hỗ trợ)

@@ -99,6 +99,31 @@ def sync_crm_access_from_login(session: Session, user: StaffUser, *, customer_id
     session.flush()
 
 
+def adopt_login_access(session: Session, member: StaffMember, user: StaffUser) -> None:
+    """Khi vừa liên kết: hồ sơ CRM chưa có phạm vi thì nhận phạm vi đang có của tài khoản login.
+
+    Hồ sơ đã có phạm vi thì CRM là nguồn quyền duy nhất. Gọi sau bind_login_account.
+    """
+    has_grant = session.scalar(select(StaffCustomerAssignment.id).where(
+        StaffCustomerAssignment.staff_id == member.id, StaffCustomerAssignment.is_active.is_(True),
+    ).limit(1)) or session.scalar(select(StaffTeamAssignment.id).where(
+        StaffTeamAssignment.staff_id == member.id, StaffTeamAssignment.is_active.is_(True),
+        StaffTeamAssignment.manage_full_team.is_(True),
+    ).limit(1))
+    if has_grant:
+        return
+    customer_ids = sorted({int(cid) for cid in (user.assigned_customer_ids or [])})
+    team_ids = sorted({int(tid) for tid in (user.team_ids or [])})
+    for model, ids, label in ((Customer, customer_ids, "khách hàng"), (Team, team_ids, "Team")):
+        missing = sorted(set(ids) - set(session.scalars(select(model.id).where(model.id.in_(ids)))))
+        if missing:
+            raise ValueError(
+                f"Tài khoản đang giữ {label} không còn tồn tại: {', '.join(map(str, missing))}. "
+                "Sửa phân quyền tài khoản trước khi liên kết."
+            )
+    sync_crm_access_from_login(session, user, customer_ids=customer_ids, team_ids=team_ids)
+
+
 def sync_linked_login_access(session: Session) -> None:
     grouped: dict[int, list[dict[str, Any]]] = {}
     for profile in staff_access_profiles(session):

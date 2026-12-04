@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import hmac
 import secrets
 from datetime import timedelta
 from typing import Any
@@ -31,7 +32,8 @@ def find_active_client_key(db: Session, supplied: str | None) -> ExtensionClient
     if not key:
         return None
     rows = db.scalars(select(ExtensionClientKey).where(ExtensionClientKey.is_active.is_(True))).all()
-    return next((row for row in rows if secrets.compare_digest(key, row.api_key)), None)
+    supplied_bytes = key.encode("utf-8")  # compare_digest từ chối str ngoài ASCII
+    return next((row for row in rows if hmac.compare_digest(supplied_bytes, row.api_key.encode("utf-8"))), None)
 
 
 def serialize_share(row: ExtensionReportShare) -> dict[str, Any]:

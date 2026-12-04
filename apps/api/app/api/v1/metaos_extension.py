@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app.core.access import is_local_bypass
 from app.core.config import settings
 from app.core.meta_write import require_meta_write
 from app.db import get_db
@@ -38,17 +38,6 @@ router = APIRouter(tags=["metaOs Extension"])
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static" / "metaos"
 
 
-def _is_local(request: Request) -> bool:
-    host = request.client.host if request.client else ""
-    origin = request.headers.get("origin") or ""
-    if host in {"127.0.0.1", "::1", "localhost", "testclient"}:
-        return True
-    if origin:
-        parsed = urlsplit(origin)
-        return parsed.scheme == "chrome-extension" or parsed.hostname in {"127.0.0.1", "::1", "localhost"}
-    return False
-
-
 def _base_url(request: Request) -> str:
     configured = settings.extension_public_base_url.strip().rstrip("/")
     return configured or str(request.base_url).rstrip("/")
@@ -58,7 +47,7 @@ def _require_client_key(request: Request, db: Session, supplied: str | None):
     key = find_active_client_key(db, supplied or request.headers.get("x-adsos-client-key"))
     if supplied and key is None:
         raise HTTPException(status_code=403, detail="Client Key của extension không hợp lệ.")
-    if key is None and not _is_local(request):
+    if key is None and not is_local_bypass(request):
         raise HTTPException(status_code=403, detail="Extension cần Client Key hợp lệ.")
     return key
 
@@ -139,7 +128,7 @@ def tenant_status(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     client_key = find_active_client_key(db, key)
-    active = client_key is not None or (not key and _is_local(request))
+    active = client_key is not None or (not key and is_local_bypass(request))
     return {"active": active, "apiBase": _base_url(request), "brand": "metaOs"}
 
 

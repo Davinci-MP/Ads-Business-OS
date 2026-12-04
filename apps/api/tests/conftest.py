@@ -41,6 +41,13 @@ def _no_via_meta_tokens(monkeypatch):
     monkeypatch.setattr(meta_tokens, "via_token_sources", lambda session: ({}, []))
 
 
+@pytest.fixture(autouse=True)
+def _local_admin_bypass(monkeypatch):
+    """Bộ test cũ gọi API như máy dev không đăng nhập. Test default-deny tự tắt cờ này."""
+    monkeypatch.setattr(settings, "local_admin_bypass", True)
+    monkeypatch.setattr(settings, "app_env", "local")
+
+
 def datetime_utc(year, month, day, hour=0, minute=0):
     return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
 

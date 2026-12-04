@@ -13,7 +13,7 @@ import { MetaReviewWorkspace } from "../../components/workspace/MetaReviewWorksp
 import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, type WorkspaceSettings, type WorkspaceView } from "../../components/workspace/types";
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
-import { API_BASE, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
+import { API_BASE, apiFetch, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
 import { OfficialAccountAction } from "./OfficialAccountAction";
@@ -740,7 +740,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         const batch = chunks[idx];
         const isLastBatch = idx === chunks.length - 1;
         setSyncProgress(`Đang đồng bộ ${Math.min(syncedCount + batch.length, allAccs.length)}/${allAccs.length} TKQC...`);
-        const res = await fetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
+        const res = await apiFetch(`${API_BASE}/api/v1/vias/bridge-sync`, {
           method: "POST",
           headers: authHeaders,
           body: JSON.stringify({
@@ -883,7 +883,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           const jwt = window.localStorage.getItem("adsos_auth_token");
           if (jwt) headers.Authorization = `Bearer ${jwt}`;
         }
-        const res = await fetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
+        const res = await apiFetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -914,7 +914,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       setScanning(true);
       setNotice(null);
       try {
-        const res = await fetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
+        const res = await apiFetch(`${API_BASE}/api/v1/adscheck/bridge-fallback-scan`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1331,7 +1331,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                     const bRes = await bridge.updateSpendCap(spendCapTarget.act_id, val, spendCapTarget.currency || "USD", manualFbToken.trim() || undefined);
                     if (!bRes.ok) throw new Error(bRes.error || "Không cập nhật được Spend Cap.");
                   } else {
-                    const res = await fetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
+                    const res = await apiFetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json", ...(extKey ? { "X-Extension-Key": extKey } : {}) },
                       body: JSON.stringify({ spend_cap: val, source_mode: engineMode }),
@@ -1541,7 +1541,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                     const jwt = window.localStorage.getItem("adsos_auth_token");
                     if (jwt) headers.Authorization = `Bearer ${jwt}`;
                   }
-                  await fetch(`${API_BASE}/api/v1/adscheck/bridge-spend-cap`, {
+                  await apiFetch(`${API_BASE}/api/v1/adscheck/bridge-spend-cap`, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({
@@ -1552,7 +1552,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                     }),
                   }).catch(() => {});
                 } else if (isExt && extKey) {
-                  const res = await fetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
+                  const res = await apiFetch(`${API_BASE}/api/v1/adscheck/accounts/${encodeURIComponent(spendCapTarget.act_id)}/spend-cap`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json", "X-Extension-Key": extKey },
                     body: JSON.stringify({

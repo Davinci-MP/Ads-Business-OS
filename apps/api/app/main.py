@@ -82,7 +82,16 @@ async def lifespan(_: FastAPI):
         stop_scheduler()
 
 
-app = FastAPI(title="Ads Business OS API", lifespan=lifespan, dependencies=[Depends(authorize_staff_route)])
+# Tài liệu API (/docs, /redoc, /openapi.json) không đi qua dependency xác thực nên chỉ bật ở máy local.
+_docs_enabled = settings.app_env == "local"
+app = FastAPI(
+    title="Ads Business OS API",
+    lifespan=lifespan,
+    dependencies=[Depends(authorize_staff_route)],
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
+)
 app.mount(
     "/metaos-assets",
     StaticFiles(directory=Path(__file__).resolve().parent / "static" / "metaos"),
@@ -126,7 +135,7 @@ def root() -> dict:
         "service": "Ads Business OS API",
         "status": "online",
         "app_env": settings.app_env,
-        "docs_url": "/docs",
+        "docs_url": app.docs_url,
         "health_url": "/health",
         "web_crm_url": "http://localhost:3000",
         "message": "Backend API đang hoạt động bình thường. Để truy cập giao diện Web CRM, vui lòng mở http://localhost:3000.",

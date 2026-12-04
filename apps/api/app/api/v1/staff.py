@@ -96,11 +96,18 @@ def _link_user(db: Session, member: StaffMember, user_id: int) -> None:
     if user is None:
         db.rollback()
         raise HTTPException(404, "Không tìm thấy tài khoản đăng nhập.")
+    newly_linked = member.user_id != user_id
     try:
         service.bind_login_account(db, member, user)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(409, str(exc)) from exc
+    if newly_linked:
+        try:
+            service.adopt_login_access(db, member, user)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(422, str(exc)) from exc
 
 
 def _member_for_edit(db: Session, staff_id: int) -> StaffMember:
@@ -130,8 +137,6 @@ def create_staff(payload: StaffCreate, db: Session = Depends(get_db)) -> dict[st
     db.flush()
     if payload.user_id is not None:
         _link_user(db, member, payload.user_id)
-        user = db.get(StaffUser, payload.user_id)
-        service.sync_crm_access_from_login(db, user, customer_ids=user.assigned_customer_ids or [], team_ids=user.team_ids or [])
         db.flush()
     service.sync_staff_telegram_scope(db)
     db.commit()

@@ -6,7 +6,7 @@ import {
   createExtensionClientKey,
   deleteExtensionClientKey,
   ExtensionClientKeyItem,
-  getExtensionDownloadUrl,
+  downloadExtensionZip,
   listExtensionClientKeys,
 } from "@/lib/api";
 
@@ -22,6 +22,7 @@ export default function ExtensionManagerModal({
   const [keys, setKeys] = useState<ExtensionClientKeyItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [newClientName, setNewClientName] = useState("");
+  const [newKeyInternal, setNewKeyInternal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -56,8 +57,10 @@ export default function ExtensionManagerModal({
     try {
       await createExtensionClientKey({
         client_name: newClientName.trim(),
+        is_internal: newKeyInternal,
       });
       setNewClientName("");
+      setNewKeyInternal(false);
       await loadKeys();
     } catch (err: unknown) {
       setErrorMsg((err instanceof Error ? err.message : "") || "Tạo Client Key thất bại.");
@@ -133,13 +136,17 @@ export default function ExtensionManagerModal({
               <p className="text-xs text-slate-400 leading-relaxed">
                 Đóng gói toàn bộ mã nguồn Manifest V3 thành file zip. Gửi file này cho nhân viên hoặc khách hàng để cài trực tiếp vào Chrome.
               </p>
-              <a
-                href={getExtensionDownloadUrl()}
-                download="metaos-extension.zip"
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  downloadExtensionZip().catch((error: unknown) =>
+                    setErrorMsg(error instanceof Error ? error.message : "Không tải được gói Extension."));
+                }}
                 className="inline-flex items-center justify-center gap-2 w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-emerald-950/50 hover:bg-emerald-500 transition-colors"
               >
                 <span></span> Tải Gói Cài Đặt (.zip) Ngay
-              </a>
+              </button>
             </div>
 
             <div className="rounded-xl border border-indigo-500/20 bg-[#eef4ff] p-4 space-y-3">
@@ -187,6 +194,10 @@ export default function ExtensionManagerModal({
                   onChange={(e) => setNewClientName(e.target.value)}
                   className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
+                <label className="flex items-center gap-1.5 text-xs text-slate-400 shrink-0" title="Khóa nội bộ được đồng bộ phiên VIA và nhận lệnh. Không phát cho khách.">
+                  <input type="checkbox" checked={newKeyInternal} onChange={(e) => setNewKeyInternal(e.target.checked)} />
+                  Khóa nội bộ
+                </label>
                 <button
                   type="submit"
                   disabled={creating || !newClientName.trim()}
@@ -224,7 +235,7 @@ export default function ExtensionManagerModal({
                   ) : (
                     keys.map((k) => (
                       <tr key={k.id} className="hover:bg-slate-800/30 transition-colors">
-                        <td className="p-3 font-medium text-white">{k.client_name}</td>
+                        <td className="p-3 font-medium text-white">{k.client_name}{k.is_internal ? " (nội bộ)" : ""}</td>
                         <td className="p-3">
                           <span className="font-mono bg-slate-950 border border-slate-800 px-2 py-0.5 rounded text-amber-300 select-all">
                             {k.api_key}
