@@ -3,7 +3,8 @@ export type StaffPermission =
   | "can_revoke_bm"
   | "can_sync_sheets"
   | "can_auto_set_camp"
-  | "can_view_finance";
+  | "can_view_finance"
+  | "can_send_telegram";
 
 export type AuthUser = {
   id: number;
@@ -27,6 +28,7 @@ export const STAFF_PERMISSION_OPTIONS: Array<{ key: StaffPermission; label: stri
   { key: "can_sync_sheets", label: "Số liệu & Sheet" },
   { key: "can_auto_set_camp", label: "Auto Set Camp" },
   { key: "can_view_finance", label: "Tài chính" },
+  { key: "can_send_telegram", label: "Gửi Telegram" },
 ];
 
 export function readStoredAuthUser(): AuthUser | null {
@@ -68,6 +70,7 @@ export function canAccessPath(user: AuthUser | null | undefined, pathname: strin
   ) {
     return true;
   }
+  if (pathname === "/telegram") return hasUserPermission(user, "can_send_telegram");
   if (
     pathname.startsWith("/config") ||
     pathname.startsWith("/staff") ||

@@ -188,6 +188,38 @@ def _send_or_queue(
         )
 
 
+def build_topup_reminder_message(
+    customer_name: str, title: str, remaining: Decimal, pay_cfg: dict[str, Any]
+) -> str:
+    """Nội dung nhắc nạp gửi cho khách: dùng chung cho cron cảnh báo và gửi tay."""
+    payment_lines: list[str] = []
+    if pay_cfg.get("usdt_trc20_address"):
+        payment_lines.append(
+            f"1️⃣ <b>USDT (TRC20)</b>: <code>{html.escape(pay_cfg['usdt_trc20_address'])}</code>"
+        )
+    if pay_cfg.get("bank_account_number") or pay_cfg.get("bank_name"):
+        bank_parts = []
+        if pay_cfg.get("bank_name"):
+            bank_parts.append(html.escape(pay_cfg["bank_name"]))
+        if pay_cfg.get("bank_account_number"):
+            bank_parts.append(f"STK: <code>{html.escape(pay_cfg['bank_account_number'])}</code>")
+        if pay_cfg.get("bank_account_holder"):
+            bank_parts.append(f"Chủ TK: {html.escape(pay_cfg['bank_account_holder'])}")
+        if pay_cfg.get("bank_transfer_note"):
+            bank_parts.append(f"Nội dung: <code>{html.escape(pay_cfg['bank_transfer_note'])}</code>")
+        payment_lines.append("2️⃣ <b>Ngân hàng</b>: " + " · ".join(bank_parts))
+
+    message = (
+        f"<b>{title}</b>\n"
+        f"Kính gửi <b>{html.escape(customer_name)}</b>,\n"
+        f"• Ngân sách còn lại ước tính: <b>{_fmt_vnd(remaining)}</b>\n"
+        f"Vui lòng nạp thêm ngân sách để chiến dịch quảng cáo không bị gián đoạn."
+    )
+    if payment_lines:
+        message += "\n\n<b>Thông tin thanh toán:</b>\n" + "\n".join(payment_lines)
+    return message
+
+
 def check_customer_budget_alerts(
     session: Session,
     notifier: Optional[TelegramBotConnector] = None,
@@ -296,32 +328,9 @@ def check_customer_budget_alerts(
         if private_chat_ids:
             from app.services.app_settings import get_realtime_monitor_config
 
-            pay_cfg = get_realtime_monitor_config(session)
-            payment_lines: list[str] = []
-            if pay_cfg.get("usdt_trc20_address"):
-                payment_lines.append(
-                    f"1️⃣ <b>USDT (TRC20)</b>: <code>{html.escape(pay_cfg['usdt_trc20_address'])}</code>"
-                )
-            if pay_cfg.get("bank_account_number") or pay_cfg.get("bank_name"):
-                bank_parts = []
-                if pay_cfg.get("bank_name"):
-                    bank_parts.append(html.escape(pay_cfg["bank_name"]))
-                if pay_cfg.get("bank_account_number"):
-                    bank_parts.append(f"STK: <code>{html.escape(pay_cfg['bank_account_number'])}</code>")
-                if pay_cfg.get("bank_account_holder"):
-                    bank_parts.append(f"Chủ TK: {html.escape(pay_cfg['bank_account_holder'])}")
-                if pay_cfg.get("bank_transfer_note"):
-                    bank_parts.append(f"Nội dung: <code>{html.escape(pay_cfg['bank_transfer_note'])}</code>")
-                payment_lines.append("2️⃣ <b>Ngân hàng</b>: " + " · ".join(bank_parts))
-
-            cust_msg = (
-                f"<b>{title}</b>\n"
-                f"Kính gửi <b>{html.escape(customer.name)}</b>,\n"
-                f"• Ngân sách còn lại ước tính: <b>{_fmt_vnd(actual_remaining)}</b>\n"
-                f"Vui lòng nạp thêm ngân sách để chiến dịch quảng cáo không bị gián đoạn."
+            cust_msg = build_topup_reminder_message(
+                customer.name, title, actual_remaining, get_realtime_monitor_config(session)
             )
-            if payment_lines:
-                cust_msg += "\n\n<b>Thông tin thanh toán:</b>\n" + "\n".join(payment_lines)
             for target_cid in private_chat_ids:
                 _send_or_queue(session, notifier, target_cid, cust_msg)
 

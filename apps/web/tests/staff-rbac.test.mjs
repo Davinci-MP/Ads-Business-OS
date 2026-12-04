@@ -57,6 +57,23 @@ test("middleware uses current server permissions and returns actual 403", async 
   } finally { globalThis.fetch = original; }
 });
 
+test("telegram page follows can_send_telegram and redirects others to dashboard", async () => {
+  const sender = { ...staff, permissions: ["can_send_telegram"] };
+  assert.equal(rbac.canAccessPath(sender, "/telegram"), true);
+  assert.equal(rbac.canAccessPath(sender, "/telegram/anything"), false);
+  assert.equal(rbac.canAccessPath(sender, "/config"), false);
+  assert.equal(rbac.canAccessPath(staff, "/telegram"), false);
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => Response.json(sender);
+    assert.equal((await middleware(request("/telegram"))).status, 200);
+    globalThis.fetch = async () => Response.json(staff);
+    const denied = await middleware(request("/telegram"));
+    assert.equal(denied.status, 307);
+    assert.match(denied.headers.get("location"), /\/dashboard$/);
+  } finally { globalThis.fetch = original; }
+});
+
 test("revoked sessions clear cookie and server errors fail closed", async () => {
   const original = globalThis.fetch;
   try {

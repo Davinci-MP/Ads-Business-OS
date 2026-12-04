@@ -217,6 +217,8 @@ def build_customer_daily_report(
         "yesterday_spend": yesterday_spend_text,
         "sheet_url": sheet_url,
         "has_sheet_url": bool(sheet_url),
+        "month_balance_value": month_balance_val,
+        "sheet_error": auth_error_msg,
     }
 
 

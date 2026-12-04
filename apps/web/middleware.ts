@@ -33,6 +33,9 @@ export async function middleware(request: NextRequest) {
     }
     if (!response.ok) return new NextResponse("Không thể xác minh phiên đăng nhập.", { status: 503 });
     const user = await response.json() as AuthUser;
+    if (!canAccessPath(user, pathname) && pathname.startsWith("/telegram")) {
+      return NextResponse.redirect(new URL("/dashboard", request.url));
+    }
     if (!canAccessPath(user, pathname)) return new NextResponse("403 — Bạn không có quyền truy cập trang này.", { status: 403 });
     return NextResponse.next();
   } catch {

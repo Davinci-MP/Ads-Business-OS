@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from asyncio import Lock
+from datetime import date
 from decimal import Decimal
 from urllib.parse import urlsplit
 import hmac
@@ -22,7 +23,10 @@ from app.connectors.meta import decrypt_token_if_encrypted, encrypt_meta_token
 from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.core.config import settings
 from app.core.local_admin import require_local_admin_or_owner
+from app.core.security import require_permission, resolve_staff_scope
 from app.db import get_db
+from app.models.customer import Customer
+from app.models.staff import StaffUser
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage, TopupSubmission
@@ -48,6 +52,7 @@ from app.services.daily_customer_report import (
     format_customer_daily_report_html,
 )
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
+from app.services import telegram_customer_messages as customer_messages
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
 _webhook_update_lock = Lock()
@@ -718,6 +723,80 @@ def send_test_daily_report(body: DailyReportTestRequest, db: Session = Depends(g
     except (TelegramAPIError, TelegramDeliveryPaused) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"success": True, "customer_id": cust.id, "chat_id": chat_id, "result": res, "html": html_msg}
+
+
+# --- Gửi tin cho khách phụ trách (staff có can_send_telegram + admin) ---
+
+_can_send = require_permission("can_send_telegram")
+
+
+class CustomerMessageRequest(BaseModel):
+    model_config = {"extra": "forbid"}  # không bao giờ nhận chat_id từ client
+
+    customer_id: int = Field(gt=0)
+    type: customer_messages.MessageType
+    report_date: date | None = None
+
+
+class CustomerMessageSendRequest(CustomerMessageRequest):
+    preview_digest: str | None = Field(default=None, max_length=64)
+
+
+def _scoped_customer(db: Session, staff: StaffUser, customer_id: int) -> Customer:
+    scope = resolve_staff_scope(db, staff)
+    # Kiểm tra phạm vi trước khi tra DB để không lộ khách nào tồn tại.
+    if not scope["is_admin"] and customer_id not in scope["customer_ids"]:
+        raise HTTPException(403, "Khách hàng không thuộc phạm vi bạn phụ trách.")
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(404, "Không tìm thấy khách hàng.")
+    return customer
+
+
+def _message_http_error(exc: customer_messages.MessageError) -> HTTPException:
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+    return HTTPException(exc.status_code, exc.detail, headers=headers)
+
+
+@router.get("/customer-messages/customers")
+def list_message_customers(
+    staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db)
+) -> list[dict[str, Any]]:
+    scope = resolve_staff_scope(db, staff)
+    query = select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name)
+    if not scope["is_admin"]:
+        query = query.where(Customer.id.in_(scope["customer_ids"]))
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "connected": bool((c.telegram_chat_id or "").strip()),
+            "has_public_sheet": bool((c.public_sheet_url or "").strip()),
+        }
+        for c in db.scalars(query)
+    ]
+
+
+@router.post("/customer-messages/preview")
+def preview_customer_message(
+    body: CustomerMessageRequest, staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    customer = _scoped_customer(db, staff, body.customer_id)
+    try:
+        return customer_messages.build_preview(db, customer, body.type, body.report_date)
+    except customer_messages.MessageError as exc:
+        raise _message_http_error(exc) from None
+
+
+@router.post("/customer-messages/send")
+def send_customer_message(
+    body: CustomerMessageSendRequest, staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    customer = _scoped_customer(db, staff, body.customer_id)
+    try:
+        return customer_messages.send_message(db, staff, customer, body.type, body.report_date, body.preview_digest)
+    except customer_messages.MessageError as exc:
+        raise _message_http_error(exc) from None
 
 
 class TopupReviewRequest(BaseModel):

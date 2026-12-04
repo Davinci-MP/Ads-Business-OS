@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
 import PermissionsMatrixPanel from "./permissions-matrix-panel";
+import StaffSendPanel from "./staff-send-panel";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { PAGE_CACHE_TTL_MS, usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import {
   deleteJson,
@@ -23,7 +25,15 @@ import {
 } from "../../lib/api";
 import type { Customer } from "../../types/admin";
 
-export default function TelegramManagementPage() {
+/** Staff chỉ thấy khu vực gửi tin; trang quản trị (và các lệnh gọi API admin) không được mount. */
+export default function TelegramPage() {
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  useEffect(() => setIsAdmin(isAdminUser(readStoredAuthUser())), []);
+  if (isAdmin === null) return null;
+  return isAdmin ? <TelegramManagementPage /> : <StaffSendPanel />;
+}
+
+function TelegramManagementPage() {
   const { getPageCache, setPageCache } = useUiPreferences();
   const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands">(
     "adsos.telegram.tab",

@@ -161,6 +161,7 @@ ALL_STAFF_PERMISSIONS = (
     "can_sync_sheets",
     "can_auto_set_camp",
     "can_view_finance",
+    "can_send_telegram",
 )
 
 
@@ -272,6 +273,13 @@ def authorize_staff_route(
     if request.method == "GET" and path in read_paths:
         return
     if (request.method, path) in {("POST", "/auth/change-password"), ("PUT", "/preferences/ui"), ("POST", "/copilot/chat")}:
+        return
+    # Gửi tin cho khách phụ trách; router kiểm tra phạm vi khách. Phần còn lại của /telegram vẫn chỉ admin.
+    if (request.method, path) in {
+        ("GET", "/telegram/customer-messages/customers"),
+        ("POST", "/telegram/customer-messages/preview"),
+        ("POST", "/telegram/customer-messages/send"),
+    } and has_permission(staff, "can_send_telegram"):
         return
     if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):
         if has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm"):
