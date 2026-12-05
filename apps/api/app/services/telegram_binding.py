@@ -42,13 +42,14 @@ def _unlinked(customers: list[Customer]) -> list[Customer]:
 
 
 def suggest_customer(
-    db: Session, *, user_id: str, username: str, full_name: str, group_ids: list[str]
+    db: Session, *, user_id: str, username: str, full_name: str, group_ids: list[str], include_linked: bool = False,
+    customers: Optional[list[Customer]] = None,
 ) -> tuple[Optional[Customer], str]:
-    """(khách gợi ý, lý do). Chỉ gợi ý khi đúng một khách khớp; không gợi ý khách đã có Chat ID khác."""
-    customers = _active_customers(db)
+    """Chỉ gợi ý một khách khớp; Web có thể chọn khách đã gắn để thêm liên hệ phụ."""
+    customers = _active_customers(db) if customers is None else customers
     if username:
         found = [c for c in customers if any(
-            x["username"].lower() == username.lower() and x["chat_id"] in ("", user_id)
+            x["username"].lower() == username.lower() and (include_linked or x["chat_id"] in ("", user_id))
             for x in get_customer_telegram_contacts(c)
         )]
         if len(found) == 1:
@@ -57,7 +58,8 @@ def suggest_customer(
     in_group = [c for c in unlinked if (c.group_chat_id or "").strip() in group_ids]
     if len(in_group) == 1:
         return in_group[0], "khách duy nhất chưa gắn của nhóm này"
-    named = _match_by_name(unlinked, TelegramGroupMember(full_name=full_name, username=username or None))
+    named = _match_by_name(customers if include_linked else unlinked,
+                           TelegramGroupMember(full_name=full_name, username=username or None))
     return (named, "trùng tên") if named else (None, "")
 
 
@@ -106,11 +108,15 @@ def _current_username(db: Session, request: AuditLog) -> str:
 
 
 def bind_customer(
-    db: Session, connector: TelegramBotConnector, *, user_id: str, customer_id: int, actor: str
+    db: Session, connector: TelegramBotConnector, *, user_id: str, customer_id: int, actor: str,
+    slot: str = "auto", allow_observed: bool = False,
 ) -> tuple[bool, str]:
     """(thành công, nội dung HTML cho Admin)."""
     request = _latest_request(db, user_id)
-    if request is None:
+    member = db.scalar(select(TelegramGroupMember).where(
+        TelegramGroupMember.telegram_user_id == user_id, TelegramGroupMember.is_member.is_(True)
+    ).order_by(desc(TelegramGroupMember.last_seen_at)).limit(1))
+    if request is None and not (allow_observed and member is not None):
         return False, "❌ Người này chưa gửi yêu cầu đồng bộ."
     customer = db.get(Customer, customer_id)
     if customer is None or not customer.is_active:
@@ -122,18 +128,24 @@ def bind_customer(
     for other in _active_customers(db):
         if other.id != customer.id and any(x["chat_id"] == user_id for x in get_customer_telegram_contacts(other)):
             return False, f"❌ Chat ID này đã gắn cho khách <b>{html.escape(other.name)}</b>."
+    if request is not None and request_resolved(db, request):
+        return False, "❌ Yêu cầu này đã được xử lý; hãy tải lại danh sách."
 
-    username = _current_username(db, request)
+    username = _current_username(db, request) if request else (member.username or "")
     primary_id = (customer.telegram_chat_id or "").strip()
+    if slot == "primary" and primary_id and primary_id != user_id:
+        return False, "❌ Khách đã có ID chính; hãy chọn gắn liên hệ phụ."
     primary_name = (customer.telegram_username or "").strip().lstrip("@")
     before = get_customer_telegram_contacts(customer)
     extras = parse_extra_telegram_contacts(customer.extra_telegram_contacts_json)
     extra = next((x for x in extras if x["chat_id"] == user_id or (
         not x["chat_id"] and username and x["username"].lower() == username.lower())), None)
-    if primary_id == user_id or (
-        extra is None and not primary_id and (not primary_name or primary_name.lower() == username.lower())
+    if primary_id == user_id or slot == "primary" or (
+        slot == "auto" and extra is None and not primary_id and (not primary_name or primary_name.lower() == username.lower())
     ):
         customer.telegram_chat_id, customer.telegram_username = user_id, username or primary_name or None
+        customer.extra_telegram_contacts_json = serialize_extra_telegram_contacts(
+            [x for x in extras if x is not extra])
         slot = "liên hệ chính"
     else:
         if extra is None:
@@ -142,9 +154,10 @@ def bind_customer(
             extra["chat_id"], extra["username"] = user_id, username or extra["username"]
         customer.extra_telegram_contacts_json = serialize_extra_telegram_contacts(extras)
         slot = "liên hệ phụ"
-    db.add(AuditLog(actor=actor, action=BOUND_ACTION, entity_type="customer", entity_id=str(customer.id),
-                    detail={"telegram_user_id": user_id, "before": before,
-                            "after": get_customer_telegram_contacts(customer)}))
+    after = get_customer_telegram_contacts(customer)
+    if before != after:
+        db.add(AuditLog(actor=actor, action=BOUND_ACTION, entity_type="customer", entity_id=str(customer.id),
+                        detail={"telegram_user_id": user_id, "before": before, "after": after}))
     db.commit()
     lines = [
         "✅ <b>ĐÃ GẮN KHÁCH HÀNG</b>",
@@ -157,6 +170,59 @@ def bind_customer(
     if not username:
         lines.append("⚠️ Bot chỉ xác thực khách khi khớp cả Chat ID và username: khách cần đặt username rồi gửi lại.")
     return True, "\n".join(lines)
+
+
+def ignore_user(db: Session, user_id: str, actor: str) -> tuple[bool, str]:
+    request = _latest_request(db, user_id)
+    if request is not None and request_resolved(db, request):
+        return False, "❌ Yêu cầu này đã được xử lý; hãy tải lại danh sách."
+    # Dấu yêu cầu giữ người bị bỏ qua ngoài hàng đợi nhắc như trên Bot.
+    if request is None:
+        db.add(AuditLog(actor=actor, action=SYNC_ACTION, entity_type="telegram_user", entity_id=user_id,
+                        detail={"ignored": True}))
+    db.add(AuditLog(actor=actor, action=IGNORED_ACTION, entity_type="telegram_user", entity_id=user_id))
+    db.commit()
+    return True, (
+        "🗑 <b>ĐÃ BỎ QUA YÊU CẦU ĐỒNG BỘ</b>\n"
+        f"• Chat ID: <code>{user_id}</code>\n"
+        "• <i>Người này không còn trong hàng đợi nhắc.</i>"
+    )
+
+
+def request_resolved(db: Session, request: AuditLog) -> bool:
+    for event in db.scalars(select(AuditLog).where(
+        AuditLog.id > request.id, AuditLog.action.in_([BOUND_ACTION, IGNORED_ACTION])
+    )):
+        uid = (event.detail or {}).get("telegram_user_id") if event.action == BOUND_ACTION else event.entity_id
+        if uid == request.entity_id:
+            return True
+    return bool((request.detail or {}).get("ignored"))
+
+
+def sync_approval_cards(
+    db: Session, connector: TelegramBotConnector, user_id: str, text: str,
+    *, exclude: tuple[Any, Any] = (None, None),
+) -> Optional[bool]:
+    """Khoá cả các thẻ cũ còn nút; lỗi Telegram không hoàn tác liên kết CRM đã lưu."""
+    cards = set()
+    missing_card = False
+    for request in db.scalars(select(AuditLog).where(AuditLog.action == SYNC_ACTION, AuditLog.entity_id == user_id)):
+        detail = request.detail or {}
+        chat, message = detail.get("admin_chat_id"), detail.get("message_id")
+        if "username" in detail and not (chat and message):
+            missing_card = True  # Yêu cầu cũ chưa lưu vị trí thẻ; không thể tìm lại qua Bot API.
+        if chat and message and (str(chat), str(message)) != tuple(map(str, exclude)):
+            cards.add((str(chat), str(message)))
+    if not cards:
+        return False if missing_card else None
+    synced = not missing_card
+    for chat, message in cards:
+        try:
+            connector.edit_message_text(chat, message, text, {"inline_keyboard": []})
+        except Exception as exc:  # noqa: BLE001 - không log lỗi có thể chứa token
+            logger.warning("Không sửa được thẻ duyệt đồng bộ: %s", type(exc).__name__)
+            synced = False
+    return synced
 
 
 def handle_admin_callback(
@@ -179,18 +245,11 @@ def handle_admin_callback(
         return True, "Mở danh sách khách hàng"
 
     if action == "adm_ignore":
-        db.add(AuditLog(actor=actor, action=IGNORED_ACTION, entity_type="telegram_user", entity_id=user_id))
-        # Giữ dấu yêu cầu để người này không quay lại hàng đợi nhắc, kể cả khi thẻ cũ chưa từng có yêu cầu.
-        if _latest_request(db, user_id) is None:
-            db.add(AuditLog(actor=actor, action=SYNC_ACTION, entity_type="telegram_user", entity_id=user_id))
-        db.commit()
-        return _reply(connector, chat_id, message_id, True, (
-            "🗑 <b>ĐÃ BỎ QUA YÊU CẦU ĐỒNG BỘ</b>\n"
-            f"• Chat ID: <code>{user_id}</code>\n"
-            "• <i>Người này không còn trong hàng đợi nhắc.</i>"
-        ))
-
-    ok, text = bind_customer(db, connector, user_id=user_id, customer_id=int(argument), actor=actor)
+        ok, text = ignore_user(db, user_id, actor)
+    else:
+        ok, text = bind_customer(db, connector, user_id=user_id, customer_id=int(argument), actor=actor)
+    if ok:
+        sync_approval_cards(db, connector, user_id, text, exclude=(chat_id, message_id))
     # Gắn lỗi thì giữ nguyên thẻ để Admin chọn khách khác.
     return _reply(connector, chat_id, message_id if ok else None, ok, text)
 
@@ -201,7 +260,8 @@ def _reply(
 ) -> tuple[bool, str]:
     if message_id is not None:
         try:
-            connector.edit_message_text(chat_id, message_id, text, reply_markup)  # None: Telegram gỡ nút
+            connector.edit_message_text(chat_id, message_id, text,
+                                        reply_markup if reply_markup is not None else {"inline_keyboard": []})
             return ok, text
         except TelegramAPIError as exc:
             logger.warning("Không sửa được thẻ duyệt đồng bộ: %s", type(exc).__name__)

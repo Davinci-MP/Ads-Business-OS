@@ -21,7 +21,7 @@ from app.models.finance import AuditLog
 from app.models.staff import StaffMember
 from app.models.telegram import TelegramGroupMember
 from app.services.app_settings import telegram_delivery_paused
-from app.services.telegram_binding import SYNC_ACTION, request_markup, suggest_customer
+from app.services.telegram_binding import BOUND_ACTION, IGNORED_ACTION, SYNC_ACTION, _active_customers, request_markup, suggest_customer
 from app.services.telegram_groups import delete_expired_menus
 from app.services.telegram_group_watch import get_config, linked_group_titles
 
@@ -38,11 +38,12 @@ SYNC_MARKUP = {"inline_keyboard": [SYNC_BUTTON_ROW]}
 
 # ---------------------------------------------------------------- ai còn chưa đồng bộ
 
-def _synced_filter(db: Session, connector: TelegramBotConnector) -> tuple[set[str], set[str]]:
+def _synced_filter(db: Session, connector: TelegramBotConnector, *, include_requests: bool = True) -> tuple[set[str], set[str]]:
     """(Telegram ID, username) đã gắn hệ thống, là nội bộ, hoặc đã bấm gửi đồng bộ."""
     ids = {str(connector.admin_chat_id or ""), *map(str, connector.allowed_chat_ids or [])}
     ids |= {(m.telegram_chat_id or "").strip() for m in db.scalars(select(StaffMember))}
-    ids |= set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == SYNC_ACTION)))
+    if include_requests:
+        ids |= set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == SYNC_ACTION)))
     usernames: set[str] = set()
     for customer in db.scalars(select(Customer).where(Customer.is_active.is_(True))):
         for contact in get_customer_telegram_contacts(customer):
@@ -109,6 +110,55 @@ def format_unsynced(db: Session, connector: TelegramBotConnector, limit: int = 4
     return "\n".join(lines)
 
 
+def list_unsynced(db: Session, connector: TelegramBotConnector) -> dict[str, Any]:
+    """Hàng đợi /unsynced cộng yêu cầu /myid chưa được duyệt, mỗi ID một dòng."""
+    titles = linked_group_titles(db)
+    titles.update({g["group_chat_id"]: g.get("title") or g["group_chat_id"] for g in get_config(db)})
+    members: dict[str, list[TelegramGroupMember]] = {}
+    for member in db.scalars(select(TelegramGroupMember).where(TelegramGroupMember.is_member.is_(True))
+                             .order_by(TelegramGroupMember.last_seen_at.desc())):
+        members.setdefault(member.telegram_user_id, []).append(member)
+    requests, resolved, reminders = {}, {}, {}
+    for event in db.scalars(select(AuditLog).where(AuditLog.action.in_(
+        [SYNC_ACTION, BOUND_ACTION, IGNORED_ACTION, "TELEGRAM_SYNC_REMINDER"])).order_by(AuditLog.id)):
+        detail = event.detail or {}
+        if event.action == SYNC_ACTION and "username" in detail:
+            requests[event.entity_id] = event
+        elif event.action in (BOUND_ACTION, IGNORED_ACTION):
+            uid = detail.get("telegram_user_id") if event.action == BOUND_ACTION else event.entity_id
+            resolved[uid] = event.id
+        elif event.action == "TELEGRAM_SYNC_REMINDER":
+            reminders[event.entity_id] = reminders.get(event.entity_id, 0) + 1
+    ids, _ = _synced_filter(db, connector, include_requests=False)
+    pending = {uid: r for uid, r in requests.items() if resolved.get(uid, 0) < r.id
+               and uid not in ids}
+    queued = {m.telegram_user_id: m for m in unsynced_members(db, connector, list(titles))}
+    last = _last_reminded(db)
+    customers = _active_customers(db)
+    items = []
+    for uid in [*pending, *queued]:
+        request = pending.get(uid)
+        observed = members.get(uid, [])
+        member = observed[0] if observed else None
+        detail = (request.detail or {}) if request else {}
+        latest_member = member is not None and (request is None or member.last_seen_at > request.created_at)
+        username = (member.username if latest_member else detail.get("username")) or None
+        name = (member.full_name if latest_member else detail.get("full_name")) or (member.full_name if member else "") or uid
+        group_ids = [m.group_chat_id for m in observed if m.group_chat_id in titles]
+        group_id = next(iter(group_ids), None)
+        suggested, _ = suggest_customer(db, user_id=uid, username=username or "", full_name=name,
+                                         group_ids=group_ids, include_linked=True, customers=customers)
+        items.append({
+            "tg_user_id": uid, "tg_username": username, "full_name": name,
+            "source_group_id": group_id, "source_group_title": titles.get(group_id),
+            "status": "pending_approval" if request else "queued",
+            "remind_count": reminders.get(uid, 1 if uid in last else 0), "last_reminded_at": last.get(uid),
+            "suggested_customer_id": suggested.id if suggested else None,
+            "suggested_customer_name": suggested.name if suggested else None,
+        })
+    return {"items": items}
+
+
 # ---------------------------------------------------------------- khách bấm "Gửi cho Admin"
 
 def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[str, Any]) -> tuple[bool, str]:
@@ -135,7 +185,7 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
         if suggested else ""
     )
     try:
-        connector.send_admin_message(
+        sent = connector.send_admin_message(
             "🔔 <b>YÊU CẦU ĐỒNG BỘ HỆ THỐNG</b>\n\n"
             f"• Chat ID: <code>{html.escape(user_id)}</code>\n"
             f"• Username: {html.escape('@' + username if username else 'Không có')}\n"
@@ -149,7 +199,9 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
         logger.warning("Không gửi được yêu cầu đồng bộ cho Admin: %s", type(exc).__name__)
         return False, "⚠️ Chưa gửi được cho Admin. Vui lòng thử lại sau."
     db.add(AuditLog(actor=f"tg:{user_id}", action=SYNC_ACTION, entity_type="telegram_user",
-                    entity_id=user_id, detail={"username": username or None}))
+                    entity_id=user_id, detail={"username": username or None, "full_name": name,
+                                              "admin_chat_id": connector.admin_chat_id,
+                                              "message_id": sent.get("message_id")}))
     db.commit()
     return True, "✅ <b>Đã gửi thông tin đồng bộ cho Admin.</b>"
 
@@ -172,6 +224,8 @@ def _deep_link_markup(connector: TelegramBotConnector) -> Optional[dict[str, Any
 def _mark_reminded(db: Session, user_id: str, now: datetime) -> None:
     db.execute(sql_update(TelegramGroupMember).where(TelegramGroupMember.telegram_user_id == user_id)
                .values(last_reminded_at=now), execution_options={"synchronize_session": "fetch"})
+    db.add(AuditLog(actor="system", action="TELEGRAM_SYNC_REMINDER", entity_type="telegram_user",
+                    entity_id=user_id, created_at=now))
 
 
 def _post_in_group(

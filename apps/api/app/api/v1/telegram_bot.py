@@ -14,7 +14,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -56,6 +56,7 @@ from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
 from app.services import telegram_group_admin as group_admin
 from app.services import telegram_group_watch as group_watch
+from app.services import telegram_binding, telegram_sync
 
 router = APIRouter(prefix="/telegram", tags=["telegram-bot"])
 _webhook_update_lock = Lock()
@@ -858,7 +859,7 @@ def telegram_admin_actor(
     """Như require_telegram_admin, trả thêm tên tác nhân để ghi audit."""
     require_telegram_admin(request, credentials, db)
     if credentials is not None and credentials.scheme.lower() == "bearer":
-        return f"web:{get_current_staff(credentials, db).username}"[:100]
+        return f"web:{get_current_staff(credentials, db).username}"[:64]
     return "web:admin"
 
 
@@ -908,6 +909,51 @@ def reset_telegram_group(
 ) -> dict[str, Any]:
     return _group_action(lambda: group_admin.reset(
         db, get_configured_telegram_connector(db), str(group_id), actor))
+
+
+class BindingResolve(BaseModel):
+    tg_user_id: str = Field(pattern=r"^[1-9]\d{0,19}$")
+    action: Literal["bind_primary", "bind_secondary", "ignore"]
+    customer_id: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("tg_user_id", mode="before")
+    @classmethod
+    def normalize_user_id(cls, value: Any) -> Any:
+        return str(value) if type(value) is int else value
+
+
+@router.get("/unsynced", dependencies=[Depends(require_telegram_admin)])
+def list_unsynced_members(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return telegram_sync.list_unsynced(db, get_configured_telegram_connector(db))
+
+
+@router.post("/remind-next")
+def remind_next_member(
+    actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    message = telegram_sync.remind_next(db, get_configured_telegram_connector(db), manual=True)
+    return {"message": group_admin._plain(message)}
+
+
+@router.post("/bindings/resolve")
+def resolve_telegram_binding(
+    body: BindingResolve, actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    connector = get_configured_telegram_connector(db)
+    if not any(item["tg_user_id"] == body.tg_user_id for item in telegram_sync.list_unsynced(db, connector)["items"]):
+        raise HTTPException(status_code=409, detail="Thành viên không còn trong danh sách chờ. Hãy tải lại.")
+    if body.action == "ignore":
+        ok, text = telegram_binding.ignore_user(db, body.tg_user_id, actor)
+    else:
+        if body.customer_id is None:
+            raise HTTPException(status_code=422, detail="Chưa chọn khách hàng.")
+        ok, text = telegram_binding.bind_customer(
+            db, connector, user_id=body.tg_user_id, customer_id=body.customer_id, actor=actor,
+            slot="primary" if body.action == "bind_primary" else "secondary", allow_observed=True)
+    if not ok:
+        raise HTTPException(status_code=400, detail=group_admin._plain(text))
+    synced = telegram_binding.sync_approval_cards(db, connector, body.tg_user_id, text)
+    return {"ok": True, "message": group_admin._plain(text), "card_synced": synced}
 
 
 class TopupReviewRequest(BaseModel):

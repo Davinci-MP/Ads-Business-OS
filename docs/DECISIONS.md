@@ -281,3 +281,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-077 | Chủ dự án yêu cầu liên kết hồ sơ CRM hiện có với login để tránh tạo bản ghi rời trùng lặp, kế thừa họ tên/Team/Khách đang quản lý và đồng bộ khách phụ trách khi sửa phân quyền. Các bộ chọn nhiều khách/team dùng danh sách thu gọn có tìm kiếm, chọn tất cả/bỏ chọn; modal tạo/sửa có header/footer cố định, chỉ thân cuộn và chống autofill nhầm. Giữ cấu hình hoa hồng và lịch sử phân công hiện hữu, không tạo công thức tài chính mới hoặc tự sửa dữ liệu production. Chạy test/build rồi commit và push trực tiếp main theo yêu cầu phiên này. |
+
+## Đã duyệt — 2026-12-05: Đồng bộ Telegram từ Tab Nhóm công ty
+
+| Mã | Quyết định |
+|---|---|
+| D-078 | Chủ dự án yêu cầu giữ 4 API quản lý nhóm, thêm 3 API Admin để xem hàng đợi /unsynced + yêu cầu /myid, nhắc tiếp theo theo đúng cooldown của Bot và duyệt gắn ID chính/liên hệ phụ/bỏ qua. Admin được duyệt thành viên bot đã thấy trên Web; không ghi đè ID chính đang có và không gắn một ID cho hai khách. Dùng chung xử lý với Bot, cập nhật/khóa các thẻ duyệt có lưu vị trí; thay bảng theo dõi cũ bằng bảng nhóm và hàng đợi duyệt, dùng API/auth helper hiện có. Không tự sửa dữ liệu production hoặc gửi Telegram thật khi kiểm thử. |

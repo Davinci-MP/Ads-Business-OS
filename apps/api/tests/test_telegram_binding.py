@@ -56,7 +56,7 @@ def test_username_match_is_suggested_and_bound_in_one_tap(crm):
     card = ask(crm, 9101)
     assert callbacks(card)[0] == f"adm_bind:9101:{customer.id}" and "trùng username" in card["text"]
     done = admin(crm, f"adm_bind:9101:{customer.id}")[-1]
-    assert done["method"] == "editMessageText" and done["reply_markup"] is None
+    assert done["method"] == "editMessageText" and done["reply_markup"] == {"inline_keyboard": []}
     assert contacts(crm, customer) == [("9101", "u9101")]
     assert get_verified_customer(crm, "9101", "u9101").id == customer.id
     assert crm.query(AuditLog).filter_by(action="TELEGRAM_SYNC_BOUND").count() == 1
@@ -125,7 +125,7 @@ def test_ignore_removes_buttons_and_keeps_user_out_of_the_queue(crm):
     watch_group(crm)
     see(crm, (9110, "Ai", "u9110"))
     done = admin(crm, "adm_ignore:9110")[-1]
-    assert "ĐÃ BỎ QUA" in done["text"] and done["reply_markup"] is None
+    assert "ĐÃ BỎ QUA" in done["text"] and done["reply_markup"] == {"inline_keyboard": []}
     assert sync.unsynced_members(crm, bot(), [GROUP]) == []
 
 

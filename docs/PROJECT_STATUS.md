@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Tab Nhóm công ty: đồng bộ duyệt Telegram hai chiều — 2026-12-05
+
+- Giữ 4 API `/telegram/groups*`; thêm GET `/telegram/unsynced`, POST `/telegram/remind-next` và POST `/telegram/bindings/resolve`, dùng cùng guard Admin hiện có. Hàng đợi ghép người chưa đồng bộ với yêu cầu `/myid`, không lặp ID, có tên/username/nhóm nguồn, số lượt nhắc và khách gợi ý; username đã khai nhưng chưa có Chat ID vẫn được duyệt.
+- Web dùng chung `bind_customer`, `ignore_user` và `remind_next` với Bot. Admin có thể gắn thành viên đã thấy, chọn ID chính hoặc liên hệ phụ; không ghi đè ID chính hoặc gắn ID sang khách thứ hai. Yêu cầu đã xử lý bị loại khỏi hàng đợi và nút Bot cũ bị từ chối. Nhắc thủ công giữ cooldown 24 giờ và trạng thái tạm ngưng gửi.
+- Lưu tên và vị trí thẻ duyệt trong metadata AuditLog hiện có, không migration. Web duyệt sẽ sửa các thẻ đã lưu và gửi inline keyboard rỗng để khóa nút; lỗi Telegram trả `card_synced=false`, giữ liên kết CRM đã commit. Yêu cầu cũ thiếu vị trí thẻ cũng trả cảnh báo vì Telegram Bot API không có cách tra lại lịch sử thẻ. Thống kê số lượt nhắc chính xác từ các audit mới; dữ liệu cũ chỉ có thời điểm nhắc thì hiển thị tối thiểu một lượt.
+- Tab 5 có bảng nhóm với chế độ/khách/nhắc/reset và bảng thành viên chờ duyệt, dùng API/auth helper cùng `/customers` hiện có; loading theo dòng, cập nhật lại từ server, giữ dữ liệu cũ khi tải lỗi. Bỏ bảng theo dõi trùng; giữ thêm Chat ID thủ công và kiểm tra username. Không đổi UI các tab khác.
+- Mã cuối: 72 pytest liên quan đạt, `npm.cmd run build` đạt TypeScript, 28 frontend test đạt. Full backend trước hai case bổ sung cuối: 1.423 pass, 33 fail, 2 skip (9m30s); cả 33 tên lỗi là tập con của 34 lỗi nền trong `staff_link_full_tests.log`, không có tên lỗi mới. Hai case bổ sung thẻ cũ/nút cũ và Bot → Web đã được chạy trong nhóm 72 trên mã cuối. Log ngoài Git: `telegram_tab5_tests.log`, `telegram_tab5_full_tests.log`, `telegram_tab5_build.log`, `telegram_tab5_node_tests.log`.
+- Chrome local/DB giả: gắn chính, gắn phụ, bỏ qua, chuyển nhóm chung và tải lại đều đạt; không JS exception, font Be Vietnam Pro; mobile 390px không tràn ngang trang. Ảnh và harness ở `.test-telegram-tab5/` được ignore. Không gửi Telegram thật hoặc đổi dữ liệu production. Phát hành theo nhánh `codex/telegram-company-groups-sync` và PR; chưa merge/deploy vì full suite còn lỗi nền, chưa xác minh pilot staging và backup DB ngoài repo theo D-070.
+
 ## Liên kết Staff CRM, tài khoản và modal thu gọn — 2026-12-04
 
 - `/staff` có nút Cấp tài khoản / Phân quyền ngay trên hồ sơ CRM; hồ sơ đã liên kết mở đúng tài khoản hiện tại. Modal cho chọn hồ sơ CRM có sẵn, cấp login mới hoặc liên kết login cũ chưa gắn hồ sơ. Họ tên, khách phụ trách trực tiếp và quyền quản lý toàn Team được kế thừa; tạo người mới qua modal tạo đúng một hồ sơ CRM liên kết một login.
