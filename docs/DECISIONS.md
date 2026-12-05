@@ -287,3 +287,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-078 | Chủ dự án yêu cầu giữ 4 API quản lý nhóm, thêm 3 API Admin để xem hàng đợi /unsynced + yêu cầu /myid, nhắc tiếp theo theo đúng cooldown của Bot và duyệt gắn ID chính/liên hệ phụ/bỏ qua. Admin được duyệt thành viên bot đã thấy trên Web; không ghi đè ID chính đang có và không gắn một ID cho hai khách. Dùng chung xử lý với Bot, cập nhật/khóa các thẻ duyệt có lưu vị trí; thay bảng theo dõi cũ bằng bảng nhóm và hàng đợi duyệt, dùng API/auth helper hiện có. Không tự sửa dữ liệu production hoặc gửi Telegram thật khi kiểm thử. |
+
+## Đã duyệt — 2026-12-05: Ngoại lệ backup khi merge PR #56
+
+| Mã | Quyết định |
+|---|---|
+| D-079 | VXNQR yêu cầu ghi ngoại lệ checklist D-070: "Railway Free/Hobby không hỗ trợ snapshot; migration PR #56 chỉ thêm bảng/cột mới không phá hủy dữ liệu và đã chạy qua grp_admin_20261204 (head) an toàn", rồi merge PR #56 ngay. Miễn bước xác minh backup chỉ cho lần phát hành này; không đổi chính sách backup chung hoặc cho phép ghi dữ liệu thật ngoài phạm vi. Đối chiếu thực tế: PR #56 không thêm revision migration; các revision Telegram hiện có chỉ thêm bảng/cột ở chiều upgrade, head grp_admin_20261204 đã được kiểm chứng bằng DB test trong full suite 1.461 pass, 2 skip, 0 fail. Pilot staging local đã đạt; chưa tạo/xác minh backup production mới do giới hạn gói Railway và SSH chưa kết nối được. |

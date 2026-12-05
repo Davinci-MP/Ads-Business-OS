@@ -1,12 +1,18 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Phê duyệt phát hành PR #56 và ngoại lệ D-070 — 2026-12-05
+
+- VXNQR yêu cầu ghi ngoại lệ backup vào checklist D-070 và merge PR #56 ngay. Ngoại lệ chỉ cho lần phát hành này: Railway Free/Hobby không hỗ trợ snapshot; API báo chỉ Pro có manual backup, SSH chưa kết nối được; chưa có backup production mới được xác minh. Đã gỡ khóa SSH tạm. Chi tiết phê duyệt tại AGENTS.md và D-079.
+- Đối chiếu migration: PR #56 không thêm revision so với main; các revision Telegram hiện có chỉ thêm bảng/cột ở chiều upgrade, Alembic head `grp_admin_20261204`. Full backend trên mã nghiệp vụ `2778052`: 1.461 passed, 2 skipped, 0 failed. Phần ghi nhận ngoại lệ chỉ sửa tài liệu.
+- Pilot local với APP_ENV=staging, DB in-memory riêng, local admin bypass tắt, ghi Meta/Sheets tắt và Telegram mock: gắn chính/phụ, bỏ qua, cấu hình nhóm chung, tải lại đều đạt; không JS exception, mobile 390px không tràn ngang. Dấu vết local ngoài Git: `.test-telegram-tab5/run-1796443942658369600/`. Kết quả merge/deploy và health được ghi vào checklist phát hành của PR #56.
+
 ## Dọn test nền trước khi merge PR #56 — 2026-12-05
 
 - Full backend trên mã cuối: chạy đúng `.\.venv\Scripts\python.exe -m pytest --tb=short -q` tại `apps/api`, đạt **1.461 passed, 2 skipped, 0 failed** trong 8m23s. Giữ hai skip hiện có, không thêm skip/xfail hoặc bỏ guard xác thực. Log ngoài Git: `apps/api/baseline_full_tests.log`. Lượt tập trung trước đó chạy 17 file, đạt 302 test và còn một ca Gemini; sau khi hoàn thiện mock, cả file dispatcher đạt 4/4 và được kiểm chứng lại trong full suite sạch.
 - Bổ sung fixture JWT Admin hợp lệ dùng guard thật và cùng DB test; tách lỗi đăng nhập Staff khỏi lỗi credentials Google Sheets. Cô lập DB cấu hình và ca nguồn Sheet trùng period; fixture daily profit tạo schema qua `Base.metadata.create_all` và endpoint dùng DB test thay vì DB local mặc định.
 - Cập nhật assertion ID Telegram không có tiền tố act_, payload từ chối slash command nội bộ và schema API hiện có. Giữ kiểm tra khách không được điều khiển tài khoản khác và toàn bộ luồng hàng đợi/claim/complete/cancel qua mẫu lệnh tự nhiên hiện hành. Test báo cáo Sheets kiểm tra đúng kế thừa ngày nguồn, giữ số 0 và ngày chưa xác định khi không có ngày trước đó; batch_get_values là thao tác đọc, không phải surface ghi.
 - Mock hai phản hồi Gemini ở provider (gọi tool rồi trả lời), không gọi Gemini thật; tool tạo yêu cầu hỗ trợ vẫn thực thi trên DB test và kiểm tra đúng khách/loại tác vụ. Sửa duy nhất một dòng production cũ ở `integration_checks.bootstrap_status`: dùng tham số `session` thay biến `db` không tồn tại; có hồi quy cho khóa ký thiếu/có trong DB và không lộ giá trị.
-- Giữ nguyên các service/router Telegram và toàn bộ UI mới của PR #56; không migration hoặc thay công thức tài chính. Push bổ sung vào cùng nhánh `codex/telegram-company-groups-sync` và PR #56. Blocker 33 test nền đã được xử lý; PR giữ mở vì chưa xác minh pilot staging và backup DB ngoài repo theo D-070.
+- Giữ nguyên các service/router Telegram và toàn bộ UI mới của PR #56; không migration hoặc thay công thức tài chính. Push bổ sung vào cùng nhánh `codex/telegram-company-groups-sync` và PR #56. Blocker 33 test nền đã được xử lý; pilot staging local và ngoại lệ backup đã được ghi nhận ở mục phát hành bên trên.
 
 ## Tab Nhóm công ty: đồng bộ duyệt Telegram hai chiều — 2026-12-05
 
