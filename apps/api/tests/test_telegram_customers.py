@@ -300,22 +300,44 @@ def test_tk_tu_choi_danh_tinh_thieu_sai_hoac_chat_nhom(db):
     chat_a, chat_b = _chat_id(), _chat_id()
     customer = _customer(db, "Khach Xac Minh", chat_a, "khach_xac_minh")
     _customer(db, "Khach Khac", chat_b, "khach_khac")
-    tg.allowed_chat_ids.add(chat_a)
     account = _account(db, _via(db), customer, "TK da gan")
-    missing_username = _update(chat_a, "/tk", username="khach_xac_minh")
-    del missing_username["message"]["from"]["username"]
 
     for update in (
-        _update(chat_a, "/tk", username="khach_khac"),
-        _update(chat_b, "/tk", username="khach_xac_minh"),
-        _update(chat_a, "/tk", username="khach_xac_minh", chat_type="supergroup"),
-        _update(chat_a, "/tk", username="khach_xac_minh", sender_id=chat_b),
-        missing_username,
+        _update(chat_a, "/tk", username="khach_khac"),  # username của khách khác -> chống nhầm
+        _update(chat_b, "/tk", username="khach_xac_minh"),  # username của khách khác -> chống nhầm
+        _update(chat_a, "/tk", username="khach_xac_minh", chat_type="supergroup"),  # chat nhóm
+        _update(chat_a, "/tk", username="khach_xac_minh", sender_id=chat_b),  # người gửi != chat riêng
     ):
         assert agent.process_update(db, update)["status"] == "rejected"
         assert account.act_id not in _last_text(tg)
     db.refresh(customer)
     assert (customer.telegram_chat_id, customer.telegram_username) == (chat_a, "khach_xac_minh")
+
+
+def test_tk_chap_nhan_chi_bang_chat_id_khi_khong_co_username(db):
+    """Khách không đặt @username Telegram: vẫn nhận diện bằng chat_id và trả đúng TK đã gán (D-080)."""
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    customer = _customer(db, "Khach Khong Username", chat, "khach_khong_username")
+    account = _account(db, _via(db), customer, "TK cua khach khong username")
+
+    # Tin nhắn không kèm trường username (tài khoản Telegram không đặt @username)
+    update = _update(chat, "/tk")
+    del update["message"]["from"]["username"]
+    res = agent.process_update(db, update)
+    assert res["status"] == "processed"
+    assert account.act_id.removeprefix("act_") in _last_text(tg)
+
+
+def test_tk_chat_id_dung_username_la_khong_thuoc_ai_van_nhan(db):
+    """chat_id đúng nhưng username trong tin không khớp hồ sơ và không thuộc khách nào -> vẫn nhận theo chat_id."""
+    agent, tg, _ = _agent()
+    chat = _chat_id()
+    customer = _customer(db, "Khach Co Username Cu", chat, "username_da_dang_ky")
+    account = _account(db, _via(db), customer, "TK theo chat id")
+    res = agent.process_update(db, _update(chat, "/tk", username="username_moi_chua_ai_dung"))
+    assert res["status"] == "processed"
+    assert account.act_id.removeprefix("act_") in _last_text(tg)
 
 
 def test_tk_tu_choi_chat_id_trung_va_ho_so_vo_hieu_hoa(db):

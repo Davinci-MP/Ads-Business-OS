@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-05 — Nhận diện khách Telegram bằng chat_id khi không có @username (D-080)
+
+- Theo yêu cầu VXNQR: khách không đặt @username Telegram vẫn phải dùng được bot. `get_verified_customer` (và `match_or_create_customer` kế thừa) đổi sang lấy **chat_id làm khóa định danh** — chat_id khớp đúng một hồ sơ khách đang hoạt động là nhận; username chỉ còn để chống nhầm (tin kèm username của khách KHÁC → từ chối). Trước đó bắt buộc khớp cả hai nên khách không có @username bị chặn.
+- Giữ nguyên các chốt bảo mật ở `process_update`: chỉ chat riêng, `from.id == chat.id`, chat_id trùng nhiều hồ sơ → từ chối. Vẫn KHÔNG nhận diện bằng username đơn lẻ từ chat_id lạ.
+- `/tk` của khách tiếp tục chỉ trả TK admin gán cho khách đó (không đổi). Kiểm thử: `tests/test_telegram_customers.py` 47 pass (thêm 2 ca: nhận diện chỉ-chat_id khi thiếu username, và username lạ-không-thuộc-ai vẫn nhận theo chat_id); sửa 1 assertion trong `test_match_customer_and_dispatch` theo chính sách mới.
+
 ## Phê duyệt phát hành PR #56 và ngoại lệ D-070 — 2026-12-05
 
 - VXNQR yêu cầu ghi ngoại lệ backup vào checklist D-070 và merge PR #56 ngay. Ngoại lệ chỉ cho lần phát hành này: Railway Free/Hobby không hỗ trợ snapshot; API báo chỉ Pro có manual backup, SSH chưa kết nối được; chưa có backup production mới được xác minh. Đã gỡ khóa SSH tạm. Chi tiết phê duyệt tại AGENTS.md và D-079.

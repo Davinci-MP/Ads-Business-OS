@@ -53,29 +53,39 @@ def get_verified_customer(
     chat_id: str,
     username: Optional[str] = None,
 ) -> Optional[Customer]:
-    """Xác thực cả chat_id và username trên bất kỳ liên hệ Telegram nào của 1 hồ sơ hoạt động duy nhất."""
+    """Nhận diện khách qua Telegram. ``chat_id`` là khóa định danh (Telegram không cho giả mạo
+    id người gửi); ``username`` chỉ dùng để chống nhầm người, KHÔNG bắt buộc (D-080, chủ dự án
+    yêu cầu: khách không đặt @username vẫn phải nhận diện được bằng chat_id).
+
+    Quy tắc:
+    - chat_id phải khớp đúng MỘT hồ sơ khách đang hoạt động (0 hoặc >1 -> None, chống nhập trùng).
+    - Nếu tin có username mà username đó đang thuộc MỘT khách KHÁC -> None (chống nhầm/mạo danh);
+      username vắng, lạ, hoặc thuộc chính khách này -> chấp nhận theo chat_id.
+    """
     from app.models.customer import get_customer_telegram_contacts
 
     clean_chat_id = str(chat_id).strip()
     clean_user = (username or "").strip().lstrip("@").lower()
-    if not clean_chat_id or not clean_user:
+    if not clean_chat_id:
         return None
     active_customers = session.scalars(
         select(Customer).where(Customer.is_active.is_(True))
     ).all()
-    chat_matches: list[Customer] = []
-    for customer in active_customers:
-        contacts = get_customer_telegram_contacts(customer)
-        if any(c["chat_id"] == clean_chat_id for c in contacts):
-            chat_matches.append(customer)
+    chat_matches = [
+        c for c in active_customers
+        if any(ct["chat_id"] == clean_chat_id for ct in get_customer_telegram_contacts(c))
+    ]
     if len(chat_matches) != 1:
         return None
     customer = chat_matches[0]
-    contacts = get_customer_telegram_contacts(customer)
-    return customer if any(
-        c["chat_id"] == clean_chat_id and c["username"].lower() == clean_user
-        for c in contacts
-    ) else None
+    if clean_user:
+        username_owners = [
+            c for c in active_customers
+            if any(ct["username"].lower() == clean_user for ct in get_customer_telegram_contacts(c))
+        ]
+        if username_owners and all(c.id != customer.id for c in username_owners):
+            return None  # username này là của khách khác -> không nhận nhầm
+    return customer
 
 
 def scan_mentioned_customer(session: Session, text: str) -> Optional[Customer]:
