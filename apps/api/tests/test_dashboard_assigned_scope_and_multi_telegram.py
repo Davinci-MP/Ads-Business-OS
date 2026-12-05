@@ -152,7 +152,10 @@ def test_multi_telegram_customer_auth_daily_report_and_die_alert(db):
         # 1. Cả 2 Telegram đều xác thực được khách hàng
         assert get_verified_customer(db, "100111", "u1").id == cust.id
         assert get_verified_customer(db, "200222", "@u2").id == cust.id
-        assert get_verified_customer(db, "100111", "wrong") is None
+        # D-080: chat_id là khóa định danh -> username lạ (không thuộc khách nào) vẫn nhận theo chat_id
+        assert get_verified_customer(db, "100111", "wrong").id == cust.id
+        # nhưng chat_id chưa đăng ký thì không nhận, dù username đúng (chống dùng username người khác từ máy lạ)
+        assert get_verified_customer(db, "900999", "u1") is None
 
         sent_daily: list[tuple[str, str]] = []
 

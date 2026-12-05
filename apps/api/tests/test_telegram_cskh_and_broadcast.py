@@ -128,14 +128,14 @@ def test_cskh_4_commands_callbacks_and_isolation(db):
     assert "TK_C1_LIVE" in cb_acc["text"]
     assert "TK_C2_LIVE" not in cb_acc["text"]
 
-    # 3. Sai username -> bị từ chối kèm nút /myid
+    # 3. Username của KHÁCH KHÁC trên chat của Khách 1 -> bị từ chối kèm nút /myid (chống mạo danh, D-080)
     bad_user = bot.process_update(
         db,
         {
             "update_id": 95003,
             "callback_query": {
                 "id": "cq_bad",
-                "from": {"id": 880001, "username": "wrong_username"},
+                "from": {"id": 880001, "username": "khach_hai"},
                 "message": {"chat": {"id": 880001, "type": "private"}},
                 "data": "/balance",
             },

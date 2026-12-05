@@ -85,7 +85,9 @@ def test_match_customer_and_dispatch(db):
     assert matched1 is not None
     assert matched1.id == c.id
 
-    assert match_or_create_customer(db, chat_id="99887766") is None
+    # D-080: chat_id là khóa định danh (Telegram không giả mạo được) -> nhận diện được dù không có username.
+    assert match_or_create_customer(db, chat_id="99887766").id == c.id
+    # Nhưng username đúng với chat_id lạ (chưa đăng ký) thì KHÔNG nhận -> chống dùng username của người khác.
     assert match_or_create_customer(db, chat_id="11112222", username="@alphatech_ceo") is None
 
     # 3. Match by name in text

@@ -293,3 +293,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-079 | VXNQR yêu cầu ghi ngoại lệ checklist D-070: "Railway Free/Hobby không hỗ trợ snapshot; migration PR #56 chỉ thêm bảng/cột mới không phá hủy dữ liệu và đã chạy qua grp_admin_20261204 (head) an toàn", rồi merge PR #56 ngay. Miễn bước xác minh backup chỉ cho lần phát hành này; không đổi chính sách backup chung hoặc cho phép ghi dữ liệu thật ngoài phạm vi. Đối chiếu thực tế: PR #56 không thêm revision migration; các revision Telegram hiện có chỉ thêm bảng/cột ở chiều upgrade, head grp_admin_20261204 đã được kiểm chứng bằng DB test trong full suite 1.461 pass, 2 skip, 0 fail. Pilot staging local đã đạt; chưa tạo/xác minh backup production mới do giới hạn gói Railway và SSH chưa kết nối được. |
+
+## Đã duyệt — 2026-12-05: Nhận diện khách Telegram bằng chat_id (nới username)
+
+| Mã | Quyết định |
+|---|---|
+| D-080 | VXNQR yêu cầu: khách không đặt @username Telegram vẫn phải nhận diện được. `get_verified_customer` đổi từ "bắt buộc khớp CẢ chat_id lẫn username" sang "chat_id là khóa định danh" (Telegram không cho giả mạo id người gửi): chat_id phải khớp đúng MỘT hồ sơ khách đang hoạt động; username chỉ còn dùng để **chống nhầm** — nếu tin kèm username mà username đó thuộc MỘT khách KHÁC thì từ chối. Username vắng/lạ/thuộc chính khách → nhận theo chat_id. Vẫn giữ nguyên các chốt ở `process_update`: chỉ chat riêng, `from.id == chat.id`, và không nhận diện khi chat_id trùng ở nhiều hồ sơ. `match_or_create_customer` kế thừa hành vi này; vẫn KHÔNG nhận diện bằng username đơn lẻ với chat_id lạ (chống dùng username của người khác từ máy lạ). |
