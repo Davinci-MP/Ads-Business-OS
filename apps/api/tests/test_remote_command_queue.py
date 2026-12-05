@@ -85,7 +85,8 @@ def test_webhook_tk_returns_only_assigned_accounts_after_identity_check(db, monk
 
         right = _post_update(client, 840002, "840001", "/tk", username="Khach_840001")
         assert right.json()["result"]["status"] == "processed"
-        assert "act_840000001" in connector.sent_messages[-1]["text"]
+        assert "<code>840000001</code>" in connector.sent_messages[-1]["text"]
+        assert "act_" not in connector.sent_messages[-1]["text"]
         assert "840000002" not in connector.sent_messages[-1]["text"]
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -104,11 +105,15 @@ def test_webhook_rejects_unlinked_and_wrong_owner(db, monkeypatch):
         _seed_owner(db, chat_id="810002", act_id="810000002", uid="1810000002")
         response = _post_update(client, 810002, "810002", "/set_camp 810000001 Camp không thuộc quyền")
         assert response.status_code == 200
+        assert response.json()["result"] == {
+            "status": "rejected", "chat_id": 810002, "reason": "staff_only"}
+        assert "chỉ dành cho nhân viên" in connector.sent_messages[-1]["text"]
+        response = _post_update(client, 810003, "810002", "set ads tài khoản ID: 810000001 theo Camp không thuộc quyền")
         assert response.json()["result"]["text"] == (
             "⛔ Lỗi: Bạn không có quyền điều khiển tài khoản 810000001."
         )
         assert len(db.scalars(select(RemoteViaCommand.id)).all()) == before_count
-        assert len(connector.sent_messages) == 2
+        assert len(connector.sent_messages) == 3
     finally:
         app.dependency_overrides.pop(get_db, None)
 
@@ -126,9 +131,10 @@ def test_setcamp_claim_complete_and_cancel_queue(db, monkeypatch):
             client,
             820001,
             "820001",
-            "/setcamp 820000001 Camp khách hàng tháng 11",
+            "set ads tài khoản ID: 820000001 theo Camp khách hàng tháng 11",
         )
         assert accepted.status_code == 200
+        assert accepted.json()["result"]["status"] == "processed", accepted.json()
         assert "Đã tiếp nhận lệnh Set Camp" in accepted.json()["result"]["text"]
 
         command = db.scalar(
@@ -172,7 +178,7 @@ def test_setcamp_claim_complete_and_cancel_queue(db, monkeypatch):
             for item in connector.sent_messages
         )
 
-        second = _post_update(client, 820002, "820001", "/setcamp 820000001 Camp cần hủy")
+        second = _post_update(client, 820002, "820001", "set ads tài khoản ID: 820000001 theo Camp cần hủy")
         assert second.status_code == 200
         pending = db.scalar(
             select(RemoteViaCommand)
@@ -183,7 +189,7 @@ def test_setcamp_claim_complete_and_cancel_queue(db, monkeypatch):
         assert cancelled.status_code == 200
         assert cancelled.json()["command"]["status"] == "CANCELLED"
 
-        failed_input = _post_update(client, 820003, "820001", "/setcamp 820000001 Camp lỗi Extension")
+        failed_input = _post_update(client, 820003, "820001", "set ads tài khoản ID: 820000001 theo Camp lỗi Extension")
         assert failed_input.status_code == 200
         failed_command = db.scalar(
             select(RemoteViaCommand)

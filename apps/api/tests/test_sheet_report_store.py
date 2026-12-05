@@ -147,7 +147,7 @@ def test_customer_overview_ignores_future_and_finished_assignments(db):
     assert row["conflicting_accounts"] == 0
 
 
-def test_budget_threshold_is_optional_audited_and_uses_exact_sheet_balance(db):
+def test_budget_threshold_is_optional_audited_and_uses_exact_sheet_balance(db, admin_headers):
     source = _source(db)
     customer = Customer(name="Alice")
     db.add(customer)
@@ -160,7 +160,7 @@ def test_budget_threshold_is_optional_audited_and_uses_exact_sheet_balance(db):
     db.commit()
     app.dependency_overrides[get_db] = lambda: db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
         url = f"/api/v1/customers/{customer.id}/budget-alert"
         row = customer_sheets_overview(db, source)["customers"][0]
         assert row["budget_alert_threshold_vnd"] is None

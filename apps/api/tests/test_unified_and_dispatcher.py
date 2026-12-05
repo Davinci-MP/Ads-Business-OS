@@ -176,18 +176,33 @@ def test_unified_endpoints(test_app, db):
     assert patch2.json()["status"] == TASK_STATUS_COMPLETED
 
 
-def test_telegram_bot_process_update_with_ai_dispatcher(db):
-    bot = TelegramBotAgent()
-    # Mock whitelist check to allow chat 123456
-    bot.telegram.allowed_chat_ids.add("123456")
+def test_telegram_bot_process_update_with_ai_dispatcher(isolated_db, monkeypatch):
+    from unittest.mock import Mock
+    from app.services.ai import orchestrator
+    from app.services.ai.providers.base import LLMResponse, ToolCall
+    from app.services.ai.providers.gemini import GeminiProvider
 
-    # Gửi tin nhắn thông thường (không phải slash command)
+    db = isolated_db
+    customer = Customer(name="VIP", telegram_chat_id="123456", telegram_username="client_vip", allow_bot_inbox=True)
+    db.add(customer)
+    db.commit()
+    invitation = "Nhờ cấp quyền quản trị cho vip@client.com tại doanh nghiệp 1020304050"
+    provider = GeminiProvider(api_key="gemini-fixture-key")
+    provider.chat = Mock(side_effect=[
+        LLMResponse(tool_calls=[ToolCall(name="create_support_request", args={
+            "task_type": TASK_TYPE_ADD_MAIL_TO_BM, "details": invitation})]),
+        LLMResponse(text="Đã tiếp nhận yêu cầu mời vip@client.com vào BM 1020304050."),
+    ])
+    monkeypatch.setattr(orchestrator, "get_llm_provider", lambda db=None: provider)
+    bot = TelegramBotAgent()
+
+    # Cách diễn đạt ngoài regex đi qua Copilot; chỉ mock LLM, tool vẫn dùng DB thật của test.
     update = {
         "update_id": 9991,
         "message": {
-            "chat": {"id": 123456},
+            "chat": {"id": 123456, "type": "private"},
             "from": {"id": 123456, "username": "client_vip", "first_name": "VIP"},
-            "text": "Mời mail vip@client.com vào BM 1020304050 quyền admin nhé",
+            "text": invitation,
         },
     }
     result = bot.process_update(db, update)
@@ -195,8 +210,10 @@ def test_telegram_bot_process_update_with_ai_dispatcher(db):
     assert result["status"] == "processed"
     assert "vip@client.com" in result["text"]
     assert "1020304050" in result["text"]
+    assert provider.chat.call_count == 2
 
     # Kiểm tra task được tạo trong database
     task = db.scalar(select(ClientTask).where(ClientTask.telegram_chat_id == "123456").order_by(desc(ClientTask.id)))
     assert task is not None
     assert task.task_type == TASK_TYPE_ADD_MAIL_TO_BM
+    assert task.customer_id == customer.id

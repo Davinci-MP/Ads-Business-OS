@@ -49,10 +49,10 @@ def test_telegram_chat_id_cannot_be_shared_by_active_customers(db):
     assert other.telegram_chat_id is None
 
 
-def test_customer_profile_api_validates_and_serializes_decimal(db):
+def test_customer_profile_api_validates_and_serializes_decimal(db, admin_headers):
     app.dependency_overrides[get_db] = lambda: db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
         response = client.post("/api/v1/customers", json={
             "name":"Khách API UI", "fee_rate":"0.045", "telegram_username":"@api_ui",
             "sheet_url":"https://docs.google.com/spreadsheets/d/12345678901234567890/edit",
@@ -71,16 +71,17 @@ def test_customer_profile_api_validates_and_serializes_decimal(db):
         deleted = client.delete(f"/api/v1/customers/{customer_id}")
         assert deleted.status_code == 200
         assert db.get(Customer, customer_id).is_active is False
-        assert client.post("/api/v1/customers", json={"name":"Không được tạo"}, headers={"origin":"https://example.invalid"}).status_code == 403
+        assert client.post("/api/v1/customers", json={"name":"Không được tạo"},
+                           headers={"origin":"https://example.invalid", "Authorization":""}).status_code in (401, 403)
     finally:
         client.close()
         app.dependency_overrides.clear()
 
 
-def test_list_customers_includes_new_customer_without_ad_accounts(db):
+def test_list_customers_includes_new_customer_without_ad_accounts(db, admin_headers):
     app.dependency_overrides[get_db] = lambda: db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
         created = client.post("/api/v1/customers", json={
             "name": "Khách Mới Chưa Gán TKQC",
             "telegram_username": "@khach_moi_chua_gan",

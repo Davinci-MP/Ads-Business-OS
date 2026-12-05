@@ -1163,9 +1163,10 @@ def test_telegram_setcamp_customer_ownership_verification(db: Session):
     res2 = agent.process_update(db, update_owner_nat)
     assert res2 is not None
     assert "Đã tiếp nhận lệnh Set Camp" in res2["text"]
-    assert "act_777888999" in res2["text"]
+    assert "777888999" in agent.telegram.sent_messages[-1]["text"]
+    assert "act_" not in agent.telegram.sent_messages[-1]["text"]
 
-    # TH3: Chính chủ gửi lệnh rút gọn Pattern 2: /setcamp <act_id> <draft> -> THÀNH CÔNG
+    # TH3: /setcamp là lệnh nội bộ; khách phải dùng mẫu tự nhiên ở trên.
     update_owner_slash = {
         "message": {
             "chat": {"id": 778899, "type": "private"},
@@ -1175,13 +1176,14 @@ def test_telegram_setcamp_customer_ownership_verification(db: Session):
     }
     res3 = agent.process_update(db, update_owner_slash)
     assert res3 is not None
-    assert "Đã tiếp nhận lệnh Set Camp" in res3["text"]
+    assert res3 == {"status": "rejected", "chat_id": 778899, "reason": "staff_only"}
+    assert "chỉ dành cho nhân viên" in agent.telegram.sent_messages[-1]["text"]
 
-    # Kiểm tra trong bảng RemoteViaCommand có 2 lệnh PENDING được tạo cho via 1000888999
+    # Chỉ lệnh tự nhiên tạo bản ghi; slash bị từ chối không tạo thêm lệnh.
     cmds = db.scalars(
         select(RemoteViaCommand).where(RemoteViaCommand.act_id == "act_777888999")
     ).all()
-    assert len(cmds) == 2
+    assert len(cmds) == 1
     assert all(c.status == "PENDING" for c in cmds)
     assert all(c.via_uid == "1000888999" for c in cmds)
     assert all(c.payload["status"] == "PAUSED" for c in cmds)

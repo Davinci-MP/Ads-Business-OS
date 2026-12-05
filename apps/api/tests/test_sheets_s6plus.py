@@ -473,13 +473,13 @@ def test_build_cell_preview_keeps_exact_references_blank_values_and_formulas():
 # --- endpoints: nhập URL/ID + preview ---
 
 
-def test_endpoint_analyze_mock_and_missing_token(db, monkeypatch):
+def test_endpoint_analyze_mock_and_missing_token(db, monkeypatch, admin_headers):
     _no_token_env(monkeypatch)
-    app.dependency_overrides[get_db] = lambda: iter([db])
+    app.dependency_overrides[get_db] = lambda: db
     try:
         from fastapi.testclient import TestClient
 
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
 
         # không truyền spreadsheet → mock mặc định
         response = client.post("/api/v1/sheets/analyze", json={"spreadsheet": ""})
@@ -507,7 +507,7 @@ def test_endpoint_analyze_mock_and_missing_token(db, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_endpoint_read_only_preview_selects_sheet_id_without_persisting(monkeypatch):
+def test_endpoint_read_only_preview_selects_sheet_id_without_persisting(monkeypatch, admin_client):
     connector = MockSheetsConnector(
         workbook={
             "Chi tiêu KH A": [
@@ -518,9 +518,7 @@ def test_endpoint_read_only_preview_selects_sheet_id_without_persisting(monkeypa
     )
     monkeypatch.setattr("app.api.v1.sheets._connector_for", lambda spreadsheet: connector)
 
-    from fastapi.testclient import TestClient
-
-    client = TestClient(app)
+    client = admin_client
     response = client.post(
         "/api/v1/sheets/preview",
         json={"spreadsheet": "read-only-test", "sheet_id": 0},

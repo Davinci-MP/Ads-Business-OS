@@ -41,9 +41,9 @@ def db(tmp_path):
 
 
 @pytest.fixture
-def client(db):
+def client(db, admin_headers):
     app.dependency_overrides[get_db] = lambda: db
-    yield TestClient(app)
+    yield TestClient(app, headers=admin_headers)
     app.dependency_overrides.clear()
 
 

@@ -105,11 +105,11 @@ def test_connection_error_raises_without_mock_fallback():
     assert connector.mock_mode is False  # live mode không tự chuyển mock
 
 
-def test_endpoint_mock_mode_without_wallet(db):
+def test_endpoint_mock_mode_without_wallet(db, admin_headers):
     from app.core.config import settings
     from app.db import get_db
     app.dependency_overrides[get_db] = lambda: db
-    client = TestClient(app)
+    client = TestClient(app, headers=admin_headers)
     saved = settings.tron_wallet_address
     settings.tron_wallet_address = ""
     try:
@@ -126,12 +126,12 @@ def test_endpoint_mock_mode_without_wallet(db):
         app.dependency_overrides.clear()
 
 
-def test_endpoint_live_mode_and_502(db, monkeypatch):
+def test_endpoint_live_mode_and_502(db, monkeypatch, admin_headers):
     from app.core.config import settings
     from app.api.v1 import usdt as usdt_api
     from app.db import get_db
     app.dependency_overrides[get_db] = lambda: db
-    client = TestClient(app)
+    client = TestClient(app, headers=admin_headers)
     saved = settings.tron_wallet_address
 
     class Stub:
