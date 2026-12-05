@@ -90,6 +90,44 @@ def isolated_db():
 
 
 @pytest.fixture
+def admin_headers(db, monkeypatch):
+    """JWT thật cho Admin của DB test; không override hoặc bỏ qua auth guard."""
+    from uuid import uuid4
+    from app.core.security import create_access_token
+    from app.models.staff import StaffAuditLog, StaffUser
+
+    monkeypatch.setattr(settings, "staff_auth_secret", "backend-admin-fixture-signing-key")
+    admin = StaffUser(username=f"test_admin_{uuid4().hex}", full_name="Test Admin", role="ADMIN",
+                      password_hash="unused-by-token-fixture", is_active=True)
+    db.add(admin)
+    db.commit()
+    try:
+        yield {"Authorization": f"Bearer {create_access_token(admin.id, token_version=admin.token_version)}"}
+    finally:
+        db.rollback()
+        db.query(StaffAuditLog).filter_by(staff_id=admin.id).delete(synchronize_session=False)
+        db.delete(admin)
+        db.commit()
+
+
+@pytest.fixture
+def admin_client(db, admin_headers):
+    from fastapi.testclient import TestClient
+    from app.db import get_db
+    from app.main import app
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = lambda: db
+    client = TestClient(app, headers=admin_headers)
+    try:
+        yield client
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+@pytest.fixture
 def isolated_dashboard_customers(db):
     """Operational totals must not include committed customers left by unrelated tests."""
     from app.models.app_setting import AppSetting

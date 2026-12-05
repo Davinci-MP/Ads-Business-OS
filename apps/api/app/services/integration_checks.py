@@ -172,7 +172,7 @@ def bootstrap_status(session: Session) -> list[dict[str, Any]]:
     except AppSettingsError as exc:
         key_ok, key_text = False, str(exc)
     items.append({"id": "master_key", "label": "Khóa mã hóa (ADSOS_EXCHANGE_MASTER_KEY)", "ok": key_ok, "detail": key_text})
-    secret_ok = bool((settings.staff_auth_secret or "").strip() or db.get(AppSetting, "staff_auth_signing_secret"))
+    secret_ok = bool((settings.staff_auth_secret or "").strip() or session.get(AppSetting, "staff_auth_signing_secret"))
     items.append({
         "id": "staff_secret", "label": "Khóa ký đăng nhập (ADSOS_STAFF_AUTH_SECRET)", "ok": secret_ok,
         "detail": "Đã đặt" if secret_ok else "Chưa đặt — mọi người bị đăng xuất mỗi lần máy chủ khởi động lại",

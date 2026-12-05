@@ -52,6 +52,13 @@ Không có lệnh lint/typecheck riêng cho backend; `npm.cmd run build` là bư
 - Merge qua PR rồi theo dõi Vercel và Railway đến khi xác nhận bản triển khai đúng commit. Kiểm tra health và tuyến bị ảnh hưởng, cập nhật `docs/PROJECT_STATUS.md` và báo kết quả. Khi còn blocker về kiểm thử, quyền, backup hoặc phê duyệt bắt buộc, giữ PR mở và báo rõ blocker.
 - Phê duyệt phát hành bao phủ quy trình Git và deploy của dự án. Bật ghi Meta/Sheets, thao tác tiền thật, thay đổi nghiệp vụ và xử lý dữ liệu production vẫn cần phê duyệt riêng theo quy định hiện hành.
 
+### Ngoại lệ checklist D-070 — PR #56 (2026-12-05)
+
+- [x] VXNQR phê duyệt merge ngay và miễn bước xác minh backup cho lần phát hành PR #56, với ghi chú: "Railway Free/Hobby không hỗ trợ snapshot; migration PR #56 chỉ thêm bảng/cột mới không phá hủy dữ liệu và đã chạy qua `grp_admin_20261204 (head)` an toàn".
+- [x] Đối chiếu: PR #56 không thêm revision migration so với main; các revision nhóm Telegram hiện có chỉ tạo bảng/thêm cột ở chiều upgrade. Alembic head là `grp_admin_20261204`, các DB test đã upgrade tới head và full suite đạt 1.461 passed, 2 skipped, 0 failed.
+- [x] Pilot staging local đã đạt trên DB riêng, tắt ghi Meta/Sheets và dùng Telegram mock; Vercel Preview đạt trên mã đã kiểm thử.
+- [x] Ghi nhận rõ: chưa tạo/xác minh backup production mới. Railway API từ chối snapshot do chỉ hỗ trợ Pro; SSH chưa kết nối được. Ngoại lệ chỉ áp dụng PR #56, không đổi yêu cầu backup chung hoặc phê duyệt ghi dữ liệu thật.
+
 ## Kết thúc phiên
 1. Cập nhật `docs/PROJECT_STATUS.md`.
 2. Quyết định mới được chủ dự án duyệt → ghi vào `docs/DECISIONS.md`, loại khỏi NEEDS_CONFIRMATION.

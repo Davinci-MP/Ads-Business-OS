@@ -308,7 +308,7 @@ def test_c4_batch_get_old_snapshot_and_multi_customers_hero_messi_tommy(db, monk
         app.dependency_overrides.clear()
 
 
-def test_sync_internal_sheet_links_skips_hidden_and_never_leaks_to_telegram_balance(db, monkeypatch):
+def test_sync_internal_sheet_links_skips_hidden_and_never_leaks_to_telegram_balance(db, monkeypatch, admin_headers):
     from fastapi.testclient import TestClient
     from app.db import get_db
     from app.main import app
@@ -350,7 +350,7 @@ def test_sync_internal_sheet_links_skips_hidden_and_never_leaks_to_telegram_bala
 
     app.dependency_overrides[get_db] = lambda: db
     try:
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
         res = client.post("/api/v1/customers/sync-internal-sheet-links")
         assert res.status_code == 200
         body = res.json()

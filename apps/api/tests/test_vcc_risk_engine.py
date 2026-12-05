@@ -310,14 +310,14 @@ def test_get_card_transactions_history(db: Session):
     assert txns[0].settle_amount == Decimal("15.50")
 
 
-def test_vcc_risk_api_endpoints(db: Session):
+def test_vcc_risk_api_endpoints(db: Session, admin_headers):
     """Kiểm tra các endpoints HTTP REST API /api/v1/vcc-risk."""
     from fastapi.testclient import TestClient
     from app.main import app
     from app.db import get_db
 
     app.dependency_overrides[get_db] = lambda: db
-    client = TestClient(app)
+    client = TestClient(app, headers=admin_headers)
     try:
         # 1. Overview endpoint
         res = client.get("/api/v1/vcc-risk/overview")

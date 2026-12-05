@@ -1,164 +1,158 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson, patchJson, postJson } from "../../lib/api";
 
 type Mode = "dedicated" | "shared" | "internal" | "team" | "unconfigured";
-type Row = {
-  group_chat_id: string;
-  title: string;
-  mode: Mode;
-  customers: Array<{ id: number; name: string }>;
-  auto_remind_enabled: boolean;
-  is_active: boolean | null;
-  known_members: number;
-  unsynced_count: number;
-  added_by: string | null;
-  added_by_outsider: boolean | null;
+type Group = {
+  group_chat_id: string; title: string; mode: Mode; customers: Array<{ id: number; name: string }>;
+  auto_remind_enabled: boolean; is_active: boolean | null; known_members: number; unsynced_count: number;
+  added_by: string | null; added_by_outsider: boolean | null;
 };
-type Directory = { groups: Row[]; bindable_customers: Array<{ id: number; name: string }> };
-type ActionResult = { message?: string; note?: string | null; card_synced?: boolean | null };
-
-const MODE_LABEL: Record<Mode, string> = {
-  dedicated: "Khách riêng",
-  shared: "Nhóm chung",
-  internal: "Nội bộ / bỏ qua",
-  team: "Team",
-  unconfigured: "Chưa cấu hình",
+type Customer = { id: number; name: string; telegram_chat_id: string | null; is_active?: boolean };
+type Member = {
+  tg_user_id: string; tg_username: string | null; full_name: string;
+  source_group_title: string | null; status: "pending_approval" | "queued";
+  remind_count: number; last_reminded_at: string | null;
+  suggested_customer_id: number | null; suggested_customer_name: string | null;
 };
+type Directory = { groups: Group[]; bindable_customers: Array<{ id: number; name: string }> };
+type Result = { message?: string; note?: string | null; card_synced?: boolean | null };
+const errorText = (error: unknown) => error instanceof Error ? error.message : "Không thực hiện được.";
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : "Không thực hiện được.");
-
-export default function GroupDirectoryPanel({ locked, onChanged }: { locked: boolean; onChanged: () => void }) {
+export default function GroupDirectoryPanel() {
   const [data, setData] = useState<Directory | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [modes, setModes] = useState<Record<string, Mode>>({});
   const [picked, setPicked] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const inFlight = useRef(new Set<string>());
+  const sequence = useRef(0);
+  const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = useCallback(
-    () => fetchJson<Directory>("/telegram/groups").then(setData)
-      .catch((error: unknown) => setFeedback({ ok: false, text: errorText(error) })),
-    [],
-  );
+  const load = useCallback(async () => {
+    const current = ++sequence.current;
+    setLoading(true);
+    try {
+      const [directory, queue, clients] = await Promise.all([
+        fetchJson<Directory>("/telegram/groups"), fetchJson<{ items: Member[] }>("/telegram/unsynced"),
+        fetchJson<Customer[]>("/customers"),
+      ]);
+      if (current !== sequence.current) return;
+      setData(directory);
+      setMembers(queue.items);
+      setCustomers(clients.filter(c => c.is_active !== false));
+      setModes({});
+      setPicked(previous => Object.fromEntries(queue.items.map(m => [m.tg_user_id,
+        previous[m.tg_user_id] ?? String(m.suggested_customer_id ?? "")])));
+    } catch (error) {
+      if (current === sequence.current) setFeedback({ ok: false, text: errorText(error) });
+    } finally { if (current === sequence.current) setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
 
-  useEffect(() => { void load(); }, [load]);
-
-  const run = async (action: () => Promise<ActionResult>, done: string) => {
-    setBusy(true);
+  const run = async (key: string, action: () => Promise<Result>, done: string) => {
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    setBusy(new Set(inFlight.current));
     setFeedback(null);
     try {
       const result = await action();
-      const warning = result.card_synced === false ? " Chưa cập nhật được thẻ trên Telegram." : "";
+      const warning = result.card_synced === false ? " Chưa cập nhật được thẻ Telegram; dữ liệu CRM đã lưu." : "";
       setFeedback({ ok: true, text: `${result.message || result.note || done}${warning}` });
-      onChanged();
-    } catch (error) {
-      setFeedback({ ok: false, text: errorText(error) });
-    } finally {
-      await load();
-      setBusy(false);
-    }
+    } catch (error) { setFeedback({ ok: false, text: errorText(error) }); }
+    finally { await load(); inFlight.current.delete(key); setBusy(new Set(inFlight.current)); }
+  };
+  const remind = () => run("remind", () => postJson<Result>("/telegram/remind-next"), "Đã kiểm tra lượt nhắc.");
+  const configure = (row: Group, mode: Mode, customerId?: number) => {
+    const customer = data?.bindable_customers.find(c => c.id === customerId);
+    if (mode === "dedicated" && !window.confirm(`Gắn nhóm “${row.title}” cho khách “${customer?.name}”? Nhóm sẽ nhận thông báo tài khoản của khách.`)) return;
+    void run(`group:${row.group_chat_id}`, () => postJson<Result>(`/telegram/groups/${row.group_chat_id}/configure`,
+      { mode, customer_id: customerId ?? null }), "Đã cấu hình nhóm.");
+  };
+  const resolve = (member: Member, action: "bind_primary" | "bind_secondary" | "ignore") => {
+    const customerId = Number(picked[member.tg_user_id]);
+    const customer = customers.find(c => c.id === customerId);
+    if (action !== "ignore" && !customer) return;
+    if (action !== "ignore" && !window.confirm(`Gắn Telegram của “${member.full_name}” vào khách “${customer?.name}”? Người này sẽ có quyền xem thông tin khách qua Bot.`)) return;
+    void run(`member:${member.tg_user_id}`, () => postJson<Result>("/telegram/bindings/resolve", {
+      tg_user_id: member.tg_user_id, action, customer_id: action === "ignore" ? null : customerId,
+    }), "Đã xử lý yêu cầu.");
   };
 
-  const path = (row: Row, action: string) => `/telegram/groups/${row.group_chat_id}/${action}`;
-  const configure = (row: Row, mode: "dedicated" | "shared" | "internal", customerId?: number) =>
-    run(() => postJson<ActionResult>(path(row, "configure"), { mode, customer_id: customerId ?? null }), "Đã cấu hình nhóm.");
-  const disabled = busy || locked;
-
-  return (
-    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-bold">Tất cả nhóm bot đã ghi nhận</h2>
-          <p className="text-xs text-slate-500">
-            Khách riêng nhận thông báo tài khoản của khách. Nhóm chung chỉ quét và nhắc đồng bộ (bật nhắc ngay khi chọn).
-            Chỉ đếm được thành viên bot đã thấy.
-          </p>
+  return <div className="space-y-5 text-slate-900 tabular-nums">
+    {feedback && <p role={feedback.ok ? "status" : "alert"} className={`rounded-xl border p-3 text-sm whitespace-pre-line ${feedback.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>{feedback.text}</p>}
+    <section className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-sm font-bold">Tất cả nhóm bot đã ghi nhận</h2>
+          <p className="mt-1 max-w-3xl text-xs text-slate-500">Khách riêng nhận thông báo tài khoản của khách. Nhóm chung chỉ quét và nhắc đồng bộ. Chỉ đếm được thành viên bot đã thấy.</p></div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" disabled={busy.has("remind")} onClick={() => void remind()}>{busy.has("remind") ? "Đang nhắc…" : "Nhắc 1 người tiếp theo"}</button>
+          <button type="button" className="btn" disabled={loading} onClick={() => void load()}>{loading ? "Đang tải…" : "Tải lại"}</button>
         </div>
-        <button type="button" className="btn" disabled={busy} onClick={() => void load()}>Tải lại</button>
       </div>
-
-      {locked && <p className="text-xs text-amber-700">Danh sách theo dõi bên dưới đang có thay đổi chưa lưu. Lưu trước khi thao tác ở đây.</p>}
-      {feedback && <p role={feedback.ok ? "status" : "alert"} className={`text-xs ${feedback.ok ? "text-emerald-700" : "text-red-700"}`}>{feedback.text}</p>}
-      {data && data.groups.length === 0 && <p className="text-xs text-slate-500">Bot chưa ghi nhận nhóm nào.</p>}
-      {data && data.groups.length > 0 && (
-        <div className="table-scroll">
-          <table>
-            <thead><tr><th>Nhóm</th><th>Chế độ</th><th>Chưa đồng bộ</th><th>Tự động nhắc</th><th>Thao tác</th></tr></thead>
-            <tbody>
-              {data.groups.map((row) => {
-                const name = row.title || row.group_chat_id;
-                const canRemind = row.mode !== "unconfigured" && row.mode !== "internal";
-                return (
-                  <tr key={row.group_chat_id}>
-                    <td>
-                      <div>{name}</div>
-                      <div className="mono text-xs text-slate-500">{row.group_chat_id}</div>
-                      {row.is_active === false && <div className="text-xs text-red-700">Bot đã rời nhóm</div>}
-                      {row.added_by_outsider && (
-                        <div className="text-xs text-amber-700">⚠️ Người thêm bot không phải Admin/nhân viên: {row.added_by}</div>
-                      )}
-                    </td>
-                    <td>
-                      <div>{MODE_LABEL[row.mode]}</div>
-                      {row.customers.map((c) => <div key={c.id} className="text-xs text-slate-500">{c.name}</div>)}
-                    </td>
-                    <td className="tabular-nums">{row.unsynced_count} / {row.known_members}</td>
-                    <td>
-                      <input type="checkbox" aria-label={`Tự động nhắc ${name}`} checked={row.auto_remind_enabled}
-                        disabled={disabled || (!row.auto_remind_enabled && !canRemind)}
-                        onChange={(event) => {
-                          const enabled = event.target.checked;
-                          void run(() => patchJson<ActionResult>(path(row, "auto-remind"), { enabled }),
-                            enabled ? "Đã bật tự động nhắc." : "Đã tắt tự động nhắc.");
-                        }} />
-                    </td>
-                    <td>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {row.mode === "unconfigured" && row.is_active && (
-                          <>
-                            <select aria-label={`Khách cho ${name}`} value={picked[row.group_chat_id] ?? ""} disabled={disabled}
-                              onChange={(event) => setPicked((current) => ({ ...current, [row.group_chat_id]: event.target.value }))}>
-                              <option value="">Chọn khách…</option>
-                              {data.bindable_customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                            </select>
-                            <button type="button" className="btn primary" disabled={disabled || !picked[row.group_chat_id]}
-                              onClick={() => {
-                                const id = Number(picked[row.group_chat_id]);
-                                const customer = data.bindable_customers.find((c) => c.id === id);
-                                if (customer && window.confirm(`Gắn nhóm "${name}" cho khách "${customer.name}"? Nhóm này sẽ nhận thông báo tài khoản của khách.`)) {
-                                  void configure(row, "dedicated", id);
-                                }
-                              }}>
-                              Gắn khách
-                            </button>
-                            <button type="button" className="btn" disabled={disabled}
-                              onClick={() => { if (window.confirm(`Chuyển "${name}" thành Nhóm chung và bật tự động nhắc?`)) void configure(row, "shared"); }}>
-                              Nhóm chung
-                            </button>
-                            <button type="button" className="btn" disabled={disabled} onClick={() => void configure(row, "internal")}>
-                              Nội bộ
-                            </button>
-                          </>
-                        )}
-                        {row.mode !== "unconfigured" && (
-                          <button type="button" className="btn danger" disabled={disabled}
-                            onClick={() => {
-                              if (window.confirm(`Đặt lại "${name}"? Gỡ liên kết khách, ngừng theo dõi và ngừng nhắc.`)) {
-                                void run(() => postJson<ActionResult>(path(row, "reset")), "Đã đặt lại nhóm.");
-                              }
-                            }}>
-                            Đặt lại
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="table-scroll max-h-[560px] overflow-y-auto"><table className="w-full">
+        <thead><tr><th>Nhóm</th><th>Chế độ / Khách hàng</th><th>Chưa đồng bộ / Đã biết</th><th>Tự động nhắc</th><th>Thao tác</th></tr></thead>
+        <tbody>{data?.groups.map(row => {
+          const key = row.group_chat_id, mode = modes[key] ?? row.mode;
+          const disabled = busy.has(`group:${key}`), canRemind = row.mode !== "unconfigured" && row.mode !== "internal";
+          const canConfigure = row.is_active === true && row.mode !== "team";
+          return <tr key={key}>
+            <td><div className="font-medium">{row.title || key}</div><div className="mono text-xs text-slate-500">{key}</div>
+              {row.is_active === false && <div className="text-xs text-red-700">Bot đã rời nhóm</div>}
+              {row.is_active === null && <div className="text-xs text-amber-700">Gõ /sync_group trong nhóm để cấu hình</div>}
+              {row.added_by_outsider && <div className="text-xs text-amber-700">Người thêm bot ngoài nội bộ: {row.added_by}</div>}</td>
+            <td><select className="w-full min-w-44" aria-label={`Chế độ ${row.title || key}`} value={mode} disabled={disabled || !canConfigure}
+              onChange={event => { const next = event.target.value as Mode; setModes(previous => ({ ...previous, [key]: next })); if (next !== "dedicated") configure(row, next); }}>
+              <option value="unconfigured" disabled>Chưa cấu hình</option><option value="shared">Nhóm chung (Quét &amp; nhắc)</option>
+              <option value="dedicated">Nhóm riêng (1 khách)</option><option value="internal">Nhóm nội bộ (Bỏ qua)</option>
+              {row.mode === "team" && <option value="team">Nhóm Team</option>}
+            </select>
+              {mode === "dedicated" && row.mode !== "dedicated" && <select className="mt-2 w-full" aria-label={`Khách cho ${row.title || key}`} value="" disabled={disabled || !canConfigure}
+                onChange={event => { if (event.target.value) configure(row, "dedicated", Number(event.target.value)); }}>
+                <option value="">Chọn khách hàng…</option>{data.bindable_customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>}
+              {row.customers.map(c => <div key={c.id} className="mt-1 text-xs text-slate-500">{c.name}</div>)}</td>
+            <td>{row.unsynced_count} / {row.known_members}</td>
+            <td><input type="checkbox" aria-label={`Tự động nhắc ${row.title || key}`} checked={row.auto_remind_enabled}
+              disabled={disabled || (!row.auto_remind_enabled && (!canRemind || row.is_active === false))}
+              onChange={event => { const enabled = event.target.checked; void run(`group:${key}`, () => patchJson<Result>(`/telegram/groups/${key}/auto-remind`, { enabled }), enabled ? "Đã bật tự động nhắc." : "Đã tắt tự động nhắc."); }} /></td>
+            <td><button type="button" className="btn danger" disabled={disabled || row.mode === "unconfigured" || row.mode === "team"}
+              onClick={() => { if (window.confirm(`Đặt lại “${row.title || key}”? Gỡ liên kết khách và ngừng nhắc.`)) void run(`group:${key}`, () => postJson<Result>(`/telegram/groups/${key}/reset`), "Đã đặt lại nhóm."); }}>{disabled ? "Đang xử lý…" : "Đặt lại"}</button></td>
+          </tr>;
+        })}{!data?.groups.length && <tr><td colSpan={5} className="py-6 text-center text-slate-500">{loading ? "Đang tải nhóm…" : data ? "Bot chưa ghi nhận nhóm nào." : "Chưa tải được danh sách nhóm."}</td></tr>}</tbody>
+      </table></div>
     </section>
-  );
+    <section className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-sm font-bold">Thành viên chưa đồng bộ &amp; Yêu cầu chờ duyệt ({members.length})</h2>
+          <p className="mt-1 text-xs text-slate-500">Danh sách /unsynced và yêu cầu /myid. Duyệt trên CRM sẽ cập nhật và khóa nút trên thẻ Telegram của Admin nếu có.</p></div>
+        <button type="button" className="btn" disabled={busy.has("remind")} onClick={() => void remind()}>Kiểm tra &amp; Nhắc ngay 1 người</button>
+      </div>
+      <div className="table-scroll max-h-[560px] overflow-y-auto"><table className="w-full">
+        <thead><tr><th>Thành viên</th><th>Nhóm nguồn</th><th>Trạng thái</th><th>Gắn vào khách hàng CRM</th><th>Thao tác duyệt</th></tr></thead>
+        <tbody>{members.map(member => {
+          const key = member.tg_user_id, selected = picked[key] ?? "";
+          const customer = customers.find(c => c.id === Number(selected));
+          const secondary = Boolean(customer?.telegram_chat_id?.trim()), disabled = busy.has(`member:${key}`);
+          return <tr key={key}>
+            <td><div className="font-medium">{member.full_name}</div><div className="mono text-xs text-slate-500">{key}</div><div className="text-xs text-slate-500">{member.tg_username ? `@${member.tg_username}` : "Chưa có username"}</div></td>
+            <td>{member.source_group_title || "Chat riêng / Nhóm ẩn"}</td>
+            <td><div className={`text-xs ${member.status === "pending_approval" ? "text-amber-700" : "text-slate-600"}`}>{member.status === "pending_approval" ? "Đã gửi yêu cầu (/myid)" : `Đã nhắc ${member.remind_count} lần`}</div>
+              {member.last_reminded_at && <div className="mt-1 text-xs text-slate-400">{new Date(member.last_reminded_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</div>}</td>
+            <td><select className="w-full min-w-48" aria-label={`Khách cho ${member.full_name}`} value={selected} disabled={disabled}
+              onChange={event => setPicked(previous => ({ ...previous, [key]: event.target.value }))}>
+              <option value="">Chọn khách hàng…</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}{c.telegram_chat_id?.trim() ? " [Đã có ID chính]" : ""}</option>)}
+            </select>{member.suggested_customer_name && <div className="mt-1 text-xs text-slate-500">Gợi ý: {member.suggested_customer_name}</div>}</td>
+            <td><div className="flex flex-wrap gap-2">
+              <button type="button" className="btn primary" disabled={disabled || !customer} onClick={() => resolve(member, secondary ? "bind_secondary" : "bind_primary")}>{disabled ? "Đang xử lý…" : secondary ? "+ Gắn liên hệ phụ" : "Gắn khách"}</button>
+              <button type="button" className="btn" disabled={disabled} onClick={() => resolve(member, "ignore")}>Bỏ qua</button>
+            </div></td>
+          </tr>;
+        })}{!members.length && <tr><td colSpan={5} className="py-6 text-center text-slate-500">{loading ? "Đang tải thành viên…" : data ? "Không còn thành viên chưa đồng bộ hoặc yêu cầu chờ duyệt." : "Chưa tải được danh sách thành viên."}</td></tr>}</tbody>
+      </table></div>
+    </section>
+  </div>;
 }

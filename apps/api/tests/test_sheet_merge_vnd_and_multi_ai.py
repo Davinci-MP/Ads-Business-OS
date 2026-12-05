@@ -19,7 +19,8 @@ from app.services.dashboard import _sheet_spend_by_act_for_periods
 from app.services.sheets_report import _build_customer_report
 
 
-def test_sheet_forward_fill_merged_dates_and_prioritize_vnd_column(db):
+def test_sheet_forward_fill_merged_dates_and_prioritize_vnd_column(isolated_db):
+    db = isolated_db
     src = SheetReportSource(
         period="2026-11",
         spreadsheet_id="sheet_viktor_nov",

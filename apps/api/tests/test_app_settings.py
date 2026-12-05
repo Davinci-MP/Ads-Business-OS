@@ -10,7 +10,6 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR
@@ -30,18 +29,20 @@ SERVICE_ACCOUNT = {
 }
 
 
+@pytest.fixture
+def db(isolated_db):
+    return isolated_db
+
+
 @pytest.fixture(autouse=True)
-def master_key(monkeypatch, engine):
+def master_key(monkeypatch, db):
     monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "staff_auth_secret", "app-settings-fixture-signing-key")
     for name in ("ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE", "ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_APPLICATION_CREDENTIALS",
                  "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID"):
         monkeypatch.delenv(name, raising=False)
     yield
     store.reset_overrides()
-    with Session(engine) as cleanup:  # DB test dùng chung cả phiên → dọn bảng cấu hình sau mỗi test
-        for row in cleanup.scalars(select(AppSetting)).all():
-            cleanup.delete(row)
-        cleanup.commit()
 
 
 def _user(db, role: str) -> StaffUser:
@@ -388,6 +389,16 @@ def test_bootstrap_hien_co_ghi_that_chi_doc_va_khong_tra_gia_tri_nhay_cam(db):
     assert items["master_key"]["ok"] is True
     dump = json.dumps(items, ensure_ascii=False)
     assert settings.exchange_master_key not in dump
+
+
+def test_bootstrap_checks_signing_secret_in_the_supplied_db(db, monkeypatch):
+    monkeypatch.setattr(settings, "staff_auth_secret", "")
+    assert not next(i for i in checks.bootstrap_status(db) if i["id"] == "staff_secret")["ok"]
+    db.add(AppSetting(key="staff_auth_signing_secret", encrypted_value="fixture-ciphertext"))
+    db.commit()
+    items = checks.bootstrap_status(db)
+    assert next(i for i in items if i["id"] == "staff_secret")["ok"]
+    assert "fixture-ciphertext" not in json.dumps(items)
 
 
 # --------------------------------------------------------------------- đổi mật khẩu (form trên web)

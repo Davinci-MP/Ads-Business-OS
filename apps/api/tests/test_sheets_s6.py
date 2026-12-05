@@ -68,6 +68,8 @@ def test_connector_has_no_write_methods():
         for name in dir(cls):
             if name.startswith("_"):
                 continue
+            if name == "batch_get_values":  # spreadsheets.values.batchGet vẫn chỉ đọc.
+                continue
             assert not any(name.startswith(prefix) for prefix in forbidden_prefixes), f"{cls.__name__}.{name}"
 
 
@@ -269,12 +271,12 @@ def test_confirm_mappings_and_audit(db):
 # --- endpoints ---
 
 
-def test_endpoints_sheets_flow(db):
+def test_endpoints_sheets_flow(db, admin_headers):
     app.dependency_overrides[get_db] = lambda: db
     try:
         from fastapi.testclient import TestClient
 
-        client = TestClient(app)
+        client = TestClient(app, headers=admin_headers)
 
         mode = client.get("/api/v1/sheets/mode").json()
         assert mode == {"mode": "mock", "spreadsheet_id_configured": False, "auth": "none"}

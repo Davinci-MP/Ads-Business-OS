@@ -173,11 +173,23 @@ def test_mode_endpoint_reports_auth(monkeypatch):
     assert data == {"mode": "mock", "spreadsheet_id_configured": False, "auth": "none"}
 
 
-def test_analyze_without_any_auth_returns_400(monkeypatch):
-    _clear_auth_env(monkeypatch)
+def test_analyze_without_staff_auth_returns_401(monkeypatch):
     from fastapi.testclient import TestClient
+    from app.api.v1 import sheets as sheets_api
 
-    client = TestClient(app)
+    def not_called(*args, **kwargs):
+        pytest.fail("Không được gọi Google Sheets trước khi xác thực Staff.")
+
+    monkeypatch.setattr(sheets_api, "_connector_for", not_called)
+    response = TestClient(app, client=("203.0.113.9", 5000)).post(
+        "/api/v1/sheets/analyze", json={"spreadsheet": "fixture-workbook"})
+    assert response.status_code == 401
+
+
+def test_analyze_without_google_credentials_returns_400(monkeypatch, admin_client):
+    _clear_auth_env(monkeypatch)
+
+    client = admin_client
     response = client.post(
         "/api/v1/sheets/analyze",
         json={"spreadsheet": "https://docs.google.com/spreadsheets/d/1AbC_def-GHIJKLmnopQRs_tuV/edit"},
@@ -187,11 +199,11 @@ def test_analyze_without_any_auth_returns_400(monkeypatch):
     assert "ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE" in detail or "ADSOS_GOOGLE_SHEETS_ACCESS_TOKEN" in detail
 
 
-def test_analyze_with_sa_env_but_bad_file_returns_401(monkeypatch):
+def test_analyze_with_sa_env_but_bad_file_returns_401(monkeypatch, admin_client):
+    _clear_auth_env(monkeypatch)
     monkeypatch.setenv(SERVICE_ACCOUNT_FILE_ENV, "C:/nonexistent-sa-does-not-exist.json")
-    from fastapi.testclient import TestClient
 
-    client = TestClient(app)
+    client = admin_client
     response = client.post(
         "/api/v1/sheets/analyze",
         json={"spreadsheet": "https://docs.google.com/spreadsheets/d/1AbC_def-GHIJKLmnopQRs_tuV/edit"},

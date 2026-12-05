@@ -2,15 +2,12 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
-import alembic.command
-import alembic.config
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
-from app.main import app
+from app.models import Base
 from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.customer import Customer
 from app.models.sheet_reports import (
@@ -32,10 +29,8 @@ from app.services.sheet_year_summary import (
 @pytest.fixture
 def db(tmp_path):
     database = tmp_path / "daily-profit-test.db"
-    cfg = alembic.config.Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
-    alembic.command.upgrade(cfg, "head")
     engine = create_engine(f"sqlite:///{database.as_posix()}")
+    Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine, expire_on_commit=False)()
     yield session
     session.close()
@@ -272,9 +267,9 @@ def test_sheet_writeback_upsert_and_deposits(db, monkeypatch, env, writes_enable
     assert "Kẻ & Ghi báo cáo 1 khách" in logs[0].detail
 
 
-def test_api_endpoints_integration():
+def test_api_endpoints_integration(admin_client):
     """Test FastAPI endpoints for daily profit and writeback."""
-    client = TestClient(app)
+    client = admin_client
 
     # 1. Year Summary with scope=day & date
     res = client.get("/api/v1/sheets/sources/year-summary?year=2026&scope=day&date=2026-10-01")

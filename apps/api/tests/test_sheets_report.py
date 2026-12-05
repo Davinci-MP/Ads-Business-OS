@@ -1,8 +1,7 @@
-from fastapi.testclient import TestClient
+import pytest
 
 from app.api.v1 import sheets as sheets_api
 from app.connectors.sheets import MockSheetsConnector
-from app.main import app
 from decimal import Decimal
 from app.services.sheets_report import (
     _effective_deposit_kind,
@@ -478,7 +477,7 @@ def test_confirmed_tab_zero_is_not_blank_and_formula_empty_needs_review():
     assert customer["deposits"] == []
 
 
-def test_report_counts_only_account_rows_and_keeps_unresolved_zero_or_formula_rows_visible():
+def test_report_counts_only_account_rows_and_keeps_zero_or_formula_rows_visible():
     connector = _report_connector()
     _add_hunter_tab(connector)
     hunter_rows = connector._workbook["HUNTER"]
@@ -502,18 +501,21 @@ def test_report_counts_only_account_rows_and_keeps_unresolved_zero_or_formula_ro
     result = build_sheets_source_report(connector)
     hunter = next(customer for customer in result["customers"] if customer["source_sheet"] == "HUNTER")
 
-    undated_accounts = [row for row in hunter["account_rows"] if not row["business_date"]]
-    assert [row["row_number"] for row in undated_accounts] == [28]
-    assert undated_accounts[0]["account_id"] == "0"
+    account = next(row for row in hunter["account_rows"] if row["row_number"] == 28)
+    assert account["account_id"] == "0"
+    assert account["business_date"] == "2026-10-01"  # Tiếp tục ngày nguồn gần nhất.
     assert 27 not in {row["row_number"] for row in hunter["source_rows"]}
     assert [row["row_number"] for row in hunter["unclassified_rows"]] == [29, 30]
     assert "công thức" in hunter["unclassified_rows"][0]["reason"]
     assert next(cell for cell in hunter["unclassified_rows"][1]["cells"] if cell["address"] == "F30")["value"] == 0
-    assert any(issue["source"] == "HUNTER!A28" for issue in hunter["issues"])
+    assert not any(issue["source"] == "HUNTER!A28" for issue in hunter["issues"])
 
 
-def test_report_preserves_zero_values_and_does_not_extend_a_merged_date_past_its_range():
+@pytest.mark.parametrize("has_prior_date", [True, False])
+def test_report_preserves_zero_values_with_and_without_a_prior_date(has_prior_date):
     connector = _report_connector()
+    if not has_prior_date:
+        connector._workbook["JOKER"][3][0] = None
     zero_account = [None] * 12
     zero_account[1], zero_account[2], zero_account[4] = "USD", "0", 0
     zero_account[5] = _cell(0, "=E7*I7", {"type": "CURRENCY", "pattern": "[$$-en-US]#,##0.00"})
@@ -526,11 +528,12 @@ def test_report_preserves_zero_values_and_does_not_extend_a_merged_date_past_its
     receipt = next(item for item in joker["deposits"] if item["source_row"] == 7)
 
     assert row["account_id"] == "0"
-    assert row["business_date"] is None
+    expected_date = "2026-10-01" if has_prior_date else None
+    assert row["business_date"] == expected_date
     assert row["cells"][5]["value"] == 0
     assert receipt["amount_usdt"] == 0
-    assert receipt["business_date"] is None
-    assert 7 not in joker["daily"][0]["account_rows"]
+    assert receipt["business_date"] == expected_date
+    assert any(7 in day["account_rows"] for day in joker["daily"]) is has_prior_date
 
 
 def test_report_limited_read_scope_and_unchecked_formula_dependencies_are_explicit():
@@ -794,7 +797,7 @@ def test_refresh_removes_newly_hidden_customer():
     assert all(c["source_sheet"] != "HUNTER" for c in refreshed["customers"])
 
 
-def test_hidden_tab_is_not_read_by_structure_or_preview(monkeypatch):
+def test_hidden_tab_is_not_read_by_structure_or_preview(monkeypatch, admin_client):
     from app.services.sheets_structure import analyze_workbook_detailed
 
     connector = _report_connector()
@@ -814,7 +817,7 @@ def test_hidden_tab_is_not_read_by_structure_or_preview(monkeypatch):
     connector.read_sheet_detail = tracked_read
     assert all(sheet["title"] != "HUNTER" for sheet in analyze_workbook_detailed(connector)["sheets"])
     monkeypatch.setattr(sheets_api, "_connector_for", lambda _spreadsheet: connector)
-    response = TestClient(app).post("/api/v1/sheets/preview", json={"spreadsheet": "workbook-id", "sheet_id": hidden_id})
+    response = admin_client.post("/api/v1/sheets/preview", json={"spreadsheet": "workbook-id", "sheet_id": hidden_id})
     assert response.status_code == 404
 
 
@@ -830,10 +833,10 @@ def test_sheets_report_partial_read_keeps_successful_customer_tabs():
     assert any(issue["severity"] == "error" for issue in result["issues"])
 
 
-def test_sheets_report_endpoint_uses_read_only_source_without_mapping_confirmation(monkeypatch):
+def test_sheets_report_endpoint_uses_read_only_source_without_mapping_confirmation(monkeypatch, admin_client):
     connector = _report_connector()
     monkeypatch.setattr(sheets_api, "_connector_for", lambda _spreadsheet: connector)
-    response = TestClient(app).post(
+    response = admin_client.post(
         "/api/v1/sheets/report",
         json={"spreadsheet": "workbook-id"},
     )
@@ -843,9 +846,6 @@ def test_sheets_report_endpoint_uses_read_only_source_without_mapping_confirmati
     assert payload["mapping_status"] == "PREVIEW_NEEDS_CONFIRMATION"
     assert payload["meta_reconciliation_status"] == "NOT_COMPARED"
     assert payload["customers"][0]["opening_balance"]["source"] == "JOKER!J1"
-
-import pytest
-
 
 def _company_report(row_number=35, total='120.25'):
     return {
