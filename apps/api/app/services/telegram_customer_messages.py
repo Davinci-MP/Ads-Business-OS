@@ -9,7 +9,7 @@ import hashlib
 import html
 import logging
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Literal, Optional
 
 import httpx
@@ -23,8 +23,9 @@ from app.core.security import log_staff_action
 from app.models.staff import StaffAuditLog, StaffUser
 from app.services.app_settings import get_realtime_monitor_config, telegram_delivery_paused
 from app.services.daily_customer_report import VN_TZ, build_customer_daily_report, format_customer_daily_report_html
-from app.services.realtime_monitor import _customer_meta_drift_with_fee, build_topup_reminder_message
+from app.services.realtime_monitor import build_topup_reminder_message
 from app.services.telegram_bot import get_configured_telegram_connector
+from app.services.topup_reconciliation import reconcile_customers
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +79,10 @@ def _daily_report(db: Session, customer: Customer, report_date: Optional[date]) 
 
 
 def _topup_reminder(db: Session, customer: Customer) -> tuple[str, list[str]]:
-    now = datetime.now(timezone.utc)
-    data = build_customer_daily_report(db, customer, now=now, sync_sheet=False)
-    try:
-        balance = Decimal(str(data.get("month_balance_value")).strip())
-    except InvalidOperation:
-        balance = None
-    if balance is None or not balance.is_finite():
-        raise MessageError(409, data.get("sheet_error") or "Chưa đọc được số dư của khách từ Sheet.")
+    # Cùng phép đối chiếu với danh sách "đang âm ngân sách" để số trong tin khớp số trên màn hình.
+    (row,) = reconcile_customers(db, [customer])
+    if row["remaining_budget"] is None:
+        raise MessageError(409, f"Chưa đọc được số dư của khách từ Sheet. {row['sheet_error']}")
     pay_cfg = get_realtime_monitor_config(db)
     if not pay_cfg.get("usdt_trc20_address") and not pay_cfg.get("bank_account_number"):
         raise MessageError(409, "Admin chưa cấu hình tài khoản ngân hàng hoặc ví USDT TRC20 nhận tiền.")
@@ -94,10 +91,11 @@ def _topup_reminder(db: Session, customer: Customer) -> tuple[str, list[str]]:
         warnings.append("Chưa cấu hình ví USDT TRC20; tin chỉ có thông tin ngân hàng.")
     if not pay_cfg.get("bank_account_number"):
         warnings.append("Chưa cấu hình số tài khoản ngân hàng; tin chỉ có ví USDT.")
+    if row["meta_error"]:
+        warnings.append(f"{row['meta_error']} Số còn lại trong tin có thể CAO HƠN thực tế.")
+    warnings.extend(row["warnings"])
 
-    remaining = (balance - _customer_meta_drift_with_fee(db, customer, now)).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    remaining = Decimal(row["remaining_budget"])
     threshold = customer.budget_alert_threshold_vnd
     if remaining <= 0:
         title = "🚨 HẾT NGÂN SÁCH QUẢNG CÁO"

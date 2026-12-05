@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { fetchJson, postJson } from "../../lib/api";
+import TopupCandidates from "./topup-candidates";
 
 type MessageType = "daily_report" | "topup_reminder" | "custom_text";
 type MessageCustomer = { id: number; name: string; connected: boolean; has_public_sheet: boolean };
@@ -132,6 +133,11 @@ export default function StaffSendPanel() {
               </button>
             ))}
           </fieldset>
+
+          {type === "topup_reminder" && (
+            <TopupCandidates selectedId={customerId} disabled={sending}
+              onSelect={(id) => { setCustomerId(id); setFeedback(null); }} />
+          )}
 
           {type === "daily_report" && (
             <label className="block text-xs">

@@ -138,6 +138,25 @@ def _extract_yesterday_spend(tab: Optional[dict[str, Any]], yesterday_iso: str) 
     return "0 đ (Chưa phát sinh)"
 
 
+def linked_snapshot_tab(session: Session, customer_id: int, period: str) -> Optional[dict[str, Any]]:
+    """Tab của khách trong snapshot Sheet nội bộ (dùng khi khách chưa có link Sheet riêng)."""
+    source = _resolve_current_source(session, period)
+    if source is None:
+        return None
+    snapshot = latest_snapshot(session, source.id)
+    link = session.scalar(
+        select(SheetReportCustomerLink).where(
+            SheetReportCustomerLink.source_id == source.id,
+            SheetReportCustomerLink.customer_id == customer_id,
+            SheetReportCustomerLink.active.is_(True),
+        )
+    )
+    if not snapshot or not link:
+        return None
+    tabs = snapshot.report.get("customers") or []
+    return next((t for t in tabs if t.get("sheet_id") == link.sheet_id), None)
+
+
 def build_customer_daily_report(
     session: Session,
     customer: Customer,
@@ -155,7 +174,6 @@ def build_customer_daily_report(
     yesterday_ddmmyyyy = yesterday_vn.strftime("%d/%m/%Y")
 
     tab: Optional[dict[str, Any]] = None
-    link: Optional[SheetReportCustomerLink] = None
     direct_url_raw = (customer.public_sheet_url or customer.sheet_url or "").strip()
     sheet_url = (customer.public_sheet_url or "").strip() or None
     auth_error_msg: Optional[str] = None
@@ -183,20 +201,7 @@ def build_customer_daily_report(
             except (SheetsAPIError, SyncBusy, ValueError):
                 logger.warning("Không sync lại được Sheet trước giờ gửi báo cáo (source=%s)", source.id)
 
-        if source is not None:
-            snapshot = latest_snapshot(session, source.id)
-            link = session.scalar(
-                select(SheetReportCustomerLink).where(
-                    SheetReportCustomerLink.source_id == source.id,
-                    SheetReportCustomerLink.customer_id == customer.id,
-                    SheetReportCustomerLink.active.is_(True),
-                )
-            )
-            if snapshot and link:
-                tabs = snapshot.report.get("customers") or []
-                matches = [t for t in tabs if t.get("sheet_id") == link.sheet_id]
-                if matches:
-                    tab = matches[0]
+        tab = linked_snapshot_tab(session, customer.id, period)
 
     totals = (tab or {}).get("tab_source_totals") or {}
     month_spend_val = (totals.get("spend_vnd") or {}).get("value")

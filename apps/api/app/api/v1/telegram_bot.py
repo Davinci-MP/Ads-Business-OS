@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from asyncio import Lock
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
 import hmac
@@ -54,6 +54,7 @@ from app.services.daily_customer_report import (
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
+from app.services import topup_reconciliation
 from app.services import telegram_group_admin as group_admin
 from app.services import telegram_group_watch as group_watch
 from app.services import telegram_binding, telegram_sync
@@ -783,6 +784,26 @@ def list_message_customers(
         }
         for c in db.scalars(query)
     ]
+
+
+@router.get("/customer-messages/topup-candidates")
+def list_topup_candidates(
+    customer_id: Optional[int] = Query(default=None, gt=0),
+    staff: StaffUser = Depends(_can_send), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Đối chiếu số dư Sheet với chi tiêu Meta hôm nay cho các khách trong phạm vi người gọi."""
+    if customer_id is not None:
+        customers = [_scoped_customer(db, staff, customer_id)]
+    else:
+        scope = resolve_staff_scope(db, staff)
+        query = select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name)
+        if not scope["is_admin"]:
+            query = query.where(Customer.id.in_(scope["customer_ids"]))
+        customers = list(db.scalars(query))
+    return {
+        "items": topup_reconciliation.reconcile_customers(db, customers),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @router.get("/customer-messages/history")

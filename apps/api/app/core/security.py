@@ -278,6 +278,7 @@ def authorize_staff_route(
     if (request.method, path) in {
         ("GET", "/telegram/customer-messages/customers"),
         ("GET", "/telegram/customer-messages/history"),
+        ("GET", "/telegram/customer-messages/topup-candidates"),
         ("POST", "/telegram/customer-messages/preview"),
         ("POST", "/telegram/customer-messages/send"),
     } and has_permission(staff, "can_send_telegram"):
