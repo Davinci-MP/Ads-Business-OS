@@ -19,6 +19,9 @@ import { API_BASE, apiFetch, getAdsCheckData, getAdsCheckPixels, getVias, postJs
 import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
 import { OfficialAccountAction } from "./OfficialAccountAction";
 import { MetaBillingLink } from "../../components/MetaBillingLink";
+import {
+  STATUS_GROUP_OPTIONS, applyCombinedFilters, countByStatus, missingAccountIds, parseAccountIdList, type StatusGroup,
+} from "../../lib/account-filters";
 import { accountColumns, accountRow, accountStatus, bmColumns, bmRow, filterAdAccounts, fmtDate, pageColumns, pageRow, pixelColumns,
   pixelRow, roleNames, scanLabel, viaColumns, viaRow, type Account, type CheckSummary, type ScanRow } from "./assets";
 
@@ -214,6 +217,13 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const [metricFilter, setMetricFilter] = useState<MetricQuickFilter>(
     () => loadSavedFilters()?.metricFilter || "ALL"
   );
+  // 3 bộ lọc kết hợp (AND): ID BM, List ID tài khoản (kèm Loại trừ / Tự động tích chọn), gộp nhiều trạng thái.
+  const [bmFilter, setBmFilter] = useState("");
+  const [idListText, setIdListText] = useState("");
+  const [idListApplied, setIdListApplied] = useState<string[]>([]);
+  const [idExclude, setIdExclude] = useState(false);
+  const [idAutoSelect, setIdAutoSelect] = useState(false);
+  const [multiStatuses, setMultiStatuses] = useState<StatusGroup[]>([]);
   const [search, setSearch] = useState(() => loadSavedFilters()?.search || "");
   const [debounced, setDebounced] = useState(() => (loadSavedFilters()?.search || "").trim());
   const [page, setPage] = useState(1);
@@ -589,7 +599,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
   const pickedRows = rows.filter((row) => selected.has(row.key));
   const selectedBm = view === "bm" && pickedRows.length === 1 ? pickedRows[0].id : undefined;
   const sameBm = selectedAccounts.length && selectedAccounts.every((account) => account.bm_id === selectedAccounts[0].bm_id) ? selectedAccounts[0].bm_id : null;
-  const filteredAccounts = useMemo(
+  const baseFilteredAccounts = useMemo(
     () =>
       hasAccountFilters
         ? filterAdAccounts(accounts, {
@@ -605,6 +615,32 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         : accounts,
     [hasAccountFilters, accounts, viaId, status, search, accountType, currency, customerFilter, cardFilter, metricFilter]
   );
+  const combinedIdFilter = useMemo(() => ({ ids: idListApplied, exclude: idExclude }), [idListApplied, idExclude]);
+  const filteredAccounts = useMemo(
+    () => (hasAccountFilters
+      ? applyCombinedFilters(baseFilteredAccounts, { bmId: bmFilter, idList: combinedIdFilter, statuses: multiStatuses })
+      : baseFilteredAccounts),
+    [hasAccountFilters, baseFilteredAccounts, bmFilter, combinedIdFilter, multiStatuses]
+  );
+  const statusCounts = useMemo(
+    () => countByStatus(baseFilteredAccounts, { bmId: bmFilter, idList: combinedIdFilter }),
+    [baseFilteredAccounts, bmFilter, combinedIdFilter]
+  );
+  const missingListIds = useMemo(() => missingAccountIds(accounts, idListApplied), [accounts, idListApplied]);
+  function applyIdListFilter() {
+    const ids = parseAccountIdList(idListText);
+    setIdListApplied(ids);
+    changePage(1);
+    if (idAutoSelect && ids.length) {
+      const matched = applyCombinedFilters(baseFilteredAccounts, { bmId: bmFilter, idList: { ids, exclude: idExclude }, statuses: multiStatuses });
+      setSelected(new Set(matched.map((acc) => `account:${acc.id}`)));
+    }
+  }
+  function clearIdListFilter() {
+    setIdListText("");
+    setIdListApplied([]);
+    setIdExclude(false);
+  }
 
   const clientFilteredMode = extScannedAccounts !== null || (isExt && !hasAdminToken);
   const spendByCurrency = summary ? Object.fromEntries(Object.entries(summary.currency_breakdown ?? {}).map(([key, amount]) => [key, amount.total_spend])) : undefined;
@@ -1408,7 +1444,8 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         const displayedRows = hasAccountFilters ? filteredAccounts.map((acc) => accountRow(acc, openSpendCapModal)) : rows;
         const hasAnyFilter = Boolean(
           viaId || status || accountType || currency !== "Mix" || search ||
-          customerFilter !== "ALL" || cardFilter !== "ALL" || metricFilter !== "ALL"
+          customerFilter !== "ALL" || cardFilter !== "ALL" || metricFilter !== "ALL" ||
+          bmFilter || idListApplied.length > 0 || multiStatuses.length > 0
         );
         const clearAllFilters = () => {
           setViaId("");
@@ -1420,6 +1457,9 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           setCustomerFilter("ALL");
           setCardFilter("ALL");
           setMetricFilter("ALL");
+          setBmFilter("");
+          clearIdListFilter();
+          setMultiStatuses([]);
           changePage(1);
         };
         return (
@@ -1475,6 +1515,50 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                 <span className="font-bold text-slate-600 tabular-nums dark:text-slate-300">
                   Khớp {filteredAccounts.length} / {accounts.length} TKQC
                 </span>
+              <div className="w-full grid gap-3 border-t border-slate-200 pt-2.5 md:grid-cols-3 dark:border-slate-700" data-testid="combined-filters">
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-slate-700 dark:text-slate-200" htmlFor="adscheck-bm-filter">Lọc theo ID BM</label>
+                  <div className="flex gap-1.5">
+                    <input id="adscheck-bm-filter" value={bmFilter} inputMode="numeric" placeholder="ID BM (sở hữu hoặc client)"
+                      onChange={(e) => setBmFilter(e.target.value.trim())}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800" />
+                    <button type="button" disabled={!bmFilter} onClick={() => setBmFilter("")}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold disabled:opacity-40">Bỏ lọc</button>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold text-slate-700 dark:text-slate-200" htmlFor="adscheck-idlist-filter">Lọc theo List ID tài khoản</label>
+                  <textarea id="adscheck-idlist-filter" rows={3} value={idListText} onChange={(e) => setIdListText(e.target.value)}
+                    placeholder="Nhập mỗi ID tài khoản quảng cáo một dòng"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono dark:border-slate-700 dark:bg-slate-800" />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5"><input type="checkbox" role="switch" checked={idExclude} onChange={(e) => setIdExclude(e.target.checked)} /> Loại trừ</label>
+                    <label className="inline-flex items-center gap-1.5"><input type="checkbox" role="switch" checked={idAutoSelect} onChange={(e) => setIdAutoSelect(e.target.checked)} /> Tự động tích chọn</label>
+                    <button type="button" onClick={applyIdListFilter} className="rounded-lg bg-[#0754C3] px-3 py-1.5 font-bold text-white">Lọc</button>
+                    <button type="button" onClick={clearIdListFilter} disabled={!idListText && !idListApplied.length}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold disabled:opacity-40">Bỏ lọc</button>
+                  </div>
+                  {idListApplied.length > 0 && (
+                    <span className="text-[11px] text-slate-500">
+                      {idExclude ? "Loại trừ" : "Chỉ giữ"} {idListApplied.length} ID{missingListIds.length ? ` · ${missingListIds.length} ID không có trong dữ liệu đã tải` : ""}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">Lọc gộp trạng thái</span>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {STATUS_GROUP_OPTIONS.map((opt) => (
+                      <label key={opt.value} className="inline-flex items-center gap-1.5">
+                        <input type="checkbox" checked={multiStatuses.includes(opt.value)}
+                          onChange={(e) => setMultiStatuses((prev) => e.target.checked ? [...prev, opt.value] : prev.filter((v) => v !== opt.value))} />
+                        {opt.label} ({statusCounts[opt.value]})
+                      </label>
+                    ))}
+                  </div>
+                  <div><button type="button" disabled={!multiStatuses.length} onClick={() => setMultiStatuses([])}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold disabled:opacity-40">Bỏ lọc</button></div>
+                </div>
+              </div>
               </div>
             )}
             <AssetTable key={view} audience="staff" rows={displayedRows} columns={columns} settings={isExt ? { ...settings, showSource: false } : settings} totals={totals} accountTable={hasAccountFilters}

@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.customer import utcnow
 from app.models.via import SyncedAdAccount, SyncedBM, SyncedPage, ViaProfile
+from app.services.bm_account_merge import BmAccountSource, employee_warnings, merge_accounts
 from app.services.via_manager import (
     clean_meta_token,
     fetch_all_graph_pages_with_fallback,
@@ -194,17 +195,16 @@ def _fetch_accounts(client: httpx.Client, token: str, path: str, *, bm: Optional
 def fetch_via_assets(token: str, transport: Optional[httpx.BaseTransport] = None) -> dict[str, Any]:
     """Gọi Graph lấy toàn bộ tài sản của token; không đụng DB."""
     errors: list[str] = []
-    accounts: dict[str, dict[str, Any]] = {}
     bms: dict[str, dict[str, Any]] = {}
     pages: list[dict[str, Any]] = []
+    sources: list[BmAccountSource] = []
     ok = {"accounts": True, "bms": True, "pages": True}
     with httpx.Client(timeout=30.0, transport=transport, headers={"User-Agent": "AdsBusinessOS/2.0"}) as client:
         personal, err = _fetch_accounts(client, token, "me/adaccounts")
+        personal_ok = err is None
         if err:
             errors.append(err)
             ok["accounts"] = False
-        for acc in personal:
-            accounts[acc["act_id"]] = acc
 
         status, bm_items, payload = fetch_all_graph_pages_with_fallback(
             client=client, url=_graph_url("me/businesses"), token=token,
@@ -217,6 +217,7 @@ def fetch_via_assets(token: str, transport: Optional[httpx.BaseTransport] = None
                 raise ScanAuthError(err_info.get("message") or "Token Meta hết hạn")
             errors.append(f"me/businesses: HTTP {status} — {err_info.get('message') or 'Meta từ chối yêu cầu'}")
             ok["bms"] = False
+        bm_meta: dict[str, dict[str, Any]] = {}
         for b in bm_items:
             bm_id = str(b.get("id") or "").strip()
             if not bm_id:
@@ -227,18 +228,21 @@ def fetch_via_assets(token: str, transport: Optional[httpx.BaseTransport] = None
             if err_o or err_c:
                 errors.extend(e for e in (err_o, err_c) if e)
                 ok["accounts"] = False  # thiếu TK của BM → không ghi đè tổng số TK
-            for acc in owned + client_accs:
-                # Ưu tiên bản có nhiều trường hơn nếu cùng TK xuất hiện ở nhiều nguồn.
-                prev = accounts.get(acc["act_id"])
-                if prev is None or sum(v is not None for v in acc.values()) > sum(v is not None for v in prev.values()):
-                    accounts[acc["act_id"]] = acc
+            sources.append(BmAccountSource(bm_id=bm_id, bm_name=bm_name, owned=owned, client=client_accs,
+                                           owned_ok=err_o is None, client_ok=err_c is None))
+            bm_meta[bm_id] = b
+        errors.extend(employee_warnings(sources))
+        merged = merge_accounts(personal, sources, personal_ok=personal_ok)
+        accounts = {a["act_id"]: a for a in merged}
+        for src in sources:
+            b = bm_meta[src.bm_id]
             created = _parse_time(b.get("created_time"))
-            bms[bm_id] = {
-                "bm_id": bm_id,
-                "name": bm_name,
+            bms[src.bm_id] = {
+                "bm_id": src.bm_id,
+                "name": src.bm_name,
                 "verified_status": str(b.get("verification_status") or ""),
                 "created_year": str(created.year) if created else None,
-                "ad_account_count": len({a["act_id"] for a in owned + client_accs}),
+                "ad_account_count": len({a["act_id"] for a in src.owned + src.client}),
             }
 
         status, page_items, payload = fetch_all_graph_pages_with_fallback(
@@ -277,6 +281,15 @@ def _apply_account(row: SyncedAdAccount, acc: dict[str, Any], now: datetime) -> 
     row.created_time = acc["created_time"] or row.created_time
     row.bm_id = acc["bm_id"]
     row.business_name = acc["business_name"]
+    # Quan hệ BM thật từ owned/client; chỉ ghi đè khi Meta cho biết (không xoá giá trị cũ bằng None).
+    if acc.get("owner_bm_id"):
+        row.owner_bm_id = acc["owner_bm_id"]
+        row.owner_bm_name = acc.get("owner_bm_name") or row.owner_bm_name
+    if acc.get("client_bm_id"):
+        row.linked_bm_id = acc["client_bm_id"]
+        row.linked_bm_name = acc.get("client_bm_name") or row.linked_bm_name
+    if acc.get("via_has_access") is not None:
+        row.via_has_access = acc["via_has_access"]
     row.account_type = acc["account_type"]
     if acc["is_prepay"] is not None:
         row.is_prepay = acc["is_prepay"]

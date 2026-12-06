@@ -3017,6 +3017,7 @@ def serialize_synced_ad_account(acc: SyncedAdAccount) -> dict[str, Any]:
         "owner_bm_name": getattr(acc, "owner_bm_name", None) or getattr(acc, "business_name", None),
         "linked_bm_id": getattr(acc, "linked_bm_id", None),
         "linked_bm_name": getattr(acc, "linked_bm_name", None),
+        "via_has_access": getattr(acc, "via_has_access", None),
         "timezone_offset_hours_utc": tz_off,
         "timezone_display": tz_display,
         "business_name": getattr(acc, "business_name", None),

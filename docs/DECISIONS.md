@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-06: Quét TKQC trong BM và 3 bộ lọc kết hợp /adscheck
+
+| Mã | Quyết định |
+|---|---|
+| D-091 | VXNQR yêu cầu quét đủ TKQC nằm trong BM (kể cả TK chưa gắn quyền cho VIA) và 3 bộ lọc kết hợp trên bảng `/adscheck`. Đọc code: `meta_scan.fetch_via_assets` đã gọi `/{bm}/owned_ad_accounts` + `/{bm}/client_ad_accounts` có theo `paging.next`, nhưng gộp theo "bản nhiều trường hơn" nên MẤT quan hệ BM (không phân biệt BM sở hữu / BM client) và không biết TK nào VIA chưa có quyền. Sửa: hàm thuần `services/bm_account_merge.py` (`merge_accounts`) gộp `/me/adaccounts` + owned + client, khử trùng theo `act_id`, ghi `owner_bm_id/name` (BM sở hữu) và `linked_bm_id/name` (BM client; để trống nếu cùng BM đã sở hữu), `bm_id` chính = owner hoặc client; cột mới nullable `synced_ad_accounts.via_has_access` (migration `w3b4c5d6e7f8`): True = có trong `/me/adaccounts`, False = chỉ thấy qua BM (VIA chưa gắn quyền, UI hiện `⚠ chưa gắn quyền cho VIA`), NULL = không xác minh được (lấy `/me/adaccounts` lỗi — không khẳng định). Nếu owned/client của BM bị Meta từ chối → cảnh báo "VIA có thể chỉ là Employee/thiếu quyền Admin BM"; lưu ý Meta trả 200 + rỗng cho Employee thì KHÔNG phân biệt được với BM thật sự không có TK. Chỉ Graph API chính thức. Luồng đồng bộ khác (`via_manager` sync / extension Bridge) CHƯA đổi — chúng đã gọi owned+client nhưng chưa ghi `via_has_access`. Frontend (`lib/account-filters.ts`, hàm thuần): 3 bộ lọc AND với ô tìm kiếm + bộ lọc sẵn có: (1) ID BM khớp BM sở hữu/client/`bm_id`, nút Bỏ lọc; (2) List ID (chuẩn hóa bỏ `act_`, tách dòng/phẩy/`;`/khoảng trắng, khử trùng) với công tắc Loại trừ (đảo kết quả) và Tự động tích chọn (bấm Lọc → tick toàn bộ dòng khớp), nút Lọc + Bỏ lọc; (3) tick nhiều trạng thái (Hoạt động / Cần thanh toán / Đang xét duyệt / Vô hiệu hóa) kèm số đếm (N) tính trên tập đã qua BM + List ID, nút Bỏ lọc. Lọc chạy client-side trên các TK đã tải ở trang hiện tại (như các bộ lọc nhanh sẵn có). |
+
 ## Đã duyệt — 2026-12-06: Lỗi Sheets rõ nguyên nhân và cache trong lượt đối soát
 
 | Mã | Quyết định |

@@ -96,7 +96,8 @@ export function accountRow(account: Account, onOpenSpendCap?: (account: Account)
   const currency = account.currency?.toUpperCase();
   const money = (value?: number | null) => value == null ? "—" : currency ? moneyText(value, currency) : `${value}`;
   const isBm = account.account_type === "BUSINESS" || account.account_type === "BM" || Boolean(account.owner_bm_id || account.bm_id);
-  const bm1 = account.owner_bm_name || account.owner_bm_id || account.business_name || account.bm_id || "—";
+  const bm1Base = account.owner_bm_name || account.owner_bm_id || account.business_name || account.bm_id || "—";
+  const bm1 = account.via_has_access === false ? `${bm1Base} · ⚠ chưa gắn quyền cho VIA` : bm1Base;
   const bm2 = account.linked_bm_name || account.linked_bm_id || "—";
   const capVal = account.spend_cap && account.spend_cap > 0 ? money(account.spend_cap) : "Chưa đặt";
   const capCell: ReactNode = onOpenSpendCap

@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Quét TKQC trong BM + 3 bộ lọc kết hợp /adscheck (D-091)
+
+- **Quét (`meta_scan.py`, `bm_account_merge.py`):** `merge_accounts` gộp `/me/adaccounts` + `/{bm}/owned_ad_accounts` + `/{bm}/client_ad_accounts` (đã follow `paging.next`), khử trùng theo `act_id`, lưu BM sở hữu (`owner_bm_id`) và BM client (`linked_bm_id`), thêm cờ `via_has_access` (migration `w3b4c5d6e7f8`; chạy `alembic upgrade head` trên Railway). TK chưa gắn quyền cho VIA hiện `⚠ chưa gắn quyền cho VIA` ở cột BM; owned/client bị từ chối → cảnh báo Employee trong `warnings` của kết quả quét.
+- **Giới hạn:** Meta trả 200 + rỗng cho VIA Employee nên không tự phát hiện được; luồng `via_manager`/extension chưa ghi `via_has_access`. TK cũ cần quét lại để có giá trị.
+- **Lọc (`lib/account-filters.ts`, `/adscheck`):** ID BM, List ID (Loại trừ + Tự động tích chọn), gộp nhiều trạng thái có số đếm; AND với tìm kiếm và bộ lọc sẵn có; lọc client-side trên dữ liệu trang đã tải.
+- **Kiểm thử:** `test_bm_account_merge.py` (gộp, khử trùng, phân trang, cờ quyền, cảnh báo), `account-filters.test.mjs` (BM / List ID / Loại trừ / trạng thái / AND).
+
 ## Cập nhật 2026-12-06 — Giữ mã lỗi Sheets, cache và retry đối soát tháng (D-089)
 
 - Tiếp nối PR #65 tại main `caa4bd7`. Connector cũ có `status_code` nhưng `str(exc)` chung chung, nên `sheet_error`, cache và `problems` mất mã; mỗi khách tạo connector mới rồi gọi lại danh sách tab. `SheetsAPIError` nay giữ mã trong thông báo; 401/403/404/429 và lỗi máy chủ có lý do tiếng Việt riêng, nhận diện 403 quota/API chưa bật từ reason chuẩn của Google. Không phản chiếu raw body Google có thể chứa dữ liệu riêng.

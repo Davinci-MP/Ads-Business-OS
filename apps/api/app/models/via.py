@@ -517,6 +517,8 @@ class SyncedAdAccount(Base):
     owner_bm_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     linked_bm_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     linked_bm_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # True: TK có trong /me/adaccounts của VIA; False: chỉ thấy qua BM (VIA chưa gắn quyền); None: chưa xác minh.
+    via_has_access: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     timezone_offset_hours_utc: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     last_report_synced_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
