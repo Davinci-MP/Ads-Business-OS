@@ -473,7 +473,7 @@ def reconcile_all_customers_for_month(
     """Đối soát chi tiêu Sheet khách ↔ Meta CRM cho toàn bộ khách hàng theo tháng YYYY-MM."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from app.services.spend_reconciliation import reconcile_customer_sheet_vs_meta
+    from app.services.spend_reconciliation import reconcile_customers_for_month
 
     target_month = (payload.month if payload else None) or month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
     # Lấy số tháng để diễn giải lý do thiếu tab (VD "T12").
@@ -484,8 +484,8 @@ def reconcile_all_customers_for_month(
     no_data_count = 0
     # Thu thập lý do từng khách không đọc được chi tiêu báo cáo, thay vì nuốt lỗi và giữ 0 đ.
     problems: list[dict[str, Any]] = []
-    for c in customers:
-        res = reconcile_customer_sheet_vs_meta(db, c.id, period=target_month, save_cache=True)
+    results = reconcile_customers_for_month(db, customers, target_month)
+    for c, res in zip(customers, results):
         st = res.get("discrepancy_status")
         if st == "MISMATCH":
             mismatch_count += 1

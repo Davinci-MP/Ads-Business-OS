@@ -29,6 +29,7 @@ from app.connectors.sheets import (
     SERVICE_ACCOUNT_JSON_ENV,
     GoogleSheetsConnector,
     parse_spreadsheet_url,
+    sheets_read_batch,
 )
 from app.core.config import settings
 from app.core.google_service_account import load_service_account_info
@@ -344,6 +345,11 @@ def _meta_spend_for_accounts(
         total_vnd += vnd_dec
 
     return _round_money(total_vnd), act_spend_vnd, act_spend_native, by_currency, sorted(missing_fx_currencies)
+
+
+def reconcile_customers_for_month(session: Session, customers: list[Customer], period: str) -> list[dict[str, Any]]:
+    with sheets_read_batch():
+        return [reconcile_customer_sheet_vs_meta(session, c.id, period=period, save_cache=True) for c in customers]
 
 
 def reconcile_customer_sheet_vs_meta(

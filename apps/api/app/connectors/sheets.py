@@ -15,9 +15,17 @@ from __future__ import annotations
 
 import os
 import re
+import hashlib
+import json
+import math
+import random
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -176,16 +184,77 @@ def _cell_value(cell: dict[str, Any]) -> Any:
     return None
 
 
+_READ_BATCH_CACHE: ContextVar[dict | None] = ContextVar("sheets_read_batch_cache", default=None)
+
+
+@contextmanager
+def sheets_read_batch():
+    """Memoize identical reads/errors only for this batch, including fresh connectors."""
+    if _READ_BATCH_CACHE.get() is not None:
+        yield
+        return
+    token = _READ_BATCH_CACHE.set({})
+    try:
+        yield
+    finally:
+        _READ_BATCH_CACHE.reset(token)
+
+
 class SheetsAPIError(Exception):
     """Lỗi từ Google Sheets API hoặc cấu hình connector."""
 
     def __init__(self, message: str, *, status_code: Optional[int] = None) -> None:
-        super().__init__(message)
+        super().__init__(f"{status_code} {message}" if status_code is not None else message)
         self.status_code = status_code
 
 
 class SheetsAuthError(SheetsAPIError):
     """Token hết hạn / không đủ quyền — cần service account/reader mới, KHÔNG fallback mock."""
+
+
+def _response_error(response: httpx.Response) -> SheetsAPIError:
+    status = response.status_code
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+    reasons = {item.get("reason") for item in (error.get("errors") or [])
+               if isinstance(item, dict) and isinstance(item.get("reason"), str)} if isinstance(error, dict) else set()
+    if isinstance(error, dict):
+        reasons.update(item.get("reason") for item in (error.get("details") or [])
+                       if isinstance(item, dict) and isinstance(item.get("reason"), str))
+        if isinstance(error.get("status"), str):
+            reasons.add(error["status"])
+    if status == 429 or (status == 403 and reasons.intersection({
+        "rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded", "RATE_LIMIT_EXCEEDED", "QUOTA_EXCEEDED", "RESOURCE_EXHAUSTED",
+    })):
+        return SheetsAPIError("vượt giới hạn lượt đọc/quota Google Sheets API; hãy thử lại sau.", status_code=status)
+    if status == 403 and reasons.intersection({"accessNotConfigured", "SERVICE_DISABLED"}):
+        return SheetsAPIError("Google Sheets API chưa được bật cho project của Service Account.", status_code=status)
+    if status in (401, 403):
+        message = ("Google Sheets API xác thực lỗi: token hết hạn hoặc không hợp lệ."
+                   if status == 401 else "thiếu quyền Service Account/token để đọc Google Sheet; cần share file với quyền Reader.")
+        return SheetsAuthError(message, status_code=status)
+    messages = {400: "yêu cầu Google Sheets không hợp lệ (kiểm tra range hoặc cấu hình tab).",
+                404: "không tìm thấy file/tab Google Sheet; kiểm tra lại link, ID và quyền truy cập.",
+                500: "Google Sheets API gặp lỗi máy chủ.",
+                503: "dịch vụ Google Sheets API tạm thời không khả dụng."}
+    return SheetsAPIError(messages.get(status, "Google Sheets API trả lỗi."), status_code=status)
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After")
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(raw).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 class GoogleSheetsConnector:
@@ -408,24 +477,47 @@ class GoogleSheetsConnector:
     ) -> dict[str, Any]:
         url = f"{_SHEETS_API_BASE}{path}"
         headers = {"Authorization": f"Bearer {self._bearer_token()}"}
-        remaining = self._deadline - time.monotonic() if self._deadline is not None else self._timeout
-        if remaining <= 0:
-            raise SheetsAPIError("Đã hết thời gian đọc báo cáo Sheets")
+        cache = _READ_BATCH_CACHE.get()
+        key = (hashlib.sha256(headers["Authorization"].encode()).digest(), path,
+               json.dumps(params, sort_keys=isinstance(params, dict)), parse_decimal_numbers)
+        if cache is not None and key in cache:
+            cached = cache[key]
+            if isinstance(cached, SheetsAPIError):
+                raise cached
+            return deepcopy(cached)
         try:
-            response = httpx.get(url, params=params, headers=headers, timeout=min(self._timeout, remaining))
-        except httpx.HTTPError as exc:
-            raise SheetsAPIError(f"Google Sheets API không kết nối được: {type(exc).__name__}") from exc
-        if response.status_code in (401, 403):
-            raise SheetsAuthError(
-                "Google Sheets API xác thực lỗi: token hết hạn hoặc service account thiếu quyền reader",
-                status_code=response.status_code,
-            )
-        if response.status_code != 200:
-            raise SheetsAPIError("Google Sheets API trả lỗi", status_code=response.status_code)
-        try:
-            return response.json(parse_float=Decimal) if parse_decimal_numbers else response.json()
-        except ValueError as exc:
-            raise SheetsAPIError("Google Sheets API trả body không hợp lệ") from exc
+            payload = self._request_get(url, params, headers, parse_decimal_numbers=parse_decimal_numbers)
+        except SheetsAPIError as exc:
+            if cache is not None:
+                cache[key] = exc
+            raise
+        if cache is not None:
+            cache[key] = deepcopy(payload)
+        return payload
+
+    def _request_get(self, url, params, headers, *, parse_decimal_numbers: bool) -> dict[str, Any]:
+        deadline = min(self._deadline, time.monotonic() + self._timeout) if self._deadline is not None else time.monotonic() + self._timeout
+        for attempt in range(3):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SheetsAPIError("Đã hết thời gian đọc báo cáo Sheets")
+            try:
+                response = httpx.get(url, params=params, headers=headers, timeout=min(self._timeout, remaining))
+            except httpx.HTTPError as exc:
+                raise SheetsAPIError(f"Google Sheets API không kết nối được: {type(exc).__name__}") from exc
+            if response.status_code != 200:
+                error = _response_error(response)
+                if response.status_code == 429 and attempt < 2:
+                    delay = max(0.5 * (2 ** attempt) + random.uniform(0, 0.25), _retry_after_seconds(response) or 0)
+                    # Long Retry-After must not cause an early retry or hold the request open.
+                    if delay <= 2 and delay < deadline - time.monotonic():
+                        time.sleep(delay)
+                        continue
+                raise error
+            try:
+                return response.json(parse_float=Decimal) if parse_decimal_numbers else response.json()
+            except ValueError as exc:
+                raise SheetsAPIError("Google Sheets API trả body không hợp lệ") from exc
 
 
 class MockSheetsConnector:

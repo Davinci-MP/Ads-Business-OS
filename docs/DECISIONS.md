@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-06: Lỗi Sheets rõ nguyên nhân và cache trong lượt đối soát
+
+| Mã | Quyết định |
+|---|---|
+| D-089 | VXNQR yêu cầu giữ HTTP status/lý do cụ thể của Google Sheets trong `sheet_error` và `problems`, phân biệt 403 thiếu quyền, 404 không tìm thấy file và 429 quota. Trong cùng lượt `reconcile-month`, dùng chung metadata/dữ liệu cần đọc của từng workbook, tránh GET lặp theo khách, và thêm retry/backoff ngắn cho 429. Cache chỉ có hiệu lực trong lượt đó, không dùng dữ liệu/lỗi cũ qua lượt sau; không thay công thức, quyền truy cập, mapping, ghi Sheet hoặc sổ tài chính. |
+
 ## Đã duyệt — 2026-12-06: Bỏ qua khách chưa có Sheet khi gửi báo cáo ngày
 
 | Mã | Quyết định |
