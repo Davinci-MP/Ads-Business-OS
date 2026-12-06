@@ -113,7 +113,11 @@ def test_staff_auth_secret_persists_in_db_across_restarts(db, monkeypatch):
     assert key2 == key1
 
 
-def test_multi_telegram_customer_auth_daily_report_and_die_alert(db):
+def test_multi_telegram_customer_auth_daily_report_and_die_alert(db, monkeypatch):
+    from app.services import customer_sheets
+    monkeypatch.setattr(customer_sheets, "read_customer_direct_sheet_tab", lambda *args, **kwargs: {
+        "tab": {"tab_source_totals": {"spend_vnd": {"value": "0"}, "current_balance": {"value": "0"}}},
+    })
     via = ViaProfile(
         uid="777000222",
         profile_name="VIA Multi TG",
@@ -126,6 +130,7 @@ def test_multi_telegram_customer_auth_daily_report_and_die_alert(db):
 
     cust = Customer(
         name="MULTI_TG_CUST",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/MULTI_TG_FIXTURE/edit#gid=0",
         telegram_chat_id="100111",
         telegram_username="u1",
         extra_telegram_contacts_json=serialize_extra_telegram_contacts([

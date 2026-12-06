@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-06: Bỏ qua khách chưa có Sheet khi gửi báo cáo ngày
+
+| Mã | Quyết định |
+|---|---|
+| D-086 | VXNQR yêu cầu danh sách đủ điều kiện và cron báo cáo chi tiêu ngày chỉ nhận khách có Telegram hợp lệ **và** đã có nguồn Sheet. Theo renderer hiện có, nguồn là `public_sheet_url`/`sheet_url` riêng hoặc liên kết Customer–tab đang active của nguồn Sheets mà báo cáo đang dùng; `internal_sheet_url` đơn lẻ không phải nguồn renderer đọc. Khách chưa có nguồn bị bỏ qua trước khi đọc/gửi, không tạo outbox/audit gửi hoặc cảnh báo thiếu link; UI không liệt kê/đếm khách này và bỏ nhãn cảnh báo đỏ. Khách có link nhưng lỗi đọc/quyền Sheet vẫn giữ xử lý cũ. Không thay luồng `daily-broadcast` thông báo/chúc mừng, không coi thiếu Sheet là chứng minh số tiền chi tiêu bằng 0, không thay dữ liệu tài chính hay gửi tin thật khi kiểm thử. |
+
 ## Đã duyệt — 2026-12-06: Gửi ngay tin khách hàng trên /telegram
 
 | Mã | Quyết định |

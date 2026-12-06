@@ -156,8 +156,9 @@ function TelegramManagementPage() {
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
-        setEligibleCustomers(dailyCfg.eligible_customers || []);
-        setSelectedTestCustomerId((prev) => prev || (dailyCfg.eligible_customers?.[0]?.id ?? 0));
+        const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
+        setEligibleCustomers(eligible);
+        setSelectedTestCustomerId((prev) => eligible.some((c) => c.id === prev) ? prev : (eligible[0]?.id ?? 0));
       }
       setAdminChatIdInput(cfg.admin_chat_id || "");
       setAllowedChatsInput(cfg.allowed_chat_ids || "");
@@ -208,9 +209,10 @@ function TelegramManagementPage() {
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
-        setEligibleCustomers(dailyCfg.eligible_customers || []);
+        const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
+        setEligibleCustomers(eligible);
         setSelectedTestCustomerId((prev) =>
-          prev || (dailyCfg.eligible_customers?.[0]?.id ?? 0)
+          eligible.some((c) => c.id === prev) ? prev : (eligible[0]?.id ?? 0)
         );
       }
 
@@ -1085,15 +1087,10 @@ function TelegramManagementPage() {
           <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
               Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
-              {eligibleCustomers.some((c) => c.missing_sheet_link) && (
-                <span style={{ marginLeft: 8, color: "#dc2626", fontWeight: 700 }}>
-                  ⚠️ Có khách thiếu link bảng sheet!
-                </span>
-              )}
             </div>
             {eligibleCustomers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#666666" }}>
-                Chưa có khách hàng nào có đủ cả Telegram Chat ID và @username.
+                Chưa có khách hàng nào có đủ Telegram hợp lệ và liên kết Google Sheet.
               </div>
             ) : (
               <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1106,17 +1103,14 @@ function TelegramManagementPage() {
                       flexWrap: "wrap",
                       gap: 6,
                       fontSize: 12,
-                      background: c.missing_sheet_link ? "#fef2f2" : "#fff",
+                      background: "#fff",
                       padding: "6px 8px",
                       borderRadius: 6,
-                      border: c.missing_sheet_link ? "1px solid #fca5a5" : "1px solid rgba(0,0,0,0.06)",
+                      border: "1px solid rgba(0,0,0,0.06)",
                     }}
                   >
                     <strong>
                       #{c.id} {c.name}{" "}
-                      {c.missing_sheet_link && (
-                        <span style={{ color: "#dc2626", fontSize: 11 }}>(⚠️ Thiếu link sheet)</span>
-                      )}
                     </strong>
                     <span style={{ fontFamily: "monospace", color: "#555" }}>
                       @{c.telegram_username} · {c.telegram_chat_id}

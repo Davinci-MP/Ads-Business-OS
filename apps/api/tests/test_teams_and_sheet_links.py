@@ -379,7 +379,7 @@ def test_telegram_daily_report_balance_and_missing_sheet_warning(db, monkeypatch
         balance_msg = bot._customer_balance_text(db, c_with_link)
         assert '• 🔗 Link bảng sheet: <a href="https://docs.google.com/spreadsheets/d/TEAM_SHEET_XYZ/edit#gid=456">Mở Google Sheet</a>' in balance_msg
 
-        # 3. API daily-report/config phải đánh dấu missing_sheet_link cho khách thiếu link
+        # 3. Khách thiếu link không thuộc danh sách đủ điều kiện báo cáo ngày.
         client = TestClient(app)
         res = client.get("/api/v1/telegram/daily-report/config")
         assert res.status_code == 200
@@ -387,8 +387,7 @@ def test_telegram_daily_report_balance_and_missing_sheet_warning(db, monkeypatch
         by_name = {item["name"]: item for item in elig}
         assert by_name["TG_LINK_OK"]["missing_sheet_link"] is False
         assert by_name["TG_LINK_OK"]["sheet_view_url"] == "https://docs.google.com/spreadsheets/d/TEAM_SHEET_XYZ/edit#gid=456"
-        assert by_name["TG_LINK_NONE"]["missing_sheet_link"] is True
-        assert by_name["TG_LINK_NONE"]["sheet_view_url"] is None
+        assert "TG_LINK_NONE" not in by_name
         client.close()
     finally:
         app.dependency_overrides.clear()
