@@ -45,6 +45,7 @@ function CustomersContent() {
   const [selectedMonth, setSelectedMonth] = useState(() => prefs.customers_month || new Date().toISOString().slice(0, 7));
   const [monthCustomers, setMonthCustomers] = useState<Customer[] | null>(() => customersCacheByMonth[prefs.customers_month || new Date().toISOString().slice(0, 7)] || null);
   const [reconcilingMonth, setReconcilingMonth] = useState(false);
+  const [reconcileProblems, setReconcileProblems] = useState<Array<{ customer_id: number; name: string; reason: string }>>([]);
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
   const [bulkFeeInput, setBulkFeeInput] = useState("4");
   const [bulkAlsoDefault, setBulkAlsoDefault] = useState(false);
@@ -299,10 +300,18 @@ function CustomersContent() {
         total_customers: number;
         matched_count: number;
         mismatch_count: number;
+        no_data_count?: number;
+        problems?: Array<{ customer_id: number; name: string; status: string; sheet_source: string | null; reason: string }>;
       }>("/customers/reconcile-month", { month: selectedMonth });
       const refreshed = await fetchJson<Customer[]>(`/customers?month=${encodeURIComponent(selectedMonth)}`);
       setMonthCustomers(refreshed);
-      toast(`Đã đối soát tháng ${res.month}: ${res.matched_count} khớp · ${res.mismatch_count} khách lệch.`);
+      const problems = res.problems ?? [];
+      setReconcileProblems(problems.map(p => ({ customer_id: p.customer_id, name: p.name, reason: p.reason })));
+      const problemSuffix = problems.length ? ` · ${problems.length} khách không đọc được chi tiêu báo cáo` : "";
+      toast(
+        `Đã đối soát tháng ${res.month}: ${res.matched_count} khớp · ${res.mismatch_count} khách lệch${problemSuffix}.`,
+        problems.length ? "error" : "success",
+      );
     } catch (error) {
       toast(error instanceof Error ? error.message : "Không thể đối soát tháng đã chọn.", "error");
     } finally {
@@ -379,6 +388,19 @@ function CustomersContent() {
       }
     />
     <ErrorNotice message={visibleErrors.join(" · ") || null}/>
+    {canManage && reconcileProblems.length > 0 && (
+      <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs dark:border-amber-700 dark:bg-amber-950/40">
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <strong>{reconcileProblems.length} khách chưa đọc được chi tiêu báo cáo khi đối soát tháng {monthShortLabel}</strong>
+          <button type="button" className="btn" onClick={() => setReconcileProblems([])}>Đóng</button>
+        </div>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {reconcileProblems.map(p => (
+            <li key={p.customer_id}><strong>{p.name}</strong>: {p.reason}</li>
+          ))}
+        </ul>
+      </div>
+    )}
     <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={totalAssignedAccounts} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
     <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><input type="month" aria-label="Tháng đối soát" value={selectedMonth} onChange={event => { if (event.target.value) { setSelectedMonth(event.target.value); void updatePreferences({ customers_month: event.target.value }); } }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold" />{canManage && <button type="button" className="btn" disabled={reconcilingMonth} onClick={() => void reconcileSelectedMonth()}>{reconcilingMonth ? "Đang đối soát…" : "↻ Đối soát tháng đang chọn"}</button>}<button type="button" className={`btn ${mismatchOnly ? "primary" : ""}`} onClick={() => setMismatchOnly(v => !v)}>⚠️ Lệch chi tiêu</button><div className="segmented" role="group" aria-label="Lọc trạng thái liên kết Telegram"><button type="button" className={`btn ${telegramFilter === "all" ? "active" : ""}`} onClick={() => setTelegramFilter("all")}>Tất cả ({telegramCounts.all})</button><button type="button" className={`btn ${telegramFilter === "unlinked" ? "active" : ""}`} onClick={() => setTelegramFilter("unlinked")}>Chưa liên kết TG ({telegramCounts.unlinked})</button><button type="button" className={`btn ${telegramFilter === "linked" ? "active" : ""}`} onClick={() => setTelegramFilter("linked")}>Đã liên kết TG ({telegramCounts.linked})</button></div>{canManage && <Link href="/clients" className="btn">Định tuyến BM</Link>}</div>
       {canManage && selectedCustomerIds.length > 0 && (

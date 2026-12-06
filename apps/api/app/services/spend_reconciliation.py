@@ -575,6 +575,7 @@ def reconcile_customer_sheet_vs_meta(
             "abs_discrepancy_vnd": result["abs_discrepancy_vnd"],
             "discrepancy_status": discrepancy_status,
             "discrepancy_month": target_period,
+            "sheet_error": sheet_error,
             "crm_account_count": crm_account_count,
             "sheet_account_count": sheet_account_count,
             "mismatched_accounts_count": mismatched_accounts_count,

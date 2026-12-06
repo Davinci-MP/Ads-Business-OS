@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Sửa "Đối soát tháng" nuốt lỗi đọc Google Sheet ở /customers (D-088)
+
+- **Nguyên nhân (đọc code thật):** `POST /customers/reconcile-month` (dashboard.py) chỉ đếm `matched/mismatch/no_data` và **vứt bỏ `sheet_error`** từng khách. `reconcile_customer_sheet_vs_meta` bắt exception khi đọc Sheet (thiếu tab tháng khớp tên khách, Service Account thiếu quyền, sai cột chi tiêu) → `discrepancy_status="NO_DATA"`, chi tiêu báo cáo = 0, nhưng `sheet_error` **không lưu cache** cũng **không lộ qua `GET /customers`**; toast chỉ in matched/mismatch. ⇒ khách như MESSI #17 (TKQC=0, Chưa đặt giờ) giữ 0 đ mà không rõ lý do. **KHÔNG có việc lọc bỏ khách TKQC=0 / Chưa đặt giờ** — endpoint đối soát mọi khách `is_active`.
+- **Sửa backend:** endpoint trả thêm `problems[{customer_id,name,status,sheet_source,reason}]` (lỗi đọc Sheet thực tế / không tìm thấy tab tháng khớp tên khách hoặc thiếu cột chi tiêu / chưa gắn link Sheet). `reconcile_customer_sheet_vs_meta` lưu `sheet_error` vào cache; `GET /customers` lộ `sheet_error` từng dòng (type `admin.ts`).
+- **Sửa frontend** (`/customers/page.tsx`, chỉ admin): sau khi bấm "Đối soát tháng đang chọn" hiện bảng vàng liệt kê từng khách + lý do (có nút Đóng) và toast báo số khách lỗi. Giữ nguyên read-only Staff (D-084).
+- **Kiểm thử:** `test_reconcile_month_reports_sheet_read_problems_instead_of_swallowing` (khách lỗi quyền SA → `problems` nêu rõ + `sheet_error` lộ qua GET; khách không link → "Chưa gắn link Sheet", vẫn được đối soát). Full backend **1484 pass, 2 skip, 0 fail**; web `node --test` **31/31**; `npm run build` OK.
+
 ## Cập nhật 2026-12-06 — Báo cáo chi tiêu ngày bỏ qua khách chưa có Sheet (D-086)
 
 - Khối được yêu cầu thực tế dùng `/telegram/daily-report/config` và `run_daily_customer_report_job`; `/daily-broadcast` là thông báo/chúc mừng độc lập. API và cron dùng chung `eligible_customers`: khách active, Telegram hợp lệ, có link Sheet riêng không rỗng hoặc mapping active tới nguồn mà renderer hiện có đọc. Không coi URL Sheet nội bộ chưa được renderer liên kết là đủ điều kiện; không lộ URL nội bộ qua API.
@@ -25,7 +32,6 @@
 - Kiểm chứng: **89 pytest liên quan đạt** (10 test mới về tổng tiền, Top 3, Decimal, tiền tệ, qua tháng, dữ liệu thiếu, snapshot DB, chống cộng trùng, phạm vi Staff/Team và chủ khách cũ), **42 Node test đạt**, `npm.cmd run build` đạt TypeScript và 36 routes. Chrome headless trên component/CSS build với dữ liệu giả: 1440/820/390px, 10 thẻ cao 208px, cùng tọa độ cột desktop, Top đúng 3 dòng, không tràn ngang, font Be Vietnam Pro. Ảnh/metrics/harness trong `.test-dashboard-finance/` ngoài Git; browser plugin bị lỗi kernel assets nên dùng harness CDP sẵn có của repo.
 - Full backend mã cuối: **1.494 pass, 2 fail, 2 skip** (13m49s); hai lỗi nền đã tái hiện trên main sạch là `test_adscheck_spend_cap_endpoint_sets_and_clears_cap` (403 do thiếu cấu hình ghi Meta trong test) và `test_telegram_rules_crud_and_activity_logs` (DB local thiếu bảng). Không thêm skip/xfail hoặc thay guard; các test mới đều đạt. Tỷ giá VND chỉ dùng các currency Admin đã lưu theo helper của đối chiếu nạp, không dùng mặc định hiển thị để tạo lệch tài chính; có test thiếu/có cấu hình và snapshot chưa xác minh.
 - Nhánh riêng `codex/dashboard-customer-budget` từ main `f39f12e`; không migration hoặc ghi dữ liệu thật. PR để VXNQR review/merge, độc lập với thay đổi lọc điều kiện báo cáo Telegram. Log `dashboard_finance_{tests,related,full_final}.log` và log Node/build trong worktree đều ngoài Git.
-
 ## Cập nhật 2026-12-06 — Mở trang /customers (chỉ xem theo phạm vi) cho Staff (D-084)
 
 - **Backend: không đổi code, chỉ thêm test.** `GET /customers` và `GET /dashboard/accounts` đã lọc sẵn theo `resolve_staff_scope` và nằm trong allowlist của `authorize_staff_route`; mọi thao tác quản trị đã 403 sẵn qua `require_local_admin_or_owner` (tạo/sửa/xóa khách, đối soát tháng, đồng bộ Sheet nội bộ, gán TKQC) và default-deny của `authorize_staff_route` (định tuyến BM `/customers/bm-options`, tổng tài chính `/sheets/sources/year-summary`, kể cả `customer_id` ngoài phạm vi).

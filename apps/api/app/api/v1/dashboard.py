@@ -359,6 +359,7 @@ def list_customers(
          "abs_discrepancy": (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
          "abs_discrepancy_vnd": (recon_cache.get(c.id) or {}).get("abs_discrepancy_vnd") or (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
          "discrepancy_status": (recon_cache.get(c.id) or {}).get("discrepancy_status") or "NO_DATA",
+         "sheet_error": (recon_cache.get(c.id) or {}).get("sheet_error"),
          "crm_account_count": (recon_cache.get(c.id) or {}).get("crm_account_count"),
          "sheet_account_count": (recon_cache.get(c.id) or {}).get("sheet_account_count"),
          "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
@@ -475,10 +476,14 @@ def reconcile_all_customers_for_month(
     from app.services.spend_reconciliation import reconcile_customer_sheet_vs_meta
 
     target_month = (payload.month if payload else None) or month or datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y-%m")
+    # Lấy số tháng để diễn giải lý do thiếu tab (VD "T12").
+    month_num = int(target_month.split("-", 1)[1])
     customers = db.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.id)).all()
     mismatch_count = 0
     matched_count = 0
     no_data_count = 0
+    # Thu thập lý do từng khách không đọc được chi tiêu báo cáo, thay vì nuốt lỗi và giữ 0 đ.
+    problems: list[dict[str, Any]] = []
     for c in customers:
         res = reconcile_customer_sheet_vs_meta(db, c.id, period=target_month, save_cache=True)
         st = res.get("discrepancy_status")
@@ -488,6 +493,28 @@ def reconcile_all_customers_for_month(
             matched_count += 1
         else:
             no_data_count += 1
+        # NO_DATA nghĩa là chi tiêu báo cáo (Sheet khách) không đọc được -> nêu rõ lý do.
+        sheet_error = res.get("sheet_error")
+        has_sheet_link = bool((c.public_sheet_url or "").strip() or (c.sheet_url or "").strip())
+        reason: Optional[str] = None
+        if sheet_error:
+            reason = f"Lỗi đọc Google Sheet: {sheet_error}"
+        elif st == "NO_DATA":
+            if not has_sheet_link:
+                reason = "Chưa gắn link Sheet báo cáo (Khách xem/Nội bộ)."
+            else:
+                reason = (
+                    f"Không tìm thấy tab tháng T{month_num:02d} khớp tên khách trên Google Sheet, "
+                    "hoặc tab thiếu cột/ô tổng chi tiêu."
+                )
+        if reason:
+            problems.append({
+                "customer_id": c.id,
+                "name": c.name,
+                "status": st,
+                "sheet_source": res.get("sheet_source"),
+                "reason": reason,
+            })
     db.commit()
     return {
         "month": target_month,
@@ -495,6 +522,7 @@ def reconcile_all_customers_for_month(
         "matched_count": matched_count,
         "mismatch_count": mismatch_count,
         "no_data_count": no_data_count,
+        "problems": problems,
     }
 
 

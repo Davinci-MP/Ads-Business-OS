@@ -828,3 +828,58 @@ def test_batch_insights_sync_today_yesterday_this_month_and_reconcile(db, monkey
         cust.is_active = False
         db.commit()
 
+
+def test_reconcile_month_reports_sheet_read_problems_instead_of_swallowing(db, monkeypatch):
+    """`/customers/reconcile-month` phải trả lý do từng khách không đọc được chi tiêu báo cáo."""
+    # Khách có link Sheet nhưng đọc tab tháng bị lỗi (thiếu tab/sai quyền SA) — không được nuốt lỗi.
+    cust_err = Customer(
+        name="RECON_PROBLEM_SHEET_ERR",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/PROBLEM_SHEET_1234567890/edit#gid=0",
+        is_active=True,
+    )
+    # Khách KHÔNG có link Sheet và TKQC = 0 — vẫn phải được đối soát và nêu rõ thiếu link.
+    cust_nolink = Customer(name="RECON_PROBLEM_NO_LINK", is_active=True)
+    db.add_all([cust_err, cust_nolink])
+    db.commit()
+
+    def raising_direct_tab(customer, **kwargs):
+        raise RuntimeError("Service Account không có quyền mở Google Sheet")
+
+    monkeypatch.setattr(
+        "app.services.spend_reconciliation.read_customer_direct_sheet_tab", raising_direct_tab
+    )
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_staff] = lambda: StaffUser(
+        id=1, username="test_owner", role="OWNER", is_active=True
+    )
+    try:
+        client = TestClient(app)
+        res = client.post("/api/v1/customers/reconcile-month", json={"month": "2026-12"})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["month"] == "2026-12"
+        problems = {p["customer_id"]: p for p in body["problems"]}
+
+        # Khách lỗi đọc Sheet: nêu rõ lỗi thực tế, không giữ 0 đ im lặng.
+        assert cust_err.id in problems
+        assert "Service Account" in problems[cust_err.id]["reason"]
+        assert problems[cust_err.id]["status"] == "NO_DATA"
+
+        # Khách chưa gắn link Sheet: lý do rõ ràng, vẫn được đối soát (không bị lọc bỏ).
+        assert cust_nolink.id in problems
+        assert "Chưa gắn link Sheet" in problems[cust_nolink.id]["reason"]
+
+        # Lỗi đọc Sheet được lưu cache và lộ ra GET /customers để trang hiển thị lý do.
+        list_res = client.get("/api/v1/customers?month=2026-12")
+        assert list_res.status_code == 200
+        err_row = next(x for x in list_res.json() if x["id"] == cust_err.id)
+        assert err_row["discrepancy_status"] == "NO_DATA"
+        assert "Service Account" in (err_row["sheet_error"] or "")
+        client.close()
+    finally:
+        app.dependency_overrides.clear()
+        cust_err.is_active = False
+        cust_nolink.is_active = False
+        db.commit()
+
