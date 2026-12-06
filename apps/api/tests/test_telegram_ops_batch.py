@@ -17,7 +17,12 @@ from app.models.customer import Customer
 from app.models.extension_auth import ExtensionAccessKey
 from app.models.finance import AuditLog
 from app.models.staff import StaffMember
-from app.models.telegram import TelegramActivityLog, TelegramGroupMember, TelegramGroupMemberSnapshot
+from app.models.telegram import (
+    TelegramActivityLog,
+    TelegramGroupMember,
+    TelegramGroupMemberSnapshot,
+    TelegramPendingDeletion,
+)
 from app.models.via import SyncedAdAccount, ViaProfile
 from app.services import meta_risk, telegram_group_watch as watch
 from app.services.app_settings import save_realtime_monitor_config
@@ -36,7 +41,8 @@ def bot(**kwargs):
 def clean(db):
     def wipe():
         db.rollback()
-        for model in (TelegramGroupMember, TelegramGroupMemberSnapshot, SyncedAdAccount, ExtensionAccessKey):
+        for model in (TelegramPendingDeletion, TelegramGroupMember, TelegramGroupMemberSnapshot,
+                      SyncedAdAccount, ExtensionAccessKey):
             db.query(model).delete()
         db.query(AuditLog).filter(AuditLog.action.like("META_RISK_LIST%")).delete(synchronize_session=False)
         db.query(AuditLog).filter(AuditLog.action == "TELEGRAM_USERNAME_CHANGED").delete()

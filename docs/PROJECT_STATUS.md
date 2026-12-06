@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Tự xoá tin nhắc đồng bộ trong nhóm Telegram (D-082)
+
+- **Lỗi đã sửa:** tin nhắc đồng bộ của bot trong nhóm không tự xoá sau khi khách đã đồng bộ (và quá 1 phút). Nguyên nhân: mốc tự xoá cũ là 10 phút (không phải 1 phút), chỉ bám `TelegramGroupMember.reminder_message_id`/`last_reminded_at` và chỉ chạy khi còn cấu hình nhóm, lại không xoá ngay khi khách đồng bộ xong.
+- **Sửa:** thêm bảng bền vững `telegram_pending_deletions (chat_id, message_id, telegram_user_id, delete_at)` — mỗi tin nhắc nhóm hẹn `delete_at = now + 1 phút`. Job `telegram_sync_reminder` (1 phút/lần) gọi `delete_due_reminders` **không điều kiện** nên xoá chắc chắn kể cả sau khi Railway restart. Khi khách bấm "Gửi cho Admin" ở chat riêng (`request_sync` thành công) → `delete_user_group_reminders` xoá NGAY tin nhắc của chính họ. Chỉ lưu/xoá `message_id` do bot gửi → không bao giờ đụng tin của khách.
+- **Migration:** `v2a3b4c5d6e7` (down_revision `grp_admin_20261204`), chỉ thêm bảng + index, không phá dữ liệu; đã kiểm chứng upgrade/downgrade/upgrade OK.
+- **Kiểm thử:** `test_group_reminder_is_queued_and_auto_deletes_after_one_minute` (hàng đợi bền vững + tự xoá sau 1 phút qua connector mới ~ mô phỏng restart) và `test_reminder_deleted_immediately_when_user_syncs` (đồng bộ xong → xoá ngay tin của khách đó, không đụng tin khách khác). Full suite **1481 pass, 2 skip, 0 fail**.
+
 ## Cập nhật 2026-12-06 — Chốt im lặng trong nhóm Telegram (D-081)
 
 - **Lỗi nghiêm trọng đã sửa:** trong `process_update`, khi tin nhắn ở group/supergroup không được `_handle_group_message` tiêu thụ (nhóm chưa đăng ký Team/Customer, hoặc tin thường không khớp mẫu bill/hỗ trợ) và người gửi là **Staff/Admin**, luồng rơi xuống nhánh free-text và gọi **AIOrchestrator** → bot trả lời "Chào bạn! Tôi là AI Copilot..." ngay trong nhóm khách, gây spam 429 và lộ nội bộ. Code cũ chỉ im lặng với khách/người ngoài.
