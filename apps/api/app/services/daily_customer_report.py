@@ -59,8 +59,13 @@ def _fmt_currency_amount(raw: Any, currency: str) -> Optional[str]:
     return f"{dec.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f} {cur}"
 
 
-def eligible_customers(session: Session) -> list[Customer]:
-    """Chọn Customer active có ít nhất 1 liên hệ Telegram hợp lệ (đủ chat_id và username)."""
+def report_sheet_url(customer: Customer) -> Optional[str]:
+    return next((value.strip() for value in (customer.public_sheet_url, customer.sheet_url)
+                 if value and value.strip()), None)
+
+
+def eligible_customers(session: Session, period: Optional[str] = None) -> list[Customer]:
+    """Khách active có Telegram hợp lệ và nguồn Sheet mà renderer báo cáo đọc được."""
     from app.models.customer import get_customer_telegram_contacts
 
     rows = session.scalars(
@@ -68,10 +73,14 @@ def eligible_customers(session: Session) -> list[Customer]:
         .where(Customer.is_active.is_(True))
         .order_by(Customer.id)
     ).all()
+    source = _resolve_current_source(session, period or datetime.now(VN_TZ).strftime("%Y-%m"))
+    linked_ids = set(session.scalars(select(SheetReportCustomerLink.customer_id).where(
+        SheetReportCustomerLink.source_id == source.id, SheetReportCustomerLink.active.is_(True),
+    ))) if source and (source.spreadsheet_id or "").strip() else set()
     out: list[Customer] = []
     for c in rows:
         contacts = get_customer_telegram_contacts(c)
-        if any(ct["chat_id"] and ct["username"] for ct in contacts):
+        if (report_sheet_url(c) or c.id in linked_ids) and any(ct["chat_id"] and ct["username"] for ct in contacts):
             out.append(c)
     return out
 
@@ -174,7 +183,7 @@ def build_customer_daily_report(
     yesterday_ddmmyyyy = yesterday_vn.strftime("%d/%m/%Y")
 
     tab: Optional[dict[str, Any]] = None
-    direct_url_raw = (customer.public_sheet_url or customer.sheet_url or "").strip()
+    direct_url_raw = report_sheet_url(customer)
     sheet_url = (customer.public_sheet_url or "").strip() or None
     auth_error_msg: Optional[str] = None
 
@@ -185,7 +194,8 @@ def build_customer_daily_report(
         try:
             direct_res = read_customer_direct_sheet_tab(customer, period=period)
             tab = direct_res.get("tab")
-            sheet_url = (customer.public_sheet_url or direct_res.get("public_sheet_url") or "").strip() or None
+            sheet_url = ((customer.public_sheet_url or "").strip()
+                         or (direct_res.get("public_sheet_url") or "").strip() or direct_url_raw)
         except SheetsAuthError as exc:
             logger.warning("Thiếu quyền Service Account khi đọc Sheet khách %s: %s", customer.id, exc)
             auth_error_msg = "Lỗi quyền Service Account (chưa share file Sheet)"
@@ -296,7 +306,8 @@ def run_daily_customer_report_job(
         if telegram_delivery_paused(db) and not force:
             return {"status": "paused", "queued": 0, "sent": 0}
 
-        if sync_sheet:
+        customers = eligible_customers(db, period=now_vn.strftime("%Y-%m"))
+        if sync_sheet and customers:
             src = _resolve_current_source(db, now_vn.strftime("%Y-%m"))
             if src is not None:
                 try:
@@ -305,7 +316,6 @@ def run_daily_customer_report_job(
                     pass
 
         tg = notifier or get_configured_telegram_connector(db)
-        customers = eligible_customers(db)
         queued_rows: list[TelegramOutbox] = []
         skipped_duplicate = 0
 

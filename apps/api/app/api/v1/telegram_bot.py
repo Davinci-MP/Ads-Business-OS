@@ -49,6 +49,7 @@ from app.services.automation_rules import ensure_default_rules, evaluate_automat
 from app.services.daily_customer_report import (
     build_customer_daily_report,
     eligible_customers,
+    report_sheet_url,
     format_customer_daily_report_html,
 )
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
@@ -645,8 +646,8 @@ def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
                 "name": c.name,
                 "telegram_username": c.telegram_username,
                 "telegram_chat_id": c.telegram_chat_id,
-                "sheet_view_url": (c.public_sheet_url or c.sheet_url or "").strip() or None,
-                "missing_sheet_link": not bool((c.public_sheet_url or c.sheet_url or "").strip()),
+                "sheet_view_url": report_sheet_url(c),
+                "missing_sheet_link": False,
             }
             for c in elig
         ],

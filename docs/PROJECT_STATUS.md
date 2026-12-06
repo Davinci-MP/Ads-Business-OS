@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Báo cáo chi tiêu ngày bỏ qua khách chưa có Sheet (D-086)
+
+- Khối được yêu cầu thực tế dùng `/telegram/daily-report/config` và `run_daily_customer_report_job`; `/daily-broadcast` là thông báo/chúc mừng độc lập. API và cron dùng chung `eligible_customers`: khách active, Telegram hợp lệ, có link Sheet riêng không rỗng hoặc mapping active tới nguồn mà renderer hiện có đọc. Không coi URL Sheet nội bộ chưa được renderer liên kết là đủ điều kiện; không lộ URL nội bộ qua API.
+- Cron lọc trước bước sync/đọc/render/gửi; danh sách rỗng không sync Sheet. Khách thiếu nguồn không có outbox, audit gửi hoặc cảnh báo thiếu link. Link có sẵn nhưng bị lỗi quyền/đọc vẫn đủ điều kiện và giữ nội dung/cảnh báo cũ; không che lỗi thật. Chỉnh helper chọn link để whitespace ở `public_sheet_url` không che mất `sheet_url` hợp lệ.
+- UI bỏ cảnh báo đỏ/nhãn Thiếu link sheet, giữ danh sách gọn và trạng thái trống nêu đủ Telegram + Sheet. Lọc cả cache API cũ có cờ thiếu link; khi khách không còn hợp lệ, chọn lại người nhận test trong danh sách hiện tại.
+- Kiểm thử tập trung: **63 pytest đạt** (11 test mới về thiếu link/whitespace, nguồn liên kết, Telegram/trạng thái active, skip êm và giữ cảnh báo lỗi quyền), **39 Node test đạt**, `npm.cmd run build` đạt TypeScript và 36 routes. Fixture mới tự cô lập cấu hình logger để kiểm tra cảnh báo thật khi chạy cả suite.
+- Full backend mã cuối: **1.492 pass, 5 fail, 2 skip** (14m19s). Ba test PingPong va chạm khóa socket local `8913` do hai suite worktree chạy đồng thời; chạy lại riêng **toàn bộ `test_exchange_wallets.py` đạt 31/31**. Hai lỗi còn lại đã tái hiện trên main sạch: Ads Check spend-cap nhận 403 khi test thiếu cấu hình ghi Meta, Automation Rules dùng DB local thiếu bảng. Không sửa guard/test nền ngoài phạm vi, không thêm skip/xfail; giữ PR mở để VXNQR review/merge. Log `eligibility_{related,full_final,exchange_recheck}.log` và log web trong worktree, đều ngoài Git.
+- Nhánh riêng `codex/telegram-report-sheet-eligibility` từ main `f39f12e`, không migration, không gửi Telegram/ghi Sheets thật. Worktree dashboard được giữ độc lập.
+
 ## Cập nhật 2026-12-06 — Gửi ngay tin khách hàng trên /telegram (D-085)
 
 - Đọc UI `staff-send-panel.tsx` và các API `customer-messages/customers`, `preview`, `send`: `/send` đã tự gọi renderer server cho cả ba loại tin, digest là tùy chọn và không có trạng thái lưu từ `/preview`. Không cần sửa service/router hoặc schema DB.
