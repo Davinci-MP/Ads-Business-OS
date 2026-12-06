@@ -44,5 +44,6 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Logo/favicon VEX TECH phải tải được cả khi chưa đăng nhập (màn /login, màn chờ phiên) → không qua middleware.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon\\.png$|vextech-[a-z0-9-]+\\.png$).*)"],
 };

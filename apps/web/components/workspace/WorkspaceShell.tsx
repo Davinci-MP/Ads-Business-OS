@@ -130,11 +130,11 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
 
       <div className="ws-layout" data-collapsed={collapsed} data-has-drawer={hasDrawer} data-drawer-open={drawerOpen}>
         <aside className="ws-sidebar" aria-label="Điều hướng Workspace">
-          <div className="ws-brand" aria-label="FBP ADS, phiên bản 2.5">
+          <div className="ws-brand" aria-label="VEX TECH, phiên bản 2.5">
             <span className="ws-brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+              <img src="/vextech-icon-48.png" alt="" width={32} height={32} />
             </span>
-            <span className="ws-sidebar-label"><strong>FBP ADS</strong><small>Phiên bản 2.5</small></span>
+            <span className="ws-sidebar-label"><strong>VEX TECH</strong><small>Phiên bản 2.5</small></span>
           </div>
           {!effectiveExtensionMode && (
             <div className="ws-side-tools">

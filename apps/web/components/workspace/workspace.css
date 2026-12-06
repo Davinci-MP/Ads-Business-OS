@@ -53,7 +53,8 @@
 .ws-sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--ws-line); }
 .ws-brand { display: flex; align-items: center; gap: 8px; padding: 10px; border-bottom: 1px solid var(--ws-line); }
 .ws-brand-mark { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 12px;
-  color: white; background: linear-gradient(135deg,#1597ef,#0754c3); box-shadow: 0 1px 2px #0002; }
+  overflow: hidden; background: transparent; box-shadow: 0 1px 2px #0002; }
+.ws-brand-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .ws-sidebar-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-brand strong,.ws-sidebar-user strong { font-size: 12px; }
 .ws-brand small,.ws-sidebar-user small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--ws-muted); font-size: 10px; }
