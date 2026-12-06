@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Gửi ngay tin khách hàng trên /telegram (D-085)
+
+- Đọc UI `staff-send-panel.tsx` và các API `customer-messages/customers`, `preview`, `send`: `/send` đã tự gọi renderer server cho cả ba loại tin, digest là tùy chọn và không có trạng thái lưu từ `/preview`. Không cần sửa service/router hoặc schema DB.
+- Thêm **Gửi ngay** luôn hiện cạnh **Xem trước**. Gọi thẳng `/send` bằng khách/loại/ngày/văn bản hiện tại, không gửi nội dung báo cáo render từ client hoặc digest cũ. **Xác nhận gửi** sau xem trước vẫn kiểm tra digest. Disable khi thiếu khách, chưa liên kết Telegram, văn bản trống/quá 3.500 ký tự hoặc đang xử lý; hai nút gửi dùng chung khóa đồng bộ chống bấm đúp. Thành công/lỗi đều báo rõ và tải lại lịch sử.
+- Thêm ba ca TestClient gọi thẳng `/send` cho báo cáo ngày/nhắc nạp/văn bản, kiểm tra nội dung server, đúng người nhận DB, audit/lịch sử, lặp trong 60 giây trả 429, ngoài phạm vi trả 403 và payload `chat_id` trả 422. Giữ các test quyền, hết cooldown, timeout/UNKNOWN và lỗi Telegram hiện có. Test Node chạy callback UI thật với API mock, gồm gửi thẳng, validation, khóa đồng thời hai nút, lỗi/thành công, lịch sử và đổi ngày vô hiệu bản xem trước; bổ sung kiểm tra CSV giữ chi tiết tin tự soạn.
+- Kiểm chứng tập trung: **75 backend test đạt**, **39 Node test đạt**; `npm.cmd run build` đạt TypeScript và 36 routes. Full backend: **1.484 pass, 2 fail, 2 skip** (9m18s). Hai lỗi đã tái hiện trong worktree sạch tại main `217eeb4`: `test_adscheck_spend_cap_endpoint_sets_and_clears_cap` nhận 403 vì thiếu cấu hình cho phép ghi Meta; `test_telegram_rules_crud_and_activity_logs` gọi DB local không có bảng `automation_rules` thay vì DB fixture. Không sửa hai test nền này trong thay đổi UI gửi tin; giữ PR mở, chưa merge/deploy. Log ở `apps/api/send_now_{related,full}.log`, `apps/web/send_now_{node,build}.log`; bằng chứng main ở worktree `adsos-send-now-baseline` (log đều ngoài Git).
+- Không gửi Telegram thật, không sửa dữ liệu production hoặc tạo migration. Nhánh riêng `codex/telegram-send-now` từ `origin/main` tại `217eeb4`; giữ nguyên worktree vá 429 và nhánh tính năng khác.
+
 ## Cập nhật 2026-12-06 — Mở trang /customers (chỉ xem theo phạm vi) cho Staff (D-084)
 
 - **Backend: không đổi code, chỉ thêm test.** `GET /customers` và `GET /dashboard/accounts` đã lọc sẵn theo `resolve_staff_scope` và nằm trong allowlist của `authorize_staff_route`; mọi thao tác quản trị đã 403 sẵn qua `require_local_admin_or_owner` (tạo/sửa/xóa khách, đối soát tháng, đồng bộ Sheet nội bộ, gán TKQC) và default-deny của `authorize_staff_route` (định tuyến BM `/customers/bm-options`, tổng tài chính `/sheets/sources/year-summary`, kể cả `customer_id` ngoài phạm vi).

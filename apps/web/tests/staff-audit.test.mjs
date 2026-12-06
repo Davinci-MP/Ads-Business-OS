@@ -28,3 +28,12 @@ test("empty staff audit export still contains the BOM and CSV header", () => {
   assert.equal(staffAuditCsv([]).split("\r\n").length, 1);
   assert.ok(staffAuditCsv([]).startsWith("\uFEFF"));
 });
+
+test("Telegram sends keep customer/type, status and full custom text in audit CSV", () => {
+  const csv = staffAuditCsv([{ ...log, action_type: "TELEGRAM_SEND", target_bm_id: null,
+    recipient_info: "customer:1:custom_text",
+    detail: 'Tin nhắn văn bản cho khách #1 Khách A (type=custom_text, staff_id=2)\nNội dung: Chào, "khách"',
+  }]);
+  assert.ok(csv.includes('"TELEGRAM_SEND","","SUCCESS"'));
+  assert.ok(csv.includes('khách #1 Khách A (type=custom_text, staff_id=2)\nNội dung: Chào, ""khách""'));
+});

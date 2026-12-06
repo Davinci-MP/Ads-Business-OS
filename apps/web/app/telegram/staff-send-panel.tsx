@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { fetchJson, postJson } from "../../lib/api";
 import TopupCandidates from "./topup-candidates";
@@ -45,6 +45,7 @@ export default function StaffSendPanel() {
   const [preview, setPreview] = useState<{ key: string; data: Preview } | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [sending, setSending] = useState(false);
+  const sendInFlight = useRef(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -70,6 +71,9 @@ export default function StaffSendPanel() {
   const key = JSON.stringify(body);
   // Đổi khách, loại tin, ngày hoặc nội dung thì bản xem trước cũ không còn được phép gửi.
   const current = preview?.key === key ? preview.data : null;
+  const selectedCustomer = customers?.find((customer) => customer.id === customerId);
+  const textInvalid = type === "custom_text" && (!text.trim() || text.length > MAX_TEXT_LENGTH);
+  const canSend = Boolean(selectedCustomer?.connected) && !textInvalid && !previewing && !sending;
 
   const loadPreview = async () => {
     setPreviewing(true);
@@ -84,24 +88,28 @@ export default function StaffSendPanel() {
     }
   };
 
-  const send = async () => {
-    if (!current) return;
+  const send = async (confirmPreview = false) => {
+    if (!canSend || sendInFlight.current || (confirmPreview && !current)) return;
+    sendInFlight.current = true;
     setSending(true);
     setFeedback(null);
     try {
-      await postJson("/telegram/customer-messages/send", { ...body, preview_digest: current.preview_digest });
+      await postJson("/telegram/customer-messages/send", {
+        ...body,
+        ...(confirmPreview && current ? { preview_digest: current.preview_digest } : {}),
+      });
       setPreview(null);
-      setFeedback({ ok: true, text: `Đã gửi cho ${current.customer_name}.` });
+      setFeedback({ ok: true, text: `Đã gửi cho ${selectedCustomer?.name}.` });
     } catch (error) {
       setFeedback({ ok: false, text: message(error, "Không gửi được tin nhắn.") });
     } finally {
+      sendInFlight.current = false;
       setSending(false);
       loadHistory(); // cả lần lỗi cũng được ghi nhật ký
     }
   };
 
   const card = "rounded-xl border border-slate-200 bg-white p-4 text-slate-900";
-  const textMissing = type === "custom_text" && !text.trim();
 
   return (
     <section className="w-full space-y-4">
@@ -155,9 +163,14 @@ export default function StaffSendPanel() {
             </label>
           )}
 
-          <button type="button" className="btn" disabled={!customerId || textMissing || previewing || sending} onClick={loadPreview}>
-            {previewing ? "Đang tạo bản xem trước…" : "Xem trước"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn" disabled={!customerId || textInvalid || previewing || sending} onClick={loadPreview}>
+              {previewing ? "Đang tạo bản xem trước…" : "Xem trước"}
+            </button>
+            <button type="button" className="btn primary" disabled={!canSend} onClick={() => send()}>
+              {sending ? "Đang gửi…" : "Gửi ngay"}
+            </button>
+          </div>
           {feedback && (
             <p role={feedback.ok ? "status" : "alert"} className={`text-xs ${feedback.ok ? "text-emerald-700" : "text-red-700"}`}>
               {feedback.text}
@@ -179,7 +192,7 @@ export default function StaffSendPanel() {
                 </p>
                 <pre className="whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-xs">{telegramText(current.preview_text)}</pre>
                 {current.warnings.map((warning) => <p key={warning} className="text-xs text-amber-700">{warning}</p>)}
-                <button type="button" className="btn primary" disabled={!current.connected || sending || previewing} onClick={send}>
+                <button type="button" className="btn primary" disabled={!canSend || !current.connected} onClick={() => send(true)}>
                   {sending ? "Đang gửi…" : "Xác nhận gửi"}
                 </button>
               </>
