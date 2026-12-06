@@ -83,6 +83,39 @@ def test_audit_log_is_visible_to_admin(ctx):
     assert rows.status_code == 200 and "Báo cáo ngày" in rows.text
 
 
+@pytest.mark.parametrize("kind,extra,expected", [
+    ("daily_report", {}, ["BÁO CÁO NGÂN SÁCH", "#gid=111", "750,000"]),
+    ("topup_reminder", {}, ["750,000", "TXYZagencyWallet", "0123456789"]),
+    ("custom_text", {"text": "  Chào <khách> & cảm ơn  "}, ["Chào &lt;khách&gt; &amp; cảm ơn"]),
+])
+def test_direct_send_without_preview_renders_audits_and_keeps_guards(ctx, kind, extra, expected):
+    w, mine, other, connector = ctx
+    auth = headers(w.staff)
+    body = {"customer_id": mine.id, "type": kind, **extra}
+    # Không gọi /preview và không truyền digest hoặc nội dung render từ client.
+    sent = w.client.post(f"{BASE}/send", headers=auth, json=body)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["status"] == "SUCCESS"
+    (telegram_message,) = connector.sent_messages
+    assert telegram_message["chat_id"] == mine.telegram_chat_id
+    for part in expected:
+        assert part in telegram_message["text"]
+    (log,) = _logs(w)
+    assert (log.staff_id, log.status, log.recipient_info) == (w.staff.id, "SUCCESS", f"customer:{mine.id}:{kind}")
+    assert log.detail and log.created_at
+    if kind == "custom_text":
+        assert "Nội dung: Chào <khách> & cảm ơn" in log.detail
+    (history,) = w.client.get(f"{BASE}/history", headers=auth).json()
+    assert (history["id"], history["type"], history["status"]) == (log.id, kind, "SUCCESS")
+
+    repeated = w.client.post(f"{BASE}/send", headers=auth, json=body)
+    assert repeated.status_code == 429
+    assert 0 < int(repeated.headers["retry-after"]) <= 60
+    assert w.client.post(f"{BASE}/send", headers=auth, json={**body, "customer_id": other.id}).status_code == 403
+    assert w.client.post(f"{BASE}/send", headers=auth, json={**body, "chat_id": "666"}).status_code == 422
+    assert len(connector.sent_messages) == len(_logs(w)) == 1
+
+
 def test_customer_list_and_actions_are_scoped(ctx):
     w, mine, other, connector = ctx
     auth = headers(w.staff)

@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-06: Gửi ngay tin khách hàng trên /telegram
+
+| Mã | Quyết định |
+|---|---|
+| D-085 | VXNQR yêu cầu thêm nút **Gửi ngay** cạnh **Xem trước** ở form gửi tin khách hàng `/telegram`, cho cả Báo cáo ngày, Nhắc nạp tiền và Tin nhắn văn bản. Gửi ngay gọi thẳng `/telegram/customer-messages/send`, server tự render từ nguồn chuẩn; xem trước vẫn tùy chọn và xác nhận bản xem trước vẫn kiểm tra digest. Nút gửi kiểm tra khách có liên kết Telegram, nội dung văn bản hợp lệ và khóa chống bấm đúp; mọi kết quả gửi làm mới lịch sử. Giữ nguyên quyền `can_send_telegram`, phạm vi khách (403), chat ID lấy từ DB và từ chối payload `chat_id`, cooldown 60 giây theo khách + loại tin, audit/CSV. Không thay công thức tài chính hoặc tự gửi tin thật khi kiểm thử. |
+
 ## Đã duyệt — 2026-10-26 (khởi tạo dự án)
 
 | # | Quyết định |
