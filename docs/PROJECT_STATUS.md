@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Chốt im lặng trong nhóm Telegram (D-081)
+
+- **Lỗi nghiêm trọng đã sửa:** trong `process_update`, khi tin nhắn ở group/supergroup không được `_handle_group_message` tiêu thụ (nhóm chưa đăng ký Team/Customer, hoặc tin thường không khớp mẫu bill/hỗ trợ) và người gửi là **Staff/Admin**, luồng rơi xuống nhánh free-text và gọi **AIOrchestrator** → bot trả lời "Chào bạn! Tôi là AI Copilot..." ngay trong nhóm khách, gây spam 429 và lộ nội bộ. Code cũ chỉ im lặng với khách/người ngoài.
+- **Sửa:** thêm chốt ngay sau khối xử lý nhóm — mọi tin **không phải lệnh `/`** trong nhóm trả `ignored_group_message` cho mọi vai trò, không gọi AI, không gửi tin. Lệnh `/` vẫn đi tiếp theo chế độ nhóm; AI Copilot chỉ còn ở chat riêng.
+- **Kiểm thử:** thêm `test_group_messages_never_trigger_ai_or_reply` (Admin/Staff/Khách/người ngoài nhắn thường + mention trong group → AI không được gọi, 0 tin phản hồi). Cập nhật 1 assertion trong `test_partner_leader_bill...non_leader_ignored` (non-leader gửi bill nay là `ignored_group_message`, vẫn không tạo submission). 227/227 test Telegram liên quan pass.
+- **Lưu ý:** không có "test queue/429 đang dở" nào trong nhánh làm việc hiện tại (cây sạch trước khi sửa); nhận định này chỉ dựa trên tin nhắn yêu cầu.
+
 ## Cập nhật 2026-12-05 — Nhận diện khách Telegram bằng chat_id khi không có @username (D-080)
 
 - Theo yêu cầu VXNQR: khách không đặt @username Telegram vẫn phải dùng được bot. `get_verified_customer` (và `match_or_create_customer` kế thừa) đổi sang lấy **chat_id làm khóa định danh** — chat_id khớp đúng một hồ sơ khách đang hoạt động là nhận; username chỉ còn để chống nhầm (tin kèm username của khách KHÁC → từ chối). Trước đó bắt buộc khớp cả hai nên khách không có @username bị chặn.

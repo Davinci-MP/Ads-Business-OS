@@ -101,7 +101,8 @@ def test_partner_leader_bill_in_group_matches_customer_and_non_leader_ignored(db
                 },
             },
         )
-        assert non_leader_res is None or non_leader_res.get("status") == "rejected"
+        # D-081: tin thường/media không phải lệnh trong nhóm -> im lặng (ignored_group_message); vẫn không tạo submission.
+        assert non_leader_res is None or non_leader_res.get("status") in ("rejected", "ignored_group_message")
         assert db.query(TopupSubmission).filter(TopupSubmission.team_id == team.id).count() == 0
 
         # 2. Leader Team gửi ảnh bill kèm caption "nap cho HUNTER" -> tự khớp HUNTER & forward Admin
