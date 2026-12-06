@@ -1444,6 +1444,8 @@ export type ScannedAccountFields = {
   owner_bm_name?: string | null;
   linked_bm_id?: string | null;
   linked_bm_name?: string | null;
+  /** true: TK có trong /me/adaccounts của VIA; false: chỉ thấy qua BM (VIA chưa gắn quyền); null: chưa xác minh. */
+  via_has_access?: boolean | null;
   timezone_offset_hours_utc?: number | null;
   timezone_display?: string | null;
   business_name?: string | null;
