@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Xác nhận trạng thái cuối PR #71 sau khi main thay đổi
+
+- Trong lúc xử lý conflicts theo `origin/main` tại `1f2027b`, PR #72 đã hoàn nguyên PR #70, rồi PR #71 được merge vào main tại `39cc35d` lúc 23:49:17 (UTC+7). Không tiếp tục đưa bản gom lượt đọc đã hoàn nguyên vào nhánh. Bản xử lý trung gian được lưu ngoài Git; nhánh `codex/shared-account-campaign-spend` được fast-forward theo main mới, giữ toàn bộ lịch sử. Cây mã nguồn `39cc35d` giống hệt `bc88aea` của PR #71.
+- Kiểm tra lại trên trạng thái cuối: **585 pytest liên quan đạt, 0 failed, 2 skipped** (Staff/dashboard, chia sẻ TKQC theo Campaign, ba nguồn chi tiêu, Meta sync, Sheets, Telegram, đối soát/nạp tiền); Node **52/52**, build Next.js/TypeScript đạt. Một Alembic head duy nhất `x4c5d6e7f8a9`, `down_revision` vẫn là `w3b4c5d6e7f8`; test upgrade → downgrade → upgrade trên SQLite và PostgreSQL riêng đạt, giữ khách chính.
+- PR #71 đã MERGED; không mở lại hoặc merge thêm thay đổi nghiệp vụ vào main. Cập nhật nhánh chỉ ghi nhận kết quả kiểm thử này. Không áp migration hay ghi Meta/Sheets/Telegram production trong phiên; log/patch trung gian nằm trong `.test-*` ngoài Git.
+
 ## Cập nhật 2026-12-06 — TKQC chạy chung và ba nguồn chi tiêu độc lập (D-093)
 
 - Nhánh `codex/shared-account-campaign-spend`, cập nhật theo `main` tại `14ff8b2` (giữ các PR #67–#69). Khách chính vẫn ở `SyncedAdAccount.customer_id`; bảng liên kết thêm khách chạy chung không tạo trùng TKQC. Lưu hồ sơ khách chạy chung không giành khách chính hoặc ghi đè phí TKQC.
