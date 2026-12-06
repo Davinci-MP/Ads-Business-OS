@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import calendar
-import contextvars
 import logging
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -15,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.sheets import parse_spreadsheet_url, sheets_read_batch
+from app.connectors.sheets import parse_spreadsheet_url
 from app.models import AdAccount, Campaign, Customer, SpendSnapshot, SyncedAdAccount
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.services import customer_sheets
@@ -48,47 +45,6 @@ def _valid_tab(tab: Any, period: str) -> bool:
         return False
     periods = tab.get("source_periods") or []
     return (not periods or period in periods) and tab.get("source_config_period") in (None, period)
-
-
-# Dashboard được F5 liên tục: kết quả đọc Sheet trực tiếp được giữ ngắn hạn trong bộ nhớ tiến trình để mỗi lần
-# tải trang KHÔNG bắn lại hàng chục request Google Sheets. Tab đọc thành công giữ 5 phút; lỗi/không hợp lệ giữ
-# 2 phút (đủ để F5 không làm quá tải quota, vẫn tự thử lại sớm). Chỉ là cache cục bộ từng tiến trình.
-DIRECT_CACHE_TTL_SECONDS = 300.0
-DIRECT_MISS_TTL_SECONDS = 120.0
-_DIRECT_CACHE: dict[tuple, tuple[float, dict | None]] = {}
-_DIRECT_CACHE_MAX_ENTRIES = 512
-_DIRECT_LOCK = threading.Lock()
-
-
-def clear_direct_read_cache() -> None:
-    with _DIRECT_LOCK:
-        _DIRECT_CACHE.clear()
-
-
-def _direct_key(target: SimpleNamespace, period: str) -> tuple:
-    # Đổi link/tab/tên khách là đổi key → không dùng nhầm dữ liệu cũ.
-    return (target.id, period, (target.public_sheet_url or "").strip(), (target.sheet_url or "").strip(),
-            (target.sheet_tab_name or "").strip(), target.name)
-
-
-def _cached_direct(key: tuple) -> tuple[bool, dict | None]:
-    with _DIRECT_LOCK:
-        entry = _DIRECT_CACHE.get(key)
-        if entry is not None and entry[0] > time.monotonic():
-            return True, entry[1]
-        return False, None
-
-
-def _store_direct(key: tuple, tab: dict | None) -> None:
-    now = time.monotonic()
-    ttl = DIRECT_CACHE_TTL_SECONDS if tab is not None else DIRECT_MISS_TTL_SECONDS
-    with _DIRECT_LOCK:
-        if len(_DIRECT_CACHE) >= _DIRECT_CACHE_MAX_ENTRIES:
-            for stale in [k for k, (expires, _) in _DIRECT_CACHE.items() if expires <= now]:
-                del _DIRECT_CACHE[stale]
-            if len(_DIRECT_CACHE) >= _DIRECT_CACHE_MAX_ENTRIES:
-                _DIRECT_CACHE.clear()
-        _DIRECT_CACHE[key] = (now + ttl, tab)
 
 
 def _read_direct(target: SimpleNamespace, period: str) -> dict | None:
@@ -142,33 +98,18 @@ def _tabs(db: Session, customers: list[Customer], periods: list[str]) -> dict[tu
         target = SimpleNamespace(id=customer.id, name=customer.name, public_sheet_url=customer.public_sheet_url,
                                  sheet_url=customer.sheet_url, sheet_tab_name=customer.sheet_tab_name)
         pending_reads.extend((target, period) for period in periods if (customer.id, period) not in found)
-    to_read = []
-    for target, period in pending_reads:
-        hit, cached_tab = _cached_direct(_direct_key(target, period))
-        if not hit:
-            to_read.append((target, period))
-        elif cached_tab is not None:
-            found[(target.id, period)] = cached_tab
-    if to_read:
-        with sheets_read_batch():
-            # Nạp trước theo workbook: ~1 request metadata + 1 request gộp nhiều tab mỗi file Sheet.
-            for period in dict.fromkeys(period for _, period in to_read):
-                customer_sheets.prefetch_direct_sheet_tabs(
-                    [target for target, p in to_read if p == period], period=period)
-            pool = ThreadPoolExecutor(max_workers=SHEET_WORKERS)
-            try:
-                # Mỗi luồng cần ngữ cảnh riêng (ContextVar) để dùng chung cache của lượt này.
-                futures = {pool.submit(contextvars.copy_context().run, _read_direct, target, period): (target, period)
-                           for target, period in to_read}
-                done, _ = wait(futures, timeout=SHEET_DEADLINE_SECONDS)
-                for future in done:
-                    target, period = futures[future]
-                    tab = future.result()
-                    _store_direct(_direct_key(target, period), tab)  # chưa xong kịp deadline thì không cache
-                    if tab is not None:
-                        found[(target.id, period)] = tab
-            finally:
-                pool.shutdown(wait=False, cancel_futures=True)
+    if pending_reads:
+        pool = ThreadPoolExecutor(max_workers=SHEET_WORKERS)
+        try:
+            futures = {pool.submit(_read_direct, target, period): (target.id, period)
+                       for target, period in pending_reads}
+            done, _ = wait(futures, timeout=SHEET_DEADLINE_SECONDS)
+            for future in done:
+                tab = future.result()
+                if tab is not None:
+                    found[futures[future]] = tab
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     return found
 
 

@@ -257,57 +257,6 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
     return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
-# --- Quota: Google Sheets API giới hạn ~60 lượt đọc/phút/người dùng (một Service Account = một người dùng). ---
-_MAX_ATTEMPTS = 6                 # 1 lần gọi + tối đa 5 lần thử lại khi gặp 429
-_BACKOFF_BASE_SECONDS = 2.0       # 2s, 4s, 8s, 16s, 20s (+ jitter) → đủ trôi qua phần lớn cửa sổ quota 1 phút
-_BACKOFF_CAP_SECONDS = 20.0
-_RETRY_AFTER_CAP_SECONDS = 65.0   # tôn trọng Retry-After nhưng không treo vô hạn
-_RETRY_BUDGET_SECONDS = 75.0      # tổng thời gian tối đa dành cho thử lại khi caller không đặt deadline
-_MIN_REQUEST_INTERVAL_SECONDS = 0.25  # giãn cách giữa hai request ra Google (toàn tiến trình)
-DETAIL_PREFETCH_CHUNK = 10        # số tab/lần gọi spreadsheets.get gộp (kèm lưới ô nên chia chunk nhỏ)
-
-
-class _RequestGate:
-    """Giãn cách request và chia sẻ "cooldown" sau 429 cho mọi luồng trong tiến trình.
-
-    Cron, dashboard và đối soát tháng cùng dùng một quota Service Account: khi một luồng
-    bị 429 thì các luồng khác chờ hết cooldown thay vì bắn thêm request vào đúng lúc quá tải.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self.min_interval = _MIN_REQUEST_INTERVAL_SECONDS
-        self._next_slot = 0.0
-        self._cooldown_until = 0.0
-
-    def reset(self, *, min_interval: float = _MIN_REQUEST_INTERVAL_SECONDS) -> None:
-        with self._lock:
-            self.min_interval = min_interval
-            self._next_slot = 0.0
-            self._cooldown_until = 0.0
-
-    def wait_turn(self, deadline: float, *, honor_cooldown: bool = True) -> None:
-        """Chờ tới lượt gửi (không vượt deadline). `honor_cooldown=False` cho lần thử lại: tự nó đã chờ."""
-        with self._lock:
-            now = time.monotonic()
-            cooldown = self._cooldown_until if honor_cooldown else 0.0
-            slot = max(now, self._next_slot, cooldown)
-            if slot >= deadline:
-                if cooldown >= slot and cooldown > now:
-                    raise SheetsAPIError("vượt giới hạn lượt đọc/quota Google Sheets API; hãy thử lại sau.", status_code=429)
-                raise SheetsAPIError("Đã hết thời gian đọc báo cáo Sheets")
-            self._next_slot = slot + self.min_interval
-        if slot > now:
-            time.sleep(slot - now)
-
-    def note_throttled(self, delay: float) -> None:
-        with self._lock:
-            self._cooldown_until = max(self._cooldown_until, time.monotonic() + delay)
-
-
-_GATE = _RequestGate()
-
-
 class GoogleSheetsConnector:
     """Đọc-only Google Sheets API v4. Dùng mock khi chưa có token/spreadsheet id (D-028)."""
 
@@ -421,9 +370,7 @@ class GoogleSheetsConnector:
             raise SheetsAPIError("Tab ẩn không được đọc dữ liệu", status_code=403)
         if self._use_mock:
             return self._mock.read_sheet_detail(sheet_title)
-        prefetched = self._prefetched_detail(sheet_title)
-        if prefetched is not None:
-            return prefetched
+        restricted = _restricted_to_a_to_l(sheet_title)
         payload = self._api_get(
             f"/{self._spreadsheet_id}",
             {
@@ -436,74 +383,7 @@ class GoogleSheetsConnector:
         sheets = payload.get("sheets") or []
         if not sheets:
             raise SheetsAPIError("Google Sheets API không trả dữ liệu sheet", status_code=404)
-        return self._parse_sheet_detail(sheets[0], payload, sheet_title)
-
-    def _detail_cache_key(self, sheet_title: str) -> tuple:
-        digest = hashlib.sha256(self._bearer_token().encode()).digest()
-        return ("detail", digest, self._spreadsheet_id, sheet_title.casefold())
-
-    def _prefetched_detail(self, sheet_title: str) -> Optional[dict[str, Any]]:
-        """Chi tiết tab đã nạp trước trong cùng `sheets_read_batch` (hoặc lỗi dùng chung của lượt đó)."""
-        cache = _READ_BATCH_CACHE.get()
-        if cache is None:
-            return None
-        cached = cache.get(self._detail_cache_key(sheet_title))
-        if cached is None:
-            return None
-        if isinstance(cached, SheetsAPIError):
-            raise cached
-        return deepcopy(cached)
-
-    def prefetch_sheet_details(self, sheet_titles: list[str], *, chunk_size: int = DETAIL_PREFETCH_CHUNK) -> int:
-        """Nạp trước chi tiết nhiều tab bằng MỘT `spreadsheets.get` (nhiều `ranges`) cho mỗi chunk.
-
-        Thay cho 1 request/tab. Chỉ có tác dụng bên trong `sheets_read_batch()`: kết quả nằm trong cache
-        của lượt đó, `read_sheet_detail` sau đó đọc từ cache. Trả về số tab đã nạp thành công.
-
-        - 401/403/429 là lỗi của cả workbook/quota → dùng chung cho mọi tab chưa nạp, không bắn thêm request.
-        - Lỗi khác (400/404/5xx…) → bỏ qua chunk đó; từng tab sẽ tự đọc lẻ để cô lập tab lỗi.
-        """
-        cache = _READ_BATCH_CACHE.get()
-        if self._use_mock or cache is None:
-            return 0
-        wanted: list[str] = []
-        seen: set[str] = set()
-        for title in sheet_titles:
-            folded = (title or "").casefold()
-            if not folded or folded in seen or folded in self._hidden_titles:
-                continue
-            seen.add(folded)
-            if self._detail_cache_key(title) not in cache:
-                wanted.append(title)
-        loaded = 0
-        headers = {"Authorization": f"Bearer {self._bearer_token()}"}
-        url = f"{_SHEETS_API_BASE}/{self._spreadsheet_id}"
-        for start in range(0, len(wanted), max(1, chunk_size)):
-            chunk = wanted[start : start + max(1, chunk_size)]
-            params: list[tuple[str, str]] = [("includeGridData", "true"), ("fields", _GRID_FIELDS)]
-            params.extend(("ranges", _read_range(title)) for title in chunk)
-            try:
-                payload = self._request_get(url, params, headers, parse_decimal_numbers=True)
-            except SheetsAPIError as exc:
-                if exc.status_code in (401, 403, 429):
-                    for title in wanted[start:]:
-                        cache[self._detail_cache_key(title)] = exc
-                    break
-                continue
-            by_title = {
-                str((sheet.get("properties") or {}).get("title") or "").casefold(): sheet
-                for sheet in payload.get("sheets") or []
-            }
-            for title in chunk:
-                sheet = by_title.get(title.casefold())
-                if sheet is None or not sheet.get("data"):
-                    continue  # không chắc đã có lưới ô → để read_sheet_detail đọc lẻ
-                cache[self._detail_cache_key(title)] = self._parse_sheet_detail(sheet, payload, title)
-                loaded += 1
-        return loaded
-
-    def _parse_sheet_detail(self, sheet: dict[str, Any], payload: dict[str, Any], sheet_title: str) -> dict[str, Any]:
-        restricted = _restricted_to_a_to_l(sheet_title)
+        sheet = sheets[0]
         props = sheet.get("properties") or {}
         grid = props.get("gridProperties") or {}
         data = (sheet.get("data") or [{}])[0]
@@ -616,32 +496,21 @@ class GoogleSheetsConnector:
         return payload
 
     def _request_get(self, url, params, headers, *, parse_decimal_numbers: bool) -> dict[str, Any]:
-        start = time.monotonic()
-        # Deadline của caller là trần cứng. Không có deadline thì dành tối đa _RETRY_BUDGET_SECONDS cho việc
-        # chờ qua cửa sổ quota; mỗi lần gọi HTTP vẫn bị giới hạn bởi self._timeout.
-        deadline = self._deadline if self._deadline is not None else start + max(self._timeout, _RETRY_BUDGET_SECONDS)
-        for attempt in range(_MAX_ATTEMPTS):
-            if deadline - time.monotonic() <= 0:
+        deadline = min(self._deadline, time.monotonic() + self._timeout) if self._deadline is not None else time.monotonic() + self._timeout
+        for attempt in range(3):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise SheetsAPIError("Đã hết thời gian đọc báo cáo Sheets")
-            # Lần thử lại đã tự chờ backoff nên không chờ cooldown (do chính nó đặt) thêm lần nữa.
-            _GATE.wait_turn(deadline, honor_cooldown=attempt == 0)
             try:
-                response = httpx.get(
-                    url, params=params, headers=headers,
-                    timeout=min(self._timeout, max(deadline - time.monotonic(), 0.1)),
-                )
+                response = httpx.get(url, params=params, headers=headers, timeout=min(self._timeout, remaining))
             except httpx.HTTPError as exc:
                 raise SheetsAPIError(f"Google Sheets API không kết nối được: {type(exc).__name__}") from exc
             if response.status_code != 200:
                 error = _response_error(response)
-                if response.status_code == 429 and attempt < _MAX_ATTEMPTS - 1:
-                    backoff = min(_BACKOFF_BASE_SECONDS * (2 ** attempt), _BACKOFF_CAP_SECONDS)
-                    backoff += random.uniform(0, backoff * 0.25)
-                    retry_after = _retry_after_seconds(response)
-                    delay = max(backoff, min(retry_after, _RETRY_AFTER_CAP_SECONDS)) if retry_after else backoff
-                    _GATE.note_throttled(delay)  # các luồng khác trong tiến trình cũng lùi lại
-                    # Chỉ chờ khi còn deadline; nếu không, trả đúng lỗi 429 gốc thay vì ngủ quá hạn.
-                    if delay < deadline - time.monotonic():
+                if response.status_code == 429 and attempt < 2:
+                    delay = max(0.5 * (2 ** attempt) + random.uniform(0, 0.25), _retry_after_seconds(response) or 0)
+                    # Long Retry-After must not cause an early retry or hold the request open.
+                    if delay <= 2 and delay < deadline - time.monotonic():
                         time.sleep(delay)
                         continue
                 raise error
@@ -688,10 +557,6 @@ class MockSheetsConnector:
         if isinstance(value, dict):
             return value.get("value")
         return value
-
-    def prefetch_sheet_details(self, sheet_titles: list[str], *, chunk_size: int = DETAIL_PREFETCH_CHUNK) -> int:
-        """Mock không gọi mạng nên không cần nạp trước (cùng giao diện với connector live)."""
-        return 0
 
     def read_grid(self, sheet_title: str) -> dict[str, Any]:
         self.calls["read_grid"] += 1

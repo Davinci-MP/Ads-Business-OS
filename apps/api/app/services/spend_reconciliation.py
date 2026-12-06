@@ -48,7 +48,6 @@ from app.services.customer_sheets import (
     extract_act_ids_from_cell,
     extract_c4_act_ids_from_tab,
     format_plain_account_id,
-    prefetch_direct_sheet_tabs,
     read_customer_direct_sheet_tab,
 )
 from app.services.sheet_report_store import latest_snapshot
@@ -350,9 +349,6 @@ def _meta_spend_for_accounts(
 
 def reconcile_customers_for_month(session: Session, customers: list[Customer], period: str) -> list[dict[str, Any]]:
     with sheets_read_batch():
-        # Gom theo workbook và nạp trước các tab cần đọc: ~1 request metadata + 1 request gộp nhiều tab
-        # cho mỗi file Sheet, thay vì 1 request/khách (quota Google Sheets ~60 lượt đọc/phút).
-        prefetch_direct_sheet_tabs(customers, period=period)
         return [reconcile_customer_sheet_vs_meta(session, c.id, period=period, save_cache=True) for c in customers]
 
 
