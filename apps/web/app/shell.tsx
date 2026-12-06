@@ -11,6 +11,17 @@ import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
 import { DraggableCopilotButton } from "../components/DraggableCopilotButton";
 import { UiPreferencesProvider, useUiPreferences } from "../components/ui-preferences";
 
+// Màn chờ xác minh phiên: phủ kín viewport (không đẩy layout) và chỉ hiện sau ~150ms (CSS animation-delay),
+// nên các lần kiểm tra nhanh khi chuyển tab/route không bị chớp logo + chữ.
+function SessionLoading() {
+  return (
+    <div className="session-loading" role="status" aria-live="polite">
+      <img className="session-loading-logo" src="/vextech-icon-512.png" alt="VEX TECH" width={112} height={112} decoding="async" />
+      <span className="session-loading-text">Đang kiểm tra phiên đăng nhập…</span>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <UiPreferencesProvider>
@@ -129,13 +140,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }
 
   if (verifiedWorkspacePath !== pathname) {
-    return <p role="status" style={{ margin: 24 }}>Đang kiểm tra phiên đăng nhập…</p>;
+    return <SessionLoading />;
   }
 
   if (pathname.startsWith("/adscheck")) {
-    if (verifiedWorkspacePath !== pathname) {
-      return <p role="status" style={{ margin: 24 }}>Đang kiểm tra phiên đăng nhập…</p>;
-    }
     return <>{children}</>;
   }
 
@@ -148,7 +156,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         onCollapse={() => setCollapsed((value) => !value)}
         onClose={() => setMobileOpen(false)}
         connected={connected}
-        brand="ADSOS"
+        brand="VEX TECH"
         authUser={authUser}
       />
       <div className="admin-workspace min-w-0 overflow-x-hidden">
@@ -156,7 +164,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           <button className="btn icon-btn mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng">
             <MonoIcon name="menu" width={18} height={18} />
           </button>
-          <div className="header-breadcrumb"><span>ADSOS</span><span>/</span><strong>Không gian điều hành</strong></div>
+          <div className="header-breadcrumb"><span>VEX TECH</span><span>/</span><strong>Không gian điều hành</strong></div>
           <label className="global-search">
             <MonoIcon name="search" width={18} height={18} />
             <input aria-label="Tìm kiếm toàn hệ thống" placeholder="Tìm kiếm nhanh..." />

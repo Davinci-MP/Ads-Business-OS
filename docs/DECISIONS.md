@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-06: Thay logo ADS OS bằng VEX TECH (web + extension) và màn chờ phiên
+
+| Mã | Quyết định |
+|---|---|
+| D-092 | VXNQR yêu cầu thay màn "Đang kiểm tra phiên đăng nhập…" bằng logo VEX TECH và thay toàn bộ logo ADS OS (`a.`) trên Web lẫn Chrome Extension. Nguồn logo: `vextech-brand-assets.zip` (8 file `vextech-icon-{512,192,128,48,32,16}.png`, `vextech-logo-512.png`, `favicon.ico`; thư mục `assets-vextech` chưa được giải nén). Web: copy 7 PNG vào `apps/web/public/`, `app/favicon.ico` + `app/icon.png` (192px, convention App Router). `app/shell.tsx` — thay hai `<p>` chữ trơn (một nhánh trong `/adscheck` là mã chết) bằng `SessionLoading`: overlay `position:fixed` phủ viewport, logo 512px hiển thị 112px, pulse nhẹ, chữ nhỏ mờ giữ lại, trễ fade-in ~150ms (CSS `animation-delay`) để kiểm tra phiên nhanh khi chuyển tab/route không chớp, tôn trọng `prefers-reduced-motion`; KHÔNG đổi luồng xác minh quyền (vẫn chỉ render children sau khi `verifiedWorkspacePath === pathname`). Thay `a.` ở Sidebar (mở rộng + thu gọn, kể cả dark theme qua `.brand-mark-logo`), trang Login, header workspace `/adscheck`; đổi nhãn sidebar/breadcrumb/tiêu đề login/"Quay về" và tên workspace từ ADSOS/ADSOS BUSINESS OS/AdsOS/FBP ADS sang VEX TECH (giữ "Phiên bản 2.5", giữ `<title>` "Ads Business OS" và tên extension `metaOs`). **`middleware.ts` matcher** loại trừ `icon.png` và `vextech-*.png` (chỉ đúng các file này, không mở rộng theo đuôi file) — nếu không, middleware chuyển ảnh về `/login` khi chưa đăng nhập nên logo ở màn login/màn chờ bị vỡ. Extension: ghi đè `img/icon-{16,48,128}.png` ở nguồn `extensions/adsos-check-bridge` và `extensions/dist/adsos-ads-extension` (manifest giữ nguyên đường dẫn nên không đổi; popup/overlay dùng chính các file này) và thay `img/LOGO.svg` (không được tham chiếu) bằng SVG bọc PNG VEX TECH. Hai gói zip (`extensions/dist/adsos-ads-extension.zip` và `apps/api/app/static/extension/adsos-ads-extension.zip` — bản bot Telegram gửi) được đóng gói lại chỉ thay 4 entry ảnh, các entry còn lại (JS đã obfuscate, manifest v2.3.4) giữ nguyên từng byte; KHÔNG build lại JS, KHÔNG tăng version extension. |
+
 ## Đã duyệt — 2026-12-06: Quét TKQC trong BM và 3 bộ lọc kết hợp /adscheck
 
 | Mã | Quyết định |

@@ -88,24 +88,20 @@ export default function LoginPage() {
           boxShadow: "0 24px 60px -24px rgba(79,70,229,0.35)",
         }}
       >
-        <div
-          aria-hidden="true"
+        <img
+          src="/vextech-icon-192.png"
+          alt="VEX TECH"
+          width={72}
+          height={72}
           style={{
-            width: "52px",
-            height: "52px",
+            display: "block",
+            width: "72px",
+            height: "72px",
             margin: "0 auto 16px",
-            borderRadius: "15px",
-            background: "linear-gradient(135deg,#6c5ce7 0%,#4f7df9 100%)",
-            color: "#fff",
-            fontSize: "30px",
-            fontWeight: 800,
-            lineHeight: "50px",
-            textAlign: "center",
-            boxShadow: "0 10px 24px -10px rgba(108,92,231,0.7)",
+            borderRadius: "18px",
+            boxShadow: "0 10px 24px -10px rgba(0,112,243,0.55)",
           }}
-        >
-          a<span style={{ color: "#ffd166" }}>.</span>
-        </div>
+        />
         <h2
           style={{
             margin: "0 0 20px",
@@ -116,7 +112,7 @@ export default function LoginPage() {
             textAlign: "center",
           }}
         >
-          ADSOS BUSINESS OS
+          VEX TECH
         </h2>
         <h3
           style={{
@@ -256,7 +252,7 @@ export default function LoginPage() {
 
         <div style={{ marginTop: "20px", fontSize: "0.75rem", color: "var(--muted)" }}>
           <a href="/" style={{ color: "var(--muted)", textDecoration: "none" }}>
-            Quay về AdsOS
+            Quay về VEX TECH
           </a>
         </div>
       </div>

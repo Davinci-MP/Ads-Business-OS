@@ -106,8 +106,8 @@ export function Sidebar({
         aria-label="Điều hướng chính"
       >
         <Link href="/dashboard" className="brand" onClick={onClose}>
-          <span className="brand-mark">
-            a<span>.</span>
+          <span className="brand-mark brand-mark-logo">
+            <img src="/vextech-icon-128.png" alt="" width={34} height={34} />
           </span>
           <span className="brand-name">
             {brand}
