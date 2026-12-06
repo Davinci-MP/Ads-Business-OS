@@ -67,6 +67,9 @@ export function canAccessPath(user: AuthUser | null | undefined, pathname: strin
     return true;
   }
   if (pathname === "/telegram") return hasUserPermission(user, "can_send_telegram");
+  // Trang danh sách khách (chỉ /customers chính xác) mở cho Staff: backend đã lọc theo
+  // resolve_staff_scope. KHÔNG mở /customers/finance hay /customers/{id} (admin-only) — rơi xuống return false.
+  if (pathname === "/customers") return true;
   if (
     pathname.startsWith("/config") ||
     pathname.startsWith("/staff") ||

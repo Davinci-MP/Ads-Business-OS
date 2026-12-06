@@ -121,6 +121,55 @@ def test_team_grants_and_inactive_crm_assignments(workspace):
     assert resolve_staff_scope(w.db, w.staff)["customer_ids"] == [w.customers[0].id]
 
 
+def test_customers_page_staff_sees_only_scope_and_admin_actions_are_forbidden(workspace):
+    """Trang /customers cho Staff: GET danh sách + /dashboard/accounts chỉ trong phạm vi được giao;
+    mọi thao tác quản trị (tạo/xóa/sửa khách, đối soát tháng, định tuyến BM, tổng tài chính) đều 403."""
+    w = workspace
+    staff_h, owner_h = headers(w.staff), headers(w.owner)
+
+    # Đọc danh sách: Staff chỉ thấy khách được giao; Admin thấy cả hai.
+    staff_customers = w.client.get("/api/v1/customers", headers=staff_h)
+    assert staff_customers.status_code == 200, staff_customers.text
+    assert [c["id"] for c in staff_customers.json()] == [w.customers[0].id]
+    assert "Customer 1" not in staff_customers.text  # không lộ khách ngoài phạm vi
+    assert {c["id"] for c in w.client.get("/api/v1/customers", headers=owner_h).json()} >= {
+        w.customers[0].id, w.customers[1].id
+    }
+
+    # KPI "TKQC đã gán" tính từ /dashboard/accounts: Staff chỉ đếm 1 TKQC thuộc phạm vi, Admin thấy cả 2.
+    staff_accounts = w.client.get("/api/v1/dashboard/accounts", headers=staff_h)
+    assert staff_accounts.status_code == 200, staff_accounts.text
+    assert [row["customer_id"] for row in staff_accounts.json()] == [w.customers[0].id]
+    assert len(w.client.get("/api/v1/dashboard/accounts", headers=owner_h).json()) == 2
+
+    # Bộ lọc telegram_linked kết hợp đúng với phạm vi Staff (khách được giao chưa có chat_id).
+    unlinked = w.client.get("/api/v1/customers", headers=staff_h, params={"telegram_linked": "false"})
+    assert [c["id"] for c in unlinked.json()] == [w.customers[0].id]
+    assert w.client.get("/api/v1/customers", headers=staff_h, params={"telegram_linked": "true"}).json() == []
+
+    # Thao tác quản trị trên /customers đều 403 với Staff (kể cả khách TRONG phạm vi).
+    in_scope, out_scope = w.customers[0].id, w.customers[1].id
+    admin_only = [
+        ("POST", "/customers", {"name": "Khách Staff Không Được Tạo"}),
+        ("DELETE", f"/customers/{in_scope}", None),
+        ("PATCH", f"/customers/{in_scope}", {"name": "Đổi tên", "fee_rate": "0.05"}),
+        ("PATCH", f"/customers/{out_scope}", {"name": "Ngoài phạm vi", "fee_rate": "0.05"}),
+        ("POST", "/customers/reconcile-month", {"month": "2026-11"}),
+        ("POST", "/customers/sync-internal-sheet-links", {}),
+        ("PUT", f"/customers/{in_scope}/ad-accounts", {"act_ids": []}),
+        ("GET", "/customers/bm-options", None),            # Định tuyến BM
+        ("GET", "/sheets/sources/year-summary", None),     # Tổng tài chính
+    ]
+    for method, path, body in admin_only:
+        resp = w.client.request(method, f"/api/v1{path}", headers=staff_h, json=body)
+        assert resp.status_code == 403, f"{method} {path} -> {resp.status_code}: {resp.text}"
+
+    # Khách TRONG phạm vi vẫn còn nguyên (không bị Staff xóa/sửa).
+    w.db.refresh(w.customers[0])
+    assert w.customers[0].is_active is True
+    assert w.customers[0].name == "Customer 0"
+
+
 def test_account_history_does_not_reveal_other_customers(workspace):
     w = workspace
     account = w.db.query(AdAccount).filter_by(meta_ad_account_id="act_1234567890").one()

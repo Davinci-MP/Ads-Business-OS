@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Mở trang /customers (chỉ xem theo phạm vi) cho Staff (D-084)
+
+- **Backend: không đổi code, chỉ thêm test.** `GET /customers` và `GET /dashboard/accounts` đã lọc sẵn theo `resolve_staff_scope` và nằm trong allowlist của `authorize_staff_route`; mọi thao tác quản trị đã 403 sẵn qua `require_local_admin_or_owner` (tạo/sửa/xóa khách, đối soát tháng, đồng bộ Sheet nội bộ, gán TKQC) và default-deny của `authorize_staff_route` (định tuyến BM `/customers/bm-options`, tổng tài chính `/sheets/sources/year-summary`, kể cả `customer_id` ngoài phạm vi).
+- **Frontend — route & sidebar:** `rbac.ts` `canAccessPath` mở CHÍNH XÁC `pathname === "/customers"` cho Staff (vẫn chặn `/customers/finance` và `/customers/{id}` — admin-only). Mục "Khách hàng" hiện trên sidebar, route guard không còn đá Staff về `/dashboard`.
+- **Frontend — chế độ chỉ xem cho Staff** (`/customers/page.tsx`, nhận biết qua `readStoredAuthUser()`): ẩn toàn bộ nút Admin (`+ Thêm khách hàng`, `Sửa`/`Xóa`, `Phê duyệt lịch`, checkbox + phí hàng loạt, `↻ Đối soát tháng`, `↻ Tự đồng bộ Link Sheet Nội bộ`, `Tổng tài chính ↗`, `Định tuyến BM`, link Sheet `Nội bộ`); giữ `Khách xem`, tìm kiếm, lọc Tất cả/Chưa/Đã liên kết TG, lọc Lệch chi tiêu, chọn tháng, Dạng bảng|Dạng thẻ. Tên khách & pill đối soát thành text thường; badge `⚠ Chưa liên kết` thành nhãn tĩnh.
+- **KPI theo phạm vi:** "TKQC đã gán" + cột TKQC của Staff đếm từ `/dashboard/accounts` (đã lọc scope), không dùng adscheck (admin-only); lỗi 403 adscheck/BM/VIA từ provider được lọc khỏi thông báo. Mở cho mọi Staff đang hoạt động (nhất quán `/dashboard`), không thêm cờ quyền riêng.
+- **Kiểm thử:** `test_customers_page_staff_sees_only_scope_and_admin_actions_are_forbidden` (Staff chỉ thấy khách được giao + 1 TKQC; 9 endpoint quản trị/định tuyến BM/tổng tài chính đều 403; khách trong phạm vi vẫn nguyên vẹn). Full backend **1483 pass, 2 skip, 0 fail**; web `node --test` **31/31**; `npm run build` OK.
+
 ## Cập nhật 2026-12-06 — Lọc khách theo trạng thái liên kết Telegram ở /customers (D-083)
 
 - **Backend** (`GET /customers`, dashboard.py): thêm `telegram_linked: bool | None` — `false`=chưa liên kết, `true`=đã liên kết, bỏ trống=tất cả. Giữ nguyên RBAC scope + `month`. Mỗi dòng trả thêm cờ `telegram_linked`.
