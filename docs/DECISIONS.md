@@ -299,3 +299,9 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 | Mã | Quyết định |
 |---|---|
 | D-080 | VXNQR yêu cầu: khách không đặt @username Telegram vẫn phải nhận diện được. `get_verified_customer` đổi từ "bắt buộc khớp CẢ chat_id lẫn username" sang "chat_id là khóa định danh" (Telegram không cho giả mạo id người gửi): chat_id phải khớp đúng MỘT hồ sơ khách đang hoạt động; username chỉ còn dùng để **chống nhầm** — nếu tin kèm username mà username đó thuộc MỘT khách KHÁC thì từ chối. Username vắng/lạ/thuộc chính khách → nhận theo chat_id. Vẫn giữ nguyên các chốt ở `process_update`: chỉ chat riêng, `from.id == chat.id`, và không nhận diện khi chat_id trùng ở nhiều hồ sơ. `match_or_create_customer` kế thừa hành vi này; vẫn KHÔNG nhận diện bằng username đơn lẻ với chat_id lạ (chống dùng username của người khác từ máy lạ). |
+
+## Đã duyệt — 2026-12-06: Im lặng tuyệt đối trong nhóm Telegram
+
+| Mã | Quyết định |
+|---|---|
+| D-081 | Trong `chat.type in ("group","supergroup")`, bot TUYỆT ĐỐI không gọi AI Copilot và không gửi tin trả lời cho bất kỳ tin nhắn văn bản/media thông thường nào (không phải lệnh `/...`), áp dụng cho MỌI vai trò (Admin/Staff/Khách), kể cả reply/mention. Chỉ lệnh `/...` hợp lệ theo chế độ nhóm mới được xử lý tiếp (vẫn ẩn lệnh Admin khỏi nhóm); quan sát thụ động (ghi inbox/forward Admin ở chat riêng) được phép, không `sendMessage` vào nhóm. AI Copilot chỉ hoạt động ở chat riêng 1-1. Lý do: trước đây khi nhóm chưa đăng ký Team/Customer (hoặc tin không khớp mẫu bill/hỗ trợ) và người gửi là Staff/Admin, luồng rơi xuống nhánh free-text gọi AIOrchestrator → bot trả lời trong nhóm, spam 429 và lộ thông tin vận hành nội bộ trước mặt khách. |

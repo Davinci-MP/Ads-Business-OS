@@ -877,3 +877,35 @@ def test_group_chat_kiem_tra_from_user_id_nhan_vien(db):
     )
     assert res["status"] == "rejected"
     assert res["reason"] == "unauthorized"
+
+
+def test_group_messages_never_trigger_ai_or_reply(db, monkeypatch):
+    """D-081: Tin thường/media trong group/supergroup (mọi vai trò) KHÔNG gọi AI Copilot và bot KHÔNG trả lời."""
+    from app.services.ai import orchestrator as orch
+
+    ai_calls: list = []
+    monkeypatch.setattr(
+        orch.AIOrchestrator, "process_chat",
+        lambda self, **kw: ai_calls.append(kw) or {"reply": "Chào bạn! Tôi là AI Copilot của FBP ADS..."},
+    )
+    agent, tg, _ = _agent()  # admin_chat_id = STAFF_CHAT
+    group_id = _chat_id()
+    staff_sender = _chat_id()
+    tg.allowed_chat_ids.update({group_id, staff_sender})  # staff cần cả group + người gửi trong whitelist
+    cust_chat = _chat_id()
+    _customer(db, "Khach Trong Nhom", cust_chat, "khach_trong_nhom")
+
+    normal_group_messages = [
+        _update(group_id, "Chào shop, hôm nay chạy sao rồi", chat_type="supergroup", sender_id=STAFF_CHAT),   # Admin
+        _update(group_id, "bên mình đang xử lý nhé", chat_type="supergroup", sender_id=staff_sender),          # Staff
+        _update(group_id, "cho em hỏi số dư", chat_type="group", sender_id=cust_chat),                         # Khách đã liên kết
+        _update(group_id, "còn ai không trả lời giúp", chat_type="group", sender_id=_chat_id()),               # Người ngoài
+        _update(group_id, "@adsos_manager_bot trả lời đi", chat_type="supergroup", sender_id=STAFF_CHAT),      # mention/reply Admin
+    ]
+    before = len(tg.sent_messages)
+    for update in normal_group_messages:
+        res = agent.process_update(db, update)
+        assert res["status"] in ("ignored_group_message", "rejected", "group_update"), res
+
+    assert ai_calls == []                      # AI Copilot không bao giờ được gọi trong nhóm
+    assert len(tg.sent_messages) == before     # bot không gửi bất kỳ tin phản hồi nào vào nhóm

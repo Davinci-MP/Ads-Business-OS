@@ -1599,7 +1599,13 @@ class TelegramBotAgent:
             )
             if group_res is not None:
                 return group_res
-            # Khách/người ngoài trong nhóm: sau các luồng nghiệp vụ ở trên thì im lặng, không trả lời từ chối.
+            # D-081 — IM LẶNG TUYỆT ĐỐI trong nhóm với mọi tin nhắn văn bản/media thông thường
+            # (KHÔNG phải lệnh "/..."), áp dụng cho MỌI vai trò (Admin/Staff/Khách), kể cả reply/mention.
+            # Không gọi AI Copilot, không gửi tin trả lời. Quan sát thụ động đã chạy ở các bước trên.
+            # Trước đây chỉ im lặng với khách; Staff/Admin bị rơi xuống nhánh AI Copilot -> spam 429 + lộ nội bộ.
+            if not (text or "").startswith("/"):
+                return {"status": "ignored_group_message", "chat_id": chat_id}
+            # Lệnh "/..." trong nhóm: chỉ Admin/Staff mới được xử lý tiếp (theo chế độ nhóm, ẩn lệnh Admin).
             if not is_staff and not is_admin:
                 return {"status": "rejected", "chat_id": chat_id, "reason": "unauthorized"}
 
