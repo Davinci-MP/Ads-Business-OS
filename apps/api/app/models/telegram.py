@@ -116,6 +116,26 @@ class TelegramGroupMember(Base):
     reminder_message_id: Mapped[Optional[int]] = mapped_column(nullable=True)  # tin trong nhóm chờ tự xoá
 
 
+class TelegramPendingDeletion(Base):
+    """Tin nhắn CHÍNH BOT đã gửi trong nhóm, chờ tự xoá sau delete_at.
+
+    Bền vững trong DB nên job định kỳ vẫn xoá chắc chắn kể cả khi tiến trình Railway restart
+    (không phụ thuộc task in-memory). Chỉ lưu message_id do bot gửi -> không bao giờ đụng tin của người dùng.
+    telegram_user_id: ai được nhắc, để khi họ đồng bộ xong ở chat riêng thì xoá ngay tin nhắc của họ.
+    """
+
+    __tablename__ = "telegram_pending_deletions"
+    __table_args__ = (UniqueConstraint("chat_id", "message_id", name="uq_tg_pending_delete"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(64), index=True)
+    message_id: Mapped[int] = mapped_column()
+    telegram_user_id: Mapped[Optional[str]] = mapped_column(String(32), index=True, nullable=True)
+    reason: Mapped[str] = mapped_column(String(32), default="sync_reminder")
+    delete_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
 class TelegramGroup(Base):
     """Nhóm bot đã được thêm vào (tên, trạng thái); liên kết khách nằm ở Customer.group_chat_id."""
 

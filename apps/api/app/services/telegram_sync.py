@@ -19,7 +19,7 @@ from app.db import SessionLocal
 from app.models.customer import Customer, get_customer_telegram_contacts
 from app.models.finance import AuditLog
 from app.models.staff import StaffMember
-from app.models.telegram import TelegramGroupMember
+from app.models.telegram import TelegramGroupMember, TelegramPendingDeletion
 from app.services.app_settings import telegram_delivery_paused
 from app.services.telegram_binding import BOUND_ACTION, IGNORED_ACTION, SYNC_ACTION, _active_customers, request_markup, suggest_customer
 from app.services.telegram_groups import delete_expired_menus
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 REMIND_INTERVAL = timedelta(minutes=15)  # giữa hai lần nhắc, tính chung mọi nhóm
 REMIND_COOLDOWN = timedelta(hours=24)  # cho cùng một người
-AUTO_DELETE_AFTER = timedelta(minutes=10)  # tin trong nhóm
+AUTO_DELETE_AFTER = timedelta(minutes=1)  # tin nhắc trong nhóm tự xoá sau 1 phút
 ACTIVE_HOURS = range(8, 21)  # 08:00–20:59 giờ VN
 SYNC_CALLBACK = "sync_admin"
 SYNC_BUTTON_ROW = [{"text": "📤 Gửi cho Admin (Đồng bộ hệ thống)", "callback_data": SYNC_CALLBACK}]
@@ -203,6 +203,11 @@ def request_sync(db: Session, connector: TelegramBotConnector, from_user: dict[s
                                               "admin_chat_id": connector.admin_chat_id,
                                               "message_id": sent.get("message_id")}))
     db.commit()
+    # Đồng bộ xong ở chat riêng -> xoá ngay tin nhắc đang chờ của khách trong nhóm (chỉ tin của bot).
+    try:
+        delete_user_group_reminders(db, connector, user_id)
+    except Exception as exc:  # noqa: BLE001 - xoá tin nhắc không được làm hỏng luồng đồng bộ
+        logger.warning("Không xoá được tin nhắc sau khi đồng bộ: %s", type(exc).__name__)
     return True, "✅ <b>Đã gửi thông tin đồng bộ cho Admin.</b>"
 
 
@@ -228,6 +233,34 @@ def _mark_reminded(db: Session, user_id: str, now: datetime) -> None:
                     entity_id=user_id, created_at=now))
 
 
+def _queue_reminder_deletion(
+    db: Session, chat_id: str, message_id: Optional[int], user_id: Optional[str], delete_at: datetime
+) -> None:
+    """Ghi tin bot vừa gửi vào hàng đợi xoá bền vững (DB). Chỉ nhận message_id do chính bot gửi."""
+    if message_id is None:
+        return
+    uid = str(user_id) if user_id else None
+    existing = db.scalar(select(TelegramPendingDeletion).where(
+        TelegramPendingDeletion.chat_id == str(chat_id),
+        TelegramPendingDeletion.message_id == int(message_id),
+    ))
+    if existing is not None:
+        existing.telegram_user_id = uid
+        existing.delete_at = delete_at
+        return
+    db.add(TelegramPendingDeletion(
+        chat_id=str(chat_id), message_id=int(message_id),
+        telegram_user_id=uid, reason="sync_reminder", delete_at=delete_at,
+    ))
+
+
+def _clear_member_reminder(db: Session, chat_id: str, message_id: int) -> None:
+    db.execute(sql_update(TelegramGroupMember).where(
+        TelegramGroupMember.group_chat_id == str(chat_id),
+        TelegramGroupMember.reminder_message_id == message_id,
+    ).values(reminder_message_id=None), execution_options={"synchronize_session": "fetch"})
+
+
 def _post_in_group(
     db: Session, connector: TelegramBotConnector, member: TelegramGroupMember, text: str, now: datetime
 ) -> None:
@@ -235,7 +268,11 @@ def _post_in_group(
         member.group_chat_id, text, reply_markup=_deep_link_markup(connector), silent=True
     )
     _mark_reminded(db, member.telegram_user_id, now)
-    member.reminder_message_id = sent.get("message_id")
+    message_id = sent.get("message_id")
+    member.reminder_message_id = message_id
+    # Hẹn xoá bền vững trong DB: job quét lại sẽ xoá kể cả khi tiến trình restart.
+    _queue_reminder_deletion(db, member.group_chat_id, message_id, member.telegram_user_id,
+                             now + AUTO_DELETE_AFTER)
 
 
 def welcome_new_member(
@@ -276,16 +313,40 @@ def welcome_new_member(
         logger.warning("Không gửi được tin chào thành viên mới: %s", type(exc).__name__)
 
 
-def delete_expired_reminders(db: Session, connector: TelegramBotConnector, now: datetime) -> int:
-    rows = list(db.scalars(select(TelegramGroupMember).where(
-        TelegramGroupMember.reminder_message_id.isnot(None),
-        TelegramGroupMember.last_reminded_at <= now - AUTO_DELETE_AFTER,
+def delete_due_reminders(db: Session, connector: TelegramBotConnector, now: datetime) -> int:
+    """Xoá mọi tin nhắc trong nhóm đã tới hạn (delete_at <= now). Bền vững: đọc từ DB nên
+    chạy đúng kể cả sau khi Railway restart. Chỉ xoá message_id của chính bot."""
+    rows = list(db.scalars(select(TelegramPendingDeletion).where(
+        TelegramPendingDeletion.delete_at <= now,
     )))
     for row in rows:
-        connector.delete_message(row.group_chat_id, row.reminder_message_id)
-        row.reminder_message_id = None  # chỉ thử một lần: tin quá cũ hoặc thiếu quyền sẽ không xóa được
+        connector.delete_message(row.chat_id, row.message_id)  # chỉ thử một lần; lỗi/thiếu quyền vẫn gỡ hàng đợi
+        _clear_member_reminder(db, row.chat_id, row.message_id)
+        db.delete(row)
     db.commit()
     return len(rows)
+
+
+def delete_user_group_reminders(db: Session, connector: TelegramBotConnector, user_id: str) -> int:
+    """Khách đồng bộ xong ở chat riêng -> xoá NGAY các tin nhắc đang chờ của chính họ trong nhóm.
+    Chỉ đụng tin do bot gửi đã ghi trong hàng đợi, không bao giờ xoá tin của người dùng."""
+    uid = str(user_id or "").strip()
+    if not uid:
+        return 0
+    rows = list(db.scalars(select(TelegramPendingDeletion).where(
+        TelegramPendingDeletion.telegram_user_id == uid,
+    )))
+    for row in rows:
+        connector.delete_message(row.chat_id, row.message_id)
+        _clear_member_reminder(db, row.chat_id, row.message_id)
+        db.delete(row)
+    db.commit()
+    return len(rows)
+
+
+# Giữ tên cũ cho tương thích: nay dựa trên hàng đợi xoá bền vững.
+def delete_expired_reminders(db: Session, connector: TelegramBotConnector, now: datetime) -> int:
+    return delete_due_reminders(db, connector, now)
 
 
 def remind_next(
@@ -349,7 +410,7 @@ def run_sync_reminder(
     db: Session, *, connector: TelegramBotConnector, now: Optional[datetime] = None
 ) -> str:
     now = now or datetime.now(timezone.utc)
-    delete_expired_reminders(db, connector, now)
+    delete_due_reminders(db, connector, now)
     return remind_next(db, connector, now=now)
 
 
@@ -360,6 +421,9 @@ def run_sync_reminder_job() -> None:
         connector = get_configured_telegram_connector(db)
         if connector.mode == "mock" and settings.app_env != "local":
             return
-        delete_expired_menus(db, connector, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        delete_expired_menus(db, connector, now)
+        # Luôn quét xoá tin nhắc tới hạn, kể cả khi không còn nhóm nào bật nhắc (tránh tin mồ côi).
+        delete_due_reminders(db, connector, now)
         if get_config(db):
-            run_sync_reminder(db, connector=connector)
+            remind_next(db, connector, now=now)
