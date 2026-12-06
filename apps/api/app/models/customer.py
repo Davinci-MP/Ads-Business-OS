@@ -124,3 +124,12 @@ def get_customer_telegram_contacts(customer: Customer) -> list[dict[str, str]]:
     for extra in parse_extra_telegram_contacts(getattr(customer, "extra_telegram_contacts_json", None)):
         _add(extra.get("chat_id"), extra.get("username"))
     return out
+
+
+def customer_has_telegram_link(customer: Customer) -> bool:
+    """True nếu khách ĐÃ liên kết Telegram: có ÍT NHẤT MỘT chat_id (chính hoặc liên hệ phụ).
+
+    Telegram không giả mạo được chat_id và bot chỉ nhắn/nhận diện được khi có chat_id (xem D-080),
+    nên liên hệ phụ chỉ có @username (thiếu chat_id) KHÔNG được tính là đã liên kết.
+    """
+    return any(contact["chat_id"] for contact in get_customer_telegram_contacts(customer))

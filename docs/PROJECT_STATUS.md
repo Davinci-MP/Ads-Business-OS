@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — Lọc khách theo trạng thái liên kết Telegram ở /customers (D-083)
+
+- **Backend** (`GET /customers`, dashboard.py): thêm `telegram_linked: bool | None` — `false`=chưa liên kết, `true`=đã liên kết, bỏ trống=tất cả. Giữ nguyên RBAC scope + `month`. Mỗi dòng trả thêm cờ `telegram_linked`.
+- **Logic "đã liên kết"**: dùng chung helper `customer_has_telegram_link` (bọc `get_customer_telegram_contacts`) = có ít nhất một `chat_id` chính hoặc liên hệ phụ hợp lệ. Liên hệ phụ chỉ có @username (thiếu chat_id) KHÔNG tính (nhất quán D-080).
+- **Frontend** (`/customers`): bộ lọc segmented 3 lựa chọn (Tất cả / Chưa liên kết TG / Đã liên kết TG) kèm số đếm theo ô tìm kiếm hiện tại, đổi lọc reset về trang 1, kết hợp client-side với tìm kiếm sẵn có. Khách chưa liên kết hiện badge `⚠ Chưa liên kết` bấm mở Sửa để gán Chat ID.
+- **Kiểm thử:** `test_list_customers_filters_by_telegram_linked_status` (chat_id chính / chỉ liên hệ phụ có chat_id / chỉ @username / trống). Full backend **1482 pass, 2 skip, 0 fail**; web `node --test` **31/31**; `npm run build` OK.
+
 ## Cập nhật 2026-12-06 — Tự xoá tin nhắc đồng bộ trong nhóm Telegram (D-082)
 
 - **Lỗi đã sửa:** tin nhắc đồng bộ của bot trong nhóm không tự xoá sau khi khách đã đồng bộ (và quá 1 phút). Nguyên nhân: mốc tự xoá cũ là 10 phút (không phải 1 phút), chỉ bám `TelegramGroupMember.reminder_message_id`/`last_reminded_at` và chỉ chạy khi còn cấu hình nhóm, lại không xoá ngay khi khách đồng bộ xong.

@@ -78,6 +78,47 @@ def test_customer_profile_api_validates_and_serializes_decimal(db, admin_headers
         app.dependency_overrides.clear()
 
 
+def test_list_customers_filters_by_telegram_linked_status(db, admin_headers):
+    """Lọc trạng thái Telegram: chat_id chính, chỉ liên hệ phụ có chat_id, và chưa liên kết."""
+    import json
+
+    linked_primary = Customer(name="TGFilter Chat ID Chính", telegram_chat_id="7100001",
+                              telegram_username="tgfilter_primary")
+    linked_extra_only = Customer(name="TGFilter Chỉ Liên Hệ Phụ",
+                                 extra_telegram_contacts_json=json.dumps([{"chat_id": "7100002", "username": "tgf_extra"}]))
+    unlinked_username_only = Customer(name="TGFilter Chỉ Username",
+                                      telegram_username="tgfilter_username_only")
+    unlinked_none = Customer(name="TGFilter Chưa Có Gì")
+    db.add_all([linked_primary, linked_extra_only, unlinked_username_only, unlinked_none])
+    db.commit()
+    mine = {linked_primary.id, linked_extra_only.id, unlinked_username_only.id, unlinked_none.id}
+    linked_ids = {linked_primary.id, linked_extra_only.id}
+    unlinked_ids = {unlinked_username_only.id, unlinked_none.id}
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app, headers=admin_headers)
+
+        def ids_and_flags(params):
+            rows = client.get("/api/v1/customers", params=params).json()
+            return ({r["id"] for r in rows if r["id"] in mine},
+                    {r["id"]: r["telegram_linked"] for r in rows if r["id"] in mine})
+
+        all_ids, all_flags = ids_and_flags({})
+        assert mine <= all_ids  # None => trả tất cả như cũ
+        assert all(all_flags[i] is True for i in linked_ids)
+        assert all(all_flags[i] is False for i in unlinked_ids)
+
+        unlinked_seen, _ = ids_and_flags({"telegram_linked": "false"})
+        assert unlinked_seen & mine == unlinked_ids  # chỉ khách chưa liên kết (kể cả chỉ có @username)
+
+        linked_seen, _ = ids_and_flags({"telegram_linked": "true"})
+        assert linked_seen & mine == linked_ids  # khách có chat_id chính hoặc liên hệ phụ hợp lệ
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+
+
 def test_list_customers_includes_new_customer_without_ad_accounts(db, admin_headers):
     app.dependency_overrides[get_db] = lambda: db
     try:

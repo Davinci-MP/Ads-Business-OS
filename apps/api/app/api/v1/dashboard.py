@@ -289,12 +289,16 @@ def dashboard_system(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.get("/customers")
 def list_customers(
     month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    telegram_linked: Optional[bool] = Query(
+        None,
+        description="Lọc trạng thái Telegram: true=đã liên kết, false=chưa liên kết, bỏ trống=tất cả",
+    ),
     current_staff: StaffUser = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    from app.models.customer import parse_extra_telegram_contacts
+    from app.models.customer import customer_has_telegram_link, parse_extra_telegram_contacts
     from app.services.app_settings import get_customer_fee_for_month
     from app.services.spend_reconciliation import get_spend_recon_cache
 
@@ -313,10 +317,15 @@ def list_customers(
         if approval.entity_id.isdigit():
             approvals.setdefault(int(approval.entity_id), approval.status)
     recon_cache = get_spend_recon_cache(db, month=target_month)
+    customers = db.execute(customer_query).scalars().all()
+    # Lọc trạng thái liên kết Telegram (dùng chung logic chat_id chính + liên hệ phụ hợp lệ).
+    if telegram_linked is not None:
+        customers = [c for c in customers if customer_has_telegram_link(c) is telegram_linked]
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "monthly_fee_rate": str(get_customer_fee_for_month(db, c.id, target_month, c.fee_rate)),
          "telegram_chat_id": c.telegram_chat_id, "telegram_username": c.telegram_username,
+         "telegram_linked": customer_has_telegram_link(c),
          "extra_telegram_contacts": parse_extra_telegram_contacts(c.extra_telegram_contacts_json),
          "allow_bot_inbox": bool(c.allow_bot_inbox),
          "sheet_url": c.sheet_url, "sheet_tab_name": c.sheet_tab_name, "sync_time": c.sync_time,
@@ -338,7 +347,7 @@ def list_customers(
          "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
          "discrepancy_summary": (recon_cache.get(c.id) or {}).get("discrepancy_summary"),
          "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
-        for c in db.execute(customer_query).scalars().all()
+        for c in customers
     ]
 
 
