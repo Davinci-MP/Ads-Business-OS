@@ -182,6 +182,7 @@ def test_transfer_is_atomic_preserves_history_and_rejects_stale_retry(db):
         assert db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "account_transferred")) == 1
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_staff, None)
 
 
 def test_transfer_refuses_existing_ambiguous_open_assignments(db):
@@ -338,6 +339,7 @@ def test_dashboard_endpoints(db):
         assert system["mode"] == "mock"
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_staff, None)
 
 
 def test_account_management_endpoints(db):
@@ -374,6 +376,7 @@ def test_account_management_endpoints(db):
         assert resp.status_code == 400
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_staff, None)
 
 
 def test_assign_blocked_when_account_shared_or_inactive(db):
@@ -418,3 +421,4 @@ def test_create_customer_and_account_endpoints(db):
         assert any(a["meta_ad_account_id"] == "act_new_55" for a in ad_accounts)
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_staff, None)

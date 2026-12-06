@@ -224,6 +224,19 @@ def account_rows(session: Session) -> list[dict[str, Any]]:
                 ],
             }
         )
+    from app.services.customer_campaign_spend import uses_campaign_spend, member_ids
+    for synced in session.scalars(select(SyncedAdAccount)):
+        if not uses_campaign_spend(session, synced):
+            continue
+        clean = synced.act_id.removeprefix("act_")
+        base = next((r for r in rows if r["meta_ad_account_id"].removeprefix("act_") == clean), None)
+        if base is None:
+            continue
+        rows.remove(base)
+        for cid in sorted(member_ids(synced)):
+            rows.append({**base, "customer_id": cid, "customer_name": customer_map_name(session, cid),
+                         "assignment_status": "ASSIGNED", "shared_account": True,
+                         "assignment_history": [h for h in base["assignment_history"] if h["customer_id"] == cid]})
     return rows
 
 
@@ -427,8 +440,11 @@ def operational_dashboard(
         range_start, range_end = range_end, range_start
 
     is_past_range = range_end < today
-    frozen_key = f"dashboard_frozen:v2:{range_start.isoformat()}:{range_end.isoformat()}"
-    if is_past_range and not force_refresh and allowed_customer_ids is None:
+    from app.models.shared_account import AccountCustomerLink, CampaignSpendBatch
+    has_shared_history = (session.scalar(select(AccountCustomerLink.id).limit(1)) is not None
+                          or session.scalar(select(CampaignSpendBatch.id).limit(1)) is not None)
+    frozen_key = f"dashboard_frozen:v3:{range_start.isoformat()}:{range_end.isoformat()}"
+    if is_past_range and not force_refresh and allowed_customer_ids is None and not has_shared_history:
         from app.services.spend_reconciliation import _load_json_setting
 
         frozen = _load_json_setting(session, frozen_key, None)
@@ -446,22 +462,9 @@ def operational_dashboard(
     month_start_utc = datetime.combine(month_start_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
     month_end_utc = datetime.combine(month_end_date, time.min, tzinfo=vn_tz).astimezone(timezone.utc)
 
-    if allowed_customer_ids is None:
-        all_assigned_pairs = session.execute(
-            select(SyncedAdAccount, Customer)
-            .join(Customer, SyncedAdAccount.customer_id == Customer.id)
-            .where(Customer.is_active.is_(True))
-            .order_by(SyncedAdAccount.act_id)
-        ).all()
-    elif allowed_customer_ids:
-        all_assigned_pairs = session.execute(
-            select(SyncedAdAccount, Customer)
-            .join(Customer, SyncedAdAccount.customer_id == Customer.id)
-            .where(Customer.is_active.is_(True), Customer.id.in_(allowed_customer_ids))
-            .order_by(SyncedAdAccount.act_id)
-        ).all()
-    else:
-        all_assigned_pairs = []
+    from app.services.customer_campaign_spend import scoped_account_pairs, uses_campaign_spend, customer_campaign_spend, member_ids
+    all_assigned_pairs = scoped_account_pairs(session, allowed_customer_ids)
+    split_account_ids = {a.id for a, _ in all_assigned_pairs if uses_campaign_spend(session, a)}
 
     account_map = {account.id: account for account in session.scalars(select(AdAccount)).all()}
     act_to_ad_account_id = {
@@ -493,13 +496,14 @@ def operational_dashboard(
         ad_acc_id = act_to_ad_account_id.get(clean_act)
         is_live = (account.account_status == 1) or (str(account.status_dot or "").upper() == "LIVE")
         has_month_snap = ad_acc_id is not None and ad_acc_id in month_active_ad_account_ids
-        if is_live or has_month_snap:
+        if is_live or has_month_snap or account.id in split_account_ids:
             assigned_pairs.append((account, customer))
 
     synced_by_act = {
         account.act_id.replace("act_", "").strip(): (account, customer)
         for account, customer in assigned_pairs
     }
+    physical_accounts = {a.id: a for a, _ in assigned_pairs}
 
     def add_money(bucket: dict[str, Decimal], currency: str, value: Decimal) -> None:
         bucket[currency] = bucket.get(currency, Decimal("0")) + value
@@ -507,7 +511,13 @@ def operational_dashboard(
     threshold_by_currency: dict[str, Decimal] = {}
     threshold_limit_by_currency: dict[str, Decimal] = {}
     debt_threshold_accounts: list[dict[str, Any]] = []
+    seen_physical = set()
     for account, customer in assigned_pairs:
+        if account.id in seen_physical:
+            continue
+        seen_physical.add(account.id)
+        if allowed_customer_ids is not None and not member_ids(account).issubset(allowed_customer_ids):
+            continue  # Account-wide balance is not a customer's allocated budget.
         currency = (account.currency or "").upper()
         if not currency:
             continue
@@ -565,6 +575,8 @@ def operational_dashboard(
         if assigned is None:
             continue
         synced, customer = assigned
+        if synced.id in split_account_ids:
+            continue
         if campaign.customer_id != customer.id:
             continue
         snapshot = session.scalar(select(SpendSnapshot).where(
@@ -617,8 +629,36 @@ def operational_dashboard(
             b_row["spend_native"] += spend
             b_row["fee_native"] += fee
 
+    split_errors = []
+    for synced, customer in assigned_pairs:
+        if synced.id not in split_account_ids:
+            continue
+        split = customer_campaign_spend(session, synced, customer.id, range_start, min(range_end, today))
+        if not split.complete or split.unassigned:
+            split_errors.append(synced.act_id)
+        for business_date, amounts in split.by_day.items():
+            fee_rate = get_customer_fee_for_month(session, customer.id, business_date.strftime("%Y-%m"), customer.fee_rate)
+            for currency, spend in amounts.items():
+                fee = spend * fee_rate
+                day = chart.setdefault(business_date.isoformat(), {"spend": {}, "fee": {}})
+                add_money(day["spend"], currency, spend)
+                add_money(day["fee"], currency, fee)
+                add_money(today_spend, currency, spend)
+                add_money(today_fee, currency, fee)
+                key = (synced.act_id, currency, customer.id)
+                row = top_accounts.setdefault(key, {"act_id": synced.act_id, "account_name": synced.name,
+                    "customer_name": customer.name, "currency": currency, "spend": Decimal("0")})
+                row["spend"] += spend
+                row = breakdown_map.setdefault(key, {"customer_id": customer.id, "customer_name": customer.name,
+                    "meta_ad_account_id": synced.act_id, "account_name": synced.name, "currency": currency,
+                    "spend_native": Decimal("0"), "fee_native": Decimal("0"), "fee_rate": fee_rate})
+                row["spend_native"] += spend
+                row["fee_native"] += fee
+        if today in split.by_day:
+            dated_today_acts.add(synced.act_id.removeprefix("act_"))
+
     # Raw spend_today is an unversioned asset cache; only dated snapshots enter totals.
-    unverified_today = []
+    unverified_today = list(set(split_errors))
     if includes_today:
         for synced, _ in assigned_pairs:
             stamp = synced.last_report_synced_at
@@ -663,7 +703,8 @@ def operational_dashboard(
                 spend_vnd = None
                 fee_vnd = None
 
-        sheet_val = sheet_by_act.get(b_row["meta_ad_account_id"])
+        shared_acts = {a.act_id for a, _ in assigned_pairs if a.id in split_account_ids}
+        sheet_val = None if b_row["meta_ad_account_id"] in shared_acts else sheet_by_act.get(b_row["meta_ad_account_id"])
         sheet_vnd = _round_money(sheet_val) if sheet_val is not None else None
         diff_vnd = (
             _round_money(spend_vnd - sheet_vnd)
@@ -693,7 +734,7 @@ def operational_dashboard(
     day_start_utc = day_start_vn.astimezone(timezone.utc)
     day_end_utc = day_end_vn.astimezone(timezone.utc)
     disabled_today = 0
-    for account, _customer in assigned_pairs:
+    for account in physical_accounts.values():
         snapshots = session.scalars(select(AdAccountSnapshot).where(
             AdAccountSnapshot.act_id == account.act_id,
             AdAccountSnapshot.snapshot_at <= day_end_utc,
@@ -719,7 +760,8 @@ def operational_dashboard(
         RemoteViaCommand.status.in_(("PENDING", "RUNNING", "PROCESSING", "COMPLETED")),
     )
     if allowed_customer_ids is not None:
-        allowed_acts = list(synced_by_act.keys()) + [f"act_{a}" for a in synced_by_act.keys()]
+        scoped_acts = [a.act_id.removeprefix("act_") for a in physical_accounts.values() if member_ids(a).issubset(allowed_customer_ids)]
+        allowed_acts = scoped_acts + [f"act_{a}" for a in scoped_acts]
         commands = (
             session.scalars(
                 commands_query.where(RemoteViaCommand.act_id.in_(allowed_acts))
@@ -817,11 +859,11 @@ def operational_dashboard(
             "threshold_limit_by_currency": {key: str(value) for key, value in sorted(threshold_limit_by_currency.items())},
             "total_balance_by_currency": {key: str(value) for key, value in sorted(threshold_by_currency.items())},
             "total_threshold_by_currency": {key: str(value) for key, value in sorted(threshold_limit_by_currency.items())},
-            "active_accounts": sum(1 for account, _ in assigned_pairs if account.status_dot == "LIVE"),
+            "active_accounts": sum(1 for account in physical_accounts.values() if account.status_dot == "LIVE"),
             "disabled_today": disabled_today,
             "fee_by_currency": {key: str(value) for key, value in sorted(today_fee.items())},
-            "assigned_accounts": len(assigned_pairs),
-            "warning_accounts": sum(1 for account, _ in assigned_pairs if account.status_dot == "WARNING"),
+            "assigned_accounts": len(physical_accounts),
+            "warning_accounts": sum(1 for account in physical_accounts.values() if account.status_dot == "WARNING"),
             "binance_usdt": treasury["breakdown"]["binance"]["total_usdt"],
             "pingpong_usd": treasury["breakdown"]["pingpong"]["total_usd"],
             "binance_accounts": treasury["breakdown"]["binance"]["accounts_count"],

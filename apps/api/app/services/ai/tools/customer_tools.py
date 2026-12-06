@@ -88,8 +88,11 @@ def customer_get_my_campaigns(
         )
     ).all()
 
+    from app.services.customer_campaign_spend import shared_ad_ids_for_customers, real_scoped_campaigns, campaign_spend_fields
+    shared_ids = shared_ad_ids_for_customers(db, [cust_id])
     query = select(Campaign).where(
-        (Campaign.customer_id == cust_id) | (Campaign.ad_account_id.in_(assigned_acc_ids))
+        (Campaign.customer_id == cust_id) | (Campaign.ad_account_id.in_(set(assigned_acc_ids) - shared_ids)),
+        real_scoped_campaigns(db, [cust_id]),
     )
     if status and status.strip():
         query = query.where(Campaign.meta_status == status.strip().upper())
@@ -118,6 +121,7 @@ def customer_get_my_campaigns(
             "status": c.meta_status,
             "spend": float(latest_snap.spend_amount) if latest_snap else 0.0,
             "drift": float(drift_rec.drift_amount) if drift_rec else 0.0,
+            **campaign_spend_fields(db, c),
         })
 
     return {
@@ -158,8 +162,18 @@ def customer_get_my_ad_accounts(db: Session, context: ToolContext, **kwargs: Any
     # Tài khoản gán qua ADS CHECK (quét bằng Graph API) nằm ở synced_ad_accounts, không có ở bảng gán cũ.
     status_names = {1: "ACTIVE", 2: "DISABLED", 3: "UNSETTLED", 7: "PENDING_RISK_REVIEW",
                     8: "PENDING_SETTLEMENT", 9: "IN_GRACE_PERIOD", 100: "PENDING_CLOSURE", 101: "CLOSED"}
-    for synced in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == cust_id)).all():
+    from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, scoped_month_spend
+    for synced in accounts_for_customer(db, cust_id):
         act = str(synced.act_id).replace("act_", "")
+        if uses_campaign_spend(db, synced):
+            acc_list = [row for row in acc_list if str(row.get("meta_ad_account_id", "")).removeprefix("act_") != act]
+            amounts = scoped_month_spend(db, synced, [cust_id])
+            acc_list.append({"meta_ad_account_id": f"act_{act}", "name": synced.name,
+                "status": status_names.get(synced.account_status, "UNKNOWN"), "currency": synced.currency,
+                "allocated_month_spend": {c: str(v) for c, v in amounts.items()} if amounts is not None else None,
+                "outstanding_balance": None, "shared_account": True})
+            seen.add(act)
+            continue
         if act in seen:
             continue
         seen.add(act)

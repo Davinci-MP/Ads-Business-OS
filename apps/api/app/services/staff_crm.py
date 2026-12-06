@@ -306,9 +306,14 @@ def _customer_month_metrics(
     if assigned_ad_account_to_cust:
         camp_filters.append(Campaign.ad_account_id.in_(list(assigned_ad_account_to_cust.keys())))
 
+    from app.services.customer_campaign_spend import scoped_account_pairs, uses_campaign_spend, customer_campaign_spend, _ad_account
+    pairs = scoped_account_pairs(session, set(customer_ids))
+    shared_accounts = {acc.id: acc for acc, _ in pairs if uses_campaign_spend(session, acc)}
+    shared_ad_ids = {ad.id for acc in shared_accounts.values() if (ad := _ad_account(session, acc, create=False))}
     campaigns = session.scalars(
         select(Campaign).where(
             or_(*camp_filters),
+            Campaign.ad_account_id.notin_(shared_ad_ids),
             Campaign.recognition_status == RECOGNITION_CONFIRMED,
             Campaign.report_period_end >= month_start,
             Campaign.report_period_end <= month_end,
@@ -349,27 +354,40 @@ def _customer_month_metrics(
         cid: {"live": 0, "die": 0, "total": 0} for cid in customer_ids
     }
     synced_spend_by_cust: dict[int, Decimal] = {cid: Decimal("0.00") for cid in customer_ids}
-    for acc in session.scalars(
-        select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(customer_ids))
-    ).all():
-        if acc.customer_id is None:
-            continue
-        bucket = acc_counts[acc.customer_id]
+    from app.services.app_settings import get_fx_rates_for_month
+    from app.services.spend_reconciliation import _convert_to_vnd
+    split_errors = {}
+    for acc, owner in pairs:
+        bucket = acc_counts[owner.id]
         bucket["total"] += 1
         dot = (acc.status_dot or "").upper()
         if dot == "LIVE":
             bucket["live"] += 1
         elif dot == "DIE":
             bucket["die"] += 1
+        if acc.id in shared_accounts:
+            split = customer_campaign_spend(session, acc, owner.id, month_start, min(month_end, datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()))
+            if not split.complete or split.unassigned:
+                split_errors[owner.id] = "Chưa đủ chi tiêu Campaign đã phân bổ."
+            rates = get_fx_rates_for_month(session, month_start.strftime("%Y-%m"))
+            for currency, amount in split.by_currency.items():
+                value, missing = _convert_to_vnd(amount, currency, rates)
+                if missing:
+                    split_errors[owner.id] = f"Thiếu tỷ giá {currency}."
+                snap_spend_by_cust[owner.id] += value
+            continue
         raw_spent = acc.amount_spent if acc.amount_spent is not None else acc.total_spend
         dec_spent = _to_dec_or_none(raw_spent)
         if dec_spent is not None:
-            synced_spend_by_cust[acc.customer_id] += dec_spent
+            synced_spend_by_cust[owner.id] += dec_spent
 
     out: dict[int, dict[str, Any]] = {}
     for cid in customer_ids:
         cust = customers.get(cid)
         fee_rate = Decimal(str(cust.fee_rate)) if (cust and cust.fee_rate is not None) else Decimal("0.0400")
+        if any(owner.id == cid and acc.id in shared_accounts for acc, owner in pairs):
+            from app.services.app_settings import get_customer_fee_for_month
+            fee_rate = get_customer_fee_for_month(session, cid, period_key, fee_rate)
 
         if cid in sheet_spend_by_cust:
             spend = sheet_spend_by_cust[cid]
@@ -380,6 +398,7 @@ def _customer_month_metrics(
             service_fee = _round_money(spend * fee_rate)
 
         out[cid] = {
+            "meta_error": split_errors.get(cid),
             "customer": cust,
             "spend": spend,
             "service_fee": service_fee,
@@ -501,6 +520,7 @@ def list_staff_overview(session: Session, month: Optional[str] = None) -> dict[s
         total_new_brought += new_brought
 
         items.append({
+            "data_status": "UNVERIFIED" if any(cust_metrics.get(cid, {}).get("meta_error") for cid in staff_cust_seen) else "VERIFIED",
             "id": m.id,
             "name": m.name,
             "phone": m.phone,
@@ -595,6 +615,7 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
         customer_rows.append({
             "assignment_id": asg.id,
             "source": "DIRECT",
+            "meta_error": cm.get("meta_error"),
             "team_id": cust.team_id,
             "team_name": t_obj.name if t_obj else None,
             "company_name": t_obj.company_name if t_obj else None,
@@ -634,6 +655,7 @@ def get_staff_detail(session: Session, staff_id: int, month: Optional[str] = Non
         customer_rows.append({
             "assignment_id": None,
             "source": "TEAM",
+            "meta_error": cm.get("meta_error"),
             "team_id": cust.team_id,
             "team_name": t_obj.name if t_obj else None,
             "company_name": t_obj.company_name if t_obj else None,

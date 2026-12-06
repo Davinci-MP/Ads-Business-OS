@@ -17,6 +17,7 @@ import { getSessionToken, getSessionUser } from "../../lib/session.mjs";
 import { API_BASE, apiFetch, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
+import { SharedAccountAction } from "./SharedAccountAction";
 import { OfficialAccountAction } from "./OfficialAccountAction";
 import { MetaBillingLink } from "../../components/MetaBillingLink";
 import {
@@ -1066,7 +1067,8 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
       content: <button type="button" className="ws-button" onClick={refresh}>Tải lại dữ liệu</button> },
     ...(view === "vias" && !isExt ? [{ id: "import", label: "Nhập hồ sơ VIA", description: "Thêm hồ sơ theo UID để cấp quyền Meta.", icon: "upload" as const,
       staffOnly: true, content: <ImportViaAction report={reportAction} /> }] : []),
-    ...(view === "accounts" && !isExt ? [{ id: "fee", label: "Phí dịch vụ", description: "Cập nhật phí riêng của tài khoản được chọn.", icon: "settings" as const,
+    ...(view === "accounts" && !isExt ? [{ id: "customers", label: "Khách hàng & Campaign", description: "Gắn khách chạy chung và phân bổ chi tiêu Campaign.", icon: "settings" as const,
+      staffOnly: true, content: <SharedAccountAction account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> }, { id: "fee", label: "Phí dịch vụ", description: "Cập nhật phí riêng của tài khoản được chọn.", icon: "settings" as const,
       staffOnly: true, content: <AccountFeeAction account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> }] : []),
     ...(view === "accounts" || view === "bm" ? [{ id: "share", label: "Chia sẻ BM và TKQC", description: "Cấp quyền TKQC cho Partner BM qua Meta API.", icon: "business" as const,
       staffOnly: true, content: <OfficialAccountAction mode="share" account={selectedAccounts.length === 1 ? selectedAccounts[0] : undefined} report={reportAction} /> }] : []),

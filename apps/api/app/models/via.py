@@ -526,6 +526,7 @@ class SyncedAdAccount(Base):
     # Relationships
     via_profile: Mapped[ViaProfile] = relationship("ViaProfile", back_populates="ad_accounts")
     customer: Mapped[Optional["Customer"]] = relationship("Customer")
+    customer_links: Mapped[list["AccountCustomerLink"]] = relationship("AccountCustomerLink")
     snapshots: Mapped[list["AdAccountSnapshot"]] = relationship(
         "AdAccountSnapshot",
         back_populates="ad_account",

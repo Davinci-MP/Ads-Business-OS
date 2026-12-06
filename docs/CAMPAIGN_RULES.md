@@ -17,6 +17,8 @@
 
 ## 2. Múi giờ ad account
 
+Ngoại lệ đã duyệt D-093 cho TKQC chạy chung: nhận diện khách theo ranh giới tên (hoa/thường, dấu `+`, `_`, `-`, ngoặc, khoảng trắng, đầu/cuối), chỉ trong tập khách trên TKQC, không bắt buộc mã ngày trong tên khi API đã trả `date_start/date_stop` đúng kỳ. Không khớp dùng khách chính; nhiều khách khớp giữ chưa xác định, không đếm tiền sang cả hai. Ghi đè MANUAL được giữ qua sync, Admin có thể trả về tự động. Campaign có thể có nhiều ngày chi tiêu trong bảng dated riêng; mỗi ngày dùng lần đọc đủ trang mới nhất, không cộng lặp các batch, không cộng snapshot lifetime/tổng account vào phần đã tách. Batch lỗi không thay dữ liệu VERIFIED cũ và phải báo thiếu xác minh. Quy tắc lifetime/checkpoint bên dưới tiếp tục áp dụng cho luồng cũ.
+
 - Account phân bổ trên nhiều múi giờ: UTC+7, UTC-7, UTC+3, UTC+5.
 - Mọi truy vấn theo khoảng thời gian (tính chi tiêu theo kỳ/năm/tuần) phải dùng múi giờ **của ad account** trong Meta API; không assume giờ Việt Nam ở mức truy vấn.
 - Job scheduler (mốc 9h, cập nhật giờ) chạy theo **Asia/Ho_Chi_Minh** — cần lưu ý khi truy vết sự kiện trong account theo thời gian.

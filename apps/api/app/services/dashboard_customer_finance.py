@@ -136,10 +136,22 @@ def _sheet_spend(tab: dict, period: str, start: date, end: date) -> dict[str, De
 
 
 def _meta_spend(db: Session, customer: Customer, period: str, start: date, end: date) -> dict[str, Decimal] | None:
-    accounts = list(db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer.id)))
+    from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
+    accounts = accounts_for_customer(db, customer.id)
     if not accounts:
         return None
-    acts = {a.act_id.removeprefix("act_") for a in accounts}
+    native = {}
+    legacy_accounts = []
+    for account in accounts:
+        if uses_campaign_spend(db, account):
+            split = customer_campaign_spend(db, account, customer.id, start, end)
+            if not split.complete or split.unassigned:
+                return None
+            for cur, amount in split.by_currency.items():
+                native[cur] = native.get(cur, Decimal(0)) + amount
+        else:
+            legacy_accounts.append(account)
+    acts = {a.act_id.removeprefix("act_") for a in legacy_accounts}
     rows = db.execute(select(Campaign, SpendSnapshot, AdAccount.meta_ad_account_id)
         .join(SpendSnapshot, SpendSnapshot.campaign_id == Campaign.id)
         .join(AdAccount, AdAccount.id == Campaign.ad_account_id)
@@ -168,7 +180,6 @@ def _meta_spend(db: Session, customer: Customer, period: str, start: date, end: 
     expected = {(act, start + timedelta(days=n)) for act in acts for n in range((end-start).days + 1)}
     if not full_month and set(by_day) != expected:
         return None
-    native = {}
     if full_month:
         for act in acts:
             groups = {"monthly": {}, "daily": {}, "other": {}}

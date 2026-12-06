@@ -57,9 +57,8 @@ def _schedule_is_approved(db: Session, customer_id: int) -> bool:
 
 def build_customer_rows(db: Session, customer: Customer, report_date) -> tuple[list[list[str]], bool]:
     """Tạo hàng theo đúng 10 cột; không suy daily spend từ chênh lệch snapshot."""
-    accounts = db.scalars(select(SyncedAdAccount).where(
-        SyncedAdAccount.customer_id == customer.id,
-    ).order_by(SyncedAdAccount.act_id)).all()
+    from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
+    accounts = accounts_for_customer(db, customer.id)
     rows: list[list[str]] = []
     needs_rate_confirmation = False
 
@@ -78,7 +77,13 @@ def build_customer_rows(db: Session, customer: Customer, report_date) -> tuple[l
             Campaign.recognition_status == RECOGNITION_CONFIRMED,
         )).all()
         spend_by_currency: dict[str, Decimal] = {}
-        for campaign in campaigns:
+        shared = uses_campaign_spend(db, synced)
+        if shared:
+            split = customer_campaign_spend(db, synced, customer.id, report_date, report_date)
+            if not split.complete or split.unassigned:
+                raise ValueError(f"TKQC {clean_act}: chưa đủ chi tiêu Campaign đã phân bổ; giữ nguyên Sheet.")
+            spend_by_currency = split.by_currency
+        for campaign in ([] if shared else campaigns):
             snapshot = db.scalar(select(SpendSnapshot).where(
                 SpendSnapshot.campaign_id == campaign.id,
                 SpendSnapshot.data_status == DATA_VERIFIED,
@@ -92,6 +97,9 @@ def build_customer_rows(db: Session, customer: Customer, report_date) -> tuple[l
             spend_by_currency[currency] = spend_by_currency.get(currency, Decimal("0")) + Decimal(snapshot.spend_amount)
 
         fee_rate = Decimal(customer.fee_rate)
+        if shared:
+            from app.services.app_settings import get_customer_fee_for_month
+            fee_rate = get_customer_fee_for_month(db, customer.id, report_date.strftime("%Y-%m"), customer.fee_rate)
         for currency, spend in sorted(spend_by_currency.items()):
             fee = spend * fee_rate
             total = spend + fee

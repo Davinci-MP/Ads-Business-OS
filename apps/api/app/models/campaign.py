@@ -19,6 +19,7 @@ class Campaign(Base):
     meta_campaign_id: Mapped[str] = mapped_column(String(64), unique=True)
     ad_account_id: Mapped[int] = mapped_column(ForeignKey("ad_accounts.id"))
     customer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("customers.id"))
+    customer_assignment_source: Mapped[Optional[str]] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(500))
     recognition_status: Mapped[str] = mapped_column(String(32), default=RECOGNITION_UNRECOGNIZED)
     report_period_start: Mapped[Optional[date]] = mapped_column(Date)

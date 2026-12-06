@@ -306,7 +306,14 @@ def sync_campaigns_for_account(
             campaign.meta_status = meta_campaign["status"]
         if meta_campaign["status"] in STOPPED_STATUSES and campaign.stopped_at is None:
             campaign.stopped_at = utcnow()
-        recognize_campaign(session, campaign, account, customers)
+        from app.models.via import SyncedAdAccount
+        from app.services.customer_campaign_spend import uses_campaign_spend, assign_campaign
+        synced = session.scalar(select(SyncedAdAccount).where(
+            SyncedAdAccount.act_id == account.meta_ad_account_id.removeprefix("act_")))
+        if synced is not None and uses_campaign_spend(session, synced):
+            assign_campaign(session, synced, campaign)
+        else:
+            recognize_campaign(session, campaign, account, customers)
         if daily_budget_map is not None and meta_campaign.get("daily_budget") is not None:
             daily_budget_map[campaign.meta_campaign_id] = meta_campaign.get("daily_budget")
         if is_new and new_campaigns_collector is not None:

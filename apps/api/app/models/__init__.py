@@ -21,6 +21,7 @@ from app.models.ad_account import AdAccount, AdAccountAssignment
 from app.models.campaign import Campaign
 from app.models.meta_tasks import MetaCampaignTask
 from app.models.spend import DriftRecord, SpendSnapshot
+from app.models.shared_account import AccountCustomerLink, CampaignSpendBatch, CampaignDailySpend
 from app.models.finance import (
     Approval,
     AuditLog,
@@ -96,6 +97,9 @@ __all__ = [
     "Campaign",
     "MetaCampaignTask",
     "SpendSnapshot",
+    "AccountCustomerLink",
+    "CampaignSpendBatch",
+    "CampaignDailySpend",
     "DriftRecord",
     "LedgerEntry",
     "ManualAdjustment",

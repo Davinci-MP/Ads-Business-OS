@@ -1,5 +1,16 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-06 — TKQC chạy chung và ba nguồn chi tiêu độc lập (D-093)
+
+- Nhánh `codex/shared-account-campaign-spend`, cập nhật theo `main` tại `14ff8b2` (giữ các PR #67–#69). Khách chính vẫn ở `SyncedAdAccount.customer_id`; bảng liên kết thêm khách chạy chung không tạo trùng TKQC. Lưu hồ sơ khách chạy chung không giành khách chính hoặc ghi đè phí TKQC.
+- Campaign chỉ khớp tên/tên Sheet trong các khách được gắn trên TKQC, không phân biệt hoa/thường và theo ranh giới ký tự; không khớp về khách chính, nhiều tên khớp thì chưa xác định. Admin xem/chọn tay/trả về tự động ở Ads Check → Khách hàng & Campaign; chọn tay được giữ qua sync. Thu phí riêng từng khách, mặc định 4% theo xác nhận của VXNQR.
+- Sync lấy đủ trang Campaign và insights theo ngày cho TKQC chạy chung, append batch có provenance kỳ/ngày. Helper dùng chung chỉ chọn batch VERIFIED mới nhất của từng ngày, không cộng lặp lần sync hoặc cộng tổng account sang từng khách. Lỗi giữ dữ liệu cũ và gắn chưa xác minh. Đã nối vào đối soát, dashboard/tài chính dashboard, Staff CRM, Telegram `/tk`/`/baocao`, nhắc nạp và phần Meta bổ sung của báo cáo ngày; số Sheet có thẩm quyền vẫn giữ nguyên. Preview ghi Sheet cũng dùng phần chi tiêu đã tách, giữ toàn bộ guard/approval cũ.
+- `/customers` bảng và thẻ có Meta, báo cáo từ Sheet khách ở Công ty & Team và cột mới “Chi tiêu bảng nội bộ”. Hai Sheet đọc/lưu trạng thái riêng, không fallback chéo; sai tháng/thiếu link/lỗi đọc hiện rõ. Cache đối soát cũ yêu cầu xác minh lại nguồn, GET không gọi Sheet. Giữ các cột còn lại, Staff chỉ xem theo `resolve_staff_scope`.
+- Chặn lộ Campaign/tổng snapshot TKQC qua các công cụ AI theo phạm vi; số dư cước chung không được coi là ngân sách riêng. Thao tác quyền Meta toàn TKQC có khách ngoài phạm vi cần Admin, không mở quyền tài khoản chung từ Telegram của khách.
+- Migration additive `x4c5d6e7f8a9` sau `w3b4c5d6e7f8`, một Alembic head; kiểm tra upgrade → downgrade → upgrade trên SQLite và PostgreSQL riêng, giữ quan hệ khách chính. Chưa áp migration hoặc ghi dữ liệu production.
+- Kiểm thử trên nền main mới: lượt đầy đủ **1.554 pass, 0 fail, 3 skip** (14m35s); sau chỉnh sửa cuối, nhóm liên quan rộng **396 pass, 0 fail, 2 skip**, riêng **21 case mới** đạt. Phủ MESSI/VKL, fallback/tên phân tách, không đếm trùng, nhiều tiền tệ, chọn tay, lỗi sync giữ số cũ, phạm vi Staff/khách, phí riêng, tổng báo cáo kết hợp TKQC riêng/chạy chung và ba nguồn độc lập. Hai test nền trước đây phụ thuộc `.env`/DB local được sửa fixture mock/DB xác thực; cleanup auth override ở test dashboard ngăn rò quyền Admin giữa các test.
+- Web: **52/52 node test**, build Next.js/TypeScript đạt. Trình duyệt dùng component thật và API giả lập, kiểm tra gắn khách, chọn tay/reset Campaign, sync, ba cột bảng/thẻ; 1440/820/390 px không tràn trang, Be Vietnam Pro, không lỗi JavaScript. Mở PR để VXNQR review/merge, không tự merge. Log và ảnh QA nằm trong `.test-*` ngoài Git; không gọi Meta/Sheet/Telegram thật khi kiểm thử.
+
 ## Cập nhật 2026-12-06 — Logo VEX TECH thay ADS OS trên Web + Extension, màn chờ phiên mới (D-092)
 
 - **Nguồn logo:** `vextech-brand-assets.zip` (thư mục `assets-vextech` chưa giải nén); đã kiểm magic bytes + kích thước (PNG 16/32/48/128/192/512, ICO). Zip nguồn không được commit.

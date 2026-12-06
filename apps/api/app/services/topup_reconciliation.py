@@ -170,20 +170,21 @@ def _meta_figures(db: Session, customers: list[Customer], now: datetime) -> dict
     today = now.astimezone(VN_TZ).date()
     month = today.strftime("%Y-%m")
     by_customer: dict[int, list[SyncedAdAccount]] = {c.id: [] for c in customers}
-    for account in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(list(by_customer)))):
-        by_customer[account.customer_id].append(account)
+    from app.services.customer_campaign_spend import scoped_account_pairs
+    for account, customer in scoped_account_pairs(db, set(by_customer)):
+        by_customer[customer.id].append(account)
     snapshots = _today_snapshots(db, [a for rows in by_customer.values() for a in rows], today.isoformat())
     rates = app_settings.get_fx_rates_for_month(db, month)
     configured = _configured_currencies(db, month)
     return {
-        c.id: _customer_meta(db, c, by_customer[c.id], snapshots, month, rates, configured)
+        c.id: _customer_meta(db, c, by_customer[c.id], snapshots, month, rates, configured, today=today)
         for c in customers
     }
 
 
 def _customer_meta(
     db: Session, customer: Customer, accounts: list[SyncedAdAccount],
-    snapshots: dict[tuple[str, int], SpendSnapshot], month: str, rates: dict[str, float], configured: set[str],
+    snapshots: dict[tuple[str, int], SpendSnapshot], month: str, rates: dict[str, float], configured: set[str], *, today,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {"spend": None, "fee": None, "by_currency": {}, "error": None, "warnings": [],
                               "synced_at": None}
@@ -196,6 +197,25 @@ def _customer_meta(
     unsynced, inactive, no_rate, stamps = 0, 0, set(), []
     by_currency: dict[str, Decimal] = {}
     for account in accounts:
+        from app.services.customer_campaign_spend import uses_campaign_spend, customer_campaign_spend
+        if uses_campaign_spend(db, account):
+            split = customer_campaign_spend(db, account, customer.id, today, today)
+            if not split.complete or split.unassigned:
+                unsynced += 1
+                continue
+            counted += 1
+            if split.as_of:
+                stamps.append(split.as_of if split.as_of.tzinfo else split.as_of.replace(tzinfo=timezone.utc))
+            for currency, native in split.by_currency.items():
+                by_currency[currency] = by_currency.get(currency, ZERO) + native
+                rate = Decimal("1") if currency == "VND" else _decimal(rates.get(currency))
+                if rate is None or rate <= 0:
+                    no_rate.add(currency)
+                    continue
+                amount = native * rate
+                spend += amount
+                fee += amount * default_fee
+            continue
         snapshot = snapshots.get((_clean_act(account), customer.id))
         if snapshot is None:
             if (account.status_dot or "").upper() == "LIVE" or account.account_status == 1:

@@ -28,6 +28,7 @@ from app.models.customer import Customer, utcnow
 from app.models.via import SyncedAdAccount
 from app.models.telegram import TelegramActivityLog, TelegramBotConfig, TelegramMessage
 from app.services.app_settings import telegram_delivery_paused
+from app.services.customer_campaign_spend import customer_account_filter, uses_campaign_spend, scoped_month_spend, member_ids, customer_campaign_spend
 from app.services.remote_commands import enqueue_set_camp
 from app.services.telegram_binding import ADMIN_CALLBACK_PREFIXES, handle_admin_callback
 from app.services.telegram_groups import (
@@ -1009,7 +1010,7 @@ class TelegramBotAgent:
 
         if cb_data == "staff:alerts":
             acc_query = select(SyncedAdAccount).where(
-                SyncedAdAccount.customer_id.in_(list(cust_map.keys())),
+                customer_account_filter(cust_map),
                 SyncedAdAccount.status_dot.in_(("DIE", "WARNING")),
             ).order_by(SyncedAdAccount.status_dot, SyncedAdAccount.name)
             alert_accs = session.scalars(acc_query.limit(20)).all()
@@ -1018,12 +1019,12 @@ class TelegramBotAgent:
                 lines.append("🟢 Chưa ghi nhận TKQC nào ở trạng thái DIE hoặc WARNING trong phạm vi của bạn.")
             else:
                 for acc in alert_accs:
-                    cust = cust_map.get(acc.customer_id)
+                    cust = next((cust_map[cid] for cid in sorted(member_ids(acc)) if cid in cust_map), None)
                     dot = (acc.status_dot or "WARNING").upper()
                     icon = "🔴" if dot == "DIE" else "🟡"
                     lines.append(
                         f"{icon} <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>) · <b>{dot}</b>\n"
-                        f"   • Khách: {html.escape(cust.name if cust else '—')} · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
+                        f"   • Khách: {html.escape(cust.name if cust else '—')} · Chi tiêu: {self._fmt_money((scoped_month_spend(session, acc, cust_map) or {}).get(acc.currency) if uses_campaign_spend(session, acc) else acc.total_spend, acc.currency)}"
                     )
             lines.append(
                 "\n🧭 <b>Hướng dẫn bước tiếp theo:</b> Gõ <code>/baocao &lt;act_id&gt; today</code> hoặc <code>/khach &lt;tên&gt;</code> để kiểm tra chi tiết."
@@ -1038,7 +1039,7 @@ class TelegramBotAgent:
             keyboard_rows: list[list[dict[str, str]]] = []
             for cust in customers[:10]:
                 accs = session.scalars(
-                    select(SyncedAdAccount).where(SyncedAdAccount.customer_id == cust.id)
+                    select(SyncedAdAccount).where(customer_account_filter([cust.id]))
                 ).all()
                 sheet_note = f"Tab: {html.escape(cust.sheet_tab_name)}" if cust.sheet_tab_name else "Chưa gắn Sheet"
                 sync_note = f" · {cust.sync_time}" if cust.sync_time else ""
@@ -1096,7 +1097,7 @@ class TelegramBotAgent:
                 return "⛔ Khách hàng không thuộc phạm vi của bạn hoặc đã ngừng hoạt động.", _STAFF_BACK_MARKUP
             accounts = session.scalars(
                 select(SyncedAdAccount)
-                .where(SyncedAdAccount.customer_id == customer.id, SyncedAdAccount.status_dot == "LIVE")
+                .where(customer_account_filter([customer.id]), SyncedAdAccount.status_dot == "LIVE")
                 .order_by(SyncedAdAccount.name, SyncedAdAccount.id)
             ).all()
             pages = max(1, -(-len(accounts) // LIVE_ACCOUNTS_PER_PAGE))
@@ -1107,7 +1108,7 @@ class TelegramBotAgent:
             for acc in accounts[(page - 1) * LIVE_ACCOUNTS_PER_PAGE: page * LIVE_ACCOUNTS_PER_PAGE]:
                 lines.append(
                     f"🟢 <b>{self._account_name(acc.name)}</b> (<code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code>)"
-                    f" · Chi tiêu: {self._fmt_money(acc.total_spend, acc.currency)}"
+                    f" · Chi tiêu: {self._fmt_money((scoped_month_spend(session, acc, [customer.id]) or {}).get(acc.currency) if uses_campaign_spend(session, acc) else acc.total_spend, acc.currency)}"
                 )
             if pages > 1:
                 lines.append(f"\nTrang {page}/{pages}")
@@ -1128,7 +1129,7 @@ class TelegramBotAgent:
     def _format_customer_scope_detail(self, session: Session, cust: Customer) -> str:
         accs = session.scalars(
             select(SyncedAdAccount)
-            .where(SyncedAdAccount.customer_id == cust.id)
+            .where(customer_account_filter([cust.id]))
             .order_by(SyncedAdAccount.name)
         ).all()
         live_cnt = sum(1 for a in accs if (a.status_dot or "").upper() == "LIVE")
@@ -1142,7 +1143,7 @@ class TelegramBotAgent:
         for acc in accs[:8]:
             dot = (acc.status_dot or "—").upper()
             lines.append(
-                f"  - <code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code> ({dot}): {self._fmt_money(acc.total_spend, acc.currency)}"
+                f"  - <code>{html.escape(str(acc.act_id).removeprefix('act_'))}</code> ({dot}): {self._fmt_money((scoped_month_spend(session, acc, [cust.id]) or {}).get(acc.currency) if uses_campaign_spend(session, acc) else acc.total_spend, acc.currency)}"
             )
         lines.append(
             "\n🧭 <b>Hướng dẫn bước tiếp theo:</b> Gõ <code>/baocao &lt;act_id&gt; today</code> hoặc bấm <b>Quay lại Menu</b>."
@@ -2238,11 +2239,11 @@ class TelegramBotAgent:
         rows: dict[str, dict[str, Any]] = {}
         query = select(SyncedAdAccount).order_by(SyncedAdAccount.name, SyncedAdAccount.act_id)
         if customer is not None:
-            query = query.where(SyncedAdAccount.customer_id == customer.id)
+            query = query.where(customer_account_filter([customer.id]))
         elif allowed_customer_ids is not None:
             if not allowed_customer_ids:
                 return []
-            query = query.where(SyncedAdAccount.customer_id.in_(allowed_customer_ids))
+            query = query.where(customer_account_filter(allowed_customer_ids))
         for acc in session.scalars(query):
             act = str(acc.act_id).removeprefix("act_")
             if not act.isdecimal():
@@ -2252,6 +2253,10 @@ class TelegramBotAgent:
                 "spent": acc.amount_spent or acc.total_spend, "debt": acc.balance,
                 "as_of": acc.last_scanned_at or acc.updated_at,
             }
+            if uses_campaign_spend(session, acc) and (customer is not None or allowed_customer_ids is not None):
+                amounts = scoped_month_spend(session, acc, [customer.id] if customer else allowed_customer_ids)
+                rows[act].update(spent=amounts.get(acc.currency, Decimal("0")) if amounts is not None else None,
+                                 debt=None, shared_account=True)
         if customer is None:
             return list(rows.values())
         for asg in session.scalars(
@@ -2402,7 +2407,7 @@ class TelegramBotAgent:
             lines.append(
                 f"{emoji} <b>{self._account_name(row['name'])}</b> (<code>{html.escape(str(row['act_id']).removeprefix('act_'))}</code>)\n"
                 f"   • Trạng thái: {label}\n"
-                f"   • Đã chi tiêu: {self._fmt_money(row['spent'], row['currency'])} | "
+                f"   • {'Chi tiêu tháng (phần được gán)' if row.get('shared_account') else 'Đã chi tiêu'}: {self._fmt_money(row['spent'], row['currency'])} | "
                 f"Dư nợ cước: {self._fmt_money(row['debt'], row['currency'])}\n"
             )
             if row["as_of"] is not None and (newest is None or row["as_of"] > newest):
@@ -2525,7 +2530,11 @@ class TelegramBotAgent:
         if session is not None:
             self._bind_meta(session)
         unavailable = self._meta_unavailable(customer)
-        if unavailable:
+        requested = [account_id] if account_id else list(allowed)
+        all_shared = bool(session is not None and requested) and all(
+            (acc := session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == act.removeprefix("act_")))) is not None
+            and uses_campaign_spend(session, acc) for act in requested)
+        if unavailable and not all_shared:
             return unavailable
         if not allowed and not account_id and session is not None and self.meta.mode != "mock":
             allowed = {f"act_{row['act_id']}" for row in self._account_rows(session, None)}
@@ -2543,11 +2552,37 @@ class TelegramBotAgent:
         spend_by_currency: dict[str, Decimal] = {}
         total_clicks = total_impressions = total_conv = total_msgs = 0
         accounts_with_rows = unavailable_accounts = 0
+        allocated_accounts = 0
 
         from app.services.meta_account_policy import validate_account_policy
 
         for act_id in target_accounts:
             safe_id = html.escape(str(act_id).removeprefix("act_"))
+            synced = session.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == str(act_id).removeprefix("act_"))) if session is not None else None
+            if synced is not None and uses_campaign_spend(session, synced):
+                from datetime import datetime, timedelta
+                from zoneinfo import ZoneInfo
+                day = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+                end = day - timedelta(days=1) if preset == "yesterday" else day
+                start = day.replace(day=1) if preset == "this_month" else (day - timedelta(days=6) if preset == "last_7d" else end)
+                owners = member_ids(synced) & ({customer.id} if customer else set(allowed_customer_ids) if allowed_customer_ids is not None else member_ids(synced))
+                totals = {}
+                complete = True
+                for cid in owners:
+                    split = customer_campaign_spend(session, synced, cid, start, end)
+                    complete &= split.complete and not split.unassigned
+                    for cur, amount in split.by_currency.items():
+                        totals[cur] = totals.get(cur, Decimal("0")) + amount
+                text = " · ".join(self._fmt_money(amount, cur) for cur, amount in sorted(totals.items())) or "0"
+                blocks.append(f"• <code>{safe_id}</code>: Chi tiêu Campaign thuộc phạm vi: <b>{text}</b>" if complete else f"• <code>{safe_id}</code>: Chưa đủ dữ liệu Campaign theo ngày; cần đồng bộ.")
+                if complete:
+                    allocated_accounts += 1
+                    accounts_with_rows += 1
+                    for cur, amount in totals.items():
+                        spend_by_currency[cur] = spend_by_currency.get(cur, Decimal("0")) + amount
+                else:
+                    unavailable_accounts += 1
+                continue
             try:
                 health = validate_account_policy(session, self.meta, act_id) if session is not None else {}
                 insights = self.meta.get_performance_insights(act_id, date_preset=preset)
@@ -2595,9 +2630,12 @@ class TelegramBotAgent:
                 "━━━━━━━━━━━━━━━━━━━\n"
                 "💰 <b>TỔNG PHẦN DỮ LIỆU ĐÃ ĐỌC</b>\n"
                 f"• Chi tiêu: <b>{totals or '—'}</b>\n"
-                f"• Lượt click: <b>{total_clicks:,}</b> | Hiển thị: <b>{total_impressions:,}</b>\n"
-                f"• Chuyển đổi: <b>{total_conv:,}</b> | Tin nhắn: <b>{total_msgs:,}</b>"
             )
+            if accounts_with_rows > allocated_accounts:
+                blocks.append(f"• Lượt click: <b>{total_clicks:,}</b> | Hiển thị: <b>{total_impressions:,}</b>\n"
+                              f"• Chuyển đổi: <b>{total_conv:,}</b> | Tin nhắn: <b>{total_msgs:,}</b>")
+                if allocated_accounts:
+                    blocks.append("<i>Chỉ số hiệu suất chỉ gồm TKQC có báo cáo hiệu suất; TKQC chạy chung chỉ cung cấp chi tiêu đã phân bổ.</i>")
         if unavailable_accounts:
             blocks.append(f"⚠️ {unavailable_accounts}/{len(target_accounts)} TKQC chưa đọc được báo cáo.")
         return "\n".join(blocks)

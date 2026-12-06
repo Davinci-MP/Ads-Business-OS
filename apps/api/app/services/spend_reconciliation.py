@@ -229,6 +229,7 @@ def _meta_spend_for_accounts(
     synced_accounts: list[SyncedAdAccount],
     period: str,
     fx_rates: dict[str, float],
+    customer_id: Optional[int] = None,
 ) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], dict[str, Decimal], list[str]]:
     """Tổng hợp chi tiêu Meta CRM đúng trong tháng YYYY-MM quy đổi sang VND (không fallback amount_spent toàn đời)."""
     year, month = (int(p) for p in period.split("-", 1))
@@ -266,6 +267,22 @@ def _meta_spend_for_accounts(
         curr = (acc.currency or "VND").upper()
         val_dec = Decimal("0")
         has_today_snapshot = False
+
+        from app.services.customer_campaign_spend import uses_campaign_spend, customer_campaign_spend
+        if uses_campaign_spend(session, acc):
+            from calendar import monthrange
+            from datetime import date as _date
+            end = min(_date(year, month, monthrange(year, month)[1]), today_vn)
+            split = customer_campaign_spend(session, acc, customer_id or acc.customer_id, _date(year, month, 1), end)
+            for code, amount in split.by_currency.items():
+                by_currency[code] = by_currency.get(code, Decimal("0")) + amount
+                converted, missing = _convert_to_vnd(amount, code, fx_rates)
+                if missing:
+                    missing_fx_currencies.add(code)
+                total_vnd += converted
+                act_spend_vnd[clean_act] = act_spend_vnd.get(clean_act, Decimal("0")) + converted
+            act_spend_native[clean_act] = split.by_currency.get(curr, Decimal("0"))
+            continue
 
         ad_acc = ad_acc_by_meta.get(clean_act)
         if ad_acc is not None:
@@ -352,6 +369,22 @@ def reconcile_customers_for_month(session: Session, customers: list[Customer], p
         return [reconcile_customer_sheet_vs_meta(session, c.id, period=period, save_cache=True) for c in customers]
 
 
+def _read_reconciliation_tab(customer, period):
+    result = read_customer_direct_sheet_tab(customer, period=period)
+    tab = result.get("tab")
+    if not isinstance(tab, dict):
+        raise ValueError(f"Chưa đọc được tab Sheet tháng {period}.")
+    from app.services.teams import _extract_month_match
+    match = _extract_month_match(str(result.get("tab_title") or ""), customer.name)
+    if match and match[1] != int(period[5:]):
+        raise ValueError(f"Không có tab Sheet đúng tháng {period}; không dùng số tháng khác.")
+    if tab and (tab.get("profile_status") in {"SOURCE_ERROR", "STRUCTURE_ERROR"}
+                or (tab.get("source_periods") and period not in tab["source_periods"])
+                or tab.get("source_config_period") not in (None, period)):
+        raise ValueError(f"Dữ liệu Sheet chưa xác minh đúng tháng {period}.")
+    return tab
+
+
 def reconcile_customer_sheet_vs_meta(
     session: Session,
     customer_id: int,
@@ -372,19 +405,30 @@ def reconcile_customer_sheet_vs_meta(
 
     if tab is None and ((cust.public_sheet_url or "").strip() or (cust.sheet_url or "").strip()):
         try:
-            direct = read_customer_direct_sheet_tab(cust, period=target_period)
-            tab = direct.get("tab")
+            tab = _read_reconciliation_tab(cust, target_period)
             sheet_source = "public_sheet_url" if (cust.public_sheet_url or "").strip() else "sheet_url"
         except Exception as exc:
             sheet_error = str(exc)
 
-    if tab is None:
+    internal_tab = None
+    internal_error = None
+    internal_source = "none"
+    if (cust.internal_sheet_url or "").strip():
+        from types import SimpleNamespace
+        internal_customer = SimpleNamespace(name=cust.name, public_sheet_url=cust.internal_sheet_url,
+            sheet_url=None, sheet_tab_name=cust.internal_sheet_tab_name)
+        try:
+            internal_tab = _read_reconciliation_tab(internal_customer, target_period)
+            internal_source = "internal_sheet_url"
+        except Exception as exc:
+            internal_error = str(exc)
+    else:
         src = session.scalar(
             select(SheetReportSource)
             .where(SheetReportSource.period == target_period, SheetReportSource.active.is_(True))
             .order_by(SheetReportSource.id.desc())
             .limit(1)
-        ) or _resolve_active_source(session, None)
+        )
         if src is not None:
             snap = latest_snapshot(session, src.id)
             link = session.scalar(
@@ -394,18 +438,24 @@ def reconcile_customer_sheet_vs_meta(
                     SheetReportCustomerLink.active.is_(True),
                 )
             )
+            if link:
+                internal_source = "sheet_report_source"
+                internal_error = "Chưa có dữ liệu bảng nội bộ đúng tháng đang chọn."
             if snap and link and isinstance(snap.report, dict):
                 for item in snap.report.get("customers") or []:
                     if item.get("sheet_id") == link.sheet_id:
-                        tab = item
-                        sheet_source = "sheet_report_source"
+                        internal_tab = item
+                        internal_source = "sheet_report_source"
+                        internal_error = None
                         break
 
     sheet_spend, per_row_sheet, sheet_act_ids = _extract_sheet_spend_from_tab(tab, target_period)
+    internal_spend, _, _ = _extract_sheet_spend_from_tab(internal_tab, target_period)
+    if internal_tab is not None and internal_spend is None and internal_error is None:
+        internal_error = "Không có chi tiêu bảng nội bộ đúng tháng đang chọn."
 
-    assigned_accs = session.scalars(
-        select(SyncedAdAccount).where(SyncedAdAccount.customer_id == cust.id).order_by(SyncedAdAccount.id)
-    ).all()
+    from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
+    assigned_accs = accounts_for_customer(session, cust.id)
     assigned_by_act = {a.act_id.replace("act_", "").strip(): a for a in assigned_accs}
 
     extra_c4 = [cid for cid in sheet_act_ids if cid not in assigned_by_act]
@@ -419,8 +469,20 @@ def reconcile_customer_sheet_vs_meta(
     fx_rates = get_fx_rates_for_month(session, target_period)
     fee_rate = get_customer_fee_for_month(session, cust.id, target_period, cust.fee_rate)
     meta_total_vnd, act_spend_vnd_map, act_spend_native_map, by_currency, missing_fx_currencies = _meta_spend_for_accounts(
-        session, assigned_accs, target_period, fx_rates
+        session, assigned_accs, target_period, fx_rates, customer_id=cust.id
     )
+    from calendar import monthrange
+    from datetime import date as _date
+    year, month = map(int, target_period.split("-"))
+    split_end = min(_date(year, month, monthrange(year, month)[1]), datetime.now(VN_TZ).date())
+    meta_errors = []
+    for account in assigned_accs:
+        if uses_campaign_spend(session, account):
+            split = customer_campaign_spend(session, account, cust.id, _date(year, month, 1), split_end)
+            if not split.complete:
+                meta_errors.append(f"TKQC {account.act_id}: {split.error or 'chưa đủ dữ liệu Campaign theo ngày.'}")
+            if split.unassigned:
+                meta_errors.append(f"TKQC {account.act_id}: còn Campaign chưa xác định khách hàng.")
 
     all_act_ids = list(dict.fromkeys(list(assigned_by_act.keys()) + sorted(sheet_act_ids)))
     account_details: list[dict[str, Any]] = []
@@ -510,6 +572,9 @@ def reconcile_customer_sheet_vs_meta(
         else:
             discrepancy_status = "MATCHED"
 
+    if meta_errors:
+        discrepancy_status = "NO_DATA"
+        net_discrepancy = None
     primary_currency = "VND"
 
     if discrepancy_status == "NO_DATA":
@@ -542,12 +607,18 @@ def reconcile_customer_sheet_vs_meta(
         "discrepancy_month": target_period,
         "sheet_source": sheet_source,
         "sheet_error": sheet_error,
+        "source_version": 2,
+        "internal_sheet_spend_vnd": str(internal_spend) if internal_spend is not None else None,
+        "internal_sheet_error": internal_error,
+        "internal_sheet_source": internal_source,
+        "internal_sheet_status": "ERROR" if internal_error else ("OK" if internal_spend is not None else "MISSING"),
+        "meta_error": " ".join(meta_errors) or None,
         "sheet_spend": str(sheet_spend) if sheet_spend is not None else None,
         "sheet_spend_vnd": str(sheet_spend) if sheet_spend is not None else None,
-        "meta_spend": str(meta_total_vnd),
-        "meta_spend_vnd": str(meta_total_vnd),
+        "meta_spend": str(meta_total_vnd) if not meta_errors else None,
+        "meta_spend_vnd": str(meta_total_vnd) if not meta_errors else None,
         "fee_rate": str(fee_rate),
-        "fee_amount_vnd": str(_round_money(meta_total_vnd * fee_rate)),
+        "fee_amount_vnd": str(_round_money(meta_total_vnd * fee_rate)) if not meta_errors else None,
         "fx_rates": fx_rates,
         "missing_fx_currencies": missing_fx_currencies,
         "spend_discrepancy": str(net_discrepancy) if net_discrepancy is not None else None,
@@ -571,6 +642,7 @@ def reconcile_customer_sheet_vs_meta(
         if not isinstance(cache, dict):
             cache = {}
         cache[str(cust.id)] = {
+            **{key: result[key] for key in ("source_version", "internal_sheet_spend_vnd", "internal_sheet_error", "internal_sheet_source", "internal_sheet_status", "meta_error")},
             "sheet_spend": result["sheet_spend"],
             "sheet_spend_vnd": result["sheet_spend_vnd"],
             "meta_spend": result["meta_spend"],
