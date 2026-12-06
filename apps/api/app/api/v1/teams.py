@@ -183,8 +183,8 @@ def sync_team_sheets(
         ) from None
     except SheetsAPIError as exc:
         raise HTTPException(
-            400,
-            f"Không đọc được Google Sheet Team ({exc}). Hãy kiểm tra lại link Sheet Team và quyền share cho email Service Account.",
+            exc.status_code if exc.status_code in (403, 404, 429) else 400,
+            f"Không đọc được Google Sheet Team ({exc}).",
         ) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
