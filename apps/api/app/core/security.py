@@ -267,7 +267,7 @@ def authorize_staff_route(
     path = request.scope["path"].removeprefix("/api/v1")
     read_paths = {
         "/auth/me", "/dashboard/overview", "/dashboard/operational",
-        "/dashboard/accounts", "/customers", "/preferences/ui", "/preferences/monthly-rates",
+        "/dashboard/accounts", "/dashboard/customer-finance", "/customers", "/preferences/ui", "/preferences/monthly-rates",
         "/copilot/status",
     }
     if request.method == "GET" and path in read_paths:

@@ -306,6 +306,12 @@ Chủ dự án yêu cầu trang kết nối Binance trước, mở rộng OKX/ME
 |---|---|
 | D-080 | VXNQR yêu cầu: khách không đặt @username Telegram vẫn phải nhận diện được. `get_verified_customer` đổi từ "bắt buộc khớp CẢ chat_id lẫn username" sang "chat_id là khóa định danh" (Telegram không cho giả mạo id người gửi): chat_id phải khớp đúng MỘT hồ sơ khách đang hoạt động; username chỉ còn dùng để **chống nhầm** — nếu tin kèm username mà username đó thuộc MỘT khách KHÁC thì từ chối. Username vắng/lạ/thuộc chính khách → nhận theo chat_id. Vẫn giữ nguyên các chốt ở `process_update`: chỉ chat riêng, `from.id == chat.id`, và không nhận diện khi chat_id trùng ở nhiều hồ sơ. `match_or_create_customer` kế thừa hành vi này; vẫn KHÔNG nhận diện bằng username đơn lẻ với chat_id lạ (chống dùng username của người khác từ máy lạ). |
 
+## Đã duyệt — 2026-12-06: Năm ô ngân sách và đối soát trên dashboard
+
+| Mã | Quyết định |
+|---|---|
+| D-087 | VXNQR yêu cầu hàng 5 ô ngay trước Action Queue, thẳng cột với KPI: tổng số dư, tổng chi tiêu báo cáo, Top 3 nợ, Top 3 dư và Top 3 lệch theo trị tuyệt đối (hiển thị dấu Meta − báo cáo). VXNQR chọn **L1 của tháng chứa ngày kết thúc**, có nhãn tháng, và **chỉ khách đang hoạt động như KPI vận hành**. Chi tiêu/lệch phải theo đúng khoảng ngày; tổng tháng không thay thế được chi tiết ngày. Dùng nguồn Sheet/DB và snapshot Meta đã xác minh, Decimal/ROUND_HALF_UP, giữ riêng tiền tệ; chưa có dữ liệu/tỷ giá/ngày thì báo thiếu độ phủ, không bịa 0. Staff chỉ tính các khách từ resolve_staff_scope, lọc trước khi đọc nguồn. Không cộng dồn L1 qua các tháng, không tạo công thức tài chính, ghi Sheet hay thay giao dịch. |
+
 ## Đã duyệt — 2026-12-06: Im lặng tuyệt đối trong nhóm Telegram
 
 | Mã | Quyết định |
