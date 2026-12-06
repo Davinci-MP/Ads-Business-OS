@@ -2,7 +2,9 @@
 import { MetaBillingLink } from "../../components/MetaBillingLink";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DashboardKpiCard as KpiCard } from "../../components/DashboardKpiCard";
+import DashboardCustomerFinance from "../../components/DashboardCustomerFinance";
 import { Empty, ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
 import { DateRangePicker, todayInHCM } from "../../components/DateRangePicker";
 import { SpendChart } from "../../components/spend-chart";
@@ -95,48 +97,6 @@ function twoDecimals(value: string, currency: string) {
   return `${match[1] && minor ? "-" : ""}${digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${digits.slice(-2)} ${currency}`;
 }
 
-function KpiCard({
-  label,
-  value,
-  note,
-  tone = "emerald",
-}: {
-  label: string;
-  value: ReactNode;
-  note?: ReactNode;
-  tone?: "emerald" | "rose" | "amber";
-}) {
-  const toneClass =
-    tone === "rose"
-      ? "text-[#ef4444]"
-      : tone === "amber"
-      ? "text-[#f59e0b]"
-      : "text-[#0070f3]";
-  const borderClass =
-    tone === "rose"
-      ? "border-rose-300 dark:border-rose-900/60"
-      : tone === "amber"
-      ? "border-amber-300 dark:border-amber-900/60"
-      : "border-slate-300 dark:border-slate-700";
-  return (
-    <article
-      className={`rounded-xl border ${borderClass} bg-white p-4 text-slate-900 shadow-sm dark:bg-slate-900 dark:text-slate-50`}
-    >
-      <p className="m-0 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-        {label}
-      </p>
-      <div className={`mt-2 text-2xl font-black tracking-tight tabular-nums ${toneClass}`}>
-        {value}
-      </div>
-      {note && (
-        <div className="mt-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-          {note}
-        </div>
-      )}
-    </article>
-  );
-}
-
 export default function DashboardPage() {
   const [authUser] = useState(readStoredAuthUser);
   const isAdmin = isAdminUser(authUser);
@@ -176,6 +136,7 @@ export default function DashboardPage() {
     };
   }, [debtModalOpen, spendModalOpen]);
   const [data, setData] = useState<OperationalDashboard | null>(null);
+  const [financeRefresh, setFinanceRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -200,6 +161,7 @@ export default function DashboardPage() {
   const range = useMemo(() => rangeFor(filter, customFrom, customTo), [filter, customFrom, customTo]);
 
   const reload = useCallback((force = false) => {
+    if (force) setFinanceRefresh((value) => value + 1);
     const cacheKey = `dashboard:${authUser?.id}:${dateFrom}:${dateTo}`;
     const cached = getPageCache<{ dash: OperationalDashboard; bills: typeof pendingBills }>(cacheKey);
     if (cached && !force) {
@@ -386,13 +348,13 @@ export default function DashboardPage() {
       <ErrorNotice message={error} retry={() => reload()} />
 
       {/* Tầng 2: Hàng KPI lõi (5 thẻ gọn, tabular-nums) */}
-      <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-5 grid auto-rows-[208px] grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div
           role="button"
           tabIndex={0}
           onClick={() => setSpendModalOpen(true)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSpendModalOpen(true); } }}
-          className="cursor-pointer transition hover:opacity-95"
+          className="h-full min-w-0 cursor-pointer transition hover:opacity-95"
         >
           <KpiCard
             label={
@@ -418,7 +380,7 @@ export default function DashboardPage() {
           tabIndex={0}
           onClick={() => setSpendModalOpen(true)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSpendModalOpen(true); } }}
-          className="cursor-pointer transition hover:opacity-95"
+          className="h-full min-w-0 cursor-pointer transition hover:opacity-95"
         >
           <KpiCard
             label={
@@ -443,7 +405,7 @@ export default function DashboardPage() {
           tabIndex={0}
           onClick={() => setDebtModalOpen(true)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDebtModalOpen(true); } }}
-          className="cursor-pointer transition hover:opacity-95"
+          className="h-full min-w-0 cursor-pointer transition hover:opacity-95"
         >
           <KpiCard
             label="Dư nợ / Ngưỡng thanh toán"
@@ -505,6 +467,8 @@ export default function DashboardPage() {
           tone={accountHealthTone}
         />
       </div>
+
+      <DashboardCustomerFinance dateFrom={dateFrom} dateTo={dateTo} refreshVersion={financeRefresh} />
 
       {/* Tầng 3: Khối "Cần xử lý ngay" (Action Queue) */}
       <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">

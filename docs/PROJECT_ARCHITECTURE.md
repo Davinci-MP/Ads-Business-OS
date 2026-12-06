@@ -46,6 +46,7 @@ ads-business-os/
   - `tron.py` — TRON API (ví chung USDT TRC20).
 - **Services** (`services/`): chỉ chứa logic kinh doanh, gọi connectors. Không trả HTTP response trực tiếp.
 - **Jobs** (`jobs/`): mỗi job phải idempotent, có retry, không tự sửa công thức đã duyệt.
+- Dashboard bổ sung API đọc `customer-finance` riêng để lỗi/độ trễ Sheet không chặn KPI vận hành. Lọc Customer theo scope trước khi đọc nguồn; dùng snapshot có liên kết đúng kỳ hoặc reader Sheet hiện có, số dư L1 theo tháng của ngày cuối, chi tiêu/đối soát theo khoảng ngày. Tổng và Top 3 tách tiền tệ, có độ phủ dữ liệu; không ghi Sheet, sổ hoặc cache đối soát tháng.
 - Đề xuất Share từ nhóm Telegram lưu riêng `telegram_bm_share_proposals`, chỉ nhận nhóm map duy nhất một khách; duyệt theo from.id và thẻ gốc rồi gọi workflow BM hiện có. Dùng TelegramOutbox trạng thái riêng cho thẻ/nội dung nhóm, không thay quyền xác thực chat riêng của bot.
 - Snapshot tổng TKQC theo ngày chỉ được gắn `META_API_DATED` sau khi đối chiếu date_start/date_stop với khoảng ngày VN đã yêu cầu. Append tại giờ lấy thật; snapshot legacy được đánh dấu UNVERIFIED khi có bản thay thế đã xác minh, không xóa lịch sử.
 - Guard ghi Meta dùng chung tại `core/meta_write.py`: môi trường + cờ ghi + allowlist BM/TKQC; services/routers và connector ghi trực tiếp cùng kiểm tra, không thay cơ chế chọn Token/Extension.

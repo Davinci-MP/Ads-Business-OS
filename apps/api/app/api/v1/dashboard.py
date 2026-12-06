@@ -72,6 +72,23 @@ def dashboard_operational(
     return res
 
 
+@router.get("/dashboard/customer-finance")
+def dashboard_customer_finance(
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    current_staff: StaffUser = Depends(get_current_staff),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from app.services.dashboard_customer_finance import VN_TZ, customer_finance
+
+    end = date_to or date_from or datetime.now(VN_TZ).date()
+    start = date_from or end
+    if start > end:
+        raise HTTPException(400, "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc")
+    scope = resolve_staff_scope(db, current_staff)
+    return customer_finance(db, start, end, allowed_customer_ids=None if scope["is_admin"] else set(scope["customer_ids"]))
+
+
 @router.post("/dashboard/refresh-live-spend", dependencies=[Depends(get_current_staff)])
 def dashboard_refresh_live_spend(target_date: Optional[date] = None, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Làm mới nhanh chi tiêu & ngưỡng thanh toán từ Meta cho các TKQC LIVE đã gán khách."""

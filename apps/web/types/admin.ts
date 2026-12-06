@@ -53,6 +53,20 @@ export type SpendBreakdownAccount = {
   diff_vnd: string | null;
 };
 
+export type CustomerFinanceSummary = {
+  date_from: string;
+  date_to: string;
+  budget_month: string;
+  budget_by_currency: Record<string, string>;
+  sheet_spend_by_currency: Record<string, string>;
+  top_debt: Record<string, CustomerFinanceRank[]>;
+  top_surplus: Record<string, CustomerFinanceRank[]>;
+  top_discrepancy: Record<string, CustomerFinanceRank[]>;
+  coverage: { customers: number; budget: number; spend: number; reconciliation: number };
+  generated_at: string;
+};
+export type CustomerFinanceRank = { customer_id: number; customer_name: string; amount: string; currency: string };
+
 export type OperationalDashboard = {
   business_date: string;
   selected_date?: string;
