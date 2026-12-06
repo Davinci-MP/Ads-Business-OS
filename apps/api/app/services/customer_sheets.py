@@ -1158,10 +1158,25 @@ def _extract_gid_from_url(url: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _resolve_direct_target_meta(
-    customer: Any, gid: int | None, period: str | None, all_metas: list[dict[str, Any]]
-) -> dict[str, Any] | None:
-    """Chọn tab của khách trong workbook: tab đúng tháng → tab theo gid → theo tên tab → tab hiển thị đầu tiên."""
+def read_customer_direct_sheet_tab(
+    customer: Customer,
+    *,
+    period: str | None = None,
+    connector: Any | None = None,
+) -> dict[str, Any]:
+    """Đọc trực tiếp số liệu từ 1 tab Google Sheet của Khách/Team theo `public_sheet_url` (hoặc `sheet_url`)."""
+    from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, parse_spreadsheet_url
+    from app.services.sheets_report import _build_customer_report
+
+    raw_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
+    if not raw_url:
+        raise ValueError("Khách hàng chưa có link Google Sheet công khai hoặc link Sheet riêng.")
+
+    spreadsheet_id = parse_spreadsheet_url(raw_url)
+    gid = _extract_gid_from_url(raw_url)
+    conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
+    all_metas = conn.list_sheets()
+
     target_meta: dict[str, Any] | None = None
     if period:
         import re as _re
@@ -1194,68 +1209,7 @@ def _resolve_direct_target_meta(
         )
     if target_meta is None and gid is None:
         target_meta = next((m for m in all_metas if not m.get("hidden")), None) or (all_metas[0] if all_metas else None)
-    return target_meta
 
-
-def prefetch_direct_sheet_tabs(customers: list[Any], *, period: str | None = None) -> dict[str, int]:
-    """Nạp trước tab của nhiều khách: gom theo spreadsheet_id, mỗi workbook tốn 1 `spreadsheets.get` metadata
-    + ceil(số tab / DETAIL_PREFETCH_CHUNK) `spreadsheets.get` gộp nhiều tab, thay vì 1 request/khách.
-
-    Phải gọi bên trong `sheets_read_batch()`: `read_customer_direct_sheet_tab` sau đó đọc từ cache của lượt.
-    Mọi lỗi chỉ làm mất lợi ích nạp trước (từng khách tự đọc lẻ và nhận đúng lỗi gốc), không bao giờ ném ra.
-    """
-    import logging
-
-    from app.connectors.sheets import GoogleSheetsConnector, parse_spreadsheet_url
-
-    groups: dict[str, list[tuple[Any, int | None]]] = {}
-    for customer in customers:
-        raw_url = (getattr(customer, "public_sheet_url", None) or getattr(customer, "sheet_url", None) or "").strip()
-        if not raw_url:
-            continue
-        try:
-            spreadsheet_id = parse_spreadsheet_url(raw_url)
-        except ValueError:
-            continue
-        groups.setdefault(spreadsheet_id, []).append((customer, _extract_gid_from_url(raw_url)))
-    stats = {"workbooks": len(groups), "tabs": 0}
-    for spreadsheet_id, members in groups.items():
-        try:
-            conn = GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
-            all_metas = conn.list_sheets()
-            titles = []
-            for customer, gid in members:
-                meta = _resolve_direct_target_meta(customer, gid, period, all_metas)
-                if meta is not None and not meta.get("hidden") and meta.get("title"):
-                    titles.append(str(meta["title"]))
-            stats["tabs"] += conn.prefetch_sheet_details(titles)
-        except Exception as exc:  # noqa: BLE001 - nạp trước chỉ là tối ưu
-            logging.getLogger(__name__).warning(
-                "Nạp trước tab Sheet thất bại (workbook %s…): %s", spreadsheet_id[:6], type(exc).__name__
-            )
-    return stats
-
-
-def read_customer_direct_sheet_tab(
-    customer: Customer,
-    *,
-    period: str | None = None,
-    connector: Any | None = None,
-) -> dict[str, Any]:
-    """Đọc trực tiếp số liệu từ 1 tab Google Sheet của Khách/Team theo `public_sheet_url` (hoặc `sheet_url`)."""
-    from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, parse_spreadsheet_url
-    from app.services.sheets_report import _build_customer_report
-
-    raw_url = (customer.public_sheet_url or customer.sheet_url or "").strip()
-    if not raw_url:
-        raise ValueError("Khách hàng chưa có link Google Sheet công khai hoặc link Sheet riêng.")
-
-    spreadsheet_id = parse_spreadsheet_url(raw_url)
-    gid = _extract_gid_from_url(raw_url)
-    conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
-    all_metas = conn.list_sheets()
-
-    target_meta = _resolve_direct_target_meta(customer, gid, period, all_metas)
     if target_meta is None:
         raise SheetsAPIError(f"Không tìm thấy tab khớp trên Google Sheet (gid={gid}).")
 
