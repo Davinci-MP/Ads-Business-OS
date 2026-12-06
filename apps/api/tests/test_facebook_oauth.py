@@ -198,6 +198,106 @@ def test_callback_tu_choi_state_bi_sua(oauth_client, db):
     assert db.get(ViaProfile, via.id).access_token == "token-cu"
 
 
+def _success_handler(via_uid: str):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/access_token"):
+            token = "token-dai-han" if request.url.params.get("grant_type") else "token-ngan-han"
+            return httpx.Response(200, json={"access_token": token, "expires_in": 5_184_000})
+        return httpx.Response(200, json={"id": via_uid})
+
+    async def override_http_client():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            yield client
+
+    return override_http_client
+
+
+def test_callback_redirect_ve_domain_production_ky_trong_state(oauth_client, db):
+    """Callback redirect về đúng domain production đã ký trong state (crm.vextech.vn), không localhost."""
+    from app.api.v1.oauth import _create_state
+
+    via = _add_via(db, "910000000030", token_status="EXPIRED")
+    state = _create_state(via.id, "https://crm.vextech.vn")
+
+    app.dependency_overrides[get_oauth_http_client] = _success_handler(via.uid)
+    response = oauth_client.get(
+        "/api/v1/oauth/facebook/callback",
+        params={"code": "ma-uy-quyen", "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "https://crm.vextech.vn/vias?success=true"
+    assert "localhost" not in response.headers["location"]
+    db.expire_all()
+    assert db.get(ViaProfile, via.id).access_token == "token-dai-han"
+
+
+def test_frontend_origin_chon_dung_nguon_theo_origin(monkeypatch):
+    """Unit: Origin hợp lệ trong allowlist → giữ nguyên; Origin lạ → FRONTEND_URL, không localhost."""
+    from app.api.v1 import oauth as oauth_mod
+
+    monkeypatch.setattr(settings, "frontend_url", "https://crm.vextech.vn")
+
+    class _ReqAllowed:
+        headers = {"origin": "https://app.vextech.vn"}
+
+    class _ReqForeign:
+        headers = {"origin": "https://khong-duoc-phep.example.com"}
+
+    # Origin thuộc allowlist mặc định → redirect về đúng origin đó.
+    assert oauth_mod._frontend_origin(_ReqAllowed()) == "https://app.vextech.vn"
+    # Origin lạ → không bao giờ dùng, rơi về FRONTEND_URL cấu hình (không localhost).
+    chosen = oauth_mod._frontend_origin(_ReqForeign())
+    assert chosen == "https://crm.vextech.vn"
+    assert "localhost" not in chosen
+
+
+def test_default_frontend_origin_production_khong_bao_gio_localhost(monkeypatch):
+    """Unit: production + FRONTEND_URL vẫn localhost → chọn domain https thật, không bao giờ trả localhost."""
+    from app.api.v1 import oauth as oauth_mod
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "frontend_url", "http://localhost:3000")
+    monkeypatch.setattr(settings, "oauth_frontend_origins", "https://crm.vextech.vn")
+    monkeypatch.setattr(settings, "exchange_ui_origins", "")
+
+    origin = oauth_mod._default_frontend_origin()
+    assert origin == "https://crm.vextech.vn"
+    assert "localhost" not in origin
+
+    # Origin lạ trong request cũng không được rơi về localhost.
+    class _Req:
+        headers = {"origin": "https://khong-duoc-phep.example.com"}
+
+    assert oauth_mod._frontend_origin(_Req()) == "https://crm.vextech.vn"
+
+
+def test_default_frontend_origin_local_giu_localhost(monkeypatch):
+    """Unit: môi trường local giữ localhost như cũ (không ảnh hưởng dev)."""
+    from app.api.v1 import oauth as oauth_mod
+
+    monkeypatch.setattr(settings, "app_env", "local")
+    monkeypatch.setattr(settings, "frontend_url", "http://localhost:3000")
+    assert oauth_mod._default_frontend_origin() == "http://localhost:3000"
+
+
+def test_callback_tu_choi_state_origin_ngoai_allowlist(oauth_client, db):
+    """Chống open-redirect: state ký hợp lệ nhưng frontend_origin ngoài allowlist phải bị từ chối 400."""
+    from app.api.v1.oauth import _create_state
+
+    via = _add_via(db, "910000000033", token_status="ACTIVE")
+    forged_state = _create_state(via.id, "https://evil.example.com")
+
+    response = oauth_client.get(
+        "/api/v1/oauth/facebook/callback",
+        params={"code": "ma-uy-quyen", "state": forged_state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    db.expire_all()
+    assert db.get(ViaProfile, via.id).access_token == "token-cu"
+
+
 def test_callback_huy_cap_quyen_giu_nguyen_token(oauth_client, db):
     via = _add_via(db, "910000000004", token_status="ACTIVE")
     _, state = _login_and_state(oauth_client, via.id)

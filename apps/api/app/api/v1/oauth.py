@@ -67,10 +67,21 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
+def _is_localhost_origin(origin: str) -> bool:
+    host = (urlsplit(origin).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1"}
+
+
+def _is_local_env() -> bool:
+    return settings.app_env.strip().lower() in {"local", "development", "dev", "test"}
+
+
 def _allowed_frontend_origins() -> set[str]:
     candidates = {
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        settings.frontend_url.strip().rstrip("/"),
+        *(origin.strip().rstrip("/") for origin in settings.oauth_frontend_origins.split(",")),
         *(origin.strip().rstrip("/") for origin in settings.exchange_ui_origins.split(",")),
     }
     return {
@@ -80,14 +91,28 @@ def _allowed_frontend_origins() -> set[str]:
     }
 
 
+def _default_frontend_origin() -> str:
+    """Origin mặc định khi request không mang Origin hợp lệ: ưu tiên FRONTEND_URL,
+    nhưng KHÔNG BAO GIỜ fallback về localhost khi đang ở môi trường production."""
+    allowed = _allowed_frontend_origins()
+    configured = settings.frontend_url.strip().rstrip("/")
+    if not _is_local_env() and _is_localhost_origin(configured):
+        # Production nhưng FRONTEND_URL chưa trỏ domain thật → chọn origin https thật đầu tiên.
+        production = sorted(o for o in allowed if not _is_localhost_origin(o))
+        if production:
+            return production[0]
+    if configured and urlsplit(configured).netloc:
+        return configured
+    return sorted(allowed)[0] if allowed else "http://localhost:3000"
+
+
 def _frontend_origin(request: Request) -> str:
     allowed = _allowed_frontend_origins()
+    # Origin do trình duyệt đặt (không spoof được cross-site) là nguồn tin cậy để chọn domain redirect.
     requested = (request.headers.get("origin") or "").strip().rstrip("/")
-    if requested in allowed:
+    if requested and requested in allowed:
         return requested
-    if "http://localhost:3000" in allowed:
-        return "http://localhost:3000"
-    return sorted(allowed)[0]
+    return _default_frontend_origin()
 
 
 def _create_state(via_id: int, frontend_origin: str, review: bool = False) -> str:

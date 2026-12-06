@@ -40,6 +40,18 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:8000/api/v1/oauth/facebook/callback",
         validation_alias=AliasChoices("FACEBOOK_REDIRECT_URI", "ADSOS_FACEBOOK_REDIRECT_URI"),
     )
+    # Domain web công khai để OAuth callback redirect về khi không xác định được origin hợp lệ từ
+    # request (vd đặt FRONTEND_URL=https://crm.vextech.vn trên Railway). Mặc định localhost cho dev.
+    frontend_url: str = Field(
+        default="http://localhost:3000",
+        validation_alias=AliasChoices("FRONTEND_URL", "ADSOS_FRONTEND_URL", "WEB_URL", "ADSOS_WEB_URL"),
+    )
+    # Allowlist origin frontend được phép cho OAuth redirect (chống open-redirect), phẩy ngăn cách.
+    # Mặc định gồm các domain production đã biết; override bằng OAUTH_FRONTEND_ORIGINS nếu cần.
+    oauth_frontend_origins: str = Field(
+        default="https://crm.vextech.vn,https://app.vextech.vn,https://ads.vextech.vn,https://ads-business-os.vercel.app",
+        validation_alias=AliasChoices("OAUTH_FRONTEND_ORIGINS", "ADSOS_OAUTH_FRONTEND_ORIGINS"),
+    )
     google_sheets_spreadsheet_id: str = ""
     telegram_bot_token: str = ""
     telegram_admin_chat_id: str = ""

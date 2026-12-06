@@ -15,6 +15,13 @@
 - **Lọc (`lib/account-filters.ts`, `/adscheck`):** ID BM, List ID (Loại trừ + Tự động tích chọn), gộp nhiều trạng thái có số đếm; AND với tìm kiếm và bộ lọc sẵn có; lọc client-side trên dữ liệu trang đã tải.
 - **Kiểm thử:** `test_bm_account_merge.py` (gộp, khử trùng, phân trang, cờ quyền, cảnh báo), `account-filters.test.mjs` (BM / List ID / Loại trừ / trạng thái / AND).
 
+## Cập nhật 2026-12-06 — Sửa OAuth VIA redirect về localhost thay vì domain thật (D-090)
+
+- **Nguyên nhân (đọc code `apps/api/app/api/v1/oauth.py`):** origin redirect chọn ở `/facebook/login` qua `_frontend_origin(request)` (header `Origin` của trình duyệt), ký vào `state` (HMAC-SHA256) rồi validate lại ở callback. Nhưng allowlist chỉ lấy từ `ADSOS_EXCHANGE_UI_ORIGINS` (mặc định chỉ localhost) và **fallback cứng `http://localhost:3000`** khi Origin không khớp → production redirect về localhost.
+- **Biến môi trường cần đặt trên Railway:** `FRONTEND_URL=https://crm.vextech.vn` (nhận cả alias `WEB_URL`). Tùy chọn `OAUTH_FRONTEND_ORIGINS` để mở rộng allowlist.
+- **Sửa (`config.py`, `oauth.py`):** thêm `frontend_url` + `oauth_frontend_origins` (mặc định gồm crm/app/ads.vextech.vn + ads-business-os.vercel.app). `_allowed_frontend_origins` gộp localhost + FRONTEND_URL + OAUTH_FRONTEND_ORIGINS + EXCHANGE_UI_ORIGINS (tương thích ngược). `_default_frontend_origin`: fallback về FRONTEND_URL, và khi `APP_ENV` ≠ local thì không bao giờ trả localhost — chọn origin https thật trong allowlist. Giữ chống open-redirect (state ký HMAC + origin ∈ allowlist ở login lẫn callback; origin lạ → 400).
+- **Kiểm thử (`test_facebook_oauth.py`):** callback redirect đúng domain production ký trong state; `_frontend_origin` giữ origin allowlist / rơi về FRONTEND_URL với origin lạ; `_default_frontend_origin` không bao giờ localhost ở production, giữ localhost ở local; từ chối 400 với origin ngoài allowlist. Kết quả: `test_facebook_oauth.py` + `test_app_settings.py` + `test_default_deny_auth.py` **172 passed**.
+
 ## Cập nhật 2026-12-06 — Giữ mã lỗi Sheets, cache và retry đối soát tháng (D-089)
 
 - Tiếp nối PR #65 tại main `caa4bd7`. Connector cũ có `status_code` nhưng `str(exc)` chung chung, nên `sheet_error`, cache và `problems` mất mã; mỗi khách tạo connector mới rồi gọi lại danh sách tab. `SheetsAPIError` nay giữ mã trong thông báo; 401/403/404/429 và lỗi máy chủ có lý do tiếng Việt riêng, nhận diện 403 quota/API chưa bật từ reason chuẩn của Google. Không phản chiếu raw body Google có thể chứa dữ liệu riêng.
