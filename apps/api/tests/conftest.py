@@ -42,6 +42,20 @@ def _no_via_meta_tokens(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_sheets_shared_state():
+    """Cooldown/pacing Google Sheets và cache đọc Sheet của dashboard là trạng thái toàn tiến trình:
+    đặt lại trước/sau mỗi test (pacing = 0 cho nhanh; test pacing tự đặt lại khoảng giãn cách)."""
+    from app.connectors import sheets
+    from app.services import dashboard_customer_finance
+
+    sheets._GATE.reset(min_interval=0.0)
+    dashboard_customer_finance.clear_direct_read_cache()
+    yield
+    sheets._GATE.reset(min_interval=0.0)
+    dashboard_customer_finance.clear_direct_read_cache()
+
+
+@pytest.fixture(autouse=True)
 def _local_admin_bypass(monkeypatch):
     """Bộ test cũ gọi API như máy dev không đăng nhập. Test default-deny tự tắt cờ này."""
     monkeypatch.setattr(settings, "local_admin_bypass", True)

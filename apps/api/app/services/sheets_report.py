@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
-from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError
+from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, sheets_read_batch
 from app.services import sheets_structure
 
 _CELL_REF_RE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
@@ -1250,7 +1250,19 @@ def build_sheets_source_report(
     connector: GoogleSheetsConnector, *, source_period: str | None = None,
     mapping_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Read summary tabs and only detail tabs directly linked by source formulas."""
+    """Read summary tabs and only detail tabs directly linked by source formulas.
+
+    Chạy trong một `sheets_read_batch` để các tab khách liên kết được nạp trước bằng vài request gộp
+    (thay vì 1 request/tab) và tái dùng metadata trong cùng lượt đồng bộ.
+    """
+    with sheets_read_batch():
+        return _build_sheets_source_report(connector, source_period=source_period, mapping_config=mapping_config)
+
+
+def _build_sheets_source_report(
+    connector: GoogleSheetsConnector, *, source_period: str | None = None,
+    mapping_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     all_metas = connector.list_sheets()
     hidden_titles = [str(meta["title"]) for meta in all_metas if meta.get("hidden")]
     hidden_keys = {title.casefold() for title in hidden_titles}
@@ -1388,6 +1400,13 @@ def build_sheets_source_report(
             if row.get("customer_sheet")
         )
     )
+    # Nạp trước các tab khách liên kết (chưa đọc ở bước summary) bằng request gộp nhiều tab.
+    prefetch = getattr(connector, "prefetch_sheet_details", None)
+    if callable(prefetch):
+        try:
+            prefetch([title for title in linked_titles if title.casefold() not in details])
+        except SheetsAPIError:
+            pass  # từng tab sẽ tự đọc lẻ bên dưới và ghi nhận đúng lỗi gốc
     for title in linked_titles:
         meta = meta_by_title[title.casefold()]
         try:

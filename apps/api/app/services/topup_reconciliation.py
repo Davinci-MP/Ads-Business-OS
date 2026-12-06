@@ -10,6 +10,7 @@ số còn lại chỉ là cận trên; vẫn kết luận âm nếu cận trên 
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.sheets import SheetsAuthError
+from app.connectors.sheets import SheetsAuthError, sheets_read_batch
 from app.models.app_setting import AppSetting
 from app.models.campaign import Campaign
 from app.models.customer import Customer, DEFAULT_FEE_RATE
@@ -114,17 +115,22 @@ def _sheet_figures(db: Session, customers: list[Customer], now: datetime) -> dic
             results[c.id]["error"] = NO_SHEET_ERROR
     if not direct:
         return results
-    pool = ThreadPoolExecutor(max_workers=SHEET_WORKERS)
-    try:
-        futures = {pool.submit(_read_direct, target, period, today_iso): target.id for target in direct}
-        done, pending = wait(futures, timeout=SHEET_DEADLINE_SECONDS)
-        for future in done:
-            results[futures[future]] = future.result()
-        for future in pending:
-            results[futures[future]] = {"balance": None, "recorded_today": ZERO, "error": TIMEOUT_ERROR,
-                                        "warnings": []}
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    with sheets_read_batch():
+        # Nạp trước theo workbook (1 request metadata + request gộp nhiều tab) trước khi các luồng đọc từ cache.
+        customer_sheets.prefetch_direct_sheet_tabs(direct, period=period)
+        pool = ThreadPoolExecutor(max_workers=SHEET_WORKERS)
+        try:
+            # Mỗi luồng cần ngữ cảnh riêng (ContextVar) để dùng chung cache của lượt này.
+            futures = {pool.submit(contextvars.copy_context().run, _read_direct, target, period, today_iso): target.id
+                       for target in direct}
+            done, pending = wait(futures, timeout=SHEET_DEADLINE_SECONDS)
+            for future in done:
+                results[futures[future]] = future.result()
+            for future in pending:
+                results[futures[future]] = {"balance": None, "recorded_today": ZERO, "error": TIMEOUT_ERROR,
+                                            "warnings": []}
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     return results
 
 
