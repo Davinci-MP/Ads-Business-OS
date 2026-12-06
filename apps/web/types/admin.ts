@@ -26,6 +26,7 @@ export type Customer = {
   net_discrepancy_vnd?: string | null;
   abs_discrepancy_vnd?: string | null;
   discrepancy_status?: string | null;
+  sheet_error?: string | null;
   crm_account_count?: number | null;
   sheet_account_count?: number | null;
   mismatched_accounts_count?: number | null;
