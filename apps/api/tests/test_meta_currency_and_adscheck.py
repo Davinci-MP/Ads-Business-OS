@@ -150,11 +150,18 @@ def test_get_ad_account_billing_health_extended_fields_and_400_fallback(monkeypa
     assert res_fb["spend_cap"] is None
 
 
-def test_adscheck_spend_cap_endpoint_sets_and_clears_cap(db):
+def test_adscheck_spend_cap_endpoint_sets_and_clears_cap(db, monkeypatch):
     from fastapi.testclient import TestClient
     from app.db import get_db
     from app.main import app
     from app.models.via import SyncedAdAccount, ViaProfile
+    from app.core.config import settings
+    from app.services import meta_tokens
+
+    monkeypatch.setattr(settings, "meta_writes_enabled", True)
+    monkeypatch.setattr(settings, "meta_write_allowlist_ids", "555444333")
+    connector = MetaAdsConnector(use_mock=True)
+    monkeypatch.setattr(meta_tokens, "build_job_connector", lambda db: connector)
 
     via = ViaProfile(
         uid="888777666",

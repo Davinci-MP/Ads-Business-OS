@@ -1144,6 +1144,45 @@ class MetaAdsConnector:
             raise MetaAPIError("Meta chưa xác nhận cập nhật Spend Cap.", status_code=resp.status_code)
         return {"ok": True, "mode": "live", "act_id": act_path, "spend_cap": float(spend_cap) if spend_cap and spend_cap > 0 else None}
 
+    def get_shared_account_campaign_data(
+        self, meta_ad_account_id: str, start: date, end: date, *, access_token: Optional[str] = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Complete, dated campaign data. Partial pagination must never verify spend."""
+        if self._use_mock:
+            raise MetaAPIError("Chưa có dữ liệu Campaign theo ngày trong chế độ mock.")
+        token = access_token or self.token_for_source(meta_ad_account_id)
+        if not token:
+            raise MetaAPIError("Chưa có token đọc Campaign của TKQC.")
+        act = f"act_{str(meta_ad_account_id).removeprefix('act_')}"
+
+        def read_all(edge: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+            params = {**params, "access_token": token, "limit": 500}
+            records = []
+            seen = set()
+            for _ in range(1000):
+                payload = self._graph_get_object(f"{act}/{edge}", params)
+                data = payload.get("data")
+                if not isinstance(data, list):
+                    raise MetaAPIError("Meta trả dữ liệu Campaign không hợp lệ.")
+                records.extend(data)
+                paging = payload.get("paging") or {}
+                if not paging.get("next"):
+                    return records
+                cursor = (paging.get("cursors") or {}).get("after")
+                if not cursor or cursor in seen:
+                    raise MetaAPIError("Không đọc đủ các trang Campaign từ Meta.")
+                seen.add(cursor)
+                params["after"] = cursor
+            raise MetaAPIError("Dữ liệu Campaign vượt giới hạn phân trang; chưa xác minh.")
+
+        campaigns = read_all("campaigns", {"fields": "id,name,status"})
+        insights = read_all("insights", {
+            "fields": "campaign_id,campaign_name,account_currency,spend,date_start,date_stop",
+            "level": "campaign", "time_increment": 1,
+            "time_range": json.dumps({"since": start.isoformat(), "until": end.isoformat()}),
+        })
+        return {"campaigns": campaigns, "insights": insights}
+
     def get_performance_insights(
         self,
         meta_ad_account_id: str,

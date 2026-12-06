@@ -107,6 +107,7 @@ class BulkCampRequest(BaseModel):
 
 class AccountAssignmentUpdateRequest(BaseModel):
     customer_id: Optional[int] = None
+    additional_customer_ids: Optional[list[int]] = Field(default=None, max_length=50)
     service_fee_percent: Optional[Decimal] = Field(default=None, ge=0, le=100)
 
 
@@ -166,16 +167,105 @@ def update_account_assignment(
             else None
         )
 
+    from app.services.customer_campaign_spend import set_members, reassign_campaigns, _ad_account
+    if account.customer_id or req.additional_customer_ids:
+        _ad_account(db, account, create=True)
+    if req.additional_customer_ids is not None:
+        try:
+            set_members(db, account, req.additional_customer_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    elif "customer_id" in req.model_fields_set:
+        reassign_campaigns(db, account)
+
     log_staff_action(
         db,
         current_staff,
         "UPDATE_ACCOUNT",
         target_account_ids=[clean_id],
-        detail="Đã cập nhật khách hàng hoặc phí dịch vụ của TKQC.",
+        detail=f"Đã cập nhật khách hàng hoặc phí dịch vụ của TKQC. Khách chính: {account.customer_id}; chạy chung: {sorted(link.customer_id for link in account.customer_links if link.active)}.",
     )
     db.commit()
     db.refresh(account)
     return {"success": True, "account": serialize_synced_ad_account(account), "message": "Đã lưu thay đổi TKQC."}
+
+
+class CampaignOwnerUpdate(BaseModel):
+    customer_id: Optional[int] = None
+    automatic: bool = False
+
+
+@router.get("/accounts/{account_id}/campaigns")
+def account_campaigns(account_id: str, db: Session = Depends(get_db)):
+    from app.models.campaign import Campaign
+    from app.services.customer_campaign_spend import _ad_account
+    account = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == account_id.removeprefix("act_")))
+    if account is None:
+        raise HTTPException(404, "Không tìm thấy TKQC.")
+    ad = _ad_account(db, account, create=False)
+    campaigns = db.scalars(select(Campaign).where(Campaign.ad_account_id == ad.id).order_by(Campaign.name)).all() if ad else []
+    return [{"id": c.id, "meta_campaign_id": c.meta_campaign_id, "name": c.name,
+             "customer_id": c.customer_id, "assignment_source": c.customer_assignment_source}
+            for c in campaigns if not c.meta_campaign_id.startswith(("daily_sync_", "monthly_sync_"))]
+
+
+@router.patch("/accounts/{account_id}/campaigns/{campaign_id}")
+def update_campaign_owner(account_id: str, campaign_id: int, req: CampaignOwnerUpdate,
+                          db: Session = Depends(get_db), staff: StaffUser = Depends(get_current_staff)):
+    from app.models.campaign import Campaign
+    from app.services.customer_campaign_spend import _ad_account, member_ids, assign_campaign
+    account = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == account_id.removeprefix("act_")))
+    ad = _ad_account(db, account, create=False) if account else None
+    campaign = db.get(Campaign, campaign_id)
+    if not ad or not campaign or campaign.ad_account_id != ad.id or campaign.meta_campaign_id.startswith(("daily_sync_", "monthly_sync_")):
+        raise HTTPException(404, "Không tìm thấy Campaign trên TKQC.")
+    if req.automatic:
+        campaign.customer_assignment_source = None
+        assign_campaign(db, account, campaign)
+    elif req.customer_id in member_ids(account):
+        campaign.customer_id = req.customer_id
+        campaign.customer_assignment_source = "MANUAL"
+        campaign.recognition_status = "CONFIRMED"
+    else:
+        raise HTTPException(422, "Chỉ gán Campaign cho khách đang được gắn trên chính TKQC.")
+    log_staff_action(db, staff, "ASSIGN_CAMPAIGN_CUSTOMER", target_account_ids=[account.act_id],
+                     detail=f"Campaign {campaign.meta_campaign_id}: khách {campaign.customer_id}, {campaign.customer_assignment_source}")
+    db.commit()
+    return {"success": True}
+
+
+@router.post("/accounts/{account_id}/campaigns/sync")
+def sync_account_campaigns(account_id: str, month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+                          db: Session = Depends(get_db), staff: StaffUser = Depends(get_current_staff)):
+    from calendar import monthrange
+    from datetime import date
+    from app.connectors.meta import MetaAdsConnector
+    from app.services.customer_campaign_spend import store_campaign_spend, uses_campaign_spend, record_campaign_sync_error
+    from app.services.via_manager import decrypt_via_credentials
+    account = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == account_id.removeprefix("act_")))
+    if not account:
+        raise HTTPException(404, "Không tìm thấy TKQC.")
+    if not uses_campaign_spend(db, account):
+        raise HTTPException(422, "Chỉ đồng bộ phân bổ Campaign cho TKQC chạy chung.")
+    year, m = map(int, month.split("-"))
+    start = date(year, m, 1)
+    end = min(date(year, m, monthrange(year, m)[1]), datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date())
+    if start > end:
+        raise HTTPException(422, "Không đồng bộ tháng tương lai.")
+    credentials = decrypt_via_credentials(account.via_profile.encrypted_credentials) if account.via_profile.encrypted_credentials else {}
+    token = credentials.get("eaag_token") or credentials.get("access_token") or credentials.get("eaab_token")
+    try:
+        connector = MetaAdsConnector(use_mock=False)
+        payload = connector.get_shared_account_campaign_data(account.act_id, start, end, access_token=token)
+        with db.begin_nested():
+            store_campaign_spend(db, account, start, end, payload)
+    except Exception as exc:
+        record_campaign_sync_error(db, account, start, end, exc)
+        db.commit()
+        raise HTTPException(502, f"Không đọc được Campaign từ Meta; giữ dữ liệu cũ: {exc}") from exc
+    log_staff_action(db, staff, "SYNC_CAMPAIGN_SPEND", target_account_ids=[account.act_id], detail=f"Đọc Campaign {month}")
+    db.commit()
+    return {"success": True, "message": "Đã đồng bộ Campaign theo ngày và phân bổ cho khách."}
 
 
 @router.post("/share-bm-accounts")

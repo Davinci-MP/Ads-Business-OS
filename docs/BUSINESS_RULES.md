@@ -6,6 +6,7 @@
 
 - Công ty chuyên **cung cấp tài khoản quảng cáo Facebook** cho khách. Hiện quản lý **31 khách hàng**.
 - **1 khách ↦ nhiều ad account**; account dễ bị hạn chế/khóa → phải **thay thế liên tục**. Lịch sử account cũ và campaign cũ phải giữ nguyên (chỉ đổi trạng thái).
+- **D-093:** Một TKQC được gắn khách chính và nhiều khách chạy chung. Chi tiêu tách theo Campaign, chỉ khớp tên/tên Sheet của các khách trên TKQC; Admin được chọn tay. Không khớp về khách chính, khớp nhiều khách phải xác định lại. Mỗi Campaign chỉ tính cho một khách; phí dùng mức riêng của khách, mặc định 4%. Ba nguồn `/customers` độc lập: Meta đã đồng bộ, Sheet gửi khách ở Công ty & Team, Sheet nội bộ; thiếu/lỗi không thay nguồn hay bịa 0.
 - Sử dụng **nhiều Facebook cá nhân + nhiều Business Manager (BM)** khác nhau.
 - Khách liên hệ, yêu cầu và báo sự cố qua **Telegram**.
 - Dữ liệu chi tiêu & công nợ hiện đang quản lý bằng **Google Sheets** (một bảng đang vận hành). Cấu trúc và công thức của bảng này là bất biến cho đến khi được phê duyệt thay đổi.

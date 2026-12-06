@@ -334,10 +334,22 @@ def list_customers(
         if approval.entity_id.isdigit():
             approvals.setdefault(int(approval.entity_id), approval.status)
     recon_cache = get_spend_recon_cache(db, month=target_month)
+    for cached in recon_cache.values():
+        if cached.get("source_version") != 2:
+            # Older caches may have substituted an internal Sheet for the report.
+            for key in ("sheet_spend", "sheet_spend_vnd", "spend_discrepancy", "net_discrepancy_vnd", "abs_discrepancy", "abs_discrepancy_vnd"):
+                cached[key] = None
+            cached["sheet_error"] = "Cần đối soát lại để xác minh nguồn Sheet báo cáo."
+            cached["discrepancy_status"] = "NO_DATA"
     customers = db.execute(customer_query).scalars().all()
     # Lọc trạng thái liên kết Telegram (dùng chung logic chat_id chính + liên hệ phụ hợp lệ).
     if telegram_linked is not None:
         customers = [c for c in customers if customer_has_telegram_link(c) is telegram_linked]
+    from app.services.customer_campaign_spend import refresh_shared_meta_cache, split_customer_ids
+    shared_customers = split_customer_ids(db, [c.id for c in customers])
+    for customer in customers:
+        if customer.id in shared_customers:
+            recon_cache[customer.id] = refresh_shared_meta_cache(db, customer, target_month, recon_cache.get(customer.id) or {})
     return [
         {"id": c.id, "name": c.name, "recon_mode": c.recon_mode, "fee_rate": str(c.fee_rate),
          "monthly_fee_rate": str(get_customer_fee_for_month(db, c.id, target_month, c.fee_rate)),
@@ -360,6 +372,10 @@ def list_customers(
          "abs_discrepancy_vnd": (recon_cache.get(c.id) or {}).get("abs_discrepancy_vnd") or (recon_cache.get(c.id) or {}).get("abs_discrepancy"),
          "discrepancy_status": (recon_cache.get(c.id) or {}).get("discrepancy_status") or "NO_DATA",
          "sheet_error": (recon_cache.get(c.id) or {}).get("sheet_error"),
+         "internal_sheet_spend_vnd": (recon_cache.get(c.id) or {}).get("internal_sheet_spend_vnd"),
+         "internal_sheet_error": (recon_cache.get(c.id) or {}).get("internal_sheet_error"),
+         "internal_sheet_status": (recon_cache.get(c.id) or {}).get("internal_sheet_status") or "NOT_RECONCILED",
+         "meta_error": (recon_cache.get(c.id) or {}).get("meta_error"),
          "crm_account_count": (recon_cache.get(c.id) or {}).get("crm_account_count"),
          "sheet_account_count": (recon_cache.get(c.id) or {}).get("sheet_account_count"),
          "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
@@ -501,12 +517,16 @@ def reconcile_all_customers_for_month(
             reason = f"Lỗi đọc Google Sheet: {sheet_error}"
         elif st == "NO_DATA":
             if not has_sheet_link:
-                reason = "Chưa gắn link Sheet báo cáo (Khách xem/Nội bộ)."
+                reason = "Chưa gắn link Sheet báo cáo (Khách xem)."
             else:
                 reason = (
                     f"Không tìm thấy tab tháng T{month_num:02d} khớp tên khách trên Google Sheet, "
                     "hoặc tab thiếu cột/ô tổng chi tiêu."
                 )
+        extra_errors = [res.get("meta_error")]
+        if res.get("internal_sheet_error"):
+            extra_errors.append(f"Sheet nội bộ: {res['internal_sheet_error']}")
+        reason = " ".join(str(item) for item in [reason, *extra_errors] if item) or None
         if reason:
             problems.append({
                 "customer_id": c.id,
@@ -523,6 +543,7 @@ def reconcile_all_customers_for_month(
         "mismatch_count": mismatch_count,
         "no_data_count": no_data_count,
         "problems": problems,
+        "results": results,
     }
 
 

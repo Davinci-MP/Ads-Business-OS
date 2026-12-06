@@ -1306,6 +1306,8 @@ export type SyncedAdAccount = {
   via_profile_name: string | null;
   customer_id?: number | null;
   customer_name?: string | null;
+  additional_customer_ids?: number[];
+  additional_customers?: Array<{ id: number; name: string }>;
   is_assigned?: boolean;
   service_fee_rate?: string | null;
   service_fee_percent?: string | null;
@@ -1595,7 +1597,7 @@ export async function assignAccountCustomer(
 
 export async function updateAdsCheckAccount(
   actId: string,
-  body: { customer_id?: number | null; service_fee_percent?: string | number | null },
+  body: { customer_id?: number | null; additional_customer_ids?: number[]; service_fee_percent?: string | number | null },
 ): Promise<{ success: boolean; account: SyncedAdAccount; message: string }> {
   return patchJson(`/ads-check/accounts/${actId}`, body);
 }

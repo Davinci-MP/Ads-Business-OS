@@ -378,11 +378,12 @@ def set_customer_synced_accounts(
     missing = [act_id for act_id in clean_ids if act_id not in found]
     if missing:
         raise AccountError(f"Không tìm thấy TKQC: {', '.join(missing)}")
+    from app.services.customer_campaign_spend import member_ids, accounts_for_customer, uses_campaign_spend, set_members, reassign_campaigns
     for account in requested:
-        if account.customer_id != customer_id and account.status_dot != "LIVE":
+        if customer_id not in member_ids(account) and account.status_dot != "LIVE":
             raise AccountError(f"TKQC {account.act_id} không ở trạng thái LIVE nên không thể gán mới")
 
-    current = session.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer_id)).all()
+    current = accounts_for_customer(session, customer_id)
     desired = set(clean_ids)
     now = utcnow()
 
@@ -421,9 +422,19 @@ def set_customer_synced_accounts(
 
     for account in current:
         if account.act_id not in desired:
-            account.customer_id = None
-            mirror_assignment(account, None)
+            if account.customer_id == customer_id:
+                account.customer_id = None
+                mirror_assignment(account, None)
+            for link in account.customer_links:
+                if link.customer_id == customer_id:
+                    link.active = False
+            reassign_campaigns(session, account)
     for account in requested:
+        if customer_id in member_ids(account) and account.customer_id != customer_id:
+            continue  # Saving a co-customer's profile must not take over the primary.
+        if account.customer_id != customer_id and uses_campaign_spend(session, account):
+            set_members(session, account, [link.customer_id for link in account.customer_links if link.active] + [customer_id])
+            continue
         if account.customer_id != customer_id:
             account.customer_id = customer_id
             mirror_assignment(account, customer_id)

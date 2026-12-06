@@ -4,6 +4,8 @@
 
 ## 1. Kiểu xây dựng
 
+D-093: `SyncedAdAccount.customer_id` giữ khách chính; `account_customer_links` lưu khách chạy chung, bỏ gán bằng `active=false`. Campaign có nguồn phân công AUTO/PRIMARY/MANUAL/AMBIGUOUS. `customer_campaign_spend.py` dùng chung quyền thành viên và tổng chi tiêu theo khách; không dùng tổng TKQC cho tài khoản đã tách. `campaign_spend_batches` ghi lần đọc đủ trang và khoảng ngày Meta; `campaign_daily_spend` append số tích lũy trong từng ngày của từng Campaign. Mỗi ngày chỉ dùng batch VERIFIED mới nhất phủ ngày đó; lỗi giữ batch cũ, gắn thiếu xác minh. Không cộng các lần sync. Màn theo phạm vi loại snapshot tổng TKQC và Campaign của khách khác. Meta, Sheet báo cáo và Sheet nội bộ có trường số/trạng thái/lỗi độc lập, cache đối soát cũ cần xác minh lại nguồn. Migration `x4c5d6e7f8a9` chỉ thêm bảng/cột, hoàn nguyên độc lập và giữ khách chính.
+
 **Monorepo** gồm 3 khối: backend (FastAPI), frontend (Next.js), tài liệu/skill OpenCode.
 
 ```

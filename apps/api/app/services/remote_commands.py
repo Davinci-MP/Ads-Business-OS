@@ -54,6 +54,9 @@ def enqueue_set_camp(
     )
     if account is None:
         raise ValueError("Chưa có VIA đang hoạt động và có quyền truy cập tài khoản này.")
+    from app.services.customer_campaign_spend import is_shared
+    if is_shared(account):
+        raise PermissionError("SHARED_ACCOUNT_REQUIRES_ADMIN")
     via = db.get(ViaProfile, account.via_profile_id)
 
     requested_name = campaign_name.strip()

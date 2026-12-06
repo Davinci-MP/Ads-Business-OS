@@ -121,8 +121,8 @@ def test_telegram_connection_and_config_api(db):
         app.dependency_overrides.pop(get_db, None)
 
 
-def test_telegram_rules_crud_and_activity_logs():
-    client = TestClient(app)
+def test_telegram_rules_crud_and_activity_logs(admin_client):
+    client = admin_client
 
     # 1. List rules
     res_list = client.get("/api/v1/telegram/rules")

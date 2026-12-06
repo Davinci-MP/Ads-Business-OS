@@ -30,6 +30,7 @@ type StaffListItem = {
   customers_count: number;
   new_brought_count: number;
   customers_spend: string;
+  data_status?: string;
   commission_amount: string;
   total_income: string;
 };
@@ -242,6 +243,7 @@ export default function StaffCrmPage() {
                     <td className="mono text-right tabular-nums">{fmtMoney(item.base_salary)}</td>
                     <td className="mono text-right font-semibold text-[#f59e0b] tabular-nums">
                       {fmtMoney(item.commission_amount)}
+                      {item.data_status === "UNVERIFIED" && <small className="block text-amber-700">Chưa đủ chi tiêu Campaign</small>}
                     </td>
                     <td className="mono text-right font-extrabold text-[#0070f3] tabular-nums">
                       {fmtMoney(item.total_income)}

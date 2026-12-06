@@ -26,6 +26,8 @@ from app.services.ai.tools.base import ToolContext, ToolDefinition
 from app.services.app_settings import get_fx_rates
 from app.services.customer_sheets import format_plain_account_id
 from app.services.spend_reconciliation import get_spend_recon_cache
+from app.services.customer_campaign_spend import customer_account_filter, accounts_for_customer, uses_campaign_spend, member_ids, customer_campaign_spend
+from app.services.customer_campaign_spend import real_scoped_campaigns, campaign_spend_fields
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -51,6 +53,7 @@ def _is_owner_or_admin(context: ToolContext) -> bool:
 def _summarize_synced_accounts(
     db: Session,
     accounts: list[SyncedAdAccount],
+    allowed_customer_ids=None,
 ) -> dict[str, Any]:
     """Tổng hợp thống kê LIVE/DIE/Hạn chế, spend_today, balance, threshold_amount theo tiền tệ & VND."""
     fx_rates = get_fx_rates(db)
@@ -78,6 +81,13 @@ def _summarize_synced_accounts(
             assigned_count += 1
 
         curr = (acc.currency or "VND").strip().upper() or "VND"
+        if allowed_customer_ids is not None and uses_campaign_spend(db, acc):
+            day = datetime.now(VN_TZ).date()
+            for cid in member_ids(acc) & set(allowed_customer_ids):
+                split = customer_campaign_spend(db, acc, cid, day, day)
+                for code, amount in split.by_currency.items():
+                    spend_today_by_currency[code] = spend_today_by_currency.get(code, Decimal("0")) + amount
+            continue
         s_today = _to_decimal(acc.spend_today)
         bal = _to_decimal(acc.balance)
         thresh = _to_decimal(acc.threshold_amount if acc.threshold_amount else acc.threshold)
@@ -140,9 +150,9 @@ def staff_get_system_overview(db: Session, context: ToolContext, **kwargs: Any) 
             )
         ) or 0
         synced_accounts = db.scalars(
-            select(SyncedAdAccount).where(SyncedAdAccount.customer_id.in_(context.allowed_customer_ids))
+            select(SyncedAdAccount).where(customer_account_filter(context.allowed_customer_ids))
         ).all()
-        acc_summary = _summarize_synced_accounts(db, list(synced_accounts))
+        acc_summary = _summarize_synced_accounts(db, list(synced_accounts), context.allowed_customer_ids)
         return {
             "status": "success",
             "timestamp": datetime.now(VN_TZ).isoformat(),
@@ -196,7 +206,7 @@ def staff_search_campaigns(
     if context.allowed_customer_ids is not None:
         if not context.allowed_customer_ids:
             return {"status": "restricted", "count": 0, "campaigns": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
-        query = query.where(Campaign.customer_id.in_(context.allowed_customer_ids))
+        query = query.where(Campaign.customer_id.in_(context.allowed_customer_ids), real_scoped_campaigns(db, context.allowed_customer_ids))
     if keyword and keyword.strip():
         query = query.where(Campaign.name.ilike(f"%{keyword.strip()}%"))
     if status and status.strip():
@@ -230,6 +240,7 @@ def staff_search_campaigns(
             "customer_id": c.customer_id,
             "latest_spend": float(latest_snap.spend_amount) if latest_snap else 0.0,
             "latest_drift": float(drift_rec.drift_amount) if drift_rec else 0.0,
+            **campaign_spend_fields(db, c),
         })
 
     return {
@@ -251,6 +262,8 @@ def staff_get_campaign_details(
         return {"status": "error", "message": f"Không tìm thấy chiến dịch id={campaign_id}"}
     if context.allowed_customer_ids is not None and c.customer_id not in context.allowed_customer_ids:
         return {"status": "restricted", "message": "Bạn không có quyền xem chiến dịch này."}
+    if context.allowed_customer_ids is not None and db.scalar(select(Campaign.id).where(Campaign.id == c.id, real_scoped_campaigns(db, context.allowed_customer_ids))) is None:
+        return {"status": "restricted", "message": "Không hiển thị tổng TKQC chạy chung trong phạm vi khách."}
 
     customer_name = None
     if c.customer_id:
@@ -291,6 +304,7 @@ def staff_get_campaign_details(
         "latest_spend": float(latest_snap.spend_amount) if latest_snap else 0.0,
         "latest_drift": float(drift_rec.drift_amount) if drift_rec else 0.0,
         "snapshot_at": latest_snap.snapshot_at.isoformat() if latest_snap else None,
+        **campaign_spend_fields(db, c),
     }
 
 
@@ -317,7 +331,7 @@ def staff_get_customers_summary(
         bal_dict = {b.currency: float(b.amount) for b in balances}
 
         synced_count = db.scalar(
-            select(func.count(SyncedAdAccount.id)).where(SyncedAdAccount.customer_id == cust.id)
+            select(func.count(SyncedAdAccount.id)).where(customer_account_filter([cust.id]))
         ) or 0
         legacy_count = db.scalar(
             select(func.count(AdAccountAssignment.id)).where(
@@ -344,6 +358,24 @@ def staff_get_customers_summary(
     }
 
 
+def _allocated_asset_fields(db, account, allowed):
+    if allowed is None or not uses_campaign_spend(db, account):
+        return {}
+    day = datetime.now(VN_TZ).date()
+    totals = {}
+    complete = True
+    owners = member_ids(account) & set(allowed)
+    for cid in owners:
+        split = customer_campaign_spend(db, account, cid, day, day)
+        complete &= split.complete and not split.unassigned
+        for code, amount in split.by_currency.items():
+            totals[code] = totals.get(code, Decimal("0")) + amount
+    return {"customer_id": next(iter(owners)) if len(owners) == 1 else None,
+            "spend_today": str(totals.get(account.currency, Decimal("0"))) if complete else None,
+            "balance": None, "threshold_amount": None, "total_spend": None,
+            "shared_account": True, "meta_error": None if complete else "Chưa đủ dữ liệu Campaign theo ngày."}
+
+
 def staff_get_ad_accounts(
     db: Session,
     context: ToolContext,
@@ -356,7 +388,7 @@ def staff_get_ad_accounts(
     if context.allowed_customer_ids is not None:
         if not context.allowed_customer_ids:
             return {"status": "restricted", "count": 0, "ad_accounts": [], "message": "Bạn chưa được phân công phụ trách khách hàng nào."}
-        query = query.where(SyncedAdAccount.customer_id.in_(context.allowed_customer_ids))
+        query = query.where(customer_account_filter(context.allowed_customer_ids))
 
     if status and status.strip():
         st_upper = status.strip().upper()
@@ -389,6 +421,7 @@ def staff_get_ad_accounts(
                 "balance": float(a.balance or 0.0),
                 "threshold_amount": float(a.threshold_amount or a.threshold or 0.0),
                 "total_spend": float(a.total_spend or 0.0),
+                **_allocated_asset_fields(db, a, context.allowed_customer_ids),
                 "timezone": a.timezone_name,
             }
             for a in accounts
@@ -514,7 +547,7 @@ def staff_audit_crm_anomalies(
 
         if not mismatch_ids:
             assigned_acts = db.scalars(
-                select(SyncedAdAccount.act_id).where(SyncedAdAccount.customer_id == cid)
+                select(SyncedAdAccount.act_id).where(customer_account_filter([cid]))
             ).all()
             mismatch_ids = [format_plain_account_id(a) for a in assigned_acts if format_plain_account_id(a)]
 

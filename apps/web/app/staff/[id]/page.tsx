@@ -50,6 +50,7 @@ type StaffDetail = {
     note: string | null;
     spend: string;
     service_fee: string;
+    meta_error?: string | null;
     commission_amount: string;
     live_accounts: number;
     die_accounts: number;
@@ -510,7 +511,7 @@ export default function StaffDetailPage() {
                       <span className="text-emerald-600 font-bold">{row.live_accounts} LIVE</span>
                       {row.die_accounts > 0 && <span className="text-rose-600"> · {row.die_accounts} DIE</span>}
                     </td>
-                    <td className="mono text-right tabular-nums">{fmtMoney(row.spend)}</td>
+                    <td className="mono text-right tabular-nums">{fmtMoney(row.spend)}{row.meta_error && <small className="block text-amber-700">{row.meta_error}</small>}</td>
                     <td className="mono text-right tabular-nums">{fmtMoney(row.service_fee)}</td>
                     <td className="tabular-nums">
                       <strong>{(Number(row.commission_rate) * 100).toFixed(2)}%</strong>

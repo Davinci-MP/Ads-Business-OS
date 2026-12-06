@@ -44,6 +44,12 @@ class ShareRequest(BaseModel):
 
 
 def execute(db, row, staff, *, revoke=False):
+    scope = resolve_staff_scope(db, staff)
+    if not scope["is_admin"] and not (revoke and service.can_revoke_locally(row)):
+        from app.models import AdAccount
+        ad = db.get(AdAccount, row.ad_account_id)
+        synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id == ad.meta_ad_account_id.removeprefix("act_"))) if ad else None
+        assert_shared_account_scope(synced, scope["customer_ids"])
     try:
         service.guard(service.request_target_ids(db, row))
         if row.status == "REVOKED" or (row.status in {"EXPIRED", "ASSIGNED"} and not revoke):
@@ -62,6 +68,12 @@ def execute(db, row, staff, *, revoke=False):
             row.status = "FAILED"
         db.commit()
         return row
+
+
+def assert_shared_account_scope(account, customer_ids):
+    from app.services.customer_campaign_spend import member_ids
+    if account and not member_ids(account).issubset(set(customer_ids)):
+        raise HTTPException(403, "TKQC chạy chung có khách ngoài phạm vi; cần Admin xử lý quyền Meta toàn tài khoản.")
 
 
 @router.post("")
@@ -84,6 +96,7 @@ def share(
         synced = db.scalar(select(SyncedAdAccount).where(SyncedAdAccount.act_id.in_([act_id, f"act_{act_id}"])))
         if not synced or synced.customer_id not in allowed_customers:
             raise HTTPException(403, "TKQC thuộc khách hàng ngoài phạm vi được phân công.")
+        assert_shared_account_scope(synced, allowed_customers)
         if payload.business_id not in {synced.bm_id, synced.owner_bm_id}:
             raise HTTPException(403, "BM nguồn nằm ngoài phạm vi được phân công.")
     try:

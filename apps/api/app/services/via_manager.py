@@ -2972,6 +2972,8 @@ def serialize_synced_ad_account(acc: SyncedAdAccount) -> dict[str, Any]:
         "via_uid": via_uid,
         "via_profile_name": via_name,
         "customer_id": customer_id,
+        "additional_customer_ids": [link.customer_id for link in acc.customer_links if link.active and link.customer_id != customer_id],
+        "additional_customers": [{"id": link.customer_id, "name": link.customer.name} for link in acc.customer_links if link.active and link.customer_id != customer_id],
         "customer_name": customer_name,
         "is_assigned": customer_id is not None,
         "service_fee_rate": str(acc.service_fee_rate) if acc.service_fee_rate is not None else None,
@@ -3338,7 +3340,8 @@ def get_ads_check_explorer_data(
 
     # 4. Lọc Khách hàng
     if customer_id is not None and customer_id > 0:
-        query = query.where(SyncedAdAccount.customer_id == customer_id)
+        from app.services.customer_campaign_spend import customer_account_filter
+        query = query.where(customer_account_filter([customer_id]))
 
     # 5. Lọc Phân công Khách hàng (ASSIGNED / UNASSIGNED)
     if assignment_status and assignment_status.upper().strip() != "ALL":
@@ -4789,12 +4792,12 @@ def sync_assigned_live_accounts_batch_insights(
     sync_at = vn_now(now)
     vn_today = target_date or sync_at.date()
     cutoff_30d = sync_at.astimezone(timezone.utc) - timedelta(days=30)
+    from app.services.customer_campaign_spend import customer_account_filter, uses_campaign_spend, store_campaign_spend, record_campaign_sync_error
+    active_ids = list(session.scalars(select(Customer.id).where(Customer.is_active.is_(True))))
     live_accounts = session.scalars(
         select(SyncedAdAccount)
-        .join(Customer, SyncedAdAccount.customer_id == Customer.id)
         .where(
-            SyncedAdAccount.customer_id.isnot(None),
-            Customer.is_active.is_(True),
+            customer_account_filter(active_ids),
             or_(
                 SyncedAdAccount.status_dot == "LIVE",
                 SyncedAdAccount.account_status == 1,
@@ -4835,7 +4838,23 @@ def sync_assigned_live_accounts_batch_insights(
 
     batch_data: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
+    campaign_updated_ids: set[int] = set()
     for tok, group_accs in accounts_by_token.items():
+        for account in group_accs:
+            if not uses_campaign_spend(session, account):
+                continue
+            if not hasattr(connector, "get_shared_account_campaign_data"):
+                errors.append(f"{account.act_id}: Connector chưa hỗ trợ chi tiêu Campaign theo ngày.")
+                continue
+            try:
+                start = min(vn_today.replace(day=1), vn_today - timedelta(days=1))
+                payload = connector.get_shared_account_campaign_data(account.act_id, start, vn_today, access_token=tok or None)
+                with session.begin_nested():
+                    store_campaign_spend(session, account, start, vn_today, payload, fetched_at=sync_at.astimezone(timezone.utc))
+                campaign_updated_ids.add(account.id)
+            except Exception as exc:
+                record_campaign_sync_error(session, account, start, vn_today, exc)
+                errors.append(f"{account.act_id}: Không đồng bộ được Campaign: {exc}")
         group_ids = [str(a.act_id).replace("act_", "").strip() for a in group_accs if a.act_id]
         if not group_ids:
             continue
@@ -4853,10 +4872,10 @@ def sync_assigned_live_accounts_batch_insights(
             batch_data.update(res_map)
 
     if not batch_data:
-        return {"updated": 0, "updated_count": 0, "failed_count": len(errors), "errors": errors[:20]}
+        return {"updated": len(campaign_updated_ids), "updated_count": len(campaign_updated_ids), "failed_count": len(errors), "errors": errors[:20]}
 
     vn_yesterday = vn_today - timedelta(days=1)
-    updated = 0
+    updated_ids = set(campaign_updated_ids)
     for acc in live_accounts:
         clean = str(acc.act_id).replace("act_", "").strip()
         row = batch_data.get(clean)
@@ -4915,11 +4934,11 @@ def sync_assigned_live_accounts_batch_insights(
                     t_val = float(billing_info["threshold_amount"])
                     acc.threshold = t_val
                     acc.threshold_amount = t_val
-        updated += 1
+        updated_ids.add(acc.id)
     session.flush()
     return {
-        "updated": updated,
-        "updated_count": updated,
+        "updated": len(updated_ids),
+        "updated_count": len(updated_ids),
         "failed_count": len(errors),
         "errors": errors[:20],
     }

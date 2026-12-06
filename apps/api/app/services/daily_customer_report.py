@@ -221,7 +221,22 @@ def build_customer_daily_report(
     month_balance_text = _fmt_vnd(month_balance_val) or auth_error_msg or "Chưa có số liệu"
     yesterday_spend_text = _extract_yesterday_spend(tab, yesterday_iso)
 
+    from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
+    shared = [a for a in accounts_for_customer(session, customer.id) if uses_campaign_spend(session, a)]
+    allocated = {}
+    for label, start, end in (("month", now_vn.date().replace(day=1), now_vn.date()),
+                              ("yesterday", yesterday_vn, yesterday_vn)):
+        totals = {}
+        complete = True
+        for account in shared:
+            split = customer_campaign_spend(session, account, customer.id, start, end)
+            complete &= split.complete and not split.unassigned
+            for code, amount in split.by_currency.items():
+                totals[code] = totals.get(code, Decimal("0")) + amount
+        allocated[label] = (" · ".join(f"{amount:,.2f} {code}" for code, amount in sorted(totals.items())) or "0") if complete else "Chưa đủ dữ liệu Campaign"
+
     return {
+        "shared_meta_spend": allocated if shared else None,
         "customer_id": customer.id,
         "customer_name": customer.name,
         "report_date": now_vn.date().isoformat(),
@@ -250,13 +265,16 @@ def format_customer_daily_report_html(data: dict[str, Any]) -> str:
         if sheet_url
         else "• 🔗 Link bảng sheet: Chưa gắn link bảng công khai"
     )
+    shared = data.get("shared_meta_spend")
+    meta_line = (f"\n• Chi tiêu Meta TKQC chạy chung (tháng): <b>{html.escape(shared['month'])}</b>"
+                 f"\n• Chi tiêu Meta TKQC chạy chung (ngày {safe_yest_date}): <b>{html.escape(shared['yesterday'])}</b>\n") if shared else ""
     return (
         f"📊 <b>BÁO CÁO NGÂN SÁCH HÀNG NGÀY ({safe_period})</b>\n\n"
         f"• 👤 Khách hàng: <b>{safe_name}</b>\n"
         f"• 💸 Chi tiêu tháng này: <b>{safe_month_spend}</b>\n"
         f"• 💰 Số dư tháng này: <b>{safe_month_balance}</b>\n"
         f"• 📅 Chi tiêu ngày {safe_yest_date}: <b>{safe_yest_spend}</b>\n"
-        f"{sheet_line}\n\n"
+        f"{sheet_line}\n{meta_line}\n"
         "<i>Số liệu cập nhật từ Google Sheet đối soát của bạn.</i>"
     )
 
