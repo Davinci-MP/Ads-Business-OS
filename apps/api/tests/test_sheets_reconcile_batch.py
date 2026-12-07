@@ -35,25 +35,31 @@ def post(w):
     return response.json()
 
 
-def test_month_batch_reads_metadata_once_per_workbook_and_each_tab_once(ctx, monkeypatch):
+def test_month_batch_reads_metadata_once_per_workbook_and_all_tabs_in_one_grid_request(ctx, monkeypatch):
     w = ctx
     a = customer(w, "ALPHA", gid=1)
     b = customer(w, "BETA", gid=2)
     alias = customer(w, "ALIAS", gid=1)
     other = customer(w, "GAMMA", book="OTHER_FILE_1234567890", gid=1)
-    calls = Counter()
+    calls = []  # (workbook, kind, ranges) — mọi request thật tới Google
     offset = [0]
 
     def get(url, *, params, **kwargs):
         book = url.rsplit("/", 1)[-1]
-        title = params.get("ranges")
-        calls[book, title] += 1
-        if not title:
+        items = list(params.items()) if isinstance(params, dict) else list(params)
+        ranges = tuple(value for key, value in items if key == "ranges")
+        if not ranges:
+            calls.append((book, "metadata", ()))
             titles = ["ALPHA T12", "BETA T12"] if book.startswith("TEAM") else ["GAMMA T12"]
             return httpx.Response(200, json={"sheets": [{"properties": {"sheetId": i + 1, "title": t}} for i, t in enumerate(titles)]})
-        value = (202 if "BETA" in title else 101 if "ALPHA" in title else 303) + offset[0]
-        return httpx.Response(200, json={"sheets": [{"properties": {"title": title}, "data": [{"rowData": [
-            {"values": [{"effectiveValue": {"numberValue": value}}]}]}]}]})
+        calls.append((book, "grid", ranges))
+
+        def sheet(title):
+            value = (202 if "BETA" in title else 101 if "ALPHA" in title else 303) + offset[0]
+            return {"properties": {"title": title}, "data": [{"rowData": [
+                {"values": [{"effectiveValue": {"numberValue": value}}]}]}]}
+
+        return httpx.Response(200, json={"sheets": [sheet(title) for title in ranges]})
 
     monkeypatch.setattr(sheets.httpx, "get", get)
     # Parsing is covered by Sheets report tests; retain the real connector/HTTP path here.
@@ -61,15 +67,20 @@ def test_month_batch_reads_metadata_once_per_workbook_and_each_tab_once(ctx, mon
         "sheet_id": meta["sheet_id"], "tab_source_totals": {"spend_vnd": {"value": str(detail["rows"][0][0])}},
     })
     assert post(w)["total_customers"] == 4
-    assert calls["TEAM_FILE_1234567890", None] == calls["OTHER_FILE_1234567890", None] == 1
-    details = {key: value for key, value in calls.items() if key[1]}
-    assert len(details) == 3 and set(details.values()) == {1}
+    # 2 workbook × (1 metadata + 1 request gộp mọi tab của workbook đó) = 4 request, không request đọc lẻ từng tab.
+    assert Counter((book, kind) for book, kind, _ in calls) == Counter({
+        ("TEAM_FILE_1234567890", "metadata"): 1, ("TEAM_FILE_1234567890", "grid"): 1,
+        ("OTHER_FILE_1234567890", "metadata"): 1, ("OTHER_FILE_1234567890", "grid"): 1,
+    })
+    grid = {book: set(ranges) for book, kind, ranges in calls if kind == "grid"}
+    assert grid == {"TEAM_FILE_1234567890": {"ALPHA T12", "BETA T12"}, "OTHER_FILE_1234567890": {"GAMMA T12"}}
     rows = {r["id"]: r for r in w.client.get(f"{BASE}?month=2026-12", headers=headers(w.owner)).json()}
     assert [rows[c.id]["sheet_spend_vnd"] for c in (a, b, alias, other)] == ["101", "202", "101", "303"]
 
     offset[0] = 1000
+    calls.clear()
     post(w)  # New run must fetch again rather than reuse stale values/errors.
-    assert set(calls.values()) == {2}
+    assert len(calls) == 4
     rows = {r["id"]: r for r in w.client.get(f"{BASE}?month=2026-12", headers=headers(w.owner)).json()}
     assert rows[a.id]["sheet_spend_vnd"] == "1101"
 
@@ -77,7 +88,7 @@ def test_month_batch_reads_metadata_once_per_workbook_and_each_tab_once(ctx, mon
 @pytest.mark.parametrize("status,reason,attempts", [
     (403, "thiếu quyền Service Account", 1),
     (404, "không tìm thấy file/tab Google Sheet", 1),
-    (429, "vượt giới hạn lượt đọc/quota", 3),
+    (429, "vượt giới hạn lượt đọc/quota", 6),  # 1 lần gọi + 5 lần thử lại, rồi dùng chung lỗi cho cả workbook
 ])
 def test_original_status_and_reason_reach_problems_and_saved_customer_error(ctx, monkeypatch, status, reason, attempts):
     w = ctx
@@ -106,11 +117,23 @@ def connector(**kwargs):
     return sheets.GoogleSheetsConnector(spreadsheet_id="fixture-workbook", access_token="fixture-google-bearer", use_mock=False, **kwargs)
 
 
-def test_429_retries_short_backoff_then_caches_only_success(monkeypatch):
-    statuses = iter([429, 429, 200])
-    calls, sleeps = [], []
+def fake_clock(monkeypatch):
+    """Đồng hồ giả: sleep chỉ tăng đồng hồ, nên kiểm tra chính xác tổng thời gian chờ mà không ngủ thật."""
+    clock, sleeps = [0.0], []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(sheets, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
     monkeypatch.setattr(sheets.random, "uniform", lambda *a: 0)
-    monkeypatch.setattr(sheets.time, "sleep", sleeps.append)
+    return clock, sleeps
+
+
+def test_429_retries_with_exponential_backoff_then_caches_only_success(monkeypatch):
+    statuses = iter([429, 429, 200])
+    calls = []
+    _, sleeps = fake_clock(monkeypatch)
 
     def get(*a, **kw):
         calls.append(1)
@@ -120,32 +143,50 @@ def test_429_retries_short_backoff_then_caches_only_success(monkeypatch):
     with sheets.sheets_read_batch():
         assert connector().list_sheets() == []
         assert connector().list_sheets() == []
-    assert len(calls) == 3 and sleeps == [0.5, 1.0]
+    assert len(calls) == 3 and sleeps == [2.0, 4.0]  # thành công mới được cache; lượt đọc thứ hai không gọi lại
 
 
-@pytest.mark.parametrize("header,expected_calls,expected_sleeps", [("1.5", 3, [1.5, 1.5]), ("60", 1, []), ("bad", 3, [0.5, 1.0])])
-def test_retry_after_is_honored_without_long_blocking(monkeypatch, header, expected_calls, expected_sleeps):
-    calls, sleeps = [], []
-    monkeypatch.setattr(sheets.random, "uniform", lambda *a: 0)
-    monkeypatch.setattr(sheets.time, "sleep", sleeps.append)
-    monkeypatch.setattr(sheets.httpx, "get", lambda *a, **kw: calls.append(1) or httpx.Response(429, headers={"Retry-After": header}, json={}))
+def test_429_gives_up_after_the_attempt_limit_with_the_original_error(monkeypatch):
+    calls = []
+    _, sleeps = fake_clock(monkeypatch)
+    monkeypatch.setattr(sheets.httpx, "get", lambda *a, **kw: calls.append(1) or httpx.Response(429, json={}))
     with pytest.raises(sheets.SheetsAPIError, match="429.*quota"):
         connector().list_sheets()
-    assert len(calls) == expected_calls and sleeps == expected_sleeps
+    assert len(calls) == 6 and sleeps == [2.0, 4.0, 8.0, 16.0, 20.0]  # 50s, vẫn trong ngân sách 75s
+
+
+@pytest.mark.parametrize("header,expected_sleeps", [("10", [10.0]), ("1.5", [2.0]), ("bad", [2.0])])
+def test_retry_after_is_honored_but_never_below_the_backoff(monkeypatch, header, expected_sleeps):
+    statuses, calls = iter([429, 200]), []
+    _, sleeps = fake_clock(monkeypatch)
+
+    def get(*a, **kw):
+        calls.append(1)
+        status = next(statuses)
+        return httpx.Response(status, headers={"Retry-After": header} if status == 429 else {}, json={"sheets": []})
+
+    monkeypatch.setattr(sheets.httpx, "get", get)
+    assert connector().list_sheets() == []
+    assert len(calls) == 2 and sleeps == expected_sleeps
+
+
+def test_long_retry_after_waits_once_then_stops_when_the_retry_budget_is_spent(monkeypatch):
+    calls = []
+    _, sleeps = fake_clock(monkeypatch)
+    monkeypatch.setattr(sheets.httpx, "get", lambda *a, **kw: calls.append(1) or httpx.Response(429, headers={"Retry-After": "60"}, json={}))
+    with pytest.raises(sheets.SheetsAPIError, match="429.*quota"):
+        connector().list_sheets()
+    # Ngân sách mặc định 75s: chờ trọn 60s theo Retry-After một lần, lần sau không đủ thời gian nên trả 429 gốc.
+    assert len(calls) == 2 and sleeps == [60.0]
 
 
 def test_deadline_keeps_the_original_429_and_does_not_sleep_past_budget(monkeypatch):
-    clock, sleeps, calls = [0.0], [], []
-
-    def sleep(seconds):
-        sleeps.append(seconds); clock[0] += seconds
-
-    monkeypatch.setattr(sheets, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
-    monkeypatch.setattr(sheets.random, "uniform", lambda *a: 0)
+    calls = []
+    _, sleeps = fake_clock(monkeypatch)
     monkeypatch.setattr(sheets.httpx, "get", lambda *a, **kw: calls.append(1) or httpx.Response(429, json={}))
     with pytest.raises(sheets.SheetsAPIError, match="429.*quota"):
-        connector(deadline=1.0).list_sheets()
-    assert len(calls) == 2 and sleeps == [0.5]
+        connector(deadline=3.0).list_sheets()
+    assert len(calls) == 2 and sleeps == [2.0]  # lần chờ 4s kế tiếp vượt deadline nên không ngủ
 
 
 @pytest.mark.parametrize("quota", [{"errors": [{"reason": "userRateLimitExceeded"}]}, {"status": "RESOURCE_EXHAUSTED"}])

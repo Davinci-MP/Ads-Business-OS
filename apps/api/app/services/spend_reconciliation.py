@@ -17,6 +17,7 @@ import os
 import re
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from types import SimpleNamespace
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -48,6 +49,7 @@ from app.services.customer_sheets import (
     extract_act_ids_from_cell,
     extract_c4_act_ids_from_tab,
     format_plain_account_id,
+    prefetch_direct_sheet_tabs,
     read_customer_direct_sheet_tab,
 )
 from app.services.sheet_report_store import latest_snapshot
@@ -366,7 +368,18 @@ def _meta_spend_for_accounts(
 
 def reconcile_customers_for_month(session: Session, customers: list[Customer], period: str) -> list[dict[str, Any]]:
     with sheets_read_batch():
+        # Gom theo workbook và nạp trước các tab cần đọc: ~1 request metadata + 1 request gộp nhiều tab
+        # cho mỗi file Sheet, thay vì 1 request/khách (quota Google Sheets ~60 lượt đọc/phút).
+        # Gộp cả Sheet khách lẫn Sheet Nội bộ trong MỘT lượt: tab cùng workbook đi chung một request.
+        internal_targets = [_internal_sheet_target(c) for c in customers if (c.internal_sheet_url or "").strip()]
+        prefetch_direct_sheet_tabs([*customers, *internal_targets], period=period)
         return [reconcile_customer_sheet_vs_meta(session, c.id, period=period, save_cache=True) for c in customers]
+
+
+def _internal_sheet_target(customer):
+    """Đích đọc Sheet Nội bộ; dùng chung cho nạp trước và đọc để hai bên luôn chọn cùng một tab."""
+    return SimpleNamespace(name=customer.name, public_sheet_url=customer.internal_sheet_url,
+                           sheet_url=None, sheet_tab_name=customer.internal_sheet_tab_name)
 
 
 def _read_reconciliation_tab(customer, period):
@@ -414,11 +427,8 @@ def reconcile_customer_sheet_vs_meta(
     internal_error = None
     internal_source = "none"
     if (cust.internal_sheet_url or "").strip():
-        from types import SimpleNamespace
-        internal_customer = SimpleNamespace(name=cust.name, public_sheet_url=cust.internal_sheet_url,
-            sheet_url=None, sheet_tab_name=cust.internal_sheet_tab_name)
         try:
-            internal_tab = _read_reconciliation_tab(internal_customer, target_period)
+            internal_tab = _read_reconciliation_tab(_internal_sheet_target(cust), target_period)
             internal_source = "internal_sheet_url"
         except Exception as exc:
             internal_error = str(exc)
