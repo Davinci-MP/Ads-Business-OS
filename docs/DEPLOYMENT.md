@@ -123,3 +123,31 @@ Turso/libSQL gây lỗi driver khó khắc phục trên Railway. Chuyển sang *
 5. Kiểm `https://<domain>/health` → `{"status":"ok"}`.
 
 > Không còn dùng `ADSOS_DATABASE_URL` kiểu Turso. Xóa biến Turso cũ (và revoke token Turso đã lộ).
+
+## 10. Tự host trên server Ubuntu (chọn 2026-12-11, D-095 — thay Railway + Vercel)
+
+Server `vextechsv` (`192.168.8.40`, chỉ IP nội bộ) → ra Internet qua **Cloudflare Tunnel** đã cài sẵn (`/etc/cloudflared/config.yml`):
+
+```
+api.vextech.vn → http://127.0.0.1:8000   (FastAPI + APScheduler + webhook Telegram)
+crm.vextech.vn → http://127.0.0.1:3100   (Next.js production)
+```
+
+Mã nguồn ở `/opt/vextech/ads-business-os`, cấu hình ở `infra/server/`:
+
+| File | Vai trò |
+|---|---|
+| `docker-compose.yml` | `postgres:18-alpine` + `api` + `web`, chỉ bind 127.0.0.1, `restart: unless-stopped` |
+| `.env` (chỉ trên server, chmod 600) | secret; mẫu ở `env.example` |
+| `docker-compose.dryrun.yml` | chạy thử: tắt scheduler, polling, keepalive, ghi Meta |
+| `deploy.sh` | deploy commit hiện tại từ máy dev: `infra/server/deploy.sh thang30401@192.168.8.40` |
+| `backup.sh` | pg_dump hằng ngày vào `/opt/vextech/backups/adsos`, giữ 14 ngày |
+
+**Deploy bản mới** (từ Git Bash trên máy dev, sau khi merge vào `main`): `git checkout main && git pull && infra/server/deploy.sh`.
+
+**Cài backup** (một lần, trên server): `crontab -e` rồi thêm
+`15 3 * * * /opt/vextech/ads-business-os/infra/server/backup.sh >> /opt/vextech/backups/adsos/backup.log 2>&1`.
+
+**Khôi phục từ backup:** `docker compose --env-file .env stop api web`, rồi trong container postgres `drop database adsos with (force)`, `create database adsos owner adsos`, `pg_restore -U adsos -d adsos --no-owner < bản.dump`, rồi `up -d`.
+
+**Quay lui về Railway:** đổi CNAME `api.vextech.vn` về domain Railway, redeploy service `Ads-Business-OS` trên Railway (dữ liệu Railway dừng ở thời điểm cắt chuyển), `crm.vextech.vn` về Vercel.
