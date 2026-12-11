@@ -1,0 +1,58 @@
+# Production tự host trên server Ubuntu (D-095): Postgres + API + Web.
+# Ra Internet qua Cloudflare Tunnel đã có trên server → chỉ bind 127.0.0.1, không mở cổng ra LAN.
+# Chạy trong thư mục này:  docker compose --env-file .env up -d --build
+name: adsos
+
+services:
+  postgres:
+    # Cùng major với Railway Postgres (18) để pg_restore bản dump không lỗi phiên bản.
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: adsos
+      POSTGRES_DB: adsos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Đặt POSTGRES_PASSWORD trong .env}
+    volumes:
+      # Postgres 18 lưu dữ liệu dưới /var/lib/postgresql/18/docker → mount thư mục cha.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adsos -d adsos"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ../../apps/api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ADSOS_DATABASE_URL: postgresql+psycopg://adsos:${POSTGRES_PASSWORD}@postgres:5432/adsos
+      PORT: "8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Đặt NEXT_PUBLIC_API_URL trong .env}
+    restart: unless-stopped
+    ports:
+      # 3000 trên host đã dùng cho shop-bot → web ra 3100.
+      - "127.0.0.1:3100:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

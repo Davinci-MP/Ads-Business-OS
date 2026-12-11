@@ -1,0 +1,22 @@
+# Build production cho server tự host (infra/server). Vercel không dùng file này.
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY . .
+# NEXT_PUBLIC_* được nhúng vào bundle lúc build → đổi domain API thì phải build lại.
+ARG NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
+RUN test -n "$NEXT_PUBLIC_API_URL" && npm run build
+
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000
+COPY --from=build /app/package.json /app/package-lock.json ./
+RUN npm ci --omit=dev --no-fund --no-audit && npm cache clean --force
+COPY --from=build /app/.next-build ./.next-build
+COPY --from=build /app/public ./public
+COPY --from=build /app/next.config.mjs ./
+USER node
+EXPOSE 3000
+CMD ["npx", "next", "start", "-p", "3000", "-H", "0.0.0.0"]
