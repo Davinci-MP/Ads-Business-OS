@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-12: Tối ưu server tự host
+
+| Mã | Quyết định |
+|---|---|
+| D-096 | VXNQR yêu cầu tối ưu server `vextechsv`. Đo thực tế: tải thấp (load 0,2; RAM dùng 1,5/7,2 GB; Postgres 48 MB, cache hit 99,98%; SSD), nên chỉ làm các chỉnh sửa an toàn, không đổi hành vi ứng dụng: (1) giới hạn log Docker mỗi container 10 MB x 5 file (mặc định json-file không giới hạn, sẽ đầy đĩa theo tháng); (2) giới hạn RAM container (api 1 GB, web 512 MB, postgres 1,5 GB) để không ảnh hưởng shop-bot và hệ điều hành; (3) Postgres: `shared_buffers=384MB`, `effective_cache_size=3GB`, `work_mem=8MB`, `maintenance_work_mem=128MB`, `random_page_cost=1.1` (SSD), `max_wal_size=2GB`; (4) web chạy thẳng `node .../next start` thay vì `npx` (bớt tiến trình, nhận SIGTERM đúng) và có healthcheck; (5) dọn build cache Docker cũ (~875 MB). Đã sao lưu DB trước khi deploy và kiểm tra `healthy`, `/health` ok, `crm` 200. Việc cần quyền root chưa làm, để VXNQR quyết: bật `ufw` (hiện tắt), `vm.swappiness=10`, tắt đăng nhập SSH bằng mật khẩu, gỡ `ssh.vextech.vn` khi đã dùng Tailscale ổn định. |
+
 ## Đã duyệt — 2026-12-11: Tự host toàn bộ trên server Ubuntu (thay Railway + Vercel)
 
 | Mã | Quyết định |

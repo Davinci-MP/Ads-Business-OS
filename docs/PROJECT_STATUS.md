@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-12 — Tối ưu server tự host (D-096)
+
+- Đã deploy: log Docker giới hạn, giới hạn RAM container, tinh chỉnh Postgres cho SSD/RAM 7 GB, web chạy thẳng `next start` + healthcheck, dọn build cache. Sau deploy: 3 container `healthy`, `/health` ok, `crm` 200; RAM dùng khoảng 1,3 GB.
+- Chưa làm (cần `sudo`, chờ quyết định): bật `ufw`, `vm.swappiness=10`, tắt SSH bằng mật khẩu, gỡ `ssh.vextech.vn` khỏi tunnel.
+
 ## Cập nhật 2026-12-11 — Chuyển production sang server Ubuntu tự host (D-095)
 
 - **Đang chạy:** `api.vextech.vn` và `crm.vextech.vn` phục vụ từ server `vextechsv` (`192.168.8.40`) qua Cloudflare Tunnel; Postgres 18 trong Docker. Backend Railway đã dừng (`railway down`), Postgres Railway và Vercel còn nguyên để quay lui.
