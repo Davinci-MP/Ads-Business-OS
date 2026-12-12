@@ -3,11 +3,35 @@
 # Chạy trong thư mục này:  docker compose --env-file .env up -d --build
 name: adsos
 
+# Giới hạn dung lượng log Docker (mặc định json-file KHÔNG giới hạn → đầy đĩa theo tháng).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     # Cùng major với Railway Postgres (18) để pg_restore bản dump không lỗi phiên bản.
     image: postgres:18-alpine
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 1536m
+    # DB nhỏ (~50 MB, cache hit 99.98%) trên SSD: tinh chỉnh vừa phải, chừa RAM cho shop-bot và hệ điều hành.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=384MB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - max_wal_size=2GB
     environment:
       POSTGRES_USER: adsos
       POSTGRES_DB: adsos
@@ -25,6 +49,8 @@ services:
     build:
       context: ../../apps/api
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 1g
     env_file: .env
     environment:
       ADSOS_DATABASE_URL: postgresql+psycopg://adsos:${POSTGRES_PASSWORD}@postgres:5432/adsos
@@ -48,6 +74,14 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Đặt NEXT_PUBLIC_API_URL trong .env}
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     ports:
       # 3000 trên host đã dùng cho shop-bot → web ra 3100.
       - "127.0.0.1:3100:3000"
