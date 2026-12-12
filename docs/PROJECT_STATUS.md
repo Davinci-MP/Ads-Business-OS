@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-11 — Chuyển production sang server Ubuntu tự host (D-095)
+
+- **Đang chạy:** `api.vextech.vn` và `crm.vextech.vn` phục vụ từ server `vextechsv` (`192.168.8.40`) qua Cloudflare Tunnel; Postgres 18 trong Docker. Backend Railway đã dừng (`railway down`), Postgres Railway và Vercel còn nguyên để quay lui.
+- **Dữ liệu:** dump cuối sau khi dừng Railway, checksum khớp, đối chiếu số dòng 83/83 bảng (36 khách, 3287 TKQC, 7 VIA, 191 Campaign, 1285 snapshot). Migration `x4c5d6e7f8a9`.
+- **Kiểm chứng:** `https://api.vextech.vn/health` ok (`connected: true`), `https://crm.vextech.vn/login` 200, `shop.vextech.vn` không bị ảnh hưởng; scheduler bật, Telegram chế độ webhook.
+- **Tồn đọng:** token bot Telegram hiện tại bị Telegram trả 401 (đã như vậy trên Railway — cần token mới từ BotFather rồi đặt lại webhook); `ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON` trong env chỉ là chuỗi 40 ký tự (cấu hình thật lấy từ DB); cần ngắt auto-deploy GitHub của Railway để merge vào `main` không bật lại backend cũ; cron backup cần cài bằng tay.
+
 ## Cập nhật 2026-12-06 — Gộp request đọc Google Sheets theo workbook + retry/pacing 429 + cache dashboard (D-094)
 
 - **Nguyên nhân thật (đọc code):** đối soát gọi `spreadsheets.get`+`includeGridData` riêng cho từng khách (không phải `values.get`); D-089 mới chỉ gom `list_sheets`. 34+ khách ⇒ ~35+ request/lượt, cộng cron/dashboard dùng chung quota Service Account ~60 lượt đọc/phút ⇒ 429.

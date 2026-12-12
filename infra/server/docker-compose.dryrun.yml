@@ -1,0 +1,14 @@
+# Chạy thử trên server TRƯỚC khi cắt chuyển (D-095): tắt mọi tác vụ nền để không tranh bot Telegram,
+# không gửi báo cáo/đồng bộ trùng với bản production đang chạy ở nơi khác.
+#   docker compose --env-file .env -f docker-compose.yml -f docker-compose.dryrun.yml up -d
+services:
+  api:
+    environment:
+      ADSOS_SCHEDULER_ENABLED: "0"
+      ADSOS_SHEETS_SCHEDULER_ENABLED: "0"
+      ADSOS_USDT_SCHEDULER_ENABLED: "0"
+      ADSOS_EXCHANGE_SCHEDULER_ENABLED: "0"
+      ADSOS_VIA_TOKEN_KEEPALIVE_ENABLED: "0"
+      ADSOS_VIA_ASSET_SYNC_ENABLED: "0"
+      TELEGRAM_POLLING_ENABLED: "0"
+      ADSOS_META_WRITES_ENABLED: "0"

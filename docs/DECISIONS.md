@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-11: Tự host toàn bộ trên server Ubuntu (thay Railway + Vercel)
+
+| Mã | Quyết định |
+|---|---|
+| D-095 | VXNQR yêu cầu đưa toàn bộ dự án lên server Ubuntu mới (`vextechsv`, IP LAN `192.168.8.40`, Ubuntu 26.04, 4 core/7 GB) và chuyển nguyên dữ liệu. Kiến trúc: Docker Compose `infra/server/docker-compose.yml` gồm `postgres:18-alpine` (cùng major với Railway Postgres 18.7 để `pg_restore` không lỗi phiên bản), `api` (Dockerfile sẵn có, chạy `alembic upgrade head` rồi uvicorn) và `web` (`apps/web/Dockerfile.prod`, `next build` + `next start`, nhúng `NEXT_PUBLIC_API_URL` lúc build). Mọi cổng chỉ bind `127.0.0.1` (API 8000, web 3100 vì 3000 đã thuộc shop-bot); ra Internet qua Cloudflare Tunnel đã có trên server (`api.vextech.vn`→8000, `crm.vextech.vn`→3100, DNS CNAME proxied tới tunnel) thay cho Caddy/NAT vì server chỉ có IP nội bộ. Secret nằm ở `infra/server/.env` (chmod 600, không commit) sao từ biến Railway, thêm `POSTGRES_PASSWORD` mới và `FRONTEND_URL`. Deploy bằng `infra/server/deploy.sh` (gửi `git archive` qua SSH, build tại server, không cần quyền GitHub trên server). `docker-compose.dryrun.yml` tắt mọi scheduler/polling/keepalive để chạy thử song song mà không tranh bot Telegram hay gửi trùng báo cáo. Cắt chuyển 2026-12-11: dừng backend Railway (`railway down`, deployment `80fa33b7` để khôi phục), dump cuối (sha256 khớp), restore và đối chiếu số dòng 83/83 bảng khớp, bật chế độ thật, đổi DNS. Backup: `infra/server/backup.sh` (pg_dump hằng ngày, giữ 14 ngày, kiểm tra bằng `pg_restore --list`). Railway Postgres và project Vercel giữ nguyên làm phương án quay lui. |
+
 ## Đã duyệt — 2026-12-06: Gộp request đọc Google Sheets theo workbook, retry/pacing 429, cache dashboard
 
 | Mã | Quyết định |
