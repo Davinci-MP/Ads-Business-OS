@@ -393,8 +393,7 @@ class TelegramBotAgent:
         update_id: Optional[str],
     ) -> Optional[dict[str, Any]]:
         """Xử lý tin nhắn trong Group của Team / Khách hàng (bill Leader & yêu cầu hỗ trợ lên Inbox)."""
-        from app.models.staff import StaffCustomerAssignment, StaffMember
-        from app.models.team import StaffTeamAssignment, Team
+        from app.models.team import Team
         from app.models.telegram import TopupSubmission
         from app.services.app_settings import is_telegram_role_permitted
         from app.services.teams import parse_partner_leader_ids
@@ -494,7 +493,7 @@ class TelegramBotAgent:
             session.commit()
             return {"status": "processed", "chat_id": chat_id, "submission_id": sub.id, "text": reply_msg}
 
-        # Yêu cầu hỗ trợ từ Group (không phải lệnh hệ thống /...) -> lưu lên Inbox /dashboard + forward Admin & NV phụ trách
+        # D-081/D-097: tin nhóm thường chỉ lưu Inbox, không tự gửi lại nội dung tới bất kỳ chat nào.
         if text and not text.startswith("/"):
             group_label = team.name if team is not None else (group_customer.name if group_customer is not None else cid_str)
             sender_name = from_user.get("first_name") or username
@@ -509,49 +508,6 @@ class TelegramBotAgent:
                     is_read=False,
                 )
             )
-            forward_msg = (
-                f"💬 <b>Yêu cầu mới từ Group {html.escape(group_label)}</b>\n"
-                f"• Người gửi: <b>{html.escape(sender_name)}</b> (@{html.escape(username)})\n"
-                f"• Nội dung: {html.escape(text)}"
-            )
-            targets: set[str] = set()
-            admin_cid = str(self.telegram.admin_chat_id or "").strip()
-            if admin_cid:
-                targets.add(admin_cid)
-            if team is not None:
-                staff_rows = session.scalars(
-                    select(StaffMember)
-                    .join(StaffTeamAssignment, StaffTeamAssignment.staff_id == StaffMember.id)
-                    .where(
-                        StaffTeamAssignment.team_id == team.id,
-                        StaffTeamAssignment.is_active.is_(True),
-                        StaffMember.status == "ACTIVE",
-                    )
-                ).all()
-                for st in staff_rows:
-                    if st.telegram_chat_id:
-                        targets.add(str(st.telegram_chat_id).strip())
-            if matched_cust is not None:
-                staff_cust_rows = session.scalars(
-                    select(StaffMember)
-                    .join(StaffCustomerAssignment, StaffCustomerAssignment.staff_id == StaffMember.id)
-                    .where(
-                        StaffCustomerAssignment.customer_id == matched_cust.id,
-                        StaffCustomerAssignment.is_active.is_(True),
-                        StaffMember.status == "ACTIVE",
-                    )
-                ).all()
-                for st in staff_cust_rows:
-                    if st.telegram_chat_id:
-                        targets.add(str(st.telegram_chat_id).strip())
-
-            for target_cid in targets:
-                if target_cid == cid_str:
-                    continue
-                try:
-                    self.telegram.send_message(target_cid, forward_msg)
-                except TelegramAPIError:
-                    pass
             session.commit()
             return {"status": "processed", "chat_id": chat_id, "inbox_saved": True}
 
@@ -1583,7 +1539,7 @@ class TelegramBotAgent:
 
         # Xử lý Group của Team / Khách hàng trước khi kiểm tra private customer:
         # 1) Leader Team gửi ảnh bill hoặc TXID TRC20 -> tạo TopupSubmission PENDING + forward Admin duyệt
-        # 2) Yêu cầu hỗ trợ trong Group -> đẩy lên Hộp thư /dashboard & forward Admin + Nhân viên phụ trách
+        # 2) Tin thường trong Group -> chỉ ghi Hộp thư /dashboard, không chuyển tiếp Telegram.
         if chat_type in ("group", "supergroup"):
             group_res = self._handle_group_message(
                 session=session,
