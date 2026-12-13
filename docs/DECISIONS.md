@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-13: Lịch sử hội thoại nhóm cho Copilot
+
+| Mã | Quyết định |
+|---|---|
+| D-098 | VXNQR yêu cầu ghi hội thoại nhóm đang theo dõi từ khách/nhân viên/Admin, lưu danh tính/vai trò và giờ gốc, chống trùng theo ID tin Telegram. Copilot Web và chat riêng đọc cả đã đọc/chưa đọc, gồm tin chưa gắn khách, lọc nhóm/khách/thời gian/từ khóa với giới hạn an toàn. Backend kiểm tra quyền Admin hoặc `resolve_staff_scope`; không lộ hội thoại nhóm/khách khác. Nhóm chung chỉ mở toàn bộ lịch sử khi Staff có quyền toàn bộ phạm vi nhóm; nhóm chỉ theo dõi chưa liên kết chỉ Admin đọc. Giữ D-081: lưu thụ động không sinh phản hồi/AI trong nhóm. |
+
 ## Đã duyệt — 2026-12-13: Tin nhắn nhóm chỉ ghi nhận thụ động (D-097)
 
 | Mã | Quyết định |

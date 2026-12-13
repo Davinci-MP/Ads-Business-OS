@@ -495,20 +495,7 @@ class TelegramBotAgent:
 
         # D-081/D-097: tin nhóm thường chỉ lưu Inbox, không tự gửi lại nội dung tới bất kỳ chat nào.
         if text and not text.startswith("/"):
-            group_label = team.name if team is not None else (group_customer.name if group_customer is not None else cid_str)
-            sender_name = from_user.get("first_name") or username
-            inbox_text = f"[Group {group_label}] {text}"
-            session.add(
-                TelegramMessage(
-                    chat_id=cid_str,
-                    username=from_user.get("username") or sender_name,
-                    customer_id=matched_cust.id if matched_cust else (group_customer.id if group_customer else None),
-                    direction="INBOUND",
-                    text=inbox_text,
-                    is_read=False,
-                )
-            )
-            session.commit()
+            # Ghi lịch sử đã chạy trước mọi handler; không tạo bản sao Inbox thứ hai.
             return {"status": "processed", "chat_id": chat_id, "inbox_saved": True}
 
         return None
@@ -1132,7 +1119,9 @@ class TelegramBotAgent:
 
     def _process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
         from app.services.telegram_group_watch import record_update
+        from app.services.telegram_group_history import record_group_message
 
+        record_group_message(session, update, self.telegram)
         record_update(session, update, self.telegram)  # nghe ngầm thành viên nhóm, không gửi gì
         if handle_group_event(session, update, self.telegram):  # bot vào/rời nhóm, nhóm đổi tên
             return {"status": "group_update"}

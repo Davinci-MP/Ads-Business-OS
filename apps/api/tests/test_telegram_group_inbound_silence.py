@@ -63,7 +63,7 @@ def test_normal_group_messages_never_echo_or_forward_for_any_sender(inbox, bindi
         assert rows == []
     else:
         assert len(rows) == 1 and rows[0].direction == "INBOUND"
-        expected_customer_id = ctx.customer.id if binding == "customer" else None
+        expected_customer_id = ctx.customer.id if binding == "customer" or sender == 888 else None
         assert rows[0].customer_id == expected_customer_id
         assert text in rows[0].text
 

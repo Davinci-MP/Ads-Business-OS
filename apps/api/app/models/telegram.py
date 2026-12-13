@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, ForeignKey, Numeric, String, Text, UniqueConstraint, false, true
+from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -68,6 +68,10 @@ class TelegramMessage(Base):
     """Hộp thư lưu tin nhắn văn bản 2 chiều giữa Khách hàng và Telegram Bot."""
 
     __tablename__ = "telegram_messages"
+    __table_args__ = (
+        Index("uq_telegram_message_identity", "chat_id", "telegram_message_id", unique=True),
+        Index("ix_telegram_group_history", "chat_id", "sent_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     chat_id: Mapped[str] = mapped_column(String(64), index=True)
@@ -77,6 +81,12 @@ class TelegramMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    sender_telegram_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    sender_display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    sender_role: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    telegram_message_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    edited_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class TopupSubmission(Base):
