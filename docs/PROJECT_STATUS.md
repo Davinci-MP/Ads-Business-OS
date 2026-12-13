@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-13 — Tắt chuyển tiếp tự động tin nhóm Telegram (D-097)
+
+- **Đã truy mã:** tại main `5ab2d5e`, `apps/api/app/services/telegram_bot.py:512` tạo bản sao “Yêu cầu mới từ Group”, dòng 552 gửi tới `admin_chat_id` và Telegram ID của nhân viên được gán Team/Customer. Chỉ loại trừ chính nhóm nguồn, không xác minh đích là chat riêng, nên cấu hình ID âm có thể làm bản sao đi sang nhóm khác. Nhánh này chạy trước chốt im lặng D-081. Webhook và polling đều gọi chung `TelegramBotAgent.process_update`; connector không tự thêm tiền tố hostname hay `received:`.
+- **Giới hạn kết luận:** không tìm thấy nơi tạo literal `vextechsv received:`/`received:` trong mã `apps/api` trước bản vá, kể cả 5 file được yêu cầu và lịch sử Git hiện có. Không quy chuỗi thực tế này cho bản sao có tiêu đề khác. Chưa xác định được tiến trình tạo chuỗi trên production: đọc server `vextechsv` đang cần xác thực Tailscale SSH của VXNQR.
+- **Bản vá:** bỏ toàn bộ gửi bản sao tin nhóm thường tới Telegram; vẫn ghi Inbox DB và quan sát thành viên thụ động. Giữ luồng Inbox chat riêng đã cấp quyền, lệnh hợp lệ, bill và share BM có quy trình riêng. Không thêm biến cấu hình hoặc sửa token/webhook production.
+- **Kiểm thử:** 27 case mới cho nhóm Team/Customer/chưa liên kết, group/supergroup, Admin/nhân viên/khách/người lạ, mention, tin sửa, 12 tin liên tiếp, nội dung chứa `received:` và webhook xác thực thật qua TestClient. Bộ tập trung **45 passed**; toàn bộ 22 file Telegram + Staff Telegram/dashboard liên quan **255 passed, 0 failed** (39,68 giây; 1 cảnh báo deprecation Starlette/httpx hiện có). Toàn bộ gửi tin đều dùng mock, không gửi ra Telegram thật. Không đổi web/schema, không chạy build web hoặc migration.
+- **Git:** nhánh `codex/telegram-silent-group-inbound`, PR mới để review; chưa merge/deploy production. Cần xác minh nguồn runtime trước khi kết luận đã chặn được chính chuỗi `vextechsv received:` trên server.
+
 ## Cập nhật 2026-12-12 — Tối ưu server tự host (D-096)
 
 - Đã deploy: log Docker giới hạn, giới hạn RAM container, tinh chỉnh Postgres cho SSD/RAM 7 GB, web chạy thẳng `next start` + healthcheck, dọn build cache. Sau deploy: 3 container `healthy`, `/health` ok, `crm` 200; RAM dùng khoảng 1,3 GB.
