@@ -6,7 +6,7 @@
 
 | Mã | Quyết định |
 |---|---|
-| D-097 | VXNQR yêu cầu nhóm im lặng với tin nhắn thường, không echo `received:` hoặc sao chép nguyên văn tin khách ra Telegram gây spam. Tắt chuyển tiếp tự động nội dung nhóm tới Admin/nhân viên, chỉ giữ Inbox DB và ghi nhận thành viên. Không thêm cấu hình tự bật; không đổi luồng tin riêng của khách đã được cấp quyền, lệnh hợp lệ, phiếu bill hoặc yêu cầu share BM có quy trình riêng. Đây là yêu cầu bổ sung cho D-081: ghi DB thụ động không được ngầm kích hoạt gửi Telegram. |
+| D-097 | VXNQR yêu cầu nhóm im lặng với tin nhắn thường, không echo `received:` hoặc sao chép nguyên văn tin khách ra Telegram gây spam. Tắt chuyển tiếp tự động nội dung nhóm tới Admin/nhân viên, chỉ giữ Inbox DB và ghi nhận thành viên. Không thêm cấu hình tự bật; không đổi luồng tin riêng của khách đã được cấp quyền, lệnh hợp lệ, phiếu bill hoặc yêu cầu share BM có quy trình riêng. Đây là yêu cầu bổ sung cho D-081: ghi DB thụ động không được ngầm kích hoạt gửi Telegram. Sau khi xác thực Tailscale SSH, VXNQR yêu cầu sửa nguồn runtime: vô hiệu hóa poller echo độc lập `/opt/telegram-bot` dùng cùng bot với CRM, giữ mặc định không chạy lại và khôi phục webhook CRM bằng secret hiện có. |
 
 ## Đã duyệt — 2026-12-12: Tối ưu server tự host
 

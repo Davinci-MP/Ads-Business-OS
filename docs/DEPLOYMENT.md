@@ -151,3 +151,18 @@ Mã nguồn ở `/opt/vextech/ads-business-os`, cấu hình ở `infra/server/`:
 **Khôi phục từ backup:** `docker compose --env-file .env stop api web`, rồi trong container postgres `drop database adsos with (force)`, `create database adsos owner adsos`, `pg_restore -U adsos -d adsos --no-owner < bản.dump`, rồi `up -d`.
 
 **Quay lui về Railway:** đổi CNAME `api.vextech.vn` về domain Railway, redeploy service `Ads-Business-OS` trên Railway (dữ liệu Railway dừng ở thời điểm cắt chuyển), `crm.vextech.vn` về Vercel.
+
+### Telegram: không chạy poller echo độc lập (D-097, 2026-12-13)
+
+Nguồn tin `vextechsv received: ...` là `/opt/telegram-bot/bot.py:58`, chạy trong container `vextech-telegram-bot`, ngoài repo CRM. Script gọi `getUpdates` rồi `sendMessage` về chính chat nguồn ở dòng 60, không lọc nhóm hay vai trò. Nó dùng cùng bot `adsos_manager_bot`; khi kiểm tra, webhook thật đang trống. Không chạy script này song song với handler CRM.
+
+Đã sao lưu source/Compose tại `/opt/vextech/backups/telegram-echo-retired-20261213T070744Z`, thay source bằng [retired-telegram-bot.py](../infra/server/retired-telegram-bot.py), đặt `restart: "no"` trong Compose ngoài repo và rebuild/recreate đúng container echo. Entrypoint thay thế không đọc credentials, không poll/gửi Telegram, chỉ thông báo rồi thoát 0. Bản này phải được giữ khi recreate; không khôi phục source echo cũ từ backup. API/web/Postgres không bị rebuild/restart trong thao tác này.
+
+Kiểm tra trạng thái mà không in env/secrets:
+
+```sh
+docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} restart={{.HostConfig.RestartPolicy.Name}}' vextech-telegram-bot
+# Kết quả: exited exit=0 restart=no
+```
+
+Webhook đã khôi phục tới `https://api.vextech.vn/api/v1/telegram/webhook` bằng token/secret đang lưu của CRM, giữ pending updates. Xác minh qua connector cấu hình từ DB: đúng URL, `pending_update_count=0`, không có `last_error_date`. Không đặt token trên dòng lệnh hoặc in response/config chứa secret. Smoke test HTTPX mặc định với payload `{}` (không message/update_id, không tạo nghiệp vụ/gửi tin) trả 403 khi thiếu secret và 200 khi có secret, cả localhost lẫn domain thật. Không dùng tin khách thật để thử echo.

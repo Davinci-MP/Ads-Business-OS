@@ -119,3 +119,19 @@ def test_signed_webhook_records_group_messages_without_sending_copies(inbox, mon
         client.close()
     assert ctx.connector.sent_messages == []
     assert len(ctx.db.scalars(select(TelegramMessage)).all()) == 3
+
+
+def test_retired_server_echo_poller_never_contacts_telegram(monkeypatch, capsys):
+    import runpy
+    from pathlib import Path
+    import urllib.request
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fixture-retired-bot-token")
+
+    def reject_request(*args, **kwargs):
+        pytest.fail("Retired echo poller must never poll or send Telegram messages")
+
+    monkeypatch.setattr(urllib.request, "urlopen", reject_request)
+    script = Path(__file__).resolve().parents[3] / "infra/server/retired-telegram-bot.py"
+    runpy.run_path(str(script), run_name="__main__")
+    assert "received:" not in capsys.readouterr().out
