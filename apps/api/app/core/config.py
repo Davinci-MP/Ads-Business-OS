@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     telegram_admin_chat_id: str = ""
     telegram_allowed_chat_ids: str = ""
     telegram_webhook_secret: str = ""
+    # D-099: báo Admin (chat riêng, không bao giờ vào nhóm) khi AI bóc được bill chờ duyệt. Mặc định tắt, chỉ đổi bằng env.
+    telegram_ai_bill_admin_notify: bool = False
     pingpong_webhook_public_key: str = ""
     # Hạn mức ngân sách ngày tối đa cho campaign tạo mới qua bot/pipeline (VND hoặc tương đương)
     meta_max_daily_budget: float = 50_000_000.0

@@ -2,6 +2,12 @@
 
 > Quy tắc: thay đổi quy tắc kinh doanh/đối soát phải được **chủ dự án phê duyệt rồi mới ghi vào đây**. Agent KHÔNG TỰ sửa mục đã duyệt, KHÔNG TỰ chuyển NEEDS_CONFIRMATION thành "đã duyệt".
 
+## Đã duyệt — 2026-12-14: Thu thập mọi nhóm và AI bóc bill chuyển tiền chờ duyệt
+
+| Mã | Quyết định |
+|---|---|
+| D-099 | VXNQR yêu cầu ghi thụ động tin nhắn, caption và media (`media_type`, `telegram_file_id`; không lưu byte, không lộ BOT_TOKEN) của MỌI nhóm bot thấy, kể cả nhóm chưa gắn Customer/Team (tự tạo `telegram_groups`, `customer_id` NULL; chỉ Admin đọc nhóm chưa gắn). Ảnh bill/tin báo chuyển khoản được xếp hàng `bill_scan_status=QUEUED` và AI Vision (Gemini) bóc ở tác vụ nền sau khi webhook đã trả 200: chỉ tạo `topup_submissions` `PENDING` (`source=AI_GROUP`; unique `(group_chat_id, telegram_message_id)`; cảnh báo trùng `transaction_ref`/TXID), không bao giờ tự cộng số dư. Admin duyệt trên Web `/telegram` tab 6 (sửa số/khách; trùng mã cần xác nhận) mới tạo `LedgerTransaction` DEPOSIT idempotent qua luồng prepaid sẵn có (Decimal ROUND_HALF_UP, audit); Staff nhận 403. Giữ D-081/D-097: không gửi gì vào nhóm; bot chỉ báo chat riêng Admin khi bật env `ADSOS_TELEGRAM_AI_BILL_ADMIN_NOTIFY`. Ghi sổ vẫn bị `prepaid.writable()` giới hạn `APP_ENV=local`; ngoài local, duyệt trả 409 và giữ PENDING (xem NEEDS_CONFIRMATION). |
+
 ## Đã duyệt — 2026-12-13: Lịch sử hội thoại nhóm cho Copilot
 
 | Mã | Quyết định |

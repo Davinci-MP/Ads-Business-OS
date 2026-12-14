@@ -20,7 +20,7 @@ def test_group_history_migration_roundtrip(tmp_path, backend):
     config = Config(str(api_dir / "alembic.ini"))
     config.set_main_option("script_location", str(api_dir / "alembic"))
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["y5d6e7f8a9b0"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["z6e7f8a9b0c1"]
     command.upgrade(config, "x4c5d6e7f8a9")
     engine = sa.create_engine(url)
     with engine.begin() as conn:

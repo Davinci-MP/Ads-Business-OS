@@ -40,10 +40,46 @@ def history_groups(db: Session) -> dict[str, dict[str, Any]]:
             if gid.startswith("-"):
                 group = groups.setdefault(gid, {"title": customer.name, "customer_ids": set(), "team_ids": set()})
                 group["customer_ids"].add(customer.id)
-    for row in db.scalars(select(TelegramGroup).where(TelegramGroup.is_active.is_(True))):
-        if row.group_chat_id in groups and row.title:
-            groups[row.group_chat_id]["title"] = row.title
+    # D-099: mọi nhóm bot đã thấy đều có lịch sử (kể cả chưa gắn Customer/Team); chỉ Admin đọc nhóm chưa gắn.
+    for row in db.scalars(select(TelegramGroup)):
+        gid = (row.group_chat_id or "").strip()
+        if not gid.startswith("-"):
+            continue
+        group = groups.setdefault(gid, {"title": row.title or gid, "customer_ids": set(), "team_ids": set()})
+        if row.is_active and row.title:
+            group["title"] = row.title
     return groups
+
+
+_MEDIA_KINDS = (("photo", "Ảnh"), ("video", "Video"), ("voice", "Tin nhắn thoại"),
+                ("document", "Tệp"), ("sticker", "Sticker"), ("audio", "Âm thanh"))
+
+
+def _media_info(message: dict[str, Any]) -> dict[str, Any]:
+    """media_type / telegram_file_id / mime của tin; is_image=True khi có thể đưa cho AI Vision."""
+    photo = message.get("photo")
+    if isinstance(photo, list) and photo and isinstance(photo[-1], dict):
+        return {"media_type": "photo", "file_id": photo[-1].get("file_id"), "mime": "image/jpeg", "is_image": True}
+    for kind, _label in _MEDIA_KINDS[1:]:
+        item = message.get(kind)
+        if isinstance(item, dict):
+            mime = str(item.get("mime_type") or "")[:64] or None
+            return {"media_type": kind, "file_id": item.get("file_id"), "mime": mime,
+                    "is_image": kind == "document" and bool(mime and mime.startswith("image/"))}
+    return {"media_type": None, "file_id": None, "mime": None, "is_image": False}
+
+
+def _ensure_group_row(db: Session, gid: str, title: str) -> None:
+    row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == gid))
+    if row is None:
+        try:
+            with db.begin_nested():
+                db.add(TelegramGroup(group_chat_id=gid, title=title[:255], is_active=True))
+                db.flush()
+        except IntegrityError:
+            pass  # webhook song song đã tạo
+    elif not row.title and title:
+        row.title = title[:255]
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -59,13 +95,19 @@ def record_group_message(db: Session, update: dict[str, Any], connector: Any) ->
     if chat.get("type") not in ("group", "supergroup"):
         return
     gid = str(chat.get("id") or "")
+    if not gid:
+        return
     group = history_groups(db).get(gid)
+    if group is None:  # D-099: nhóm lạ vẫn được ghi (chưa gắn Customer/Team, chỉ Admin đọc)
+        _ensure_group_row(db, gid, (chat.get("title") or "").strip() or gid)
+        group = history_groups(db).get(gid)
     if group is None:
         return
+    media = _media_info(message)
     text = (message.get("text") or message.get("caption") or "").strip()
+    caption_text = text
     if not text:
-        for kind, label in (("photo", "Ảnh"), ("video", "Video"), ("voice", "Tin nhắn thoại"),
-                            ("document", "Tệp"), ("sticker", "Sticker"), ("audio", "Âm thanh")):
+        for kind, label in _MEDIA_KINDS:
             if message.get(kind):
                 text = f"[{label}]"
                 break
@@ -118,10 +160,16 @@ def record_group_message(db: Session, update: dict[str, Any], connector: Any) ->
             ).values(text=f"[Group {group['title']}] {text}", edited_at=edited))
             db.commit()
         return
+    from app.services.telegram_bill_ai import looks_like_transfer_text
+
+    scan = (media["is_image"] and media["file_id"]) or (not media["media_type"] and looks_like_transfer_text(caption_text))
     row = TelegramMessage(chat_id=gid, customer_id=customer_id, direction="INBOUND", is_read=False,
                           text=f"[Group {group['title']}] {text}", username=(sender.get("username") or display)[:64],
                           sender_telegram_id=sender_id[:32] or None, sender_display_name=display[:255], sender_role=role,
-                          telegram_message_id=mid, sent_at=_timestamp(message.get("date")), edited_at=edited)
+                          telegram_message_id=mid, sent_at=_timestamp(message.get("date")), edited_at=edited,
+                          group_title=group["title"][:255], sender_username=(sender.get("username") or None),
+                          media_type=media["media_type"], telegram_file_id=media["file_id"], media_mime=media["mime"],
+                          bill_scan_status="QUEUED" if scan and mid is not None else None)
     try:
         with db.begin_nested():
             db.add(row)
@@ -136,6 +184,19 @@ def record_group_message(db: Session, update: dict[str, Any], connector: Any) ->
                 or_(TelegramMessage.edited_at.is_(None), TelegramMessage.edited_at < edited),
             ).values(text=f"[Group {group['title']}] {text}", edited_at=edited))
     db.commit()
+
+
+def queued_bill_scan_ids(db: Session, update: dict[str, Any]) -> list[int]:
+    """ID dòng lịch sử vừa ghi từ update này và đang chờ AI bóc bill (rỗng nếu không có)."""
+    message = update.get("message") or {}
+    mid = message.get("message_id")
+    chat = message.get("chat") or {}
+    if chat.get("type") not in ("group", "supergroup") or not isinstance(mid, int) or isinstance(mid, bool):
+        return []
+    db.rollback()
+    return list(db.scalars(select(TelegramMessage.id).where(
+        TelegramMessage.chat_id == str(chat.get("id")), TelegramMessage.telegram_message_id == mid,
+        TelegramMessage.bill_scan_status == "QUEUED")))
 
 
 def _reader_scope(db: Session, context: Any) -> dict[str, Any] | None:
@@ -232,7 +293,8 @@ def read_group_history(db: Session, context: Any, group_chat_id: str | None = No
                       "telegram_message_id": msg.telegram_message_id, "sent_at": msg.sent_at.isoformat() if msg.sent_at else None,
                       "recorded_at": msg.created_at.isoformat(), "time_source": "telegram" if msg.sent_at else "recorded",
                       "edited_at": msg.edited_at.isoformat() if msg.edited_at else None,
-                      "direction": msg.direction, "is_read": msg.is_read, "text": msg.text,
+                      "sender_username": msg.sender_username, "media_type": msg.media_type,
+                      "has_media": bool(msg.media_type), "direction": msg.direction, "is_read": msg.is_read, "text": msg.text,
                       "line": f"[{stamp.astimezone(VN_TZ).isoformat()}] {sender}: {msg.text}"})
     return {"status": "success", "count": len(items), "messages": items, "timezone": "Asia/Ho_Chi_Minh",
             "has_more": has_more, "next_offset": offset + limit if has_more else None,
