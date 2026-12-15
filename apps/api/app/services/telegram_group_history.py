@@ -69,6 +69,24 @@ def _media_info(message: dict[str, Any]) -> dict[str, Any]:
     return {"media_type": None, "file_id": None, "mime": None, "is_image": False}
 
 
+def _reply_info(message: dict[str, Any]) -> dict[str, Any]:
+    """Tin được reply (D-101). Thiếu/không hợp lệ thì toàn None; văn bản bị cắt để giới hạn kích thước."""
+    reply = message.get("reply_to_message")
+    if not isinstance(reply, dict):
+        return {"id": None, "text": None, "name": None, "sender_id": None}
+    rid = reply.get("message_id")
+    text = (reply.get("text") or reply.get("caption") or "").strip()
+    if not text:
+        text = next((f"[{label}]" for kind, label in _MEDIA_KINDS if reply.get(kind)), "")
+    sender = reply.get("from") or {}
+    chat = reply.get("sender_chat") or {}
+    name = (chat.get("title") or " ".join(filter(None, [sender.get("first_name"), sender.get("last_name")]))
+            or ("@" + sender["username"] if sender.get("username") else ""))
+    return {"id": rid if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0 else None,
+            "text": text[:1000] or None, "name": name[:255] or None,
+            "sender_id": (str(sender["id"])[:32] if sender.get("id") is not None and not chat else None)}
+
+
 def _ensure_group_row(db: Session, gid: str, title: str) -> None:
     row = db.scalar(select(TelegramGroup).where(TelegramGroup.group_chat_id == gid))
     if row is None:
@@ -162,6 +180,7 @@ def record_group_message(db: Session, update: dict[str, Any], connector: Any) ->
         return
     from app.services.telegram_bill_ai import looks_like_transfer_text
 
+    reply = _reply_info(message)
     scan = (media["is_image"] and media["file_id"]) or (not media["media_type"] and looks_like_transfer_text(caption_text))
     row = TelegramMessage(chat_id=gid, customer_id=customer_id, direction="INBOUND", is_read=False,
                           text=f"[Group {group['title']}] {text}", username=(sender.get("username") or display)[:64],
@@ -169,7 +188,9 @@ def record_group_message(db: Session, update: dict[str, Any], connector: Any) ->
                           telegram_message_id=mid, sent_at=_timestamp(message.get("date")), edited_at=edited,
                           group_title=group["title"][:255], sender_username=(sender.get("username") or None),
                           media_type=media["media_type"], telegram_file_id=media["file_id"], media_mime=media["mime"],
-                          bill_scan_status="QUEUED" if scan and mid is not None else None)
+                          bill_scan_status="QUEUED" if scan and mid is not None else None,
+                          reply_to_message_id=reply["id"], reply_to_text=reply["text"],
+                          reply_to_sender_name=reply["name"], reply_to_sender_telegram_id=reply["sender_id"])
     try:
         with db.begin_nested():
             db.add(row)
@@ -294,7 +315,8 @@ def read_group_history(db: Session, context: Any, group_chat_id: str | None = No
                       "recorded_at": msg.created_at.isoformat(), "time_source": "telegram" if msg.sent_at else "recorded",
                       "edited_at": msg.edited_at.isoformat() if msg.edited_at else None,
                       "sender_username": msg.sender_username, "media_type": msg.media_type,
-                      "has_media": bool(msg.media_type), "direction": msg.direction, "is_read": msg.is_read, "text": msg.text,
+                      "has_media": bool(msg.media_type), "reply_to_message_id": msg.reply_to_message_id,
+                      "reply_to_text": msg.reply_to_text, "reply_to_sender_name": msg.reply_to_sender_name, "direction": msg.direction, "is_read": msg.is_read, "text": msg.text,
                       "line": f"[{stamp.astimezone(VN_TZ).isoformat()}] {sender}: {msg.text}"})
     return {"status": "success", "count": len(items), "messages": items, "timezone": "Asia/Ho_Chi_Minh",
             "has_more": has_more, "next_offset": offset + limit if has_more else None,

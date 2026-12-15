@@ -28,3 +28,27 @@ test("confidenceLabel", () => {
   assert.match(confidenceLabel("0.2"), /Thấp/);
   assert.equal(confidenceLabel(null), "Không rõ");
 });
+
+import { initialCustomerId, orderCustomers, suggestionBadge } from "../lib/group-bill.mjs";
+
+test("suggestionBadge: low hoặc chưa có khách đều là Chưa rõ", () => {
+  assert.deepEqual(suggestionBadge(5, "high"), { label: "Cao", tone: "high" });
+  assert.equal(suggestionBadge(5, "medium").label, "Trung bình");
+  assert.equal(suggestionBadge(5, "low").label, "Chưa rõ");
+  assert.equal(suggestionBadge(null, "high").label, "Chưa rõ");
+  assert.equal(suggestionBadge(5, undefined).label, "Chưa rõ");
+});
+
+test("initialCustomerId điền sẵn gợi ý nhưng ưu tiên khách đã xác định", () => {
+  assert.equal(initialCustomerId({ customer_id: null, suggested_customer_id: 9 }), "9");
+  assert.equal(initialCustomerId({ customer_id: 3, suggested_customer_id: 9 }), "3");
+  assert.equal(initialCustomerId({ customer_id: null, suggested_customer_id: null }), "");
+});
+
+test("orderCustomers xếp khách cùng Team lên đầu", () => {
+  const all = [{ id: 1, name: "Zed" }, { id: 2, name: "Ánh" }, { id: 3, name: "Bình" }, { id: 4, name: "An" }];
+  const { inScope, rest } = orderCustomers(all, [1, 3]);
+  assert.deepEqual(inScope.map((c) => c.id), [3, 1]);
+  assert.deepEqual(rest.map((c) => c.id), [4, 2]);
+  assert.deepEqual(orderCustomers(all, undefined).inScope, []);
+});

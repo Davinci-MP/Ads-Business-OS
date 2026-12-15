@@ -1016,6 +1016,7 @@ def list_topup_submissions(
         for t in (db.scalars(select(Team).where(Team.id.in_(team_ids))).all() if team_ids else [])
     }
     group_ids = {r.group_chat_id for r in rows if r.group_chat_id}
+    extra = bill_ai.list_context(db, rows)
     group_titles = {
         g.group_chat_id: g.title
         for g in (db.scalars(select(TelegramGroup).where(TelegramGroup.group_chat_id.in_(group_ids))).all() if group_ids else [])
@@ -1052,6 +1053,11 @@ def list_topup_submissions(
             "ledger_transaction_id": r.ledger_transaction_id,
             "has_image": bool(r.telegram_file_id),
             "group_title": group_titles.get(r.group_chat_id) if r.group_chat_id else None,
+            "suggested_customer_id": r.suggested_customer_id,
+            "suggested_confidence": r.suggested_confidence,
+            "match_reason": r.match_reason,
+            "sender_display_name": r.sender_display_name,
+            **extra.get(r.id, {}),
         }
         for r in rows
     ]

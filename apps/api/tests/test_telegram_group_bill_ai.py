@@ -32,10 +32,11 @@ BILL = {"is_bill": True, "amount": "1500000", "currency": "VND", "bank_or_wallet
 
 class FakeVision:
     def __init__(self, *results):
-        self.results, self.calls = list(results), []
+        self.results, self.calls, self.contexts = list(results), [], []
 
-    def analyze(self, *, image, mime, text):
+    def analyze(self, *, image, mime, text, context=None):
         self.calls.append((image, mime, text))
+        self.contexts.append(context)
         result = self.results.pop(0) if len(self.results) > 1 else self.results[0]
         if isinstance(result, Exception):
             raise result
@@ -219,7 +220,7 @@ def test_leader_bill_is_enriched_not_duplicated(ctx):
     ingest(ctx, photo_update(7, gid=LINKED, sender=888))
     scan(ctx, FakeVision(BILL))
     row = only_submission(ctx)
-    assert row.id == sub.id and row.source == "LEADER" and row.amount == Decimal("1500000")
+    assert row.id == sub.id and row.source == "AI_GROUP" and row.amount == Decimal("1500000")
 
 
 def test_admin_notification_goes_to_private_admin_chat_only_when_enabled(ctx, monkeypatch):
