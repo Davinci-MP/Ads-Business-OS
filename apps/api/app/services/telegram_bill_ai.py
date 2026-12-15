@@ -13,7 +13,7 @@ import html
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Optional, Protocol
@@ -27,6 +27,7 @@ from app.connectors.telegram import TelegramAPIError, TelegramBotConnector
 from app.core.config import settings
 from app.models.customer import Customer, utcnow
 from app.models.finance import AuditLog
+from app.models.staff import StaffCustomerAssignment, StaffMember
 from app.models.team import Team
 from app.models.telegram import TelegramMessage, TopupSubmission
 
@@ -50,8 +51,14 @@ PROMPT = (
     '"transaction_ref": string|null, "transfer_content": string|null, "confidence": number 0..1, "summary": string}. '
     "is_bill=true CHỈ khi là biên lai/bill/ảnh chụp xác nhận chuyển tiền (ngân hàng, ví, TXID USDT) rõ ràng; ảnh báo lỗi, meme, "
     "ảnh chat, ảnh quảng cáo, ảnh tài khoản/dashboard đều là false. amount là số thập phân thuần, dấu '.' phân cách thập phân, "
-    "KHÔNG có dấu phân cách hàng nghìn, KHÔNG ký hiệu tiền tệ (vd 1500000 hoặc 250.5). Không chắc chắn thì để null, không đoán."
+    "KHÔNG có dấu phân cách hàng nghìn, KHÔNG ký hiệu tiền tệ (vd 1500000 hoặc 250.5). Không chắc chắn thì để null, không đoán. "
+    "Một nhóm có 3-4 Trưởng phòng chuyển tiền thay nhiều nhân viên cho nhiều khách khác nhau, nên người gửi KHÔNG xác định khách. "
+    "Nếu có mục DANH SÁCH KHÁCH, hãy đối chiếu theo thứ tự ưu tiên: nội dung chuyển khoản trên bill, caption, tin được reply, "
+    "các tin gần đó. Thêm vào JSON: suggested_customer_id (số ID CHỈ lấy từ danh sách, hoặc null nếu không có căn cứ rõ ràng), "
+    'suggested_confidence ("high"|"medium"|"low"), match_reason (một câu tiếng Việt nêu căn cứ, vd "Reply tin nhắn của @nv nhắc khách MESSI"). '
+    "Không đoán theo người gửi; mơ hồ giữa nhiều khách thì suggested_customer_id=null."
 )
+CONTEXT_LIMITS = {"nearby": 5, "customers": 300, "window_seconds": 120}
 
 
 class BillVisionError(Exception):
@@ -59,7 +66,8 @@ class BillVisionError(Exception):
 
 
 class BillVision(Protocol):
-    def analyze(self, *, image: Optional[bytes], mime: Optional[str], text: str) -> dict[str, Any]: ...
+    def analyze(self, *, image: Optional[bytes], mime: Optional[str], text: str,
+                context: Optional[dict[str, Any]] = None) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,9 @@ class BillExtraction:
     transfer_content: Optional[str]
     confidence: Decimal
     summary: str
+    suggested_customer_id: Optional[int] = None
+    suggested_confidence: Optional[str] = None
+    match_reason: Optional[str] = None
 
 
 class BillError(Exception):
@@ -130,7 +141,14 @@ def parse_bill_result(raw: Any) -> Optional[BillExtraction]:
         confidence = min(max(Decimal(str(raw.get("confidence"))), Decimal("0")), Decimal("1")).quantize(Decimal("0.0001"))
     except (InvalidOperation, ValueError, TypeError):
         confidence = Decimal("0")
+    raw_id = raw.get("suggested_customer_id")
+    suggested = int(raw_id) if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0 else (
+        int(raw_id) if isinstance(raw_id, str) and raw_id.strip().isdigit() and int(raw_id) > 0 else None)
+    level = str(raw.get("suggested_confidence") or "").strip().lower()
     return BillExtraction(
+        suggested_customer_id=suggested,
+        suggested_confidence=(level if level in ("high", "medium", "low") else "low") if suggested else None,
+        match_reason=_clean(raw.get("match_reason"), 500) if suggested else None,
         amount=amount, currency=currency if amount is not None else (currency or None),
         bank_or_wallet=_clean(raw.get("bank_or_wallet"), 128), transaction_ref=normalize_ref(raw.get("transaction_ref")),
         transfer_content=_clean(raw.get("transfer_content"), 1000), confidence=confidence,
@@ -149,6 +167,96 @@ def sniff_image_mime(data: bytes) -> Optional[str]:
     return None
 
 
+# ------------------------------------------------------------------ ngữ cảnh nhóm (D-101)
+
+def _line(value: Any, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def render_context(context: Optional[dict[str, Any]]) -> str:
+    """Chuỗi ngữ cảnh cho prompt. Mọi nội dung là dữ liệu không đáng tin."""
+    if not context:
+        return ""
+    lines: list[str] = []
+    reply = context.get("reply")
+    if reply:
+        lines.append(f"\nTIN ĐƯỢC REPLY (của {_line(reply.get('sender'), 80) or 'không rõ'}): {_line(reply.get('text'), 600)}")
+    nearby = context.get("nearby") or []
+    if nearby:
+        lines.append("\nTIN GẦN ĐÓ TRONG NHÓM (±2 phút):")
+        lines += [f"- {_line(m.get('sender'), 60)}: {_line(m.get('text'), 300)}" for m in nearby]
+    customers = context.get("customers") or []
+    if customers:
+        lines.append("\nDANH SÁCH KHÁCH (ID | tên | nhân viên phụ trách):")
+        lines += [f"- #{c['id']} | {_line(c.get('name'), 80)} | {_line(c.get('staff'), 80) or '-'}" for c in customers]
+    return "\n".join(lines)
+
+
+def build_context(db: Session, msg: TelegramMessage) -> dict[str, Any]:
+    """Caption, tin được reply, tối đa 5 tin ±2 phút cùng nhóm và danh sách khách thuộc phạm vi nhóm."""
+    from app.services.telegram_group_history import history_groups
+
+    moment = msg.sent_at or msg.created_at
+    context: dict[str, Any] = {"caption": _caption_of(msg) or None, "reply": None, "nearby": [], "customers": []}
+    if msg.reply_to_text or msg.reply_to_message_id:
+        context["reply"] = {"sender": msg.reply_to_sender_name, "text": msg.reply_to_text or ""}
+    if moment is not None:
+        from sqlalchemy import func
+
+        stamp = func.coalesce(TelegramMessage.sent_at, TelegramMessage.created_at)
+        low, high = moment - timedelta(seconds=CONTEXT_LIMITS["window_seconds"]), moment + timedelta(seconds=CONTEXT_LIMITS["window_seconds"])
+        rows = db.scalars(select(TelegramMessage).where(
+            TelegramMessage.chat_id == msg.chat_id, TelegramMessage.id != msg.id, stamp >= low, stamp <= high,
+            TelegramMessage.direction == "INBOUND")).all()
+        rows = sorted(rows, key=lambda m: abs(((m.sent_at or m.created_at) - moment).total_seconds()))[:CONTEXT_LIMITS["nearby"]]
+        prefix = f"[Group {msg.group_title}] " if msg.group_title else ""
+        context["nearby"] = [{"sender": m.sender_display_name or m.username,
+                              "text": (m.text[len(prefix):] if prefix and m.text.startswith(prefix) else m.text)}
+                             for m in sorted(rows, key=lambda m: (m.sent_at or m.created_at, m.id))]
+    scope = (history_groups(db).get(msg.chat_id) or {}).get("customer_ids") or set()
+    stmt = select(Customer).where(Customer.is_active.is_(True))
+    if scope:
+        stmt = stmt.where(Customer.id.in_(scope))
+    customers = list(db.scalars(stmt.order_by(Customer.name).limit(CONTEXT_LIMITS["customers"])))
+    staff_by_customer: dict[int, list[str]] = {}
+    ids = [c.id for c in customers]
+    if ids:
+        for cust_id, name in db.execute(
+                select(StaffCustomerAssignment.customer_id, StaffMember.name)
+                .join(StaffMember, StaffMember.id == StaffCustomerAssignment.staff_id)
+                .where(StaffCustomerAssignment.customer_id.in_(ids), StaffCustomerAssignment.is_active.is_(True),
+                       StaffMember.status == "ACTIVE")):
+            staff_by_customer.setdefault(cust_id, []).append(name)
+    context["customers"] = [{"id": c.id, "name": c.name, "staff": ", ".join(staff_by_customer.get(c.id, []))} for c in customers]
+    context["scoped"] = bool(scope)
+    return context
+
+
+def _norm(value: str) -> str:
+    from app.services.telegram_group_watch import _normalize
+
+    return f" {_normalize(value)} "
+
+
+def vet_suggestion(found: BillExtraction, context: dict[str, Any]) -> BillExtraction:
+    """AI không được tin tuyệt đối: ID phải nằm trong danh sách; tên khách không xuất hiện ở bất kỳ nguồn văn bản
+    nào (caption, nội dung CK, tin reply, tin gần đó) thì hạ xuống low để Admin kiểm tra kỹ."""
+    if found.suggested_customer_id is None:
+        return found
+    by_id = {c["id"]: c for c in context.get("customers") or []}
+    chosen = by_id.get(found.suggested_customer_id)
+    if chosen is None:
+        return replace(found, suggested_customer_id=None, suggested_confidence=None, match_reason=None)
+    corpus = _norm(" ".join(filter(None, [
+        context.get("caption"), found.transfer_content, (context.get("reply") or {}).get("text"),
+        *[m.get("text") or "" for m in context.get("nearby") or []]])))
+    name = _norm(chosen["name"])
+    if len(name.strip()) >= 2 and name not in corpus:
+        reason = f"{found.match_reason or 'AI gợi ý'} (tên khách không xuất hiện trong ngữ cảnh: kiểm tra kỹ)"
+        return replace(found, suggested_confidence="low", match_reason=reason[:500])
+    return found
+
+
 # ------------------------------------------------------------------ Gemini Vision
 
 class GeminiBillVision:
@@ -157,8 +265,10 @@ class GeminiBillVision:
     def __init__(self, api_key: str, model: str, timeout: float = 60.0) -> None:
         self._api_key, self.model, self.timeout = api_key.strip(), model.strip(), timeout
 
-    def analyze(self, *, image: Optional[bytes], mime: Optional[str], text: str) -> dict[str, Any]:
-        parts: list[dict[str, Any]] = [{"text": f"{PROMPT}\n\nCaption/tin nhắn (dữ liệu không đáng tin): {text[:1500] or '(trống)'}"}]
+    def analyze(self, *, image: Optional[bytes], mime: Optional[str], text: str,
+                context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        parts: list[dict[str, Any]] = [{"text": f"{PROMPT}\n\nCaption/tin nhắn (dữ liệu không đáng tin): {text[:1500] or '(trống)'}"
+                                                f"{render_context(context)}"}]
         if image is not None:
             parts.append({"inline_data": {"mime_type": mime or "image/jpeg", "data": base64.b64encode(image).decode()}})
         payload = {"contents": [{"role": "user", "parts": parts}],
@@ -246,19 +356,26 @@ def _persist(db: Session, msg: TelegramMessage, found: BillExtraction) -> tuple[
     txid = txid_match.group(1) if txid_match else None
     fields = dict(amount=found.amount, currency=found.currency, ai_amount=found.amount, ai_currency=found.currency,
                   bank_or_wallet=found.bank_or_wallet, transaction_ref=found.transaction_ref,
-                  transfer_content=found.transfer_content, ai_confidence=found.confidence, ai_summary=found.summary)
+                  transfer_content=found.transfer_content, ai_confidence=found.confidence, ai_summary=found.summary,
+                  suggested_customer_id=found.suggested_customer_id, suggested_confidence=found.suggested_confidence,
+                  match_reason=found.match_reason)
     if existing is not None:
         if existing.status == "PENDING" and existing.ai_confidence is None:
             for key, value in fields.items():
                 setattr(existing, key, value)
             existing.duplicate_warning = _duplicate_warning(db, existing.id, found.transaction_ref, existing.txid or txid)
+            # Phiếu Leader cũ (đã có đường duyệt không ghi sổ) được AI làm giàu thì chuyển sang đường duyệt Web có ghi sổ + audit.
+            existing.source = "AI_GROUP"
+            existing.sender_display_name = existing.sender_display_name or msg.sender_display_name
+            db.add(AuditLog(actor="telegram_bill_ai", action="TOPUP_BILL_AI_ENRICHED", entity_type="topup_submission",
+                            entity_id=str(existing.id), detail={"previous_source": "LEADER", "confidence": str(found.confidence)}))
             return existing, False
         return existing, False
     team = db.scalar(select(Team).where(Team.group_chat_id == msg.chat_id, Team.is_active.is_(True)).limit(1))
     sub = TopupSubmission(
         source="AI_GROUP", status="PENDING", team_id=team.id if team else None, customer_id=msg.customer_id,
         group_chat_id=msg.chat_id, telegram_message_id=msg.telegram_message_id, sender_user_id=msg.sender_telegram_id,
-        sender_username=msg.sender_username or msg.sender_display_name, caption=_caption_of(msg) or None,
+        sender_username=msg.sender_username or msg.sender_display_name, sender_display_name=msg.sender_display_name, caption=_caption_of(msg) or None,
         telegram_file_id=msg.telegram_file_id, txid=txid, duplicate_warning=_duplicate_warning(db, None, found.transaction_ref, txid),
         **fields)
     try:
@@ -289,14 +406,16 @@ def scan_message(db: Session, msg: TelegramMessage, connector: TelegramBotConnec
             return "SKIPPED"
         if mime == "image/gif":
             return "SKIPPED"
+    context = build_context(db, msg)
     try:
-        raw = vision.analyze(image=image, mime=mime, text=_caption_of(msg))
+        raw = vision.analyze(image=image, mime=mime, text=_caption_of(msg), context=context)
     except BillVisionError as exc:
         logger.warning("AI bóc bill lỗi (tin %s): %s", msg.id, exc)
         return "RETRY"
     found = parse_bill_result(raw)
     if found is None:
         return "SKIPPED"
+    found = vet_suggestion(found, context)
     sub, created = _persist(db, msg, found)
     if sub is None:
         return "DONE"
@@ -379,6 +498,44 @@ def run_bill_scan_for_messages(message_ids: list[int]) -> None:
         logger.exception("Quét bill nền thất bại")
 
 
+def list_context(db: Session, rows: list[TopupSubmission]) -> dict[int, dict[str, Any]]:
+    """Thông tin hiển thị cho Web: tin reply, nick gửi bill (Trưởng phòng?) và khách thuộc phạm vi nhóm để xếp lên đầu."""
+    from sqlalchemy import func
+    from app.services.teams import parse_partner_leader_ids
+    from app.services.telegram_group_history import history_groups
+
+    out: dict[int, dict[str, Any]] = {}
+    gids = {r.group_chat_id for r in rows if r.group_chat_id}
+    if not gids:
+        return out
+    groups = history_groups(db)
+    teams = {t.group_chat_id: t for t in db.scalars(select(Team).where(Team.group_chat_id.in_(gids)))}
+    mids = {r.telegram_message_id for r in rows if r.telegram_message_id is not None}
+    messages = {(m.chat_id, m.telegram_message_id): m for m in db.scalars(select(TelegramMessage).where(
+        TelegramMessage.chat_id.in_(gids), TelegramMessage.telegram_message_id.in_(mids)))} if mids else {}
+    senders = {r.sender_user_id for r in rows if r.sender_user_id}
+    counts = {(g, u): n for g, u, n in db.execute(
+        select(TopupSubmission.group_chat_id, TopupSubmission.sender_user_id, func.count())
+        .where(TopupSubmission.group_chat_id.in_(gids), TopupSubmission.sender_user_id.in_(senders),
+               TopupSubmission.source == "AI_GROUP").group_by(TopupSubmission.group_chat_id, TopupSubmission.sender_user_id))} if senders else {}
+    for r in rows:
+        team = teams.get(r.group_chat_id)
+        leaders = parse_partner_leader_ids(team.partner_leader_ids_json) if team else []
+        uname = (r.sender_username or "").lstrip("@").lower()
+        is_leader = bool(r.sender_user_id and r.sender_user_id in {x for x in leaders if not x.startswith("@")}) or (
+            bool(uname) and uname in {x.lstrip("@").lower() for x in leaders if x.startswith("@") or not x.isdigit()})
+        msg = messages.get((r.group_chat_id, r.telegram_message_id))
+        out[r.id] = {
+            "sender_is_leader": is_leader,
+            "sender_role": msg.sender_role if msg else None,
+            "sender_bill_count": counts.get((r.group_chat_id, r.sender_user_id), 0),
+            "reply_to_text": msg.reply_to_text if msg else None,
+            "reply_to_sender_name": msg.reply_to_sender_name if msg else None,
+            "scope_customer_ids": sorted((groups.get(r.group_chat_id) or {}).get("customer_ids") or []),
+        }
+    return out
+
+
 # ------------------------------------------------------------------ duyệt / từ chối (Admin)
 
 def _audit(db: Session, actor: str, action: str, sub: TopupSubmission, detail: dict[str, Any]) -> None:
@@ -433,7 +590,9 @@ def approve_submission(
     if before != after:
         _audit(db, actor, "TOPUP_BILL_EDITED", sub, {"before": before, "after": after, "ai_amount": str(sub.ai_amount) if sub.ai_amount is not None else None})
     _audit(db, actor, "TOPUP_BILL_APPROVED", sub, {**after, "ledger_transaction_id": tx.id, "ledger_status": tx.status,
-                                                    "duplicate_confirmed": bool(sub.duplicate_warning)})
+                                                    "duplicate_confirmed": bool(sub.duplicate_warning),
+                                                    "suggested_customer_id": sub.suggested_customer_id,
+                                                    "followed_suggestion": sub.suggested_customer_id == customer.id})
     db.flush()
     return {"ok": True, "status": sub.status, "ledger_transaction_id": tx.id, "ledger_status": tx.status,
             "message": f"Đã duyệt phiếu #{sub.id}: nạp {final:f} {cur} cho {customer.name}."}

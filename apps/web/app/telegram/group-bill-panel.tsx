@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch, API_BASE, fetchJson, postJson } from "../../lib/api";
-import { BILL_CURRENCIES, buildApproveBody, confidenceLabel } from "../../lib/group-bill.mjs";
+import { BILL_CURRENCIES, buildApproveBody, confidenceLabel, initialCustomerId, orderCustomers, suggestionBadge } from "../../lib/group-bill.mjs";
 
 type Bill = {
   id: number; status: string; group_chat_id: string | null; group_title: string | null; sender_user_id: string | null;
@@ -11,6 +11,9 @@ type Bill = {
   bank_or_wallet: string | null; transaction_ref: string | null; transfer_content: string | null;
   ai_confidence: string | null; ai_summary: string | null; duplicate_warning: string | null; has_image: boolean;
   created_at: string | null;
+  suggested_customer_id: number | null; suggested_confidence: string | null; match_reason: string | null;
+  sender_display_name: string | null; sender_is_leader?: boolean; sender_role?: string | null; sender_bill_count?: number;
+  reply_to_text?: string | null; reply_to_sender_name?: string | null; scope_customer_ids?: number[];
 };
 type CustomerRef = { id: number; name: string };
 type Draft = { customerId: string; amount: string; currency: string; confirmDuplicate: boolean };
@@ -53,7 +56,7 @@ export default function GroupBillPanel() {
       setBills(rows);
       setCustomers(custs);
       setDrafts((prev) => Object.fromEntries(rows.map((b) => [b.id, prev[b.id] ?? {
-        customerId: b.customer_id ? String(b.customer_id) : "", amount: b.amount ? b.amount.replace(/\.?0+$/, "") : "",
+        customerId: initialCustomerId(b), amount: b.amount ? b.amount.replace(/\.?0+$/, "") : "",
         currency: b.currency ?? "VND", confirmDuplicate: false,
       }])));
       setError("");
@@ -61,6 +64,7 @@ export default function GroupBillPanel() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
+  const badge = (bill: Bill) => suggestionBadge(bill.suggested_customer_id, bill.suggested_confidence);
   const patch = (id: number, change: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...change } }));
   const act = async (bill: Bill, approve: boolean) => {
     const draft = drafts[bill.id];
@@ -96,7 +100,20 @@ export default function GroupBillPanel() {
             <strong>{bill.group_title || bill.group_chat_id || "Nhóm không rõ"}</strong>
             <span className="pill">AI: {confidenceLabel(bill.ai_confidence)}</span>
           </div>
-          <div className="text-slate-600">Người gửi: {bill.sender_username ? `@${bill.sender_username}` : bill.sender_user_id || "—"} · {bill.created_at ? new Date(bill.created_at).toLocaleString("vi-VN") : "—"}</div>
+          <div className="text-slate-600">
+            Người gửi bill: <b>{bill.sender_display_name || (bill.sender_username ? `@${bill.sender_username}` : bill.sender_user_id || "—")}</b>
+            {bill.sender_username && bill.sender_display_name ? ` (@${bill.sender_username})` : ""}
+            {bill.sender_is_leader && <span className="pill ml-1">Trưởng phòng</span>}
+            {bill.sender_bill_count ? <span className="ml-1">· {bill.sender_bill_count} bill AI trong nhóm</span> : null}
+            {" · "}{bill.created_at ? new Date(bill.created_at).toLocaleString("vi-VN") : "—"}
+          </div>
+          {bill.reply_to_text && <blockquote className="border-l-2 border-slate-300 pl-2 text-slate-600">Reply tin của {bill.reply_to_sender_name || "không rõ"}: “{bill.reply_to_text}”</blockquote>}
+          <div className={`rounded p-2 ${badge(bill).tone === "unknown" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>
+            AI gợi ý khách: <b>{bill.suggested_customer_id ? customers.find((c) => c.id === bill.suggested_customer_id)?.name ?? `#${bill.suggested_customer_id}` : "chưa xác định"}</b>
+            <span className="pill ml-1">{badge(bill).label}</span>
+            {bill.match_reason && <div>Lý do khớp: {bill.match_reason}</div>}
+            {badge(bill).tone === "unknown" && <div>Chưa chắc chắn — kiểm tra ảnh và ngữ cảnh rồi tự chọn khách.</div>}
+          </div>
           <div>AI đọc: <b>{bill.ai_amount ? `${bill.ai_amount.replace(/\.?0+$/, "")} ${bill.ai_currency ?? ""}` : "không đọc được số tiền"}</b>{bill.bank_or_wallet ? ` · ${bill.bank_or_wallet}` : ""}</div>
           {bill.transaction_ref && <div className="font-mono break-all">Mã GD: {bill.transaction_ref}</div>}
           {bill.transfer_content && <div>Nội dung CK: {bill.transfer_content}</div>}
@@ -108,7 +125,13 @@ export default function GroupBillPanel() {
           <label className="block">Khách hàng
             <select className="mt-1 block w-full" value={draft.customerId} onChange={(e) => patch(bill.id, { customerId: e.target.value })}>
               <option value="">Chưa xác định khách</option>
-              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {(() => {
+                const { inScope, rest } = orderCustomers(customers, bill.scope_customer_ids);
+                return <>
+                  {inScope.length > 0 && <optgroup label="Khách của Team/nhóm này">{inScope.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>}
+                  <optgroup label={inScope.length ? "Khách khác" : "Tất cả khách"}>{rest.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
+                </>;
+              })()}
             </select>
           </label>
           <div className="flex gap-2">

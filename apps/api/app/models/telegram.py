@@ -96,6 +96,11 @@ class TelegramMessage(Base):
     # Hàng đợi bóc bill nền: QUEUED -> DONE | SKIPPED | ERROR (NULL: không cần quét).
     bill_scan_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
     bill_scan_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    # Tin được reply (D-101): ngữ cảnh để AI suy luận khách khi Trưởng phòng chuyển thay nhân viên.
+    reply_to_message_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    reply_to_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reply_to_sender_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    reply_to_sender_telegram_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
 
 class TopupSubmission(Base):
@@ -130,6 +135,11 @@ class TopupSubmission(Base):
     ai_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     duplicate_warning: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     ledger_transaction_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    # D-101: gợi ý khách của AI. KHÔNG phải customer_id: không tự khóa khách, Admin quyết khi Duyệt.
+    suggested_customer_id: Mapped[Optional[int]] = mapped_column(nullable=True, index=True)
+    suggested_confidence: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # high | medium | low
+    match_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sender_display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     __table_args__ = (
         Index("uq_topup_group_message", "group_chat_id", "telegram_message_id", unique=True),

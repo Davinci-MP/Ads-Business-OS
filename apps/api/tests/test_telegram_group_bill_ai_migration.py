@@ -20,7 +20,7 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
     config = Config(str(api_dir / "alembic.ini"))
     config.set_main_option("script_location", str(api_dir / "alembic"))
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["z6e7f8a9b0c1"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["a7f8a9b0c1d2"]
     command.upgrade(config, "y5d6e7f8a9b0")
     engine = sa.create_engine(url)
     with engine.begin() as conn:
@@ -30,8 +30,8 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
     for attempt in range(2):
         command.upgrade(config, "head")
         insp = sa.inspect(engine)
-        assert {"media_type", "telegram_file_id", "bill_scan_status", "bill_scan_attempts", "group_title"} <= {c["name"] for c in insp.get_columns("telegram_messages")}
-        assert {"source", "amount", "ai_amount", "transaction_ref", "duplicate_warning", "telegram_message_id"} <= {c["name"] for c in insp.get_columns("topup_submissions")}
+        assert {"media_type", "telegram_file_id", "bill_scan_status", "bill_scan_attempts", "group_title", "reply_to_message_id", "reply_to_text", "reply_to_sender_name", "reply_to_sender_telegram_id"} <= {c["name"] for c in insp.get_columns("telegram_messages")}
+        assert {"source", "amount", "ai_amount", "transaction_ref", "duplicate_warning", "telegram_message_id", "suggested_customer_id", "suggested_confidence", "match_reason", "sender_display_name"} <= {c["name"] for c in insp.get_columns("topup_submissions")}
         with engine.begin() as conn:
             assert conn.execute(sa.text("SELECT source FROM topup_submissions ORDER BY id LIMIT 1")).scalar_one() == "LEADER"
             assert conn.execute(sa.text("SELECT bill_scan_attempts FROM telegram_messages ORDER BY id LIMIT 1")).scalar_one() == 0
@@ -41,6 +41,9 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
             conn.execute(sa.text("INSERT INTO topup_submissions (group_chat_id, telegram_message_id, status, created_at, source) "
                                  "VALUES ('-100900001', 9, 'PENDING', '2026-12-13 10:00:00', 'AI_GROUP')"))
         if attempt == 0:
+            command.downgrade(config, "z6e7f8a9b0c1")  # chỉ gỡ D-101, dữ liệu D-099 còn nguyên
+            assert "suggested_customer_id" not in {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}
+            assert "amount" in {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}
             command.downgrade(config, "y5d6e7f8a9b0")
             assert "amount" not in {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}
             with engine.connect() as conn:

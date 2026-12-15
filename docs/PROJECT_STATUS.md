@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-15 — AI gợi ý khách cho bill nhóm nhiều Trưởng phòng (D-101)
+
+- Migration `a7f8a9b0c1d2` (cột `reply_to_*`, `suggested_customer_id`, `suggested_confidence`, `match_reason`, `sender_display_name`), đã chạy upgrade → downgrade → upgrade trên SQLite và PostgreSQL 16 cục bộ. Backend 1676 passed, 5 skipped; `node --test` 59 đạt; `npm run build` đạt.
+- Giới hạn đã biết: AI chỉ thấy các tin đã có tại thời điểm quét (tin sau bill hơn vài giây có thể chưa tới); test dùng AI giả lập, chưa kiểm chứng chất lượng suy luận của Gemini thật. Luồng Leader cũ (Team có `partner_leader_ids`) vẫn trả lời xác nhận trong nhóm theo D-097; chưa đổi.
+
 ## Cập nhật 2026-12-14 — Thu thập mọi nhóm và AI bóc bill chờ duyệt (D-099)
 
 - Ghi thụ động tin/ảnh/tệp của mọi nhóm (kể cả chưa gắn khách/Team), media chỉ lưu `telegram_file_id`; migration `z6e7f8a9b0c1` (thêm cột `telegram_messages`/`topup_submissions`, unique `(group_chat_id, telegram_message_id)`), đã chạy upgrade → downgrade → upgrade trên SQLite và PostgreSQL 16 cục bộ.

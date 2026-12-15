@@ -30,3 +30,26 @@ export function confidenceLabel(confidence) {
   if (value >= 0.85) return "Cao";
   return value >= 0.6 ? "Trung bình" : "Thấp — kiểm tra kỹ";
 }
+
+/** Nhãn độ tin cậy gợi ý khách (D-101). Không có khách gợi ý hoặc `low` đều là "Chưa rõ" để Admin kiểm tra kỹ. */
+export function suggestionBadge(customerId, confidence) {
+  if (!customerId) return { label: "Chưa rõ", tone: "unknown" };
+  if (confidence === "high") return { label: "Cao", tone: "high" };
+  if (confidence === "medium") return { label: "Trung bình", tone: "medium" };
+  return { label: "Chưa rõ", tone: "unknown" };
+}
+
+/** Khách điền sẵn: khách đã xác định chắc chắn (customer_id) trước, rồi gợi ý của AI. Không có thì để trống. */
+export function initialCustomerId(bill) {
+  const id = bill.customer_id || bill.suggested_customer_id;
+  return id ? String(id) : "";
+}
+
+/** Khách thuộc Team/nhóm của bill lên đầu (giữ thứ tự tên), phần còn lại theo tên tiếng Việt. */
+export function orderCustomers(customers, scopeIds) {
+  const scope = new Set(scopeIds ?? []);
+  const byName = (a, b) => a.name.localeCompare(b.name, "vi");
+  const inScope = customers.filter((c) => scope.has(c.id)).sort(byName);
+  const rest = customers.filter((c) => !scope.has(c.id)).sort(byName);
+  return { inScope, rest };
+}
