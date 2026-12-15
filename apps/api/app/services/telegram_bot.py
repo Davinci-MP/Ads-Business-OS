@@ -350,6 +350,9 @@ class TelegramBotAgent:
             return {"ok": False, "message": f"Không tìm thấy phiếu bill #{submission_id}."}
         if sub.status != "PENDING":
             return {"ok": False, "message": f"Phiếu bill #{submission_id} đã được xử lý trước đó ({sub.status})."}
+        if sub.source == "AI_GROUP":
+            # D-099: bill AI cần Admin xác nhận số tiền/khách trên Web (sổ ngân sách) và không báo vào nhóm (D-081).
+            return {"ok": False, "message": f"Phiếu #{submission_id} do AI bóc từ nhóm: duyệt hoặc từ chối trên Web Admin."}
 
         sub.status = "APPROVED" if approve else "REJECTED"
         sub.reviewed_by = actor
@@ -438,6 +441,7 @@ class TelegramBotAgent:
                 team_id=team.id if team else None,
                 customer_id=matched_cust.id if matched_cust else None,
                 group_chat_id=cid_str,
+                telegram_message_id=message.get("message_id") if isinstance(message.get("message_id"), int) else None,
                 sender_user_id=sender_uid or None,
                 sender_username=from_user.get("username"),
                 caption=text or None,
@@ -1121,7 +1125,11 @@ class TelegramBotAgent:
         from app.services.telegram_group_watch import record_update
         from app.services.telegram_group_history import record_group_message
 
-        record_group_message(session, update, self.telegram)
+        try:
+            record_group_message(session, update, self.telegram)
+        except Exception:  # noqa: BLE001 - ghi lịch sử thụ động không được làm hỏng webhook (D-099)
+            session.rollback()
+            logger.warning("Không ghi được lịch sử nhóm", exc_info=True)
         record_update(session, update, self.telegram)  # nghe ngầm thành viên nhóm, không gửi gì
         if handle_group_event(session, update, self.telegram):  # bot vào/rời nhóm, nhóm đổi tên
             return {"status": "group_update"}

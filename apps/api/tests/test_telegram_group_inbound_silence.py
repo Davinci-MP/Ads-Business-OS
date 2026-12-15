@@ -59,8 +59,8 @@ def test_normal_group_messages_never_echo_or_forward_for_any_sender(inbox, bindi
     assert result is not None
     assert ctx.connector.sent_messages == []  # No send to the origin, Admin, staff or any other group.
     rows = ctx.db.scalars(select(TelegramMessage)).all()
-    if binding == "unlinked":
-        assert rows == []
+    if binding == "unlinked":  # D-099: nhóm chưa gắn vẫn được ghi thụ động, không gắn khách, vẫn im lặng
+        assert len(rows) == 1 and rows[0].customer_id is None and rows[0].direction == "INBOUND"
     else:
         assert len(rows) == 1 and rows[0].direction == "INBOUND"
         expected_customer_id = ctx.customer.id if binding == "customer" or sender == 888 else None

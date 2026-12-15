@@ -52,12 +52,15 @@ def build_scheduler() -> BackgroundScheduler:
     from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
     from app.services.daily_customer_report import run_daily_customer_report_job
     from app.services.telegram_group_watch import run_group_watch_job
+    from app.services.telegram_bill_ai import run_bill_scan_job
     from app.services.telegram_sync import run_sync_reminder_job
 
     scheduler = BackgroundScheduler(timezone=VN_TZ)
     scheduler.add_job(run_group_share_notifications, "interval", minutes=1, id="telegram_bm_share_notifications",
                       max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(run_pending_shares, "interval", minutes=2, id="bm_share_accept_sync",
+                      max_instances=1, coalesce=True, replace_existing=True)
+    scheduler.add_job(run_bill_scan_job, "interval", minutes=2, id="telegram_group_bill_scan",
                       max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(prepaid_billing_job, "interval", minutes=1, id="prepaid_billing",
                       max_instances=1, coalesce=True, replace_existing=True)

@@ -183,7 +183,7 @@ export default function DashboardPage() {
       fetchJson<OperationalDashboard>(`/dashboard/operational${query.size ? `?${query}` : ""}`, {
         signal: controller.signal,
       }),
-      isAdmin ? fetchJson<typeof pendingBills>("/telegram/topup-submissions?status=PENDING&limit=10", {
+      isAdmin ? fetchJson<typeof pendingBills>("/telegram/topup-submissions?status=PENDING&source=LEADER&limit=10", {
         signal: controller.signal,
       }).catch(() => [] as typeof pendingBills) : Promise.resolve([] as typeof pendingBills),
     ])

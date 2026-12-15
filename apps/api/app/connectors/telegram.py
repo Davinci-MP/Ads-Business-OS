@@ -349,6 +349,29 @@ class TelegramBotConnector:
         payload = response.json()
         return payload.get("result", [])
 
+    def download_file(self, file_id: str, *, max_bytes: int = 8 * 1024 * 1024) -> Optional[bytes]:
+        """Tải byte của file Telegram qua backend (getFile). Không bao giờ để lộ token trong lỗi.
+
+        None: mock/không có file. TelegramAPIError (thông điệp chung): lỗi mạng/HTTP/quá cỡ.
+        """
+        if self._use_mock:
+            return (getattr(self, "mock_files", None) or {}).get(file_id)
+        try:
+            meta = httpx.get(f"https://api.telegram.org/bot{self._token}/getFile",
+                             params={"file_id": file_id}, timeout=self._timeout)
+            if meta.status_code != 200:
+                raise TelegramAPIError(f"Telegram getFile lỗi HTTP {meta.status_code}")
+            result = meta.json().get("result") or {}
+            path, size = result.get("file_path"), result.get("file_size")
+            if not path or (isinstance(size, int) and size > max_bytes):
+                raise TelegramAPIError("File Telegram không khả dụng hoặc vượt giới hạn kích thước.")
+            body = httpx.get(f"https://api.telegram.org/file/bot{self._token}/{path}", timeout=self._timeout)
+            if body.status_code != 200 or len(body.content) > max_bytes:
+                raise TelegramAPIError(f"Không tải được file Telegram (HTTP {body.status_code}).")
+            return body.content
+        except (httpx.HTTPError, ValueError):
+            raise TelegramAPIError("Lỗi mạng khi tải file Telegram.") from None
+
     def get_chat_member(self, chat_id: Any, user_id: Any) -> Optional[dict[str, Any]]:
         """Thông tin hiện tại của một thành viên (để thấy username mới của người ít nhắn tin)."""
         if self._use_mock:

@@ -87,6 +87,15 @@ class TelegramMessage(Base):
     telegram_message_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     edited_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    group_title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    sender_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Media nhóm: chỉ lưu file_id của Telegram; byte ảnh chỉ tải theo yêu cầu qua backend (không lộ BOT_TOKEN).
+    media_type: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    telegram_file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    media_mime: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Hàng đợi bóc bill nền: QUEUED -> DONE | SKIPPED | ERROR (NULL: không cần quét).
+    bill_scan_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    bill_scan_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
 
 
 class TopupSubmission(Base):
@@ -107,6 +116,24 @@ class TopupSubmission(Base):
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    # Bill AI bóc từ nhóm (D-099). source: LEADER (luồng cũ) | AI_GROUP. Không bao giờ tự cộng số dư.
+    source: Mapped[str] = mapped_column(String(16), default="LEADER", server_default="LEADER")
+    telegram_message_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 6), nullable=True)  # số đề xuất, Admin có thể sửa
+    currency: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    ai_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 6), nullable=True)  # đúng số AI đọc, bất biến
+    ai_currency: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    bank_or_wallet: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    transaction_ref: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    transfer_content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ai_confidence: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 4), nullable=True)
+    ai_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    duplicate_warning: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    ledger_transaction_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+
+    __table_args__ = (
+        Index("uq_topup_group_message", "group_chat_id", "telegram_message_id", unique=True),
+    )
 
 
 class TelegramGroupMember(Base):

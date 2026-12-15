@@ -161,8 +161,12 @@ def test_sync_group_is_silent_for_outsiders_and_former_staff(groups, status):
         add_staff(groups, 6602, status)
     sent, deleted = command(groups, 6602)
     assert sent == [] and deleted == []
-    assert groups.query(TelegramGroup).count() == 0
+    # D-099: nhóm lạ được ghi nhận thụ động nhưng người ngoài không tạo được thẻ duyệt/liên kết.
+    assert all(g.card_message_id is None and g.menu_message_id is None for g in groups.query(TelegramGroup).all())
     if status:  # người đã nghỉ thêm bot cũng không có gợi ý một chạm
+        # Telegram luôn gửi sự kiện thêm bot trước tin nhắn; xoá dòng ghi thụ động để dựng đúng thứ tự đó.
+        groups.query(TelegramGroup).delete()
+        groups.commit()
         add_customer(groups, "OPS-Shop")
         (card,) = membership(groups, by=6602)
         assert "không phải Admin/nhân viên" in card["text"]

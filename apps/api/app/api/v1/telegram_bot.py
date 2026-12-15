@@ -12,7 +12,7 @@ import re
 import secrets
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
@@ -29,7 +29,7 @@ from app.models.customer import Customer
 from app.models.staff import StaffUser
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
-from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramMessage, TopupSubmission
+from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramGroup, TelegramMessage, TopupSubmission
 from app.services.app_settings import (
     AppSettingsError,
     get_daily_broadcast_config,
@@ -55,7 +55,8 @@ from app.services.daily_customer_report import (
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
-from app.services import topup_reconciliation
+from app.services import telegram_bill_ai as bill_ai, topup_reconciliation
+from app.services.telegram_group_history import queued_bill_scan_ids
 from app.services import telegram_group_admin as group_admin
 from app.services import telegram_group_watch as group_watch
 from app.services import telegram_binding, telegram_sync
@@ -980,11 +981,18 @@ def resolve_telegram_binding(
 
 class TopupReviewRequest(BaseModel):
     approve: bool = True
+    # D-099: chỉ dùng cho bill AI_GROUP. Admin có thể sửa số/tiền tệ/khách trước khi duyệt.
+    customer_id: Optional[int] = Field(None, ge=1)
+    amount: Optional[Decimal] = None
+    currency: Optional[Literal["VND", "USD", "USDT"]] = None
+    confirm_duplicate: bool = False
+    reason: Optional[str] = Field(None, max_length=300)
 
 
 @router.get("/topup-submissions", dependencies=[Depends(require_telegram_admin)])
 def list_topup_submissions(
     status: Optional[str] = Query(None),
+    source: Optional[Literal["LEADER", "AI_GROUP"]] = Query(None),
     limit: int = Query(30, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
@@ -994,6 +1002,8 @@ def list_topup_submissions(
     q = select(TopupSubmission).order_by(desc(TopupSubmission.id)).limit(limit)
     if status:
         q = q.where(TopupSubmission.status == status.upper())
+    if source:
+        q = q.where(TopupSubmission.source == source)
     rows = db.scalars(q).all()
     cust_ids = {r.customer_id for r in rows if r.customer_id}
     team_ids = {r.team_id for r in rows if r.team_id}
@@ -1004,6 +1014,11 @@ def list_topup_submissions(
     team_map = {
         t.id: t.name
         for t in (db.scalars(select(Team).where(Team.id.in_(team_ids))).all() if team_ids else [])
+    }
+    group_ids = {r.group_chat_id for r in rows if r.group_chat_id}
+    group_titles = {
+        g.group_chat_id: g.title
+        for g in (db.scalars(select(TelegramGroup).where(TelegramGroup.group_chat_id.in_(group_ids))).all() if group_ids else [])
     }
     return [
         {
@@ -1022,6 +1037,21 @@ def list_topup_submissions(
             "reviewed_by": r.reviewed_by,
             "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None,
+            "source": r.source,
+            "telegram_message_id": r.telegram_message_id,
+            "amount": f"{r.amount:f}" if r.amount is not None else None,
+            "currency": r.currency,
+            "ai_amount": f"{r.ai_amount:f}" if r.ai_amount is not None else None,
+            "ai_currency": r.ai_currency,
+            "bank_or_wallet": r.bank_or_wallet,
+            "transaction_ref": r.transaction_ref,
+            "transfer_content": r.transfer_content,
+            "ai_confidence": f"{r.ai_confidence:f}" if r.ai_confidence is not None else None,
+            "ai_summary": r.ai_summary,
+            "duplicate_warning": r.duplicate_warning,
+            "ledger_transaction_id": r.ledger_transaction_id,
+            "has_image": bool(r.telegram_file_id),
+            "group_title": group_titles.get(r.group_chat_id) if r.group_chat_id else None,
         }
         for r in rows
     ]
@@ -1034,6 +1064,19 @@ def review_topup_submission_endpoint(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     connector = get_configured_telegram_connector(db)
+    sub = db.get(TopupSubmission, submission_id)
+    if sub is not None and sub.source == "AI_GROUP":
+        try:
+            if body.approve:
+                res = bill_ai.approve_submission(
+                    db, submission_id, actor="web_admin", customer_id=body.customer_id, amount=body.amount,
+                    currency=body.currency, confirm_duplicate=body.confirm_duplicate)
+            else:
+                res = bill_ai.reject_submission(db, submission_id, actor="web_admin", reason=body.reason)
+        except bill_ai.BillError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+        db.commit()
+        return res
     res = TelegramBotAgent.review_topup_submission(
         db,
         submission_id,
@@ -1045,6 +1088,24 @@ def review_topup_submission_endpoint(
         raise HTTPException(status_code=400, detail=res.get("message") or "Không xử lý được phiếu bill")
     db.commit()
     return res
+
+
+@router.get("/topup-submissions/{submission_id}/image", dependencies=[Depends(require_telegram_admin)])
+def topup_submission_image(submission_id: int, db: Session = Depends(get_db)) -> Response:
+    """Proxy ảnh bill qua backend: BOT_TOKEN và URL file Telegram không bao giờ ra frontend."""
+    sub = db.get(TopupSubmission, submission_id)
+    if sub is None or not sub.telegram_file_id:
+        raise HTTPException(status_code=404, detail="Phiếu không có ảnh.")
+    try:
+        data = get_configured_telegram_connector(db).download_file(sub.telegram_file_id)
+    except TelegramAPIError:
+        raise HTTPException(status_code=502, detail="Không tải được ảnh từ Telegram.") from None
+    mime = bill_ai.sniff_image_mime(data) if data else None
+    if mime is None:
+        raise HTTPException(status_code=404 if not data else 415, detail="Ảnh không khả dụng hoặc không phải ảnh hợp lệ.")
+    return Response(content=data, media_type=mime, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 # --- Endpoints: Nhật ký hoạt động (Activity Logs) ---
@@ -1182,6 +1243,7 @@ def trigger_rules_evaluation(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.post("/webhook")
 async def telegram_webhook_endpoint(
     request: Request,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Tiếp nhận Telegram Update từ Webhook chính thức của Telegram có xác thực Secret Token."""
@@ -1222,6 +1284,9 @@ async def telegram_webhook_endpoint(
         connector = get_configured_telegram_connector(db)
         agent = TelegramBotAgent(telegram_connector=connector)
         result = await run_in_threadpool(agent.process_update, db, body)
+        scan_ids = await run_in_threadpool(queued_bill_scan_ids, db, body)
+    if scan_ids:  # D-099: AI đọc bill chạy sau khi trả 200, không chặn webhook
+        background.add_task(bill_ai.run_bill_scan_for_messages, scan_ids)
     return {"status": "ok", "result": result}
 
 

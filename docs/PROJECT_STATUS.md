@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-14 — Thu thập mọi nhóm và AI bóc bill chờ duyệt (D-099)
+
+- Ghi thụ động tin/ảnh/tệp của mọi nhóm (kể cả chưa gắn khách/Team), media chỉ lưu `telegram_file_id`; migration `z6e7f8a9b0c1` (thêm cột `telegram_messages`/`topup_submissions`, unique `(group_chat_id, telegram_message_id)`), đã chạy upgrade → downgrade → upgrade trên SQLite và PostgreSQL 16 cục bộ.
+- Worker `telegram_bill_ai.py` chạy sau webhook (BackgroundTasks) và job quét lại 2 phút; Gemini Vision, lỗi AI giữ nguyên hàng đợi (tối đa 3 lần rồi `ERROR`), không tạo phiếu khi lỗi. Chưa kiểm chứng với Gemini thật (chỉ test bằng AI giả lập).
+- Web `/telegram` tab 6 “Bill nhóm (AI)”: ảnh xem trước qua proxy backend, sửa số/khách → Duyệt, Từ chối. Dashboard chỉ còn bill Leader.
+- D-100: chủ dự án đã duyệt ghi sổ khi Admin Duyệt: ngoài local cần env `ADSOS_ALLOW_PREPAID_WRITES=true` (mặc định tắt); thiếu cờ thì duyệt trả 409 và giữ PENDING. Backend 1663 passed, 5 skipped. Chưa bật cờ trên server nào; bật/backup DB production do bạn quyết định. Bill dạng chữ không có ảnh chỉ được AI đọc theo từ khóa chuyển khoản + số tiền.
+
 ## Cập nhật 2026-12-13 — Lịch sử hội thoại nhóm và tool Copilot theo phạm vi (D-098)
 
 - **Git:** [PR #77](https://github.com/Davinci-MP/Ads-Business-OS/pull/77), nhánh `codex/telegram-group-history`, tách từ main `956023d` sau khi PR #76 đã merge. Mã backend được kiểm thử tại `088d61c`; PR giữ draft để review, chưa merge/deploy hoặc áp migration production.
