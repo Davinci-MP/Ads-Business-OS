@@ -77,6 +77,20 @@ def test_staging_does_not_mutate(db, monkeypatch):
     assert process_approved_transactions(db) == 0
 
 
+def test_non_local_writes_need_explicit_env_flag(db, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "allow_prepaid_writes", False)
+    c = make_customer(db, "prepaid-flag")
+    with pytest.raises(ValueError, match="ADSOS_ALLOW_PREPAID_WRITES"):
+        request(db, c)
+    monkeypatch.setattr(settings, "allow_prepaid_writes", True)
+    tx = request(db, c, amount="100")
+    approve_transaction(db, tx.id, "chủ dự án")
+    db.flush()  # fixture autoflush=False
+    assert process_approved_transactions(db) == 1
+
+
 def test_changed_final_source_not_deducted(db):
     c = make_customer(db, "prepaid-source-changed")
     source = LedgerEntry(customer_id=c.id, currency="VND", amount=Decimal("500"), entry_kind="SERVICE_FEE", period_start=date(2026, 10, 30), period_end=date(2026, 10, 30), state="FINAL")

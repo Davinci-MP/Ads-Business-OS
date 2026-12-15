@@ -9,9 +9,14 @@ from app.models.finance import AuditLog, LedgerEntry, TelegramOutbox
 from app.models.prepaid import ClientBalance, LedgerTransaction
 
 
+def ledger_writes_allowed() -> bool:
+    """Local luôn được; môi trường khác chỉ khi ADSOS_ALLOW_PREPAID_WRITES=true (D-100)."""
+    return settings.app_env == "local" or bool(settings.allow_prepaid_writes)
+
+
 def writable():
-    if settings.app_env != "local":
-        raise ValueError("Ghi ngân sách chỉ khả dụng trong môi trường local; môi trường thật cần luồng phê duyệt và sao lưu riêng.")
+    if not ledger_writes_allowed():
+        raise ValueError("Ghi ngân sách chỉ khả dụng trong môi trường local hoặc khi bật ADSOS_ALLOW_PREPAID_WRITES=true; môi trường thật cần luồng phê duyệt và sao lưu riêng.")
 
 
 def money(value, currency):
@@ -104,7 +109,7 @@ def check_low_balance(db, row):
 
 
 def process_approved_transactions(db: Session):
-    if settings.app_env != "local":
+    if not ledger_writes_allowed():
         return 0
     count = 0
     for tx in db.scalars(select(LedgerTransaction).where(LedgerTransaction.status == "APPROVED").order_by(LedgerTransaction.id)).all():

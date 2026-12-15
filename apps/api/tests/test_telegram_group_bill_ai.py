@@ -266,10 +266,31 @@ def test_approval_requires_customer_and_amount_and_blocks_outside_local(ctx, mon
     r = ctx.client.post(url, headers=ctx.auth(ctx.admin), json={"approve": True, "customer_id": ctx.customer.id})
     assert r.status_code == 422 and "số tiền" in r.json()["detail"]
     monkeypatch.setattr(settings, "app_env", "production")
-    r = ctx.client.post(url, headers=ctx.auth(ctx.admin), json={"approve": True, "customer_id": ctx.customer.id, "amount": "10", "currency": "USD"})
-    assert r.status_code == 409 and "local" in r.json()["detail"]
+    monkeypatch.setattr(settings, "allow_prepaid_writes", False)
+    body = {"approve": True, "customer_id": ctx.customer.id, "amount": "10", "currency": "USD"}
+    r = ctx.client.post(url, headers=ctx.auth(ctx.admin), json=body)
+    assert r.status_code == 409 and "ADSOS_ALLOW_PREPAID_WRITES" in r.json()["detail"]
     ctx.db.expire_all()
     assert ctx.db.get(TopupSubmission, sub.id).status == "PENDING" and ctx.db.scalars(select(LedgerTransaction)).all() == []
+
+
+@pytest.mark.parametrize("env", ["production", "staging"])
+def test_approval_works_outside_local_when_env_flag_is_on(ctx, monkeypatch, env):
+    sub = queued_bill(ctx)
+    monkeypatch.setattr(settings, "app_env", env)
+    monkeypatch.setattr(settings, "allow_prepaid_writes", True)
+    url = f"/api/v1/telegram/topup-submissions/{sub.id}/review"
+    r = ctx.client.post(url, headers=ctx.auth(ctx.admin), json={"approve": True, "customer_id": ctx.customer.id})
+    assert r.status_code == 200, r.text
+    ctx.db.expire_all()
+    tx = ctx.db.scalars(select(LedgerTransaction)).one()
+    assert (tx.status, tx.amount, tx.currency) == ("EXECUTED", Decimal("1500000"), "VND")
+    assert ctx.db.scalar(select(ClientBalance.amount)) == Decimal("1500000")
+    assert ctx.db.get(TopupSubmission, sub.id).status == "APPROVED" and ctx.connector.sent_messages == []
+    # Staff vẫn bị chặn ở tầng quyền dù cờ đã bật.
+    other = queued_bill(ctx, mid=2)
+    denied = ctx.client.post(f"/api/v1/telegram/topup-submissions/{other.id}/review", headers=ctx.auth(ctx.staff), json={"approve": True, "customer_id": ctx.customer.id})
+    assert denied.status_code == 403 and len(ctx.db.scalars(select(LedgerTransaction)).all()) == 1
 
 
 def test_reject_never_touches_ledger_or_group(ctx):

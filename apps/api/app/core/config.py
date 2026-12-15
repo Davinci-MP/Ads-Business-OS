@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     # Hạn mức ngân sách ngày tối đa cho campaign tạo mới qua bot/pipeline (VND hoặc tương đương)
     meta_max_daily_budget: float = 50_000_000.0
     meta_writes_enabled: bool = False
+    # D-100: cho phép ghi sổ ngân sách (prepaid) ngoài local khi Admin duyệt. Chỉ bật bằng env, mặc định tắt, không có trong form.
+    allow_prepaid_writes: bool = False
     meta_write_allowlist_ids: str = ""
 
     @field_validator("meta_write_allowlist_ids")
