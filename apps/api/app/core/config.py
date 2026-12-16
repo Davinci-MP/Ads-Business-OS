@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     telegram_admin_chat_id: str = ""
     telegram_allowed_chat_ids: str = ""
     telegram_webhook_secret: str = ""
+    # D-106: Web Push VAPID cho /inbox. Để trống = tắt push (hệ thống vẫn chạy bình thường).
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@vextech.vn"
     # D-099: báo Admin (chat riêng, không bao giờ vào nhóm) khi AI bóc được bill chờ duyệt. Mặc định tắt, chỉ đổi bằng env.
     telegram_ai_bill_admin_notify: bool = False
     pingpong_webhook_public_key: str = ""

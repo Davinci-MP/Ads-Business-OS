@@ -5,6 +5,9 @@ import { usePathname } from "next/navigation";
 import { API_BASE } from "../lib/api";
 import { canAccessPath, readStoredAuthUser, syncAuthCookies, type AuthUser } from "../lib/rbac";
 import { clearSession, getSessionToken, saveSession } from "../lib/session.mjs";
+import { loginUrlFor } from "../lib/push.mjs";
+import { unsubscribeThisDevice } from "../lib/push-client";
+import { PwaRegister } from "../components/pwa-register";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
@@ -88,7 +91,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     const token = getSessionToken();
     if (!token) {
       syncAuthCookies(null);
-      window.location.replace("/login");
+      window.location.replace(loginUrlFor(pathname, window.location.search));
       return;
     }
     const controller = new AbortController();
@@ -115,7 +118,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         if (controller.signal.aborted) return;
         clearSession();
         setAuthUser(null);
-        window.location.replace("/login");
+        window.location.replace(loginUrlFor(pathname, window.location.search));
       });
     return () => controller.abort();
   }, [pathname]);
@@ -129,7 +132,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     document.documentElement.classList.toggle("dark", nextDark);
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await unsubscribeThisDevice();  // hủy push của thiết bị này trước khi xóa phiên (máy dùng chung)
     clearSession();
     sessionStorage.clear(); // cache dữ liệu theo trang của phiên này
     // Tải lại toàn trang để bỏ cả cache dữ liệu đang giữ trong bộ nhớ.
@@ -150,6 +154,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
   return (
     <InboxProvider authUser={authUser}>
+    <PwaRegister />
     <div className={`admin-shell min-w-0 overflow-x-hidden ${collapsed ? "sidebar-is-collapsed" : ""}`}>
       <a className="skip-link" href="#noi-dung-chinh">Bỏ qua điều hướng</a>
       <Sidebar

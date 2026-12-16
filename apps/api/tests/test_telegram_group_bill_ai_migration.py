@@ -20,7 +20,7 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
     config = Config(str(api_dir / "alembic.ini"))
     config.set_main_option("script_location", str(api_dir / "alembic"))
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["b8a9b0c1d2e3"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["c9b0c1d2e3f4"]
     command.upgrade(config, "y5d6e7f8a9b0")
     engine = sa.create_engine(url)
     with engine.begin() as conn:
@@ -43,7 +43,11 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
         with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:  # chống trùng (nhóm, tin)
             conn.execute(sa.text("INSERT INTO topup_submissions (group_chat_id, telegram_message_id, status, created_at, source) "
                                  "VALUES ('-100900001', 9, 'PENDING', '2026-12-13 10:00:00', 'AI_GROUP')"))
+        assert "push_subscriptions" in sa.inspect(engine).get_table_names()  # D-106
         if attempt == 0:
+            command.downgrade(config, "b8a9b0c1d2e3")  # chỉ gỡ Web Push
+            assert "push_subscriptions" not in sa.inspect(engine).get_table_names()
+            assert "sent_by_user_id" in {c["name"] for c in sa.inspect(engine).get_columns("telegram_messages")}
             command.downgrade(config, "a7f8a9b0c1d2")  # chỉ gỡ D-102 (Live Chat)
             assert "sent_by_user_id" not in {c["name"] for c in sa.inspect(engine).get_columns("telegram_messages")}
             assert "suggested_customer_id" in {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}

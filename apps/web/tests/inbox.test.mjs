@@ -19,7 +19,7 @@ test("badge, tiêu đề tab và backoff", () => {
   assert.equal(tabTitle("Ads OS", 3, false), "Ads OS");
   assert.equal(tabTitle("Ads OS", 0), "Ads OS");
   assert.deepEqual([0, 1, 2, 5, 9].map(reconnectDelay), [1000, 2000, 4000, 30000, 30000]);
-  assert.equal(inboxLink("-100 1"), "/inbox?chat=-100%201");
+  assert.equal(inboxLink("-100 1"), "/inbox?chat_id=-100%201");
 });
 
 test("shouldNotify bỏ tin của chính mình, tin đang xem và tin OUTBOUND", () => {

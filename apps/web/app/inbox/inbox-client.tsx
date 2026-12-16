@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, apiFetch, fetchJson, postJson } from "../../lib/api";
+import { PushControls } from "../../components/push-controls";
 import { useInbox, type InboxEvent } from "../../components/inbox-provider";
 import {
-  applyMessageEvent, applyReadEvent, buildSendBody, contactKindLabel, contactMeta, contactTitle, formatBadge, isSendKey, validateImageFile,
+  applyMessageEvent, applyReadEvent, buildSendBody, inboxLink, contactKindLabel, contactMeta, contactTitle, formatBadge, isSendKey, validateImageFile,
   type InboxContact,
 } from "../../lib/inbox.mjs";
 
@@ -57,7 +58,7 @@ const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
 export function InboxClient() {
   const router = useRouter();
   const params = useSearchParams();
-  const selected = params.get("chat");
+  const selected = params.get("chat_id") ?? params.get("chat");
   const { subscribe, setActiveChat, refreshUnread } = useInbox();
   const [items, setItems] = useState<Conversation[]>([]);
   const [filter, setFilter] = useState<"all" | "unread">("all");
@@ -137,6 +138,17 @@ export function InboxClient() {
 
   useEffect(() => { if (tab === "contacts") { const t = setTimeout(() => void loadContacts(), 250); return () => clearTimeout(t); } }, [tab, q, loadContacts]);
 
+  // Bấm thông báo khi /inbox đã mở: Service Worker gửi postMessage để chọn đúng hội thoại.
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; chat_id?: string } | null;
+      if (data?.type === "open-chat" && data.chat_id) router.push(inboxLink(data.chat_id));
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, [router]);
+
   useEffect(() => { const t = setTimeout(() => void loadList(), 250); return () => clearTimeout(t); }, [q, filter, loadList]);
 
   useEffect(() => {
@@ -190,7 +202,7 @@ export function InboxClient() {
 
   const current = items.find((c) => c.chat_id === selected);
   const contactForSelected = contacts.find((c) => c.chat_id === selected);
-  const open = (chat: string) => router.push(`/inbox?chat=${encodeURIComponent(chat)}`);
+  const open = (chat: string) => router.push(inboxLink(chat));
   const border = "1px solid var(--line)";
 
   return (
@@ -209,6 +221,7 @@ export function InboxClient() {
               <button type="button" className="btn" aria-pressed={tab === "contacts"} onClick={() => setTab("contacts")}
                 style={{ fontSize: 12, fontWeight: 600, background: tab === "contacts" ? "#2563eb" : undefined, color: tab === "contacts" ? "#fff" : undefined }}>+ Nhắn mới</button>
             </div>
+            <PushControls />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {tab === "contacts" && (

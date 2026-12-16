@@ -11,10 +11,14 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  themeColor: "#2563eb",
 };
 
 export const metadata: Metadata = {
   title: "Ads Business OS — Quản trị Kinh doanh Ads",
+  applicationName: "VEX TECH",
+  appleWebApp: { capable: true, title: "VEX TECH", statusBarStyle: "default" },
+  icons: { icon: "/vextech-icon-192.png", apple: "/vextech-icon-192.png" },
   description: "Dashboard điều hành hoạt động kinh doanh tài khoản quảng cáo Meta Ads, Ví USDT và Sàn đối tác",
 };
 

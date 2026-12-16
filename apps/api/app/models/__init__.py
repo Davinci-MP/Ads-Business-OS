@@ -41,6 +41,7 @@ from app.models.app_setting import AppSetting
 from app.models.realtime_monitor import CustomerAdHabitProfile, RealtimeAlertLog
 from app.models.team import StaffTeamAssignment, Team
 from app.models.staff import StaffUser, StaffAuditLog, StaffMember, StaffCustomerAssignment
+from app.models.push import PushSubscription
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramGroup, TelegramGroupMember, TelegramGroupMemberSnapshot, TelegramMessage, TopupSubmission
 from app.models.extension_auth import ExtensionAccessKey
 from app.models.extension_remote import (
