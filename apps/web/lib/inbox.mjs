@@ -1,0 +1,101 @@
+// Hàm thuần cho Hộp thư Live Chat (D-102): parse SSE, tiêu đề tab, cập nhật danh sách. Có test node --test.
+
+/** Parser SSE tăng dần: nạp từng đoạn text, trả về các sự kiện đã hoàn chỉnh. Bỏ qua comment (": keepalive"). */
+export function createSseParser() {
+  let buffer = "";
+  return function feed(chunk) {
+    buffer += chunk.replace(/\r\n/g, "\n");
+    const events = [];
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      let name = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (!line || line.startsWith(":")) continue;
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (!data.length) continue;
+      try { events.push({ event: name, data: JSON.parse(data.join("\n")) }); } catch { /* bỏ qua khối hỏng */ }
+    }
+    return events;
+  };
+}
+
+export function formatBadge(count) {
+  const n = Number(count) || 0;
+  if (n <= 0) return "";
+  return n > 99 ? "99+" : String(n);
+}
+
+export function tabTitle(baseTitle, unread, blinkOn = true) {
+  const n = Number(unread) || 0;
+  return n > 0 && blinkOn ? `(${n}) Tin nhắn mới` : baseTitle;
+}
+
+/** Thời gian chờ nối lại: 1s, 2s, 4s ... tối đa 30s. */
+export function reconnectDelay(attempt) {
+  return Math.min(30000, 1000 * 2 ** Math.max(0, Math.min(attempt, 5)));
+}
+
+export function inboxLink(chatId) {
+  return `/inbox?chat=${encodeURIComponent(String(chatId))}`;
+}
+
+/** Tin mới của khách (INBOUND) hoặc của người khác mới cần báo; tin do chính mình gửi thì không. */
+export function shouldNotify(event, currentUserId, activeChatId, tabVisible) {
+  if (!event || event.type !== "message" || event.direction !== "INBOUND") return false;
+  if (event.sent_by_user_id != null && event.sent_by_user_id === currentUserId) return false;
+  return !(tabVisible && activeChatId && String(activeChatId) === String(event.chat_id));
+}
+
+export function notificationText(event) {
+  return { title: event.sender_name || "Khách hàng", body: event.preview || "Tin nhắn mới" };
+}
+
+/** Áp sự kiện `message` vào danh sách hội thoại; trả null nếu hội thoại chưa có (cần tải lại từ API). */
+export function applyMessageEvent(items, event, activeChatId) {
+  const idx = items.findIndex((c) => String(c.chat_id) === String(event.chat_id));
+  if (idx < 0) return null;
+  const old = items[idx];
+  const inbound = event.direction === "INBOUND";
+  const viewing = activeChatId && String(activeChatId) === String(event.chat_id);
+  const updated = {
+    ...old,
+    unread_count: inbound && !viewing ? (old.unread_count || 0) + 1 : inbound ? old.unread_count || 0 : 0,
+    status: inbound ? "AWAITING_REPLY" : "REPLIED",
+    last_message: {
+      ...old.last_message, id: event.message_id, text: event.preview, direction: event.direction,
+      sender_name: event.sender_name || old.last_message?.sender_name, sent_at: new Date().toISOString(), has_media: false,
+    },
+  };
+  return [updated, ...items.slice(0, idx), ...items.slice(idx + 1)];
+}
+
+export function applyReadEvent(items, chatId) {
+  return items.map((c) => (String(c.chat_id) === String(chatId) ? { ...c, unread_count: 0 } : c));
+}
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export function validateImageFile(file) {
+  if (!file) return "Chưa chọn ảnh.";
+  if (!IMAGE_TYPES.includes(file.type)) return "Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP.";
+  if (file.size > MAX_IMAGE_BYTES) return "Ảnh vượt quá 5MB.";
+  return null;
+}
+
+/** Enter gửi, Shift+Enter xuống dòng; không gửi khi đang gõ IME (tiếng Việt). */
+export function isSendKey(event) {
+  return event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229;
+}
+
+export function buildSendBody({ text, replyToId, imageBase64, imageMime }) {
+  const body = { text: (text || "").trim() };
+  if (replyToId != null) body.reply_to_message_id = replyToId;
+  if (imageBase64) { body.image_base64 = imageBase64; body.image_mime = imageMime; }
+  return body;
+}

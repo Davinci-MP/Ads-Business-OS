@@ -283,6 +283,9 @@ def authorize_staff_route(
         ("POST", "/telegram/customer-messages/send"),
     } and has_permission(staff, "can_send_telegram"):
         return
+    # Hộp thư Live Chat (D-102): router + service kiểm phạm vi Team/Customer của từng chat_id.
+    if (path == "/inbox" or path.startswith("/inbox/")) and has_permission(staff, "can_send_telegram"):
+        return
     if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):
         if has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm"):
             return

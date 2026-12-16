@@ -1,0 +1,14 @@
+export type SseEvent = { event: string; data: any };
+export function createSseParser(): (chunk: string) => SseEvent[];
+export function formatBadge(count: number): string;
+export function tabTitle(baseTitle: string, unread: number, blinkOn?: boolean): string;
+export function reconnectDelay(attempt: number): number;
+export function inboxLink(chatId: string): string;
+export function shouldNotify(event: any, currentUserId: number | null | undefined, activeChatId: string | null | undefined, tabVisible: boolean): boolean;
+export function notificationText(event: any): { title: string; body: string };
+export function applyMessageEvent<T extends { chat_id: string }>(items: T[], event: any, activeChatId?: string | null): T[] | null;
+export function applyReadEvent<T extends { chat_id: string }>(items: T[], chatId: string): T[];
+export const MAX_IMAGE_BYTES: number;
+export function validateImageFile(file: { type: string; size: number } | null | undefined): string | null;
+export function isSendKey(event: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }): boolean;
+export function buildSendBody(input: { text?: string; replyToId?: number | null; imageBase64?: string | null; imageMime?: string | null }): Record<string, unknown>;

@@ -15,9 +15,10 @@ import json
 import logging
 import re
 import shlex
+from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -235,11 +236,21 @@ class TelegramBotAgent:
 
     def process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Tiếp nhận Telegram Update object từ webhook hoặc polling."""
+        from app.services import inbox_events
+
+        watching = inbox_events.broker.has_subscribers()
+        before = (session.scalar(select(func.max(TelegramMessage.id))) or 0) if watching else 0
         try:
-            return self._process_update(session, update)
+            result = self._process_update(session, update)
         except TelegramDeliveryPaused:
             message = update.get("message") or update["edited_message"]
-            return self._record_paused_update(session, message, update.get("update_id"))
+            result = self._record_paused_update(session, message, update.get("update_id"))
+        if watching:
+            try:  # Live Chat (D-102): chỉ phát sự kiện nội bộ, không bao giờ gọi Telegram.
+                inbox_events.publish_messages_after(session, before)
+            except Exception:  # noqa: BLE001 — lỗi realtime không được làm hỏng webhook
+                pass
+        return result
 
     @staticmethod
     def _record_paused_update(session: Session, message: dict[str, Any], raw_update_id: Any) -> dict[str, Any]:
@@ -618,6 +629,7 @@ class TelegramBotAgent:
         from_user: dict[str, Any],
         customer: Optional[Customer],
         text: str,
+        message: Optional[dict[str, Any]] = None,
     ) -> None:
         """Lưu tin nhắn text thường của khách vào DB và chuyển tiếp ngay cho Admin / Nhân viên phụ trách."""
         raw_username = (from_user.get("username") or "").strip().lstrip("@") or None
@@ -630,6 +642,10 @@ class TelegramBotAgent:
                 direction="INBOUND",
                 text=text,
                 is_read=False,
+                sender_display_name=display_name,
+                sender_telegram_id=str(from_user.get("id")) if from_user.get("id") is not None else None,
+                telegram_message_id=(message or {}).get("message_id") if isinstance((message or {}).get("message_id"), int) else None,
+                sent_at=datetime.fromtimestamp(message["date"], tz=timezone.utc) if isinstance((message or {}).get("date"), int) else None,
             )
         )
         session.flush()
@@ -1585,7 +1601,7 @@ class TelegramBotAgent:
             if deny_inbox:
                 self.telegram.send_message(chat_id, deny_inbox)
                 return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_inbox}
-            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text)
+            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text, message)
             session.commit()
 
         if is_setcamp and linked_customer is None:

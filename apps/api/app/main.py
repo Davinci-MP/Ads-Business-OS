@@ -39,6 +39,7 @@ from app.api.v1.ads_check import adscheck_router, bridge_adscheck_router, router
 from app.api.v1.extension_auth import ext_admin_router, ext_public_router
 from app.api.v1.auth_staff import auth_router as auth_staff_router, staff_router
 from app.api.v1.staff import router as staff_crm_router
+from app.api.v1.inbox import router as inbox_router
 from app.api.v1.teams import router as teams_router
 from app.api.v1.copilot import ai_router as ai_providers_router, router as copilot_router
 from app.api.v1.metaos_extension import router as metaos_extension_router
@@ -182,6 +183,7 @@ app.include_router(ext_admin_router, prefix="/api/v1")
 app.include_router(auth_staff_router, prefix="/api/v1")
 app.include_router(staff_router, prefix="/api/v1")
 app.include_router(staff_crm_router, prefix="/api/v1")
+app.include_router(inbox_router, prefix="/api/v1")
 app.include_router(teams_router, prefix="/api/v1")
 app.include_router(copilot_router, prefix="/api/v1")
 app.include_router(ai_providers_router, prefix="/api/v1")

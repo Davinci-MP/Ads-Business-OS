@@ -147,3 +147,5 @@ Không yêu cầu Meta MCP làm điều kiện tiên quyết. Các field như sp
 
 ## Kết nối sàn — hoàn thiện 2026-10-29
 Binance Spot/Funding chỉ đọc; credentials Fernet phía backend, master key qua env. Quản trị local yêu cầu token riêng qua header, không lưu token trên browser. Connector có whitelist, parser strict; snapshot giữ free/locked/freeze/withdrawing. Không cộng nguồn blockchain với tài khoản sàn. UI /config/wallets; OKX/MEXC chưa hỗ trợ.
+
+Live Chat `/inbox` (D-102): `app/services/inbox.py` + `inbox_events.py` + `app/api/v1/inbox.py`. Sự kiện SSE đi qua `InboxBroker` (asyncio, trong tiến trình; giả định 1 worker uvicorn). `process_update` và các luồng gửi publish sự kiện; mỗi người đăng ký có `ChatAccess` (làm mới ~60s, đóng luồng khi tài khoản bị khóa/đổi `token_version`). Stream không giữ phiên DB suốt đời kết nối.

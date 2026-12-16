@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Live Chat 2 chiều `/inbox` (D-102)
+
+- Backend: `app/services/inbox.py` (phạm vi, danh sách, lịch sử, gửi, đọc, proxy ảnh), `inbox_events.py` (broker SSE trong tiến trình), router `/api/v1/inbox/*`; `authorize_staff_route` mở `/inbox` cho Staff có `can_send_telegram` (router + service vẫn kiểm từng `chat_id`). Migration `b8a9b0c1d2e3` (cột gửi/đọc cho `telegram_messages`). `process_update` phát sự kiện sau khi ghi tin (chỉ khi có người đang nghe; không gọi Telegram). Tin riêng của khách nay lưu thêm `telegram_message_id`, `sent_at`, tên hiển thị.
+- Web: mục “Hộp thư” (huy hiệu đỏ realtime), SSE bằng `fetch` + `Authorization` tự nối lại, tiêu đề tab `(N) Tin nhắn mới`, bật/tắt âm, nút “Bật thông báo màn hình”, trang `/inbox` 3 cột.
+- Triển khai: **chỉ đúng khi API chạy 1 worker uvicorn** (hiện tại đúng). Nhiều worker cần LISTEN/NOTIFY hoặc Redis (chưa làm). Cloudflare Tunnel: heartbeat 20s, `X-Accel-Buffering: no`.
+- Giới hạn đã biết: ảnh khách gửi vào chat riêng (không phải nhóm) chưa được lưu nên chưa hiện trong hộp thư; trạng thái đọc dùng chung cho cả đội; chưa kiểm thử với Telegram thật, trình duyệt thật (âm thanh/Notification API) hay Cloudflare Tunnel thật.
+
 ## Cập nhật 2026-12-15 — AI gợi ý khách cho bill nhóm nhiều Trưởng phòng (D-101)
 
 - Migration `a7f8a9b0c1d2` (cột `reply_to_*`, `suggested_customer_id`, `suggested_confidence`, `match_reason`, `sender_display_name`), đã chạy upgrade → downgrade → upgrade trên SQLite và PostgreSQL 16 cục bộ. Backend 1676 passed, 5 skipped; `node --test` 59 đạt; `npm run build` đạt.
