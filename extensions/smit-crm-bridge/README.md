@@ -33,6 +33,8 @@ Popup: công tắc **Tự động đồng bộ ngầm khi SMIT reload** (mặc �
 ```
 node --test tests/*.test.mjs
 ```
+SMIT V6 không dùng `<table>`: extension đọc lưới `<div>` trong `.ads-check-container` (không dựa vào class hash). Cột lấy từ `localStorage.adaccount_table_config` (`show !== false`, đúng thứ tự); dòng TKQC là `div` có số ô bằng số cột và ô `account` có dòng cuối là ID 12–18 số (bỏ dòng tiêu đề và dòng tổng "Tài khoản quảng cáo"/"MIX"). Không có config thì dùng dòng tiêu đề "TT"/"Trạng thái" + "Tài khoản". Vẫn hỗ trợ `<table>` chuẩn. Quy ước ô: `Đặt giới hạn` ở Spend cap → `0` (không giới hạn), `-` → bỏ qua (giữ giá trị cũ), `No limit` → `0`, `VND-TS` → `VND`, `Thêm ghi chú` bỏ qua.
+
 Cột được map theo **tiêu đề thực tế** của bảng; `localStorage.adaccount_table_config` chỉ là gợi ý khi tiêu đề không nhận ra và số cột khớp. Logic debounce/hash/FORCE_SYNC có test riêng (`tests/autosync.test.mjs`). Chưa được kiểm trên giao diện SMIT thật.
 
 ## Dành cho dev: gói tải từ CRM

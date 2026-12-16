@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Extension SMIT đọc DOM thật V6 (D-111)
+
+- `extensions/smit-crm-bridge/` v1.1.1: parser lưới `div` trong `.ads-check-container` theo `adaccount_table_config`, chuẩn hóa ô theo dữ liệu thật (xem D-111); bản chép Docker `apps/api/app/static/smit-crm-bridge/` đã cập nhật bằng `build-bundle.mjs`.
+- Đã kiểm: `node --test` extension 26/26 (dựng đúng cấu trúc 22 cột thật, ô `TT`/`VND-TS`/`Đặt giới hạn`/`No limit`/`Thêm ghi chú`/`154,59`/`1.382.379`); Playwright với DOM giả đúng cấu trúc (div + class hash lạ, container xuất hiện muộn, bỏ dòng tiêu đề/tổng).
+- Giới hạn: vẫn CHƯA chạy trên SMIT thật. Hình dạng `adaccount_table_config` (khóa `key`/`name`... và `show`) là suy đoán có dung sai; nếu lệch thì dùng dự phòng dòng tiêu đề, và nếu cả hai không khớp extension trả rỗng (không đoán bừa). Cần VXNQR gửi mẫu `localStorage.getItem('adaccount_table_config')` để xác nhận. Quy ước `Đặt giới hạn` → 0 là suy luận (nút hiện khi chưa đặt).
+
 ## Cập nhật 2026-12-16 — Nút tải SMIT Bridge (.zip) trên /adscheck (D-110)
 
 - Backend: `GET /api/v1/adscheck/smit-bridge-extension/download` (`app/api/v1/smit_sync.py`, `app/core/extension_bundle.py`). Frontend: `components/SmitBridgeDownload.tsx` (nút + hướng dẫn 3 bước, chỉ OWNER/ADMIN), `downloadSmitBridgeZip` trong `lib/api.ts`.

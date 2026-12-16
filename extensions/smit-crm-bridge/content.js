@@ -27,8 +27,20 @@
     return out;
   }
 
-  /** Bảng nhận ra nhiều cột TKQC nhất (tránh nhầm bảng khác trên trang). */
-  function readAccounts() {
+  const containerEl = () => document.querySelector(".ads-check-container");
+
+  /** SMIT V6: lưới div trong .ads-check-container (không có table/tr, không dựa vào class hash). */
+  function readDivGrid() {
+    const root = containerEl();
+    if (!root) return [];
+    let config = null;
+    try { config = localStorage.getItem("adaccount_table_config"); } catch (e) { /* bỏ qua */ }
+    const { cells, columnMap } = P.findDivGridRows(root.querySelectorAll("div"), config);
+    return cells.map((row) => P.parseRow(row, columnMap)).filter(Boolean);
+  }
+
+  /** <table>/role=grid chuẩn: bảng nhận ra nhiều cột TKQC nhất. */
+  function readStandardTables() {
     let best = null;
     for (const t of candidateTables()) {
       const headers = t.headers.map((h) => ({
@@ -41,8 +53,12 @@
       if (!best || score > best.score) best = { t, columnMap, score };
     }
     if (!best) return [];
-    const rows = best.t.rows.map((cells) => P.parseRow(cells.map(textOf), best.columnMap)).filter(Boolean);
-    return P.dedupe(rows);
+    return best.t.rows.map((cells) => P.parseRow(cells.map(textOf), best.columnMap)).filter(Boolean);
+  }
+
+  function readAccounts() {
+    const fromDivs = readDivGrid();
+    return P.dedupe(fromDivs.length ? fromDivs : readStandardTables());
   }
 
   // ---- Chạy ngầm: không render bất cứ thứ gì lên giao diện SMIT ----
@@ -63,8 +79,18 @@
   });
 
   // Tải trang, bấm Reload của SMIT, đổi bộ lọc, cuộn bảng ảo hóa: DOM đổi -> debounce 3s rồi mới parse.
-  new MutationObserver(() => sync.notify()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window.addEventListener("scroll", () => sync.notify(), true);
+  // Theo dõi bên trong .ads-check-container; chưa có container (SPA đang tải) thì theo dõi document.body và chuyển vào khi nó xuất hiện.
+  let observed = null;
+  const observer = new MutationObserver(() => { attachObserver(); sync.notify(); });
+  function attachObserver() {
+    const target = containerEl() || document.body;
+    if (!target || target === observed) return;
+    observer.disconnect();
+    observed = target;
+    observer.observe(target, { childList: true, subtree: true, characterData: true });
+  }
+  attachObserver();
+  window.addEventListener("scroll", () => { attachObserver(); sync.notify(); }, true);
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.type !== "FORCE_SYNC" || sender.id !== chrome.runtime.id) return false;
