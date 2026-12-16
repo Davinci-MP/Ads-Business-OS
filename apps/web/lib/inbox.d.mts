@@ -12,3 +12,8 @@ export const MAX_IMAGE_BYTES: number;
 export function validateImageFile(file: { type: string; size: number } | null | undefined): string | null;
 export function isSendKey(event: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }): boolean;
 export function buildSendBody(input: { text?: string; replyToId?: number | null; imageBase64?: string | null; imageMime?: string | null }): Record<string, unknown>;
+export type InboxContact = { chat_id: string; customer_id: number | null; customer_name: string | null; telegram_username: string | null;
+  chat_type: "private" | "group"; group_title: string | null; customer_count: number; has_messages: boolean };
+export function contactTitle(c: InboxContact): string;
+export function contactKindLabel(c: InboxContact): string;
+export function contactMeta(c: InboxContact): string;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyMessageEvent, applyReadEvent, buildSendBody, createSseParser, formatBadge, inboxLink, isSendKey,
+  contactKindLabel, contactMeta, contactTitle, applyMessageEvent, applyReadEvent, buildSendBody, createSseParser, formatBadge, inboxLink, isSendKey,
   notificationText, reconnectDelay, shouldNotify, tabTitle, validateImageFile,
 } from "../lib/inbox.mjs";
 
@@ -54,4 +54,14 @@ test("ảnh, phím gửi và body gửi tin", () => {
   assert.equal(isSendKey({ key: "Enter", shiftKey: false, isComposing: true }), false);
   assert.deepEqual(buildSendBody({ text: " hi ", replyToId: 4 }), { text: "hi", reply_to_message_id: 4 });
   assert.deepEqual(buildSendBody({ text: "", imageBase64: "AA", imageMime: "image/png" }), { text: "", image_base64: "AA", image_mime: "image/png" });
+});
+
+test("danh bạ: tiêu đề, nhãn loại chat và dòng phụ", () => {
+  const priv = { chat_id: "1", chat_type: "private", customer_id: 7, customer_name: "TOMMY", telegram_username: "tommy", group_title: null, customer_count: 1 };
+  assert.equal(contactTitle(priv), "TOMMY"); assert.equal(contactKindLabel(priv), "Chat riêng"); assert.equal(contactMeta(priv), "#7 · @tommy");
+  const grp = { chat_id: "-2", chat_type: "group", customer_id: 7, customer_name: "TOMMY", telegram_username: null, group_title: "Nhóm TOMMY ads", customer_count: 1 };
+  assert.equal(contactTitle(grp), "Nhóm TOMMY ads"); assert.equal(contactKindLabel(grp), "Nhóm"); assert.equal(contactMeta(grp), "#7 · TOMMY");
+  const multi = { chat_id: "-3", chat_type: "group", customer_id: null, customer_name: null, telegram_username: null, group_title: "Nhóm chung", customer_count: 3 };
+  assert.equal(contactMeta(multi), "3 khách");
+  assert.equal(contactTitle({ chat_id: "9", chat_type: "private", customer_name: null, telegram_username: "u" }), "u");
 });

@@ -44,6 +44,11 @@ def conversations(q: str = "", unread_only: bool = False, limit: int = 50, offse
     return svc.list_conversations(db, svc.build_access(db, user), q=q[:100], unread_only=unread_only, limit=limit, offset=offset)
 
 
+@router.get("/contacts")
+def contacts(q: str = "", limit: int = 300, user: StaffUser = Depends(inbox_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return svc.list_contacts(db, svc.build_access(db, user), q=q[:100], limit=limit)
+
+
 @router.get("/unread-count")
 def unread(user: StaffUser = Depends(inbox_user), db: Session = Depends(get_db)) -> dict[str, int]:
     return svc.unread_count(db, svc.build_access(db, user))

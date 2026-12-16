@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Danh bạ `/inbox` + nhắn mở đầu (D-105)
+
+- `GET /inbox/contacts`, dịch lỗi Telegram (`TelegramAPIError.description`), nút "+ Nhắn mới" trong `/inbox`. Không có migration.
+- Giới hạn: chưa thử với Telegram thật (thông điệp lỗi dựa trên mô tả công khai của Bot API); Telegram không cho bot nhắn trước ở chat riêng nếu khách chưa `/start`, nhóm thì gửi được khi bot còn trong nhóm.
+
 ## Cập nhật 2026-12-16 — Bot im lặng với tin tự do của khách (D-104) + layout /inbox
 
 - Bỏ phản hồi Chat ID (khách chưa liên kết) và câu từ chối `allow_bot_inbox`/thiếu quyền `inbound_inbox`; tin chỉ lưu + đẩy SSE. Lệnh `/` giữ nguyên.

@@ -33,7 +33,19 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "my_chat_membe
 
 
 class TelegramAPIError(Exception):
-    pass
+    """description: mô tả công khai của Telegram (vd "Forbidden: bot can't initiate conversation..."), không chứa token."""
+
+    def __init__(self, message: str = "", description: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.description = description
+
+
+def _api_description(response: Any) -> Optional[str]:
+    try:
+        text = (response.json() or {}).get("description")
+    except (ValueError, AttributeError):
+        return None
+    return str(text)[:200] if text else None
 
 
 class TelegramDeliveryPaused(TelegramAPIError):
@@ -139,7 +151,8 @@ class TelegramBotConnector:
         )
         if response.status_code != 200:
             raise TelegramAPIError(
-                f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi tới chat {cid_str}"
+                f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi tới chat {cid_str}",
+                description=_api_description(response),
             )
         result = {"mode": "live", "queued": False, "chat_id": cid_str}
         try:
@@ -304,7 +317,8 @@ class TelegramBotConnector:
         except httpx.HTTPError:
             raise TelegramAPIError("Lỗi mạng khi gửi ảnh tới Telegram.") from None
         if response.status_code != 200:
-            raise TelegramAPIError(f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi ảnh tới chat {cid_str}")
+            raise TelegramAPIError(f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi ảnh tới chat {cid_str}",
+                                   description=_api_description(response))
         result: dict[str, Any] = {"mode": "live", "queued": False, "chat_id": cid_str}
         try:
             body = response.json().get("result") or {}
