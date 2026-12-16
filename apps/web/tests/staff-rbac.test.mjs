@@ -13,7 +13,7 @@ function loadTs(path, imports = {}) {
   return module.exports;
 }
 const rbac = loadTs("../lib/rbac.ts", { "./session.mjs": await import("../lib/session.mjs") });
-const { middleware } = loadTs("../middleware.ts", { "./lib/rbac": rbac });
+const { middleware } = loadTs("../middleware.ts", { "./lib/rbac": rbac, "./lib/push.mjs": await import("../lib/push.mjs") });
 const { NextRequest } = require("next/server");
 const staff = { id: 2, role: "STAFF_OPS", permissions: ["can_share_bm", "can_view_finance"] };
 function request(path, cookies = "adsos_session=signed-fixture") {
@@ -37,7 +37,7 @@ test("unsigned admin cookies cannot bypass server session validation", async () 
   try {
     const response = await middleware(request("/staff", "adsos_role=admin; adsos_perms=can_share_bm"));
     assert.equal(response.status, 307);
-    assert.match(response.headers.get("location"), /\/login$/);
+    assert.match(response.headers.get("location"), /\/login(\?next=%2Fstaff)?$/);
   } finally { globalThis.fetch = original; }
 });
 

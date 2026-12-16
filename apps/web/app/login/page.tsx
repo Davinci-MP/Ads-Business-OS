@@ -5,6 +5,14 @@ import { API_BASE } from "../../lib/api";
 import { syncAuthCookies } from "../../lib/rbac";
 import { formatApiError } from "../../lib/api-error.mjs";
 import { clearSession, getSessionToken, saveSession } from "../../lib/session.mjs";
+import { safeNextPath } from "../../lib/push.mjs";
+
+// Đích sau đăng nhập: ?next= (chỉ đường dẫn nội bộ, chống open redirect) hoặc mặc định theo host.
+function landingUrl(): string {
+  const host = window.location.hostname.toLowerCase();
+  const fallback = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
+  return safeNextPath(new URLSearchParams(window.location.search).get("next"), fallback);
+}
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -14,8 +22,6 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-    const targetUrl = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
     const storedToken = getSessionToken();
     if (storedToken) {
       const controller = new AbortController();
@@ -29,7 +35,7 @@ export default function LoginPage() {
           if (controller.signal.aborted) return;
           saveSession(storedToken, user);
           syncAuthCookies(user);
-          window.location.href = targetUrl;
+          window.location.href = landingUrl();
         }
       }).catch(() => {});
       return () => controller.abort();
@@ -51,8 +57,7 @@ export default function LoginPage() {
       if (res.ok) {
         saveSession(data.access_token, data.user);
         syncAuthCookies(data.user);
-        const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-        window.location.href = host === "app.vextech.vn" ? "/adscheck?ext=1" : "/dashboard";
+        window.location.href = landingUrl();
       } else {
         setError(formatApiError(res.status, data));
       }

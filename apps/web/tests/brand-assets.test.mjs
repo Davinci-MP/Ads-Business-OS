@@ -55,8 +55,8 @@ test("mọi đường dẫn /vextech-*.png trong mã nguồn đều trỏ tới 
   }
 });
 
-test("middleware không chặn logo/favicon khi chưa đăng nhập nhưng vẫn bảo vệ trang khác", () => {
-  const { config } = loadTs("middleware.ts", { "./lib/rbac": {} });
+test("middleware không chặn logo/favicon khi chưa đăng nhập nhưng vẫn bảo vệ trang khác", async () => {
+  const { config } = loadTs("middleware.ts", { "./lib/rbac": {}, "./lib/push.mjs": await import("../lib/push.mjs") });
   const re = new RegExp(`^${config.matcher[0]}$`);
   for (const open of ["/favicon.ico", "/icon.png", "/vextech-icon-512.png", "/vextech-icon-128.png", "/vextech-logo-512.png", "/_next/static/a.js"]) {
     assert.equal(re.test(open), false, `${open} phải được bỏ qua middleware (công khai)`);

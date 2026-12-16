@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { canAccessPath, type AuthUser } from "./lib/rbac";
+import { loginUrlFor } from "./lib/push.mjs";
 
 export async function middleware(request: NextRequest) {
   const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
@@ -18,7 +19,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
   const token = request.cookies.get("adsos_session")?.value;
-  if (!token) return NextResponse.redirect(new URL("/login", request.url));
+  const loginUrl = new URL(loginUrlFor(pathname, request.nextUrl.search), request.url);  // giữ ?chat_id= qua màn đăng nhập
+  if (!token) return NextResponse.redirect(loginUrl);
   try {
     const base = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
     const response = await fetch(`${base}/api/v1/auth/me`, {
@@ -27,7 +29,7 @@ export async function middleware(request: NextRequest) {
       signal: AbortSignal.timeout(5000),
     });
     if (response.status === 401) {
-      const redirect = NextResponse.redirect(new URL("/login", request.url));
+      const redirect = NextResponse.redirect(loginUrl);
       redirect.cookies.delete("adsos_session");
       return redirect;
     }

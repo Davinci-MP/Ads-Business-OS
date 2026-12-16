@@ -242,8 +242,7 @@ class TelegramBotAgent:
         """
         from app.services import inbox_events
 
-        watching = inbox_events.broker.has_subscribers()
-        self._inbox_mark = (session.scalar(select(func.max(TelegramMessage.id))) or 0) if watching else None
+        self._inbox_mark = session.scalar(select(func.max(TelegramMessage.id))) or 0  # cho SSE và Web Push
         self.deferred: list[Any] = []
         self._inbox_seen: set[int] = set()
         try:
@@ -257,15 +256,27 @@ class TelegramBotAgent:
         return result
 
     def _publish_new(self, session: Session) -> None:
-        from app.services import inbox_events
-
+        """Phát SSE + Web Push cho mọi dòng mới (mỗi dòng đúng 1 lần mỗi update). Chỉ nội bộ, không gọi Telegram."""
         mark = getattr(self, "_inbox_mark", None)
         if mark is None:
             return
-        try:  # Live Chat: chỉ phát sự kiện nội bộ, không bao giờ gọi Telegram; lỗi realtime không làm hỏng webhook.
-            inbox_events.publish_messages_after(session, mark, getattr(self, "_inbox_seen", None))
-        except Exception:  # noqa: BLE001
+        try:
+            rows = session.scalars(select(TelegramMessage).where(TelegramMessage.id > mark).order_by(TelegramMessage.id)).all()
+            for row in rows:
+                self._emit_row(row)
+        except Exception:  # noqa: BLE001 - lỗi realtime không làm hỏng webhook
             logger.warning("Không phát được sự kiện hộp thư", exc_info=True)
+
+    def _emit_row(self, row: TelegramMessage) -> None:
+        from app.services import inbox_events, push_notify
+
+        seen = getattr(self, "_inbox_seen", None)
+        if seen is not None:
+            if row.id in seen:
+                return
+            seen.add(row.id)
+        inbox_events.publish_row(row)  # SSE trước (nhanh), Web Push sau ở thread riêng
+        push_notify.notify_inbound(row)
 
     def _defer(self, fn: Any) -> None:
         if not hasattr(self, "deferred"):
@@ -717,7 +728,7 @@ class TelegramBotAgent:
         except IntegrityError:
             session.rollback()
             return None
-        inbox_events.publish_row(row, getattr(self, "_inbox_seen", None))
+        self._emit_row(row)
         return row
 
     def _forward_inbound_message(

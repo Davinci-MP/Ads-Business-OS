@@ -13,3 +13,4 @@ gspread>=6.1,<7
 requests>=2.32
 cryptography>=42
 websockets>=15
+pywebpush>=2.0

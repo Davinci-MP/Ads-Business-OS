@@ -41,7 +41,7 @@ export function reconnectDelay(attempt) {
 }
 
 export function inboxLink(chatId) {
-  return `/inbox?chat=${encodeURIComponent(String(chatId))}`;
+  return `/inbox?chat_id=${encodeURIComponent(String(chatId))}`;
 }
 
 /** Tin mới của khách (INBOUND) hoặc của người khác mới cần báo; tin do chính mình gửi thì không. */

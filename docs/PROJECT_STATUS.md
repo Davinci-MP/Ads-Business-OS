@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — PWA + Web Push cho `/inbox` (D-106)
+
+- Backend: bảng `push_subscriptions` (migration `c9b0c1d2e3f4`, đã kiểm upgrade/downgrade SQLite + Postgres), `GET /inbox/push/vapid-public-key`, `POST /inbox/push/{subscribe,unsubscribe,test}`, service `app/services/push_notify.py` (gửi nền, RBAC theo scope, 404/410 tắt subscription), tự thu hồi khi khoá/đổi mật khẩu/xoá user.
+- Frontend: `manifest.ts`, `public/sw.js` (header no-cache trong `next.config.mjs`), nút Bật thông báo/Gửi thử trong `/inbox`, hướng dẫn iOS Add to Home Screen, giữ `?chat_id=` qua `/login?next=`, huỷ subscription trước khi đăng xuất.
+- Triển khai: sinh khoá bằng `python -m app.services.push_notify generate`, đặt 3 biến `ADSOS_VAPID_*` trong `infra/server/.env` rồi restart API. Thiếu khoá thì tính năng tự tắt.
+- Giới hạn: chưa thử với push service thật hay thiết bị iOS/Android thật; ảnh riêng tư Telegram và đọc chung vẫn như cũ.
+
 ## Cập nhật 2026-12-16 — Danh bạ `/inbox` + nhắn mở đầu (D-105)
 
 - `GET /inbox/contacts`, dịch lỗi Telegram (`TelegramAPIError.description`), nút "+ Nhắn mới" trong `/inbox`. Không có migration.
