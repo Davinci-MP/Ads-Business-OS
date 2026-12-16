@@ -53,7 +53,7 @@ test("parseRow: dòng SMIT đầy đủ -> payload CRM; thiếu ô thì bỏ tr�
   const map = P.buildColumnMap(headers("Tài khoản", "Trạng thái", "Số dư", "Tổng tiêu", "Giới hạn chi tiêu", "Ngưỡng", "Limit", "Tiền tệ", "Được tạo từ BM", "Lý do bị khóa"), []);
   const row = P.parseRow(["Tài khoản demo\n123456789012345", "Đang hoạt động", "1.250.000 ₫", "9.876.543,5", "Không giới hạn", "500.000", "$1,500.50", "VND", "BM A\n111222333444", "-"], map);
   assert.deepEqual(row, { account_id: "123456789012345", name: "Tài khoản demo", status_text: "Đang hoạt động", balance: "1250000.00", spend: "9876543.50",
-    spend_cap: "0.00", threshold: "500000.00", daily_limit: "1500.50", currency: "VND", bm_info: "BM A\n111222333444", disable_reason: "-" });
+    spend_cap: "0.00", threshold: "500000.00", daily_limit: "1500.50", currency: "VND", bm_info: "BM A\n111222333444" });
   const sparse = P.parseRow(["act_999888777666", "Vô hiệu hóa"], P.buildColumnMap(headers("Tài khoản", "Trạng thái", "Số dư"), []));
   assert.deepEqual(sparse, { account_id: "999888777666", status_text: "Vô hiệu hóa" });
   assert.equal(P.parseRow(["không có id", "x"], P.buildColumnMap(headers("Tài khoản", "Trạng thái"), [])), null);

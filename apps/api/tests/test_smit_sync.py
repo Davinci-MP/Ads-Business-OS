@@ -142,3 +142,24 @@ def test_parse_money_empty_and_unlimited():
 ])
 def test_split_account_text(raw, aid, name):
     assert svc.split_account_text(raw) == (aid, name)
+
+
+def test_real_smit_v6_row_as_sent_by_extension_and_raw_strings(ctx):
+    """Dòng thật SMIT V6: extension đã chuẩn hóa tiền; backend cũng chịu được chuỗi thô ('VND-TS', 'Đặt giới hạn')."""
+    ext_row = {"account_id": "123456789012345", "name": "HT38(+7) 9/12 SAGA", "status_text": "Hoạt động", "balance": "76850.00",
+               "spend": "1382379.00", "spend_cap": "0.00", "threshold": "9000000.00", "daily_limit": "6540051.00", "currency": "VND",
+               "bm_info": "2K5 Nolimit agency\n826074935024906"}
+    body = ctx.client.post(URL, json={"accounts": [ext_row]}, headers={"X-Bridge-Token": TOKEN}).json()
+    assert (body["updated"], body["errors"], body["warnings"]) == (1, 0, [])
+    ctx.db.expire_all()
+    a = ctx.db.get(SyncedAdAccount, ctx.acc.id)
+    assert (a.status_dot, a.currency, a.balance, a.total_spend, a.spend_cap, a.threshold, a.ad_trust_dsl) == (
+        "LIVE", "VND", 76850.0, 1382379.0, 0.0, 9000000.0, 6540051.0)
+    assert (a.owner_bm_id, a.owner_bm_name) == ("826074935024906", "2K5 Nolimit agency")
+    raw = {"account": "HT38(+7) 9/12 SAGA\n123456789012345", "status_text": "Hoạt động", "balance": "154,59", "spend": "1.382.379",
+           "spend_cap": "Đặt giới hạn", "daily_limit": "No limit", "currency": "VND-TS", "disable_reason": "-"}
+    assert ctx.client.post(URL, json={"accounts": [raw]}, headers={"X-Bridge-Token": TOKEN}).json()["errors"] == 0
+    ctx.db.expire_all()
+    a = ctx.db.get(SyncedAdAccount, ctx.acc.id)
+    assert (a.currency, a.balance, a.total_spend, a.spend_cap, a.ad_trust_dsl) == ("VND", 154.59, 1382379.0, 0.0, 0.0)
+    assert a.customer_id == ctx.customer.id and a.owner_bm_id == "826074935024906"  # không ghi đè khi CRM đã có BM

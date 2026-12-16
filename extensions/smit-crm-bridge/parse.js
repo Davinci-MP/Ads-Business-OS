@@ -12,7 +12,7 @@
   const COLUMN_FIELDS = {
     account: { field: "account", keys: ["account"], titles: ["tai khoan", "ten tai khoan", "account"] },
     owner: { field: "owner", keys: ["owner"], titles: ["id goc", "owner"] },
-    account_status: { field: "status_text", keys: ["account_status"], titles: ["trang thai", "status"] },
+    account_status: { field: "status_text", keys: ["account_status"], titles: ["tt", "trang thai", "status"] },
     balance: { field: "balance", keys: ["balance"], titles: ["so du", "balance"] },
     thresh: { field: "threshold", keys: ["thresh", "threshold"], titles: ["nguong", "threshold"] },
     limit: { field: "daily_limit", keys: ["limit"], titles: ["limit", "han muc"] },
@@ -142,6 +142,12 @@
     return negative && !isZero ? "-" + out : out;
   }
 
+  /** 'VND-TS' -> 'VND'; 'USD' -> 'USD'. Không nhận ra -> undefined (giữ giá trị cũ ở CRM). */
+  function normalizeCurrency(raw) {
+    const m = /^\s*([A-Za-z]{3})(?![A-Za-z])/.exec(String(raw || ""));
+    return m ? m[1].toUpperCase() : undefined;
+  }
+
   /** Dòng bảng (mảng text ô) + map cột -> đối tượng gửi CRM; bỏ dòng không có account_id. */
   function parseRow(cells, columnMap) {
     const get = (field) => (field in columnMap && columnMap[field] < cells.length ? String(cells[columnMap[field]]).trim() : "");
@@ -154,12 +160,13 @@
       status_text: get("status_text") || undefined,
       balance: parseMoney(get("balance")) ?? undefined,
       spend: parseMoney(get("spend")) ?? undefined,
-      spend_cap: parseMoney(get("spend_cap"), true) ?? undefined,
+      // "Đặt giới hạn" là nút hiện khi TK CHƯA đặt giới hạn -> 0 (không giới hạn); "-" là không rõ -> bỏ qua.
+      spend_cap: /^dat gioi han$/.test(fold(get("spend_cap"))) ? "0.00" : parseMoney(get("spend_cap"), true) ?? undefined,
       threshold: parseMoney(get("threshold")) ?? undefined,
       daily_limit: parseMoney(get("daily_limit"), true) ?? undefined,
-      currency: get("currency") || undefined,
+      currency: normalizeCurrency(get("currency")),
       bm_info: get("bm_info") || undefined,
-      disable_reason: get("disable_reason") || undefined,
+      disable_reason: EMPTY.has(get("disable_reason").toLowerCase()) ? undefined : get("disable_reason"),
     };
     Object.keys(row).forEach((k) => row[k] === undefined && delete row[k]);
     return row;
@@ -170,6 +177,91 @@
     const map = new Map();
     rows.forEach((r) => map.set(r.account_id, r));
     return [...map.values()];
+  }
+
+  // ---- SMIT V6: lưới <div> (không có table/tr) ----
+  const KEY_PROPS = ["key", "field", "name", "id", "dataIndex", "prop", "code", "value"];
+  const isShown = (item) => !(item && typeof item === "object" && (item.show === false || item.visible === false || item.hidden === true));
+
+  /**
+   * Danh sách khóa cột ĐANG HIỂN THỊ theo đúng thứ tự từ localStorage.adaccount_table_config (show !== false).
+   * Giữ cả cột lạ (note, quoc_gia...) vì mỗi cột chiếm 1 ô trong dòng; chỉ cần đúng vị trí.
+   */
+  function visibleColumnKeys(raw) {
+    let data = raw;
+    if (typeof raw === "string") { try { data = JSON.parse(raw); } catch (e) { return []; } }
+    const keyOf = (item) => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") { for (const p of KEY_PROPS) if (typeof item[p] === "string" && item[p]) return item[p]; }
+      return null;
+    };
+    const fromArray = (arr) => arr.filter(isShown).map(keyOf).filter(Boolean);
+    if (Array.isArray(data)) return fromArray(data);
+    if (data && typeof data === "object") {
+      const arr = Object.values(data).find((v) => Array.isArray(v) && v.length >= 5);
+      if (arr) return fromArray(arr);
+      const keys = Object.keys(data);
+      if (keys.length >= 5 && keys.every((k) => data[k] && typeof data[k] === "object")) return keys.filter((k) => isShown(data[k]));
+    }
+    return [];
+  }
+
+  const ID_LINE = /^\d{12,18}$/;
+  const SUMMARY = /tai khoan quang cao|^mix\b/;
+  const kids = (node) => Array.from((node && node.children) || []);
+  const textOfNode = (node) => String((node && (node.innerText != null ? node.innerText : node.textContent)) || "").trim();
+  /** Ô tài khoản hợp lệ: có dòng cuối là ID 12-18 chữ số; loại dòng tiêu đề/tổng (Tài khoản quảng cáo / MIX). */
+  function isAccountCell(text) {
+    const lines = String(text || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length || SUMMARY.test(fold(lines.join(" ")))) return false;
+    return ID_LINE.test(lines[lines.length - 1]);
+  }
+
+  /** Khóa cột theo số ô thực tế của dòng: thiếu cột checkbox trong config thì thêm vào đầu. */
+  function alignKeys(keys, childCount) {
+    if (keys.length === childCount) return keys;
+    if (keys.length + 1 === childCount && keys[0] !== "checkbox") return ["checkbox", ...keys];
+    return null;
+  }
+
+  /**
+   * Tìm các dòng TKQC trong lưới div. `nodes` = mọi div trong .ads-check-container.
+   * Cách 1 (ưu tiên): config -> khóa cột, dòng = div có children.length === số cột.
+   * Cách 2: tìm dòng tiêu đề chứa "TT"/"Trạng thái" + "Tài khoản", map cột theo tiêu đề thực tế.
+   * Không dựa vào class (SMIT dùng class hash đổi theo mỗi lần build).
+   */
+  function findDivGridRows(nodes, configRaw) {
+    const all = Array.from(nodes);
+    const keys = visibleColumnKeys(configRaw);
+    const attempt = (columnMap, count) => {
+      const rows = all.filter((n) => kids(n).length === count && "account" in columnMap
+        && isAccountCell(textOfNode(kids(n)[columnMap.account])));
+      // Bỏ div cha trùng số ô: chỉ giữ dòng không chứa dòng khác.
+      const set = new Set(rows);
+      return rows.filter((r) => !rows.some((o) => o !== r && r.contains && r.contains(o))).filter((r) => set.has(r))
+        .map((r) => kids(r).map(textOfNode));
+    };
+    if (keys.length >= 5) {
+      // Thử đúng số cột trong config; nếu config không gồm checkbox thì dòng có thêm 1 ô.
+      for (const count of [keys.length, keys.length + 1]) {
+        const aligned = alignKeys(keys, count);
+        if (!aligned) continue;
+        const map = {};
+        aligned.forEach((k, i) => { const f = fieldForColumn("", k); if (f && !(f in map)) map[f] = i; });
+        const cells = attempt(map, count);
+        if (cells.length) return { cells, columnMap: map };
+      }
+    }
+    // Dự phòng: dòng tiêu đề.
+    for (const n of all) {
+      const titles = kids(n).map((c) => fold(textOfNode(c)));
+      if (titles.length >= 5 && (titles.includes("tt") || titles.includes("trang thai")) && titles.includes("tai khoan")) {
+        const map = buildColumnMap(kids(n).map((c) => ({ title: textOfNode(c), key: "" })), []);
+        const cells = attempt(map, titles.length);
+        if (cells.length) return { cells, columnMap: map };
+      }
+    }
+    return { cells: [], columnMap: {} };
   }
 
   /** JSON chuẩn hóa: khóa object sắp xếp, nên cùng dữ liệu luôn ra cùng chuỗi. */
@@ -196,7 +288,7 @@
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
   }
 
-  const api = { canonical, hashAccounts, fold, fieldForColumn, orderedKeysFromConfig, buildColumnMap, splitAccountText, parseMoney, parseRow, dedupe, COLUMN_FIELDS };
+  const api = { visibleColumnKeys, findDivGridRows, isAccountCell, normalizeCurrency, canonical, hashAccounts, fold, fieldForColumn, orderedKeysFromConfig, buildColumnMap, splitAccountText, parseMoney, parseRow, dedupe, COLUMN_FIELDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SmitParse = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
