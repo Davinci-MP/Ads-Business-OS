@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Đồng bộ TKQC từ SMIT Ads Check V6 (D-108)
+
+- Backend: `POST /api/v1/adscheck/smit-sync` (`app/api/v1/smit_sync.py`, `app/services/smit_sync.py`), env `ADSOS_SMIT_BRIDGE_TOKEN` (tùy chọn; trống = chỉ Admin đăng nhập). Hỗ trợ `accounts[]` hoặc `csv_text` dự phòng. Không có migration.
+- Extension: `extensions/smit-crm-bridge/` (MV3, README cài đặt). Map cột theo tiêu đề thực tế, gọi CRM từ service worker.
+- NEEDS_CONFIRMATION: có cho phép tạo TKQC mới từ SMIT (cần VIA giữ chỗ vì `via_profile_id` bắt buộc) hay không. Hiện `created` luôn là 0, TK lạ vào `skipped` (`NOT_IN_CRM`).
+- Giới hạn: chưa chạy trên giao diện SMIT thật (cấu trúc DOM/`adaccount_table_config`/tiêu đề cột dựa trên mô tả của VXNQR; đã thử với bảng HTML giả bằng Playwright); chưa tải/thử extension trong Chrome thật; bảng ảo hóa chỉ đọc được các dòng đang hiển thị; Token lưu `chrome.storage.local` dạng thường.
+
 ## Cập nhật 2026-12-16 — Cột phải /inbox: Customer Context Sidebar (D-107)
 
 - Backend: `conversation_detail` mở rộng (vận hành, kênh Telegram, tài chính/đối soát, Sheet, bill gần đây, TKQC LIVE trước); `PATCH /inbox/customers/{id}/note`; cột `customers.internal_note` (migration `d0c1d2e3f4a5`, đã kiểm upgrade/downgrade).
