@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, apiFetch, fetchJson, postJson } from "../../lib/api";
 import { useInbox, type InboxEvent } from "../../components/inbox-provider";
 import {
-  applyMessageEvent, applyReadEvent, buildSendBody, formatBadge, isSendKey, validateImageFile,
+  applyMessageEvent, applyReadEvent, buildSendBody, contactKindLabel, contactMeta, contactTitle, formatBadge, isSendKey, validateImageFile,
+  type InboxContact,
 } from "../../lib/inbox.mjs";
 
 type Preview = { id: number; text: string; direction: string; sent_at: string | null; sender_name: string; has_media: boolean };
@@ -60,6 +61,10 @@ export function InboxClient() {
   const { subscribe, setActiveChat, refreshUnread } = useInbox();
   const [items, setItems] = useState<Conversation[]>([]);
   const [filter, setFilter] = useState<"all" | "unread">("all");
+  const [tab, setTab] = useState<"chats" | "contacts">("chats");
+  const [contacts, setContacts] = useState<InboxContact[]>([]);
+  const [contactsError, setContactsError] = useState<string | null>(null);
+  const tabRef = useRef(tab);
   const [q, setQ] = useState("");
   const [listError, setListError] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -76,6 +81,7 @@ export function InboxClient() {
   const messagesRef = useRef<Msg[]>([]);
   const filterRef = useRef(filter);
   const qRef = useRef(q);
+  tabRef.current = tab;
   selectedRef.current = selected; filterRef.current = filter; qRef.current = q;
   itemsRef.current = items; messagesRef.current = messages;
 
@@ -120,6 +126,17 @@ export function InboxClient() {
     } catch { void loadMessages(chat, markRead); }
   }, [loadMessages, refreshUnread]);
 
+  const loadContacts = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({ limit: "300" });
+      if (qRef.current.trim()) qs.set("q", qRef.current.trim());
+      const data = await fetchJson<{ items: InboxContact[] }>(`/inbox/contacts?${qs}`);
+      setContacts(data.items); setContactsError(null);
+    } catch (e) { setContactsError(e instanceof Error ? e.message : "Không tải được danh bạ."); }
+  }, []);
+
+  useEffect(() => { if (tab === "contacts") { const t = setTimeout(() => void loadContacts(), 250); return () => clearTimeout(t); } }, [tab, q, loadContacts]);
+
   useEffect(() => { const t = setTimeout(() => void loadList(), 250); return () => clearTimeout(t); }, [q, filter, loadList]);
 
   useEffect(() => {
@@ -163,6 +180,7 @@ export function InboxClient() {
       });
       await postJson(`/inbox/conversations/${encodeURIComponent(selected)}/messages`, body);
       setText(""); setReplyTo(null); setImage(null);
+      if (tabRef.current === "contacts") setTab("chats");  // hội thoại mới nhảy lên đầu danh sách chính
       await loadMessages(selected, false); void loadList();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không gửi được tin nhắn.");
@@ -171,6 +189,7 @@ export function InboxClient() {
   };
 
   const current = items.find((c) => c.chat_id === selected);
+  const contactForSelected = contacts.find((c) => c.chat_id === selected);
   const open = (chat: string) => router.push(`/inbox?chat=${encodeURIComponent(chat)}`);
   const border = "1px solid var(--line)";
 
@@ -182,17 +201,39 @@ export function InboxClient() {
           <div className="shrink-0 p-3 flex flex-col gap-2" style={{ borderBottom: border }}>
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm khách, nhóm, nội dung…" aria-label="Tìm hội thoại"
               className="w-full" style={{ padding: "8px 10px", border, borderRadius: 8, background: "var(--surface-2)" }} />
-            <div role="group" aria-label="Bộ lọc" className="flex gap-2">
+            <div role="group" aria-label="Bộ lọc" className="flex flex-wrap gap-2">
               {([["all", "Tất cả"], ["unread", "Chưa đọc"]] as const).map(([key, label]) => (
-                <button key={key} type="button" className="btn" aria-pressed={filter === key} onClick={() => setFilter(key)}
-                  style={{ fontSize: 12, fontWeight: 600, background: filter === key ? "#2563eb" : undefined, color: filter === key ? "#fff" : undefined }}>{label}</button>
+                <button key={key} type="button" className="btn" aria-pressed={tab === "chats" && filter === key} onClick={() => { setFilter(key); setTab("chats"); }}
+                  style={{ fontSize: 12, fontWeight: 600, background: tab === "chats" && filter === key ? "#2563eb" : undefined, color: tab === "chats" && filter === key ? "#fff" : undefined }}>{label}</button>
               ))}
+              <button type="button" className="btn" aria-pressed={tab === "contacts"} onClick={() => setTab("contacts")}
+                style={{ fontSize: 12, fontWeight: 600, background: tab === "contacts" ? "#2563eb" : undefined, color: tab === "contacts" ? "#fff" : undefined }}>+ Nhắn mới</button>
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {listError && <p className="p-3 text-sm" role="alert">{listError}</p>}
-            {!listError && items.length === 0 && <p className="p-4 text-sm opacity-70">Chưa có hội thoại nào.</p>}
-            {items.map((c) => (
+            {tab === "contacts" && (
+              <>
+                <p className="px-3 pt-2 text-xs opacity-70">Danh bạ khách đã liên kết Telegram — chọn để nhắn mở đầu. Chat riêng chỉ gửi được khi khách đã bấm /start với bot.</p>
+                {contactsError && <p className="p-3 text-sm" role="alert">{contactsError}</p>}
+                {!contactsError && contacts.length === 0 && <p className="p-4 text-sm opacity-70">Không có khách/nhóm phù hợp.</p>}
+                {contacts.map((c) => (
+                  <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className="w-full text-left"
+                    aria-current={c.chat_id === selected ? "true" : undefined}
+                    style={{ padding: "10px 12px", borderBottom: border, background: c.chat_id === selected ? "var(--surface-3)" : "transparent", display: "block" }}>
+                    <div className="flex items-center gap-2">
+                      <strong className="truncate flex-1 text-sm">{c.chat_type === "group" ? "👥 " : "👤 "}{contactTitle(c)}</strong>
+                      <span className="text-xs shrink-0" style={{ padding: "1px 6px", borderRadius: 6, border }}>{contactKindLabel(c)}</span>
+                    </div>
+                    <div className="text-xs mt-1 opacity-80 truncate">
+                      {contactMeta(c)}{c.has_messages ? "" : " · Chưa có tin nhắn"}
+                    </div>
+                  </button>
+                ))}
+              </>
+            )}
+            {tab === "chats" && listError && <p className="p-3 text-sm" role="alert">{listError}</p>}
+            {tab === "chats" && !listError && items.length === 0 && <p className="p-4 text-sm opacity-70">Chưa có hội thoại nào.</p>}
+            {tab === "chats" && items.map((c) => (
               <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className="w-full text-left"
                 aria-current={c.chat_id === selected ? "true" : undefined}
                 style={{ padding: "10px 12px", borderBottom: border, background: c.chat_id === selected ? "var(--surface-3)" : "transparent", display: "block" }}>
@@ -226,7 +267,7 @@ export function InboxClient() {
             <>
               <div className="shrink-0 flex items-center gap-2 p-3" style={{ borderBottom: border }}>
                 <button type="button" className="btn lg:!hidden" onClick={() => router.push("/inbox")} aria-label="Quay lại danh sách">←</button>
-                <strong className="truncate">{current?.title ?? selected}</strong>
+                <strong className="truncate">{current?.title ?? (contactForSelected ? contactTitle(contactForSelected) : selected)}</strong>
               </div>
               <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 flex flex-col gap-2" aria-live="polite">
                 {hasMore && <p className="text-xs text-center opacity-60">Hiển thị 50 tin gần nhất</p>}

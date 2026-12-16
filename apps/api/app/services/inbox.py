@@ -79,6 +79,65 @@ def _chat_known(db: Session, chat_id: str) -> bool:
                for c in get_customer_telegram_contacts(cu))
 
 
+# ------------------------------------------------------------------ danh bạ
+
+def list_contacts(db: Session, access: ChatAccess, *, q: str = "", limit: int = 300) -> dict[str, Any]:
+    """Khách/nhóm đã liên kết Telegram (kể cả chưa có tin nào) trong phạm vi của người dùng."""
+    limit = max(1, min(int(limit), 500))
+    with_messages = set(db.scalars(select(TelegramMessage.chat_id).distinct()))
+    customers = list(db.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.name)))
+    by_id = {c.id: c for c in customers}
+    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for customer in customers:
+        for contact in get_customer_telegram_contacts(customer):
+            cid = contact["chat_id"]
+            if not cid or cid.startswith("-") or cid in seen or not access.allows(cid):
+                continue
+            seen.add(cid)
+            username = contact["username"] or customer.telegram_username or None
+            items.append({"chat_id": cid, "customer_id": customer.id, "customer_name": customer.name,
+                          "telegram_username": username, "chat_type": "private", "group_title": None,
+                          "customer_count": 1, "has_messages": cid in with_messages})
+    for gid, group in history_groups(db).items():
+        linked = [by_id[i] for i in sorted(group["customer_ids"]) if i in by_id]
+        if gid in seen or not (linked or group["team_ids"]) or not access.allows(gid):
+            continue
+        seen.add(gid)
+        one = linked[0] if len(linked) == 1 else None
+        items.append({"chat_id": gid, "customer_id": one.id if one else None, "customer_name": one.name if one else None,
+                      "telegram_username": None, "chat_type": "group", "group_title": group["title"],
+                      "customer_count": len(linked), "has_messages": gid in with_messages})
+    needle = q.strip().casefold().lstrip("@")
+    if needle:
+        def hay(i: dict[str, Any]) -> str:
+            return " ".join(filter(None, [i["customer_name"], i["group_title"], i["telegram_username"], i["chat_id"],
+                                          f"#{i['customer_id']}" if i["customer_id"] else None])).casefold()
+        items = [i for i in items if needle in hay(i)]
+    items.sort(key=lambda i: ((i["customer_name"] or i["group_title"] or "").casefold(), i["chat_type"]))
+    return {"total": len(items), "items": items[:limit]}
+
+
+_TELEGRAM_HINTS = (
+    ("can't initiate conversation", "Khách chưa bấm /start với bot nên bot chưa thể nhắn trước. "
+     "Hãy nhờ khách mở bot và bấm /start (hoặc nhắn cho bot một tin) rồi gửi lại."),
+    ("blocked by the user", "Khách đã chặn bot trên Telegram nên không gửi được tin."),
+    ("user is deactivated", "Tài khoản Telegram của khách đã bị vô hiệu hóa."),
+    ("chat not found", "Telegram không tìm thấy chat này (Chat ID sai hoặc khách chưa từng mở bot)."),
+    ("bot was kicked", "Bot đã bị xóa khỏi nhóm này nên không gửi được tin."),
+    ("not a member", "Bot không còn là thành viên của nhóm này nên không gửi được tin."),
+)
+
+
+def explain_telegram_error(exc: Exception) -> tuple[int, str]:
+    """(HTTP status, thông báo tiếng Việt). Lỗi người dùng xử lý được -> 409; còn lại 502."""
+    description = (getattr(exc, "description", None) or "").lower()
+    for needle, message in _TELEGRAM_HINTS:
+        if needle in description:
+            return 409, message
+    return 502, (str(exc) or "Không gửi được tin Telegram.")[:255]
+
+
 # ------------------------------------------------------------------ hiển thị
 
 def _staff_names(db: Session, ids: set[int]) -> dict[int, str]:
@@ -323,6 +382,7 @@ def send_message(db: Session, access: ChatAccess, user: StaffUser, connector: Te
         reply_to_sender_name=_sender_name(quoted, _staff_names(db, {quoted.sent_by_user_id} - {None})) if quoted else None,
         media_type="photo" if image else None, media_mime=image[1] if image else None, status="SENT")
     error: Optional[str] = None
+    error_status = 502
     response: dict[str, Any] = {}
     try:
         if image:
@@ -331,7 +391,7 @@ def send_message(db: Session, access: ChatAccess, user: StaffUser, connector: Te
         else:
             response = connector.send_message(chat_id, html.escape(text), reply_to_message_id=tg_reply)
     except (TelegramAPIError, TelegramDeliveryPaused) as exc:
-        error = (str(exc) or "Không gửi được tin Telegram.")[:255]
+        error_status, error = explain_telegram_error(exc)
     row.status = "FAILED" if error else "SENT"
     row.send_error = error
     if not error:
@@ -361,7 +421,7 @@ def send_message(db: Session, access: ChatAccess, user: StaffUser, connector: Te
     event["status"] = row.status
     inbox_events.broker.publish(event)
     if error:
-        raise InboxError(502, error)
+        raise InboxError(error_status, error)
     return {"id": row.id, "chat_id": chat_id, "telegram_message_id": row.telegram_message_id, "status": row.status}
 
 

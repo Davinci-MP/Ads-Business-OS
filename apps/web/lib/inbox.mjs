@@ -99,3 +99,19 @@ export function buildSendBody({ text, replyToId, imageBase64, imageMime }) {
   if (imageBase64) { body.image_base64 = imageBase64; body.image_mime = imageMime; }
   return body;
 }
+
+/** Danh bạ: tên hiển thị, dòng phụ (#ID · @username · Chat riêng/Nhóm) và nhãn loại chat. */
+export function contactTitle(c) {
+  return (c.chat_type === "group" ? c.group_title || c.customer_name : c.customer_name || c.telegram_username) || c.chat_id;
+}
+export function contactKindLabel(c) {
+  return c.chat_type === "group" ? "Nhóm" : "Chat riêng";
+}
+export function contactMeta(c) {
+  const parts = [];
+  if (c.customer_id != null) parts.push(`#${c.customer_id}`);
+  if (c.chat_type === "group" && c.customer_name && c.customer_name !== c.group_title) parts.push(c.customer_name);
+  if (c.chat_type === "group" && !c.customer_name && c.customer_count > 1) parts.push(`${c.customer_count} khách`);
+  if (c.telegram_username) parts.push(`@${String(c.telegram_username).replace(/^@/, "")}`);
+  return parts.join(" · ");
+}
