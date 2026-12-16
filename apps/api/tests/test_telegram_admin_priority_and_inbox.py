@@ -205,9 +205,7 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
                 },
             },
         )
-        assert r1["tier"] == "unlinked_info"
-        assert "667001" in r1["text"]
-        assert "@guest_new" in r1["text"]
+        assert r1["tier"] == "inbox_silent" and "text" not in r1  # D-104: im lặng, không trả Chat ID
         # D-103: tin vẫn được lưu để Admin trả lời qua /inbox (chỉ Admin thấy vì chưa gắn khách)
         assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667001")).direction == "INBOUND"
 
@@ -223,8 +221,7 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
                 },
             },
         )
-        assert r2["status"] == "rejected"
-        assert r2["reason"] == "bot_inbox_not_allowed"
+        assert r2["tier"] == "inbox_silent" and "text" not in r2  # D-104: không còn câu từ chối
         assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667002")).direction == "INBOUND"  # lưu, không chuyển tiếp
 
         # Tầng 3: Khách được chỉ định (allow_bot_inbox=True) nhắn 2 tin -> gom 1 dòng, forward Admin nút msg_read:

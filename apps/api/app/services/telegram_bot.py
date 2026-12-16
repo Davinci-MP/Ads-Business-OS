@@ -1667,25 +1667,14 @@ class TelegramBotAgent:
         # phản hồi cố định/chuyển tiếp (chạy nền sau webhook). Không bao giờ gọi AI trả lời khách.
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp and chat_type == "private":
             self._record_inbound_message(session, chat_id, from_user, linked_customer, text, message)
-            if linked_customer is None:
-                # Tầng 1: chưa liên kết -> trả Chat ID + Username để gửi Admin (tin vẫn lưu, chỉ Admin đọc được)
-                info_msg = (
-                    f"{self._format_myid_reply(chat_id, from_user)}\n\n"
-                    "📩 Gửi thông tin này cho Admin để được gắn tài khoản."
-                )
-                self.telegram.send_message(chat_id, info_msg, reply_markup=_MYID_REPLY_MARKUP)
-                return {"status": "processed", "chat_id": chat_id, "tier": "unlinked_info", "text": info_msg}
-
-            if not bool(getattr(linked_customer, "allow_bot_inbox", False)):
-                # Tầng 2: đã liên kết nhưng chưa được phép nhắn giao việc -> từ chối, không chuyển tiếp
-                deny_msg = "⛔ Tài khoản của bạn chưa được cấp quyền nhắn tin giao việc trực tiếp qua Bot."
-                self.telegram.send_message(chat_id, deny_msg)
-                return {"status": "rejected", "chat_id": chat_id, "reason": "bot_inbox_not_allowed", "text": deny_msg}
+            # Chưa liên kết / chưa bật allow_bot_inbox: im lặng (không trả Chat ID, không từ chối). Tin đã lưu + đã đẩy SSE
+            # để nhân viên nói chuyện trực tiếp ở /inbox; chỉ lệnh "/" có sẵn (vd /myid) mới được bot trả lời.
+            if linked_customer is None or not bool(getattr(linked_customer, "allow_bot_inbox", False)):
+                return {"status": "recorded", "chat_id": chat_id, "tier": "inbox_silent"}
 
             deny_inbox = self._check_role_permission(session, actor_role, "inbound_inbox")
             if deny_inbox:
-                self.telegram.send_message(chat_id, deny_inbox)
-                return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_inbox}
+                return {"status": "recorded", "chat_id": chat_id, "tier": "inbox_silent"}
             # Tầng 3: chuyển tiếp thông báo cho Admin/Nhân viên phụ trách (HTTP chậm) -> xếp hàng chạy nền
             customer_id, tg_text = linked_customer.id, text
 

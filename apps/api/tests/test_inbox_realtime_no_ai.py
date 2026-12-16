@@ -89,11 +89,18 @@ def test_private_customer_text_and_photo_stored_without_ai_or_reply(ctx):
     assert [m["has_image"] for m in page["messages"]] == [False, True, True]
 
 
-def test_unlinked_private_guest_is_stored_but_gets_only_fixed_myid_reply(ctx):
+def test_unlinked_or_not_allowed_private_text_is_silent_but_stored(ctx):
     res = ctx.agent.process_update(ctx.db, private(9, chat="6001", text="alo", username="la_khach"))
-    assert res["tier"] == "unlinked_info" and ctx.ai_calls == []
-    assert "AI TRẢ LỜI" not in str(ctx.tg.sent_messages)
+    assert res["tier"] == "inbox_silent" and ctx.ai_calls == [] and to_customer(ctx, "6001") == []
     assert ctx.db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "6001")).customer_id is None
+    # khách đã liên kết nhưng chưa bật allow_bot_inbox: cũng im lặng (không câu từ chối), vẫn lưu + phát SSE
+    ctx.customer.allow_bot_inbox = False
+    ctx.db.commit()
+    res = ctx.agent.process_update(ctx.db, private(10, text="cho mình hỏi"))
+    assert res["tier"] == "inbox_silent" and to_customer(ctx, CUST_CHAT) == [] and ctx.agent.deferred == []
+    assert ctx.db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == CUST_CHAT)).text == "cho mình hỏi"
+    # lệnh "/" có sẵn vẫn được trả lời
+    assert ctx.agent.process_update(ctx.db, private(11, chat="6001", text="/myid", username="la_khach"))["status"] == "processed"
 
 
 def test_group_free_text_and_photo_never_trigger_ai_or_reply(ctx):
