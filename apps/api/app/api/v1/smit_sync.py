@@ -4,7 +4,7 @@ from __future__ import annotations
 import hmac
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -55,3 +55,28 @@ def smit_sync(body: SmitSyncBody, actor: str = Depends(smit_actor), db: Session 
     if not items:
         raise HTTPException(422, "Không có tài khoản nào để đồng bộ.")
     return {"ok": True, **svc.sync_accounts(db, items, actor=actor)}
+
+
+def admin_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer), db: Session = Depends(get_db)) -> None:
+    """Phải đăng nhập (401) và là OWNER/ADMIN (403); không dùng local bypass hay Key Extension."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(401, "Bạn chưa đăng nhập.")
+    from app.core.security import get_current_staff, is_admin_staff
+
+    if not is_admin_staff(get_current_staff(credentials, db)):
+        raise HTTPException(403, "Chỉ OWNER/ADMIN được tải gói SMIT Bridge.")
+
+
+@router.get("/smit-bridge-extension/download", dependencies=[Depends(admin_user)])
+def download_smit_bridge() -> Response:
+    """Gói .zip của extension `smit-crm-bridge` (không chứa test; không chứa Bridge Token)."""
+    from app.core.extension_bundle import build_smit_bridge_zip
+
+    try:
+        content, filename = build_smit_bridge_zip()
+    except FileNotFoundError:
+        raise HTTPException(404, "Không tìm thấy thư mục extension smit-crm-bridge trên máy chủ.") from None
+    except (OSError, ValueError):
+        raise HTTPException(500, "Không đóng gói được extension smit-crm-bridge. Kiểm tra manifest.json trên máy chủ.") from None
+    return Response(content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
