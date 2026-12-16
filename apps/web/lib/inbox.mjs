@@ -115,3 +115,79 @@ export function contactMeta(c) {
   if (c.telegram_username) parts.push(`@${String(c.telegram_username).replace(/^@/, "")}`);
   return parts.join(" · ");
 }
+
+// ---- Cột phải: ngữ cảnh khách (D-107) ----
+
+/** Số tiền theo đúng tiền tệ gốc (không quy đổi). null/rỗng/không phải số -> "—" (không bịa 0). */
+export function formatAmount(value, currency = "VND") {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const cur = String(currency || "VND").trim().toUpperCase();
+  if (cur === "VND") return `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(Math.round(n))} ₫`;
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+  } catch {
+    return `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)} ${cur}`;
+  }
+}
+
+const STATUS_RANK = { LIVE: 0, DIE: 2 };
+/** LIVE lên đầu, DIE cuối, trạng thái khác ở giữa; ổn định theo tên. */
+export function sortAccounts(accounts) {
+  return [...accounts].sort((a, b) =>
+    (STATUS_RANK[a.status] ?? 1) - (STATUS_RANK[b.status] ?? 1) || String(a.name || "").localeCompare(String(b.name || ""), "vi"));
+}
+export function filterAccounts(accounts, onlyLive) {
+  const sorted = sortAccounts(accounts);
+  return onlyLive ? sorted.filter((a) => a.status === "LIVE") : sorted;
+}
+export function accountCounts(accounts) {
+  return { live: accounts.filter((a) => a.status === "LIVE").length, die: accounts.filter((a) => a.status === "DIE").length };
+}
+export function accountDot(status) {
+  return status === "LIVE" ? "🟢" : status === "DIE" ? "🔴" : "🟡";
+}
+/** "Chi tiêu / Cap": tổng đã chi (theo tiền tệ TK) và hạn mức nếu có. */
+export function spendCapText(a) {
+  const spent = formatAmount(a.total_spend, a.currency);
+  return a.spend_cap ? `${spent} / ${formatAmount(a.spend_cap, a.currency)}` : spent;
+}
+const BILL_LABELS = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối" };
+export function billStatusLabel(status) { return BILL_LABELS[status] || String(status || "—"); }
+export function pendingBillCount(bills) { return bills.filter((b) => b.status === "PENDING").length; }
+
+/** Badge bot: chuyển tiếp TG (allow_bot_inbox) + đã nhắn bot chưa (bot_started: true/false/null). */
+export function botBadges(customer) {
+  const started = customer.bot_started;
+  return [
+    { key: "forward", text: `Chuyển tiếp TG: ${customer.allow_bot_inbox ? "Bật" : "Tắt"}`, tone: customer.allow_bot_inbox ? "ok" : "off" },
+    { key: "start", text: started === true ? "Đã /start bot" : started === false ? "Chưa /start bot" : "Chưa có chat riêng", tone: started === true ? "ok" : "off" },
+  ];
+}
+/** Kênh của khách, chat riêng trước nhóm; đánh dấu kênh đang mở. */
+export function channelChips(channels, selected) {
+  return [...channels]
+    .sort((a, b) => (a.type === b.type ? 0 : a.type === "private" ? -1 : 1))
+    .map((c) => ({ ...c, active: c.chat_id === selected, text: c.type === "group" ? `Nhóm: ${c.label}` : `Chat riêng: ${c.label}` }));
+}
+/** Chép vào clipboard; trả true/false. Có fallback execCommand cho HTTP/WebView cũ. */
+export async function copyText(text, env = globalThis) {
+  try {
+    if (env.navigator?.clipboard?.writeText) { await env.navigator.clipboard.writeText(text); return true; }
+  } catch { /* thử cách dự phòng */ }
+  try {
+    const doc = env.document;
+    if (!doc) return false;
+    const ta = doc.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    doc.body.appendChild(ta); ta.select();
+    const ok = doc.execCommand("copy");
+    doc.body.removeChild(ta);
+    return Boolean(ok);
+  } catch { return false; }
+}
+/** Chỉ cho mở link http(s) (Sheet) ở tab mới. */
+export function safeExternalUrl(url) {
+  try { const u = new URL(String(url || "")); return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null; } catch { return null; }
+}

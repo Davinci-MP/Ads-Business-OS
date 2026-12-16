@@ -41,6 +41,15 @@ class SendBody(BaseModel):
     image_mime: Optional[str] = Field(None, max_length=64)
 
 
+class NoteBody(BaseModel):
+    note: str = Field("", max_length=svc._MAX_NOTE)
+
+
+@router.patch("/customers/{customer_id}/note")
+def save_note(customer_id: int, body: NoteBody, user: StaffUser = Depends(inbox_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _guard(lambda: svc.save_internal_note(db, user, customer_id, body.note))
+
+
 @router.get("/conversations")
 def conversations(q: str = "", unread_only: bool = False, limit: int = 50, offset: int = 0,
                   user: StaffUser = Depends(inbox_user), db: Session = Depends(get_db)) -> dict[str, Any]:

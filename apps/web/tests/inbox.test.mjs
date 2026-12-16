@@ -65,3 +65,60 @@ test("danh bạ: tiêu đề, nhãn loại chat và dòng phụ", () => {
   assert.equal(contactMeta(multi), "3 khách");
   assert.equal(contactTitle({ chat_id: "9", chat_type: "private", customer_name: null, telegram_username: "u" }), "u");
 });
+
+// ---- D-107: cột phải ngữ cảnh khách ----
+import * as ctxLib from "../lib/inbox.mjs";
+
+test("sortAccounts/filterAccounts: LIVE lên đầu, DIE cuối, lọc Chỉ LIVE", () => {
+  const list = [{ status: "DIE", name: "d" }, { status: "WARNING", name: "w" }, { status: "LIVE", name: "b" }, { status: "LIVE", name: "a" }];
+  assert.deepEqual(ctxLib.sortAccounts(list).map((a) => a.name), ["a", "b", "w", "d"]);
+  assert.deepEqual(ctxLib.filterAccounts(list, true).map((a) => a.name), ["a", "b"]);
+  assert.equal(ctxLib.filterAccounts(list, false).length, 4);
+  assert.equal(list[0].name, "d", "không đổi mảng gốc");
+  assert.deepEqual(ctxLib.accountCounts(list), { live: 2, die: 1 });
+  assert.equal(ctxLib.accountDot("LIVE"), "🟢"); assert.equal(ctxLib.accountDot("DIE"), "🔴");
+});
+
+test("formatAmount giữ riêng từng tiền tệ, thiếu dữ liệu -> — (không bịa 0)", () => {
+  assert.equal(ctxLib.formatAmount("1500000", "VND"), "1.500.000 ₫");
+  assert.equal(ctxLib.formatAmount("20", "USD"), "$20.00");
+  assert.equal(ctxLib.formatAmount(null, "VND"), "—");
+  assert.equal(ctxLib.formatAmount("abc", "VND"), "—");
+  assert.equal(ctxLib.formatAmount("0", "VND"), "0 ₫");
+  assert.match(ctxLib.formatAmount("5", "ZZZZZZ"), /5\.00 ZZZZZZ/);
+  assert.equal(ctxLib.spendCapText({ total_spend: "400.00", spend_cap: "1000.00", currency: "USD" }), "$400.00 / $1,000.00");
+  assert.equal(ctxLib.spendCapText({ total_spend: "400.00", spend_cap: null, currency: "USD" }), "$400.00");
+});
+
+test("bill: nhãn trạng thái và đếm Chờ duyệt", () => {
+  assert.equal(ctxLib.billStatusLabel("PENDING"), "Chờ duyệt");
+  assert.equal(ctxLib.billStatusLabel("APPROVED"), "Đã duyệt");
+  assert.equal(ctxLib.billStatusLabel("REJECTED"), "Từ chối");
+  assert.equal(ctxLib.pendingBillCount([{ status: "PENDING" }, { status: "APPROVED" }, { status: "PENDING" }]), 2);
+});
+
+test("botBadges và channelChips: chat riêng trước nhóm, đánh dấu kênh đang mở, link chuyển kênh", () => {
+  const b = ctxLib.botBadges({ allow_bot_inbox: false, bot_started: null });
+  assert.deepEqual(b.map((x) => x.text), ["Chuyển tiếp TG: Tắt", "Chưa có chat riêng"]);
+  assert.equal(ctxLib.botBadges({ allow_bot_inbox: true, bot_started: true })[1].text, "Đã /start bot");
+  const chips = ctxLib.channelChips([{ chat_id: "-100", type: "group", label: "Nhóm X" }, { chat_id: "5", type: "private", label: "#5 · @a" }], "-100");
+  assert.deepEqual(chips.map((c) => [c.chat_id, c.active, c.text]), [["5", false, "Chat riêng: #5 · @a"], ["-100", true, "Nhóm: Nhóm X"]]);
+  assert.equal(ctxLib.inboxLink("-100"), "/inbox?chat_id=-100");
+});
+
+test("copyText: clipboard, fallback execCommand, thất bại -> false", async () => {
+  let copied = "";
+  assert.equal(await ctxLib.copyText("act_1", { navigator: { clipboard: { writeText: async (t) => { copied = t; } } } }), true);
+  assert.equal(copied, "act_1");
+  const ta = { setAttribute() {}, style: {}, select() {} };
+  const doc = { createElement: () => ta, body: { appendChild() {}, removeChild() {} }, execCommand: () => true };
+  assert.equal(await ctxLib.copyText("act_2", { navigator: { clipboard: { writeText: async () => { throw new Error("denied"); } } }, document: doc }), true);
+  assert.equal(ta.value, "act_2");
+  assert.equal(await ctxLib.copyText("x", {}), false);
+});
+
+test("safeExternalUrl chỉ nhận http(s)", () => {
+  assert.equal(ctxLib.safeExternalUrl("https://docs.google.com/spreadsheets/d/1"), "https://docs.google.com/spreadsheets/d/1");
+  assert.equal(ctxLib.safeExternalUrl("javascript:alert(1)"), null);
+  assert.equal(ctxLib.safeExternalUrl(""), null);
+});
