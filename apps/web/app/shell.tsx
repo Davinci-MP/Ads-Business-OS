@@ -9,6 +9,7 @@ import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
 import { DraggableCopilotButton } from "../components/DraggableCopilotButton";
+import { InboxProvider, useInbox } from "../components/inbox-provider";
 import { UiPreferencesProvider, useUiPreferences } from "../components/ui-preferences";
 
 // Màn chờ xác minh phiên: phủ kín viewport (không đẩy layout) và chỉ hiện sau ~150ms (CSS animation-delay),
@@ -148,6 +149,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }
 
   return (
+    <InboxProvider authUser={authUser}>
     <div className={`admin-shell min-w-0 overflow-x-hidden ${collapsed ? "sidebar-is-collapsed" : ""}`}>
       <a className="skip-link" href="#noi-dung-chinh">Bỏ qua điều hướng</a>
       <Sidebar
@@ -231,6 +233,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             <button className="btn icon-btn" onClick={toggleTheme} aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}>
               <MonoIcon name={dark ? "sun" : "moon"} width={18} height={18} />
             </button>
+            <InboxNotifyControls />
             {authUser && <span className="max-w-[160px] truncate text-xs font-semibold" title={authUser.username}>{authUser.name || authUser.username}</span>}
             <button type="button" className="btn" onClick={logout}>Đăng xuất</button>
           </div>
@@ -246,5 +249,28 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <AiCopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
       </div>
     </div>
+    </InboxProvider>
+  );
+}
+
+// Điều khiển thông báo Hộp thư (D-102): bật/tắt âm thanh và thông báo màn hình của trình duyệt.
+function InboxNotifyControls() {
+  const { enabled, soundOn, setSoundOn, notifyPermission, requestNotifications, connected } = useInbox();
+  if (!enabled) return null;
+  return (
+    <>
+      <button type="button" className="btn icon-btn" onClick={() => setSoundOn(!soundOn)}
+        aria-pressed={soundOn} aria-label={soundOn ? "Tắt âm báo tin nhắn" : "Bật âm báo tin nhắn"}
+        title={soundOn ? "Âm báo: Bật" : "Âm báo: Tắt"}>
+        <MonoIcon name="bell" width={18} height={18} style={{ opacity: soundOn ? 1 : 0.4 }} />
+      </button>
+      {notifyPermission === "default" && (
+        <button type="button" className="btn" style={{ fontSize: "11px", fontWeight: 600 }} onClick={requestNotifications}>
+          Bật thông báo màn hình
+        </button>
+      )}
+      {notifyPermission === "denied" && <span className="text-xs" title="Hãy cho phép thông báo trong cài đặt trình duyệt">Thông báo bị chặn</span>}
+      {!connected && <span className="text-xs" role="status" title="Đang nối lại kênh tin nhắn realtime">Hộp thư: mất kết nối</span>}
+    </>
   );
 }

@@ -1,0 +1,381 @@
+"""Live Chat 2 chiều trên Web CRM (D-102). Phạm vi Staff dùng cùng quy tắc với read_group_history (D-098)."""
+from __future__ import annotations
+
+import base64
+import binascii
+import html
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import func, select, update as sql_update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
+from app.core.security import is_admin_staff, log_staff_action, resolve_staff_scope
+from app.models.customer import Customer, get_customer_telegram_contacts
+from app.models.finance import AuditLog
+from app.models.prepaid import ClientBalance
+from app.models.staff import StaffUser
+from app.models.telegram import TelegramMessage, TopupSubmission
+from app.models.via import SyncedAdAccount
+from app.services import inbox_events
+from app.services.inbox_events import ChatAccess
+from app.services.telegram_bill_ai import sniff_image_mime
+from app.services.telegram_group_history import history_groups
+
+MAX_TEXT = 4000
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
+_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+class InboxError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+# ------------------------------------------------------------------ phạm vi
+
+def build_access(db: Session, user: StaffUser) -> ChatAccess:
+    scope = resolve_staff_scope(db, user)
+    if scope["is_admin"]:
+        return ChatAccess(is_admin=True)
+    allowed = set(scope["customer_ids"] or [])
+    teams = set(scope["team_ids"] or [])
+    ids: set[str] = set()
+    for gid, group in history_groups(db).items():
+        complete = bool(group["customer_ids"]) and group["customer_ids"] <= allowed
+        team_scope = bool(group["team_ids"]) and group["team_ids"] <= teams
+        # Một Team không cấp thêm khách không liên quan trong cùng nhóm.
+        if (complete or team_scope) and not (group["customer_ids"] - allowed):
+            ids.add(gid)
+    if allowed:
+        for customer in db.scalars(select(Customer).where(Customer.id.in_(allowed))):
+            ids.update(c["chat_id"] for c in get_customer_telegram_contacts(customer)
+                       if c["chat_id"] and not c["chat_id"].startswith("-"))
+        ids.update(db.scalars(select(TelegramMessage.chat_id).where(
+            TelegramMessage.customer_id.in_(allowed), ~TelegramMessage.chat_id.startswith("-")).distinct()))
+    return ChatAccess(is_admin=False, chat_ids=frozenset(ids))
+
+
+def require_chat(db: Session, access: ChatAccess, chat_id: str) -> str:
+    """403 khi Staff ngoài phạm vi; 404 khi Admin hỏi chat chưa từng có."""
+    chat_id = str(chat_id).strip()
+    if not access.allows(chat_id):
+        raise InboxError(403, "Hội thoại nằm ngoài phạm vi được phân công.")
+    if access.is_admin and not _chat_known(db, chat_id):
+        raise InboxError(404, "Không tìm thấy hội thoại.")
+    return chat_id
+
+
+def _chat_known(db: Session, chat_id: str) -> bool:
+    if db.scalar(select(TelegramMessage.id).where(TelegramMessage.chat_id == chat_id).limit(1)) is not None:
+        return True
+    if chat_id in history_groups(db):
+        return True
+    return any(chat_id == c["chat_id"] for cu in db.scalars(select(Customer))
+               for c in get_customer_telegram_contacts(cu))
+
+
+# ------------------------------------------------------------------ hiển thị
+
+def _staff_names(db: Session, ids: set[int]) -> dict[int, str]:
+    if not ids:
+        return {}
+    return {u.id: (u.full_name or u.username) for u in db.scalars(select(StaffUser).where(StaffUser.id.in_(ids)))}
+
+
+def _has_image(row: TelegramMessage) -> bool:
+    return bool(row.telegram_file_id and (row.media_type == "photo"
+                or (row.media_type == "document" and (row.media_mime or "").startswith("image/"))))
+
+
+def _clean_text(row: TelegramMessage) -> str:
+    """Nhóm lưu tiền tố '[Group <tên>] ' (D-098); chỉ bỏ khi hiển thị, không sửa dữ liệu."""
+    text = row.text or ""
+    if row.chat_id.startswith("-") and text.startswith("[Group "):
+        end = text.find("] ")
+        if end > 0:
+            return text[end + 2:]
+    return text
+
+
+def _sent_time(row: TelegramMessage) -> Optional[datetime]:
+    return row.sent_at or row.created_at
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def _sender_name(row: TelegramMessage, staff: dict[int, str]) -> str:
+    if row.direction == "OUTBOUND":
+        if row.sent_by_user_id is not None:
+            return staff.get(row.sent_by_user_id) or "Nhân viên"
+        return "Bot / Hệ thống"
+    return row.sender_display_name or (f"@{row.sender_username or row.username}" if (row.sender_username or row.username) else "Khách")
+
+
+def _customers_by_chat(db: Session) -> dict[str, list[Customer]]:
+    out: dict[str, list[Customer]] = {}
+    for customer in db.scalars(select(Customer)):
+        for contact in get_customer_telegram_contacts(customer):
+            if contact["chat_id"] and not contact["chat_id"].startswith("-"):
+                out.setdefault(contact["chat_id"], []).append(customer)
+    return out
+
+
+def _message_preview(row: TelegramMessage, staff: dict[int, str]) -> dict[str, Any]:
+    text = _clean_text(row)
+    if not text.strip() and row.media_type:
+        text = "[Ảnh]" if row.media_type == "photo" else f"[{row.media_type}]"
+    return {"id": row.id, "text": text[:200], "direction": row.direction, "sent_at": _iso(_sent_time(row)),
+            "sender_name": _sender_name(row, staff), "has_media": bool(row.media_type)}
+
+
+# ------------------------------------------------------------------ danh sách
+
+def list_conversations(db: Session, access: ChatAccess, *, q: str = "", unread_only: bool = False,
+                       limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    limit, offset = max(1, min(int(limit), 200)), max(0, int(offset))
+    last_stmt = select(func.max(TelegramMessage.id)).group_by(TelegramMessage.chat_id)
+    unread_stmt = select(TelegramMessage.chat_id, func.count()).where(
+        TelegramMessage.direction == "INBOUND", TelegramMessage.is_read.is_(False)).group_by(TelegramMessage.chat_id)
+    read_stmt = select(TelegramMessage.chat_id, func.max(TelegramMessage.read_at)).group_by(TelegramMessage.chat_id)
+    if not access.is_admin:
+        scope = list(access.chat_ids)
+        last_stmt = last_stmt.where(TelegramMessage.chat_id.in_(scope))
+        unread_stmt = unread_stmt.where(TelegramMessage.chat_id.in_(scope))
+        read_stmt = read_stmt.where(TelegramMessage.chat_id.in_(scope))
+    last_ids = list(db.scalars(last_stmt))
+    unread = {cid: int(n) for cid, n in db.execute(unread_stmt)}
+    last_read = {cid: ts for cid, ts in db.execute(read_stmt)}
+    rows = list(db.scalars(select(TelegramMessage).where(TelegramMessage.id.in_(last_ids)).order_by(TelegramMessage.id.desc())))
+    staff = _staff_names(db, {r.sent_by_user_id for r in rows if r.sent_by_user_id is not None})
+    groups = history_groups(db)
+    private = _customers_by_chat(db)
+    customers = {c.id: c for c in db.scalars(select(Customer))}
+    needle = q.strip().casefold()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        cid = row.chat_id
+        is_group = cid.startswith("-")
+        linked: list[Customer] = []
+        if is_group:
+            linked = [customers[i] for i in sorted(groups.get(cid, {}).get("customer_ids", ())) if i in customers]
+            title = groups.get(cid, {}).get("title") or row.group_title or cid
+        else:
+            linked = private.get(cid) or ([customers[row.customer_id]] if row.customer_id in customers else [])
+            title = (linked[0].name if linked else None) or row.sender_display_name or (f"@{row.username}" if row.username else cid)
+        count = unread.get(cid, 0)
+        if unread_only and count == 0:
+            continue
+        customer = linked[0] if len(linked) == 1 else None
+        if needle and needle not in " ".join(filter(None, [title, customer.name if customer else "", cid, _clean_text(row)])).casefold():
+            continue
+        items.append({
+            "chat_id": cid, "kind": "group" if is_group else "private", "title": title,
+            "customer_id": customer.id if customer else None, "customer_name": customer.name if customer else None,
+            "customer_count": len(linked), "last_message": _message_preview(row, staff), "unread_count": count,
+            "last_read_at": _iso(last_read.get(cid)),
+            "status": "AWAITING_REPLY" if row.direction == "INBOUND" else "REPLIED",
+        })
+    return {"total": len(items), "items": items[offset:offset + limit]}
+
+
+def unread_count(db: Session, access: ChatAccess) -> dict[str, int]:
+    stmt = select(TelegramMessage.chat_id, func.count()).where(
+        TelegramMessage.direction == "INBOUND", TelegramMessage.is_read.is_(False)).group_by(TelegramMessage.chat_id)
+    if not access.is_admin:
+        stmt = stmt.where(TelegramMessage.chat_id.in_(list(access.chat_ids)))
+    counts = {cid: int(n) for cid, n in db.execute(stmt)}
+    return {"unread_messages": sum(counts.values()), "unread_conversations": len(counts)}
+
+
+# ------------------------------------------------------------------ lịch sử
+
+def list_messages(db: Session, access: ChatAccess, chat_id: str, *, before_id: Optional[int] = None, limit: int = 50,
+                  show_bills: bool = False) -> dict[str, Any]:
+    chat_id = require_chat(db, access, chat_id)
+    limit = max(1, min(int(limit), 100))
+    stmt = select(TelegramMessage).where(TelegramMessage.chat_id == chat_id)
+    if before_id is not None:
+        stmt = stmt.where(TelegramMessage.id < int(before_id))
+    rows = list(db.scalars(stmt.order_by(TelegramMessage.id.desc()).limit(limit + 1)))
+    has_more = len(rows) > limit
+    rows = list(reversed(rows[:limit]))
+    staff = _staff_names(db, {r.sent_by_user_id for r in rows if r.sent_by_user_id is not None})
+    tg_ids = {r.reply_to_message_id for r in rows if r.reply_to_message_id is not None}
+    quoted = {m.telegram_message_id: m for m in db.scalars(select(TelegramMessage).where(
+        TelegramMessage.chat_id == chat_id, TelegramMessage.telegram_message_id.in_(tg_ids)))} if tg_ids else {}
+    bills: dict[int, TopupSubmission] = {}
+    if show_bills:
+        mids = {r.telegram_message_id for r in rows if r.telegram_message_id is not None and _has_image(r)}
+        if mids:
+            bills = {b.telegram_message_id: b for b in db.scalars(select(TopupSubmission).where(
+                TopupSubmission.group_chat_id == chat_id, TopupSubmission.telegram_message_id.in_(mids)))}
+    out = []
+    for r in rows:
+        reply = None
+        if r.reply_to_message_id is not None or r.reply_to_text:
+            src = quoted.get(r.reply_to_message_id)
+            reply = {"message_id": src.id if src else None,
+                     "text": (r.reply_to_text or (_clean_text(src) if src else "") or "")[:300],
+                     "sender_name": r.reply_to_sender_name or (_sender_name(src, staff) if src else None)}
+        bill = bills.get(r.telegram_message_id) if r.telegram_message_id is not None else None
+        out.append({
+            "id": r.id, "direction": r.direction, "text": _clean_text(r), "sent_at": _iso(_sent_time(r)),
+            "sender_name": _sender_name(r, staff), "sender_kind": "staff" if r.direction == "OUTBOUND" else "customer",
+            "sent_by_user_id": r.sent_by_user_id, "status": r.status or "SENT", "send_error": r.send_error,
+            "is_read": bool(r.is_read), "has_image": _has_image(r), "reply_to": reply,
+            "bill": ({"id": bill.id, "status": bill.status, "amount": str(bill.amount) if bill.amount is not None else None,
+                      "currency": bill.currency} if bill else None),
+        })
+    return {"chat_id": chat_id, "has_more": has_more, "messages": out}
+
+
+def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[str, Any]:
+    """Thẻ thông tin khách cho cột phải: số dư (từng tiền tệ, Decimal dạng chuỗi) và TK quảng cáo LIVE/DIE."""
+    chat_id = require_chat(db, access, chat_id)
+    if chat_id.startswith("-"):
+        ids = history_groups(db).get(chat_id, {}).get("customer_ids", set())
+    else:
+        ids = {c.id for c in _customers_by_chat(db).get(chat_id, [])}
+        if not ids:
+            ids = {i for i in db.scalars(select(TelegramMessage.customer_id).where(
+                TelegramMessage.chat_id == chat_id, TelegramMessage.customer_id.isnot(None)).distinct())}
+    customers = []
+    for customer in db.scalars(select(Customer).where(Customer.id.in_(ids)).order_by(Customer.name)) if ids else []:
+        balances = {b.currency: str(b.amount) for b in db.scalars(select(ClientBalance).where(ClientBalance.customer_id == customer.id))}
+        accounts = [{"act_id": a.act_id, "name": a.name, "status": a.status_dot}
+                    for a in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer.id).limit(50))]
+        customers.append({"id": customer.id, "name": customer.name, "telegram_username": customer.telegram_username,
+                          "balances": balances, "ad_accounts": accounts,
+                          "live_accounts": sum(1 for a in accounts if a["status"] == "LIVE"),
+                          "die_accounts": sum(1 for a in accounts if a["status"] == "DIE")})
+    return {"chat_id": chat_id, "kind": "group" if chat_id.startswith("-") else "private", "customers": customers}
+
+
+# ------------------------------------------------------------------ đọc / gửi
+
+def mark_read(db: Session, access: ChatAccess, user: StaffUser, chat_id: str) -> int:
+    chat_id = require_chat(db, access, chat_id)
+    now = datetime.now(timezone.utc)
+    result = db.execute(sql_update(TelegramMessage).where(
+        TelegramMessage.chat_id == chat_id, TelegramMessage.direction == "INBOUND", TelegramMessage.is_read.is_(False)
+    ).values(is_read=True, read_at=now, read_by_user_id=user.id))
+    db.commit()
+    if result.rowcount:
+        inbox_events.broker.publish({"type": "read", "chat_id": chat_id, "by_user_id": user.id})
+    return int(result.rowcount or 0)
+
+
+def _decode_image(b64: Optional[str], mime: Optional[str]) -> tuple[bytes, str]:
+    try:
+        data = base64.b64decode((b64 or "").split(",", 1)[-1], validate=True)
+    except (binascii.Error, ValueError):
+        raise InboxError(422, "Ảnh không hợp lệ (base64).") from None
+    if not data or len(data) > MAX_IMAGE_BYTES:
+        raise InboxError(422, "Ảnh trống hoặc vượt 5MB.")
+    sniffed = sniff_image_mime(data)
+    if sniffed not in IMAGE_MIMES:
+        raise InboxError(422, "Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP.")
+    return data, sniffed
+
+
+def send_message(db: Session, access: ChatAccess, user: StaffUser, connector: TelegramBotConnector, chat_id: str, *,
+                 text: str = "", reply_to_message_id: Optional[int] = None,
+                 image_base64: Optional[str] = None, image_mime: Optional[str] = None) -> dict[str, Any]:
+    chat_id = require_chat(db, access, chat_id)
+    text = (text or "").strip()
+    if len(text) > MAX_TEXT:
+        raise InboxError(422, "Tin nhắn quá dài (tối đa 4000 ký tự).")
+    image: Optional[tuple[bytes, str]] = _decode_image(image_base64, image_mime) if image_base64 else None
+    if not text and image is None:
+        raise InboxError(422, "Cần nội dung hoặc ảnh để gửi.")
+    quoted = None
+    if reply_to_message_id is not None:
+        quoted = db.scalar(select(TelegramMessage).where(TelegramMessage.id == int(reply_to_message_id),
+                                                         TelegramMessage.chat_id == chat_id))
+        if quoted is None:
+            raise InboxError(422, "Tin được trả lời không thuộc hội thoại này.")
+    tg_reply = quoted.telegram_message_id if quoted is not None else None
+    customer_id = quoted.customer_id if quoted is not None else None
+    if customer_id is None:
+        ids = {c.id for c in _customers_by_chat(db).get(chat_id, [])} if not chat_id.startswith("-") else set()
+        customer_id = next(iter(ids)) if len(ids) == 1 else None
+    staff_name = user.full_name or user.username
+    row = TelegramMessage(
+        chat_id=chat_id, customer_id=customer_id, direction="OUTBOUND", text=text, is_read=True,
+        sent_by_user_id=user.id, sender_display_name=staff_name, sender_role="staff", sent_at=datetime.now(timezone.utc),
+        reply_to_message_id=tg_reply, reply_to_text=_clean_text(quoted)[:500] if quoted else None,
+        reply_to_sender_name=_sender_name(quoted, _staff_names(db, {quoted.sent_by_user_id} - {None})) if quoted else None,
+        media_type="photo" if image else None, media_mime=image[1] if image else None, status="SENT")
+    error: Optional[str] = None
+    response: dict[str, Any] = {}
+    try:
+        if image:
+            response = connector.send_photo_upload(chat_id, image[0], filename=f"inbox.{_EXT[image[1]]}", mime=image[1],
+                                                   caption=html.escape(text) if text else None, reply_to_message_id=tg_reply)
+        else:
+            response = connector.send_message(chat_id, html.escape(text), reply_to_message_id=tg_reply)
+    except (TelegramAPIError, TelegramDeliveryPaused) as exc:
+        error = (str(exc) or "Không gửi được tin Telegram.")[:255]
+    row.status = "FAILED" if error else "SENT"
+    row.send_error = error
+    if not error:
+        row.telegram_message_id = response.get("message_id") if isinstance(response.get("message_id"), int) else None
+        row.telegram_file_id = response.get("file_id") if image else None
+    # Đã thao tác trả lời -> các tin khách của hội thoại coi như đã xử lý (không cộng dồn lịch sử, chỉ đổi cờ đọc).
+    now = datetime.now(timezone.utc)
+    if not error:
+        db.execute(sql_update(TelegramMessage).where(
+            TelegramMessage.chat_id == chat_id, TelegramMessage.direction == "INBOUND", TelegramMessage.is_read.is_(False)
+        ).values(is_read=True, read_at=now, read_by_user_id=user.id))
+    for attempt in range(2):
+        try:
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+            break
+        except IntegrityError:  # (chat_id, telegram_message_id) trùng, ví dụ mock: lưu không kèm id Telegram
+            row.telegram_message_id = None
+    db.add(AuditLog(actor=user.username, action="INBOX_SEND_FAILED" if error else "INBOX_SEND", entity_type="telegram_chat",
+                    entity_id=chat_id, detail={"message_id": row.id, "has_image": bool(image), "length": len(text),
+                                               "status": row.status}))
+    log_staff_action(db, user, "INBOX_SEND", recipient_info=chat_id, status_value="FAILED" if error else "SUCCESS",
+                     detail=f"message_id={row.id}")
+    db.commit()
+    event = inbox_events.message_event(row, staff_name)
+    event["status"] = row.status
+    inbox_events.broker.publish(event)
+    if error:
+        raise InboxError(502, error)
+    return {"id": row.id, "chat_id": chat_id, "telegram_message_id": row.telegram_message_id, "status": row.status}
+
+
+# ------------------------------------------------------------------ ảnh
+
+def load_image(db: Session, access: ChatAccess, connector: TelegramBotConnector, message_id: int) -> tuple[bytes, str]:
+    row = db.get(TelegramMessage, int(message_id))
+    if row is None:
+        raise InboxError(404, "Không tìm thấy tin nhắn.")
+    require_chat(db, access, row.chat_id)
+    if not _has_image(row):
+        raise InboxError(404, "Tin nhắn không có ảnh.")
+    try:
+        data = connector.download_file(row.telegram_file_id)
+    except TelegramAPIError:
+        raise InboxError(502, "Không tải được ảnh từ Telegram.") from None
+    if not data:
+        raise InboxError(404, "Ảnh không còn khả dụng.")
+    mime = sniff_image_mime(data)
+    if mime not in IMAGE_MIMES | {"image/gif"}:
+        raise InboxError(415, "Tệp không phải ảnh được hỗ trợ.")
+    return data, mime

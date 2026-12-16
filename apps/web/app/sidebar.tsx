@@ -4,6 +4,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { MonoIcon, type MonoIconName } from "../components/mono-icon";
 import { canAccessPath, type AuthUser } from "../lib/rbac";
+import { useInbox } from "../components/inbox-provider";
+import { formatBadge } from "../lib/inbox.mjs";
 
 export type NavItem = { href: string; label: string; icon: MonoIconName };
 export type NavGroup = { label: string; items: NavItem[] };
@@ -32,6 +34,7 @@ export const navigationGroups: NavGroup[] = [
     label: "Nhân sự & Tự động hóa",
     items: [
       { href: "/staff", label: "Nhân viên", icon: "customer" },
+      { href: "/inbox", label: "Hộp thư", icon: "chat" },
       { href: "/telegram", label: "Bot Telegram", icon: "campaign" },
       { href: "/analytics", label: "Phân tích & Báo cáo", icon: "analytics" },
     ],
@@ -64,6 +67,7 @@ export function Sidebar({
   authUser?: AuthUser | null;
 }) {
   const pathname = usePathname();
+  const { unread } = useInbox();
   const aside = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!mobileOpen) return;
@@ -142,6 +146,13 @@ export function Sidebar({
                     <MonoIcon name={item.icon} />
                   </span>
                   <span className="nav-copy">{item.label}</span>
+                  {item.href === "/inbox" && unread > 0 && (
+                    <span role="status" aria-label={`${unread} tin nhắn chưa đọc`}
+                      style={{ marginLeft: "auto", minWidth: 20, height: 20, padding: "0 6px", borderRadius: 10, background: "#dc2626",
+                        color: "#fff", fontSize: 11, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      {formatBadge(unread)}
+                    </span>
+                  )}
                   <span className="nav-active-dot" />
                 </Link>
               ))}

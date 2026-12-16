@@ -66,6 +66,8 @@ export function canAccessPath(user: AuthUser | null | undefined, pathname: strin
   ) {
     return true;
   }
+  // Hộp thư Live Chat (D-102): backend lọc từng chat_id theo phạm vi Team/Customer.
+  if (pathname === "/inbox") return hasUserPermission(user, "can_send_telegram");
   if (pathname === "/telegram") return hasUserPermission(user, "can_send_telegram");
   // Trang danh sách khách (chỉ /customers chính xác) mở cho Staff: backend đã lọc theo
   // resolve_staff_scope. KHÔNG mở /customers/finance hay /customers/{id} (admin-only) — rơi xuống return false.

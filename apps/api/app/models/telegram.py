@@ -71,6 +71,7 @@ class TelegramMessage(Base):
     __table_args__ = (
         Index("uq_telegram_message_identity", "chat_id", "telegram_message_id", unique=True),
         Index("ix_telegram_group_history", "chat_id", "sent_at", "id"),
+        Index("ix_telegram_messages_unread", "direction", "is_read", "chat_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -101,6 +102,12 @@ class TelegramMessage(Base):
     reply_to_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     reply_to_sender_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     reply_to_sender_telegram_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Live Chat Web CRM (D-102). sent_by_user_id: nhân sự gửi tin OUTBOUND; status SENT|FAILED (NULL cũ coi là SENT).
+    sent_by_user_id: Mapped[Optional[int]] = mapped_column(nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(8), default="SENT", server_default="SENT")
+    send_error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    read_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    read_by_user_id: Mapped[Optional[int]] = mapped_column(nullable=True)
 
 
 class TopupSubmission(Base):

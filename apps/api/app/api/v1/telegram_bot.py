@@ -595,6 +595,8 @@ def reply_customer_telegram_message(
     )
     db.add(outbound)
     db.commit()
+    from app.services import inbox_events  # Live Chat (D-102)
+    inbox_events.broker.publish(inbox_events.message_event(outbound, "Bot / Hệ thống"))
     return {"ok": True, "id": outbound.id, "chat_id": target_chat_id}
 
 

@@ -5,7 +5,7 @@ export type MonoIconName =
   | "campaign" | "settings" | "search" | "menu" | "sun" | "moon" | "bell"
   | "close" | "copy" | "refresh" | "edit" | "trash" | "filter" | "export" | "check"
   | "chevron-left" | "chevron-right"
-  | "plus" | "more" | "key" | "link" | "sync" | "chevron-down" | "shield" | "upload";
+  | "chat" | "plus" | "more" | "key" | "link" | "sync" | "chevron-down" | "shield" | "upload";
 
 const paths: Record<MonoIconName, ReactNode> = {
   dashboard: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
@@ -38,6 +38,7 @@ const paths: Record<MonoIconName, ReactNode> = {
   sync: <><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></>,
   "chevron-down": <path d="m6 9 6 6 6-6"/>,
   shield: <><path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6Z"/><path d="m9 12 2 2 4-4"/></>,
+  chat: <><path d="M4 5h16v11H9l-5 4Z"/><path d="M8 9h8M8 12h5"/></>,
   upload: <><path d="M12 15V3m0 0-4 4m4-4 4 4M5 19h14"/></>,
 };
 

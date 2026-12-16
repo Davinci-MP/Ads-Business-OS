@@ -95,6 +95,7 @@ class TelegramBotConnector:
         parse_mode: str = "HTML",
         reply_markup: Optional[dict[str, Any]] = None,
         silent: bool = False,
+        reply_to_message_id: Optional[int] = None,
     ) -> dict[str, Any]:
         """Gửi tin nhắn Telegram tới chat_id cụ thể."""
         text = _display_account_ids(text)
@@ -105,6 +106,8 @@ class TelegramBotConnector:
                 entry["reply_markup"] = reply_markup
             if silent:
                 entry["disable_notification"] = True
+            if reply_to_message_id is not None:
+                entry["reply_to_message_id"] = reply_to_message_id
             self.sent_messages.append(entry)
             return {"mode": "mock", "queued": True, "chat_id": cid_str, "message_id": len(self.sent_messages)}
 
@@ -126,6 +129,8 @@ class TelegramBotConnector:
             payload["reply_markup"] = reply_markup
         if silent:
             payload["disable_notification"] = True
+        if reply_to_message_id is not None:
+            payload["reply_parameters"] = {"message_id": int(reply_to_message_id), "allow_sending_without_reply": True}
 
         response = httpx.post(
             f"https://api.telegram.org/bot{self._token}/sendMessage",
@@ -256,6 +261,60 @@ class TelegramBotConnector:
         if response.status_code != 200:
             raise TelegramAPIError(f"Telegram API lỗi sendPhoto ({response.status_code}): {response.text}")
         return {"mode": "live", "ok": True}
+
+    def send_photo_upload(
+        self,
+        chat_id: Any,
+        data: bytes,
+        *,
+        filename: str = "photo.jpg",
+        mime: str = "image/jpeg",
+        caption: Optional[str] = None,
+        parse_mode: str = "HTML",
+        reply_to_message_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Gửi ảnh tải lên (multipart). Trả message_id và file_id của ảnh vừa gửi; lỗi không chứa token/nội dung ảnh."""
+        cid_str = str(chat_id).strip()
+        if not cid_str:
+            raise TelegramAPIError("Thiếu chat_id để gửi ảnh Telegram")
+        if self._use_mock:
+            entry: dict[str, Any] = {"chat_id": cid_str, "photo_bytes": len(data), "mime": mime, "text": caption or ""}
+            if reply_to_message_id is not None:
+                entry["reply_to_message_id"] = reply_to_message_id
+            self.sent_messages.append(entry)
+            n = len(self.sent_messages)
+            return {"mode": "mock", "queued": True, "chat_id": cid_str, "message_id": n, "file_id": f"mock-upload-{n}"}
+        from app.db import SessionLocal
+        from app.services.app_settings import telegram_delivery_paused
+
+        try:
+            with SessionLocal() as session:
+                if telegram_delivery_paused(session):
+                    raise TelegramDeliveryPaused("Đang tạm ngưng gửi tin nhắn Telegram.")
+        except SQLAlchemyError:
+            raise TelegramDeliveryPaused("Chưa xác minh được trạng thái gửi Telegram.") from None
+        form: dict[str, Any] = {"chat_id": cid_str, "parse_mode": parse_mode}
+        if caption:
+            form["caption"] = caption
+        if reply_to_message_id is not None:
+            form["reply_parameters"] = json.dumps({"message_id": int(reply_to_message_id), "allow_sending_without_reply": True})
+        try:
+            response = httpx.post(f"https://api.telegram.org/bot{self._token}/sendPhoto", data=form,
+                                  files={"photo": (filename, data, mime)}, timeout=max(self._timeout, 60.0))
+        except httpx.HTTPError:
+            raise TelegramAPIError("Lỗi mạng khi gửi ảnh tới Telegram.") from None
+        if response.status_code != 200:
+            raise TelegramAPIError(f"Telegram API trả lỗi (HTTP {response.status_code}) khi gửi ảnh tới chat {cid_str}")
+        result: dict[str, Any] = {"mode": "live", "queued": False, "chat_id": cid_str}
+        try:
+            body = response.json().get("result") or {}
+            result["message_id"] = body.get("message_id")
+            photos = body.get("photo") or []
+            if photos:
+                result["file_id"] = photos[-1].get("file_id")
+        except (ValueError, AttributeError):
+            pass
+        return result
 
     def send_document(
         self,
