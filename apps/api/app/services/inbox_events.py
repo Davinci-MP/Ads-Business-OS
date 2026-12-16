@@ -99,14 +99,26 @@ def message_event(row: Any, sender_name: Optional[str] = None) -> dict[str, Any]
     }
 
 
-def publish_messages_after(db: Any, last_id: int) -> int:
+def publish_row(row: Any, seen: Optional[set] = None, sender_name: Optional[str] = None) -> int:
+    """Phát ngay sự kiện của 1 dòng đã commit. `seen` (theo từng lần xử lý update) giúp mỗi dòng chỉ phát 1 lần
+    dù được phát sớm sau commit hay bởi lưới an toàn cuối process_update."""
+    if not broker.has_subscribers():
+        return 0
+    if seen is not None:
+        if row.id in seen:
+            return 0
+        seen.add(row.id)
+    return broker.publish(message_event(row, sender_name))
+
+
+def publish_messages_after(db: Any, last_id: int, seen: Optional[set] = None) -> int:
     """Phát sự kiện cho mọi tin có id > last_id (dùng sau webhook/polling)."""
     from sqlalchemy import select
 
     from app.models.telegram import TelegramMessage
 
     rows = db.scalars(select(TelegramMessage).where(TelegramMessage.id > last_id).order_by(TelegramMessage.id)).all()
-    return sum(broker.publish(message_event(r)) for r in rows)
+    return sum(publish_row(r, seen) for r in rows)
 
 
 def sse_format(event: dict[str, Any]) -> str:

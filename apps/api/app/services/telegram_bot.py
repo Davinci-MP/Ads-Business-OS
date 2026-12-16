@@ -234,23 +234,63 @@ class TelegramBotAgent:
             return "ℹ️ Hệ thống chưa lấy được dữ liệu báo cáo lúc này. Vui lòng thử lại sau hoặc liên hệ nhân viên."
         return "ℹ️ Máy chủ chưa có token Meta thật. Hãy vào Dàn VIA → Cấp quyền Facebook cho ít nhất một VIA."
 
-    def process_update(self, session: Session, update: dict[str, Any]) -> Optional[dict[str, Any]]:
-        """Tiếp nhận Telegram Update object từ webhook hoặc polling."""
+    def process_update(self, session: Session, update: dict[str, Any], defer_notifications: bool = False) -> Optional[dict[str, Any]]:
+        """Tiếp nhận Telegram Update (webhook/polling).
+
+        Thứ tự (D-103): lưu tin -> commit -> đẩy SSE /inbox NGAY -> việc phụ chậm (chuyển tiếp Telegram...).
+        defer_notifications=True: việc phụ xếp vào self.deferred để webhook chạy nền sau khi trả 200.
+        """
         from app.services import inbox_events
 
         watching = inbox_events.broker.has_subscribers()
-        before = (session.scalar(select(func.max(TelegramMessage.id))) or 0) if watching else 0
+        self._inbox_mark = (session.scalar(select(func.max(TelegramMessage.id))) or 0) if watching else None
+        self.deferred: list[Any] = []
+        self._inbox_seen: set[int] = set()
         try:
             result = self._process_update(session, update)
         except TelegramDeliveryPaused:
             message = update.get("message") or update["edited_message"]
             result = self._record_paused_update(session, message, update.get("update_id"))
-        if watching:
-            try:  # Live Chat (D-102): chỉ phát sự kiện nội bộ, không bao giờ gọi Telegram.
-                inbox_events.publish_messages_after(session, before)
-            except Exception:  # noqa: BLE001 — lỗi realtime không được làm hỏng webhook
-                pass
+        self._publish_new(session)  # lưới an toàn; sự kiện đã phát sớm sẽ không phát lại
+        if not defer_notifications:
+            self.run_deferred(session)
         return result
+
+    def _publish_new(self, session: Session) -> None:
+        from app.services import inbox_events
+
+        mark = getattr(self, "_inbox_mark", None)
+        if mark is None:
+            return
+        try:  # Live Chat: chỉ phát sự kiện nội bộ, không bao giờ gọi Telegram; lỗi realtime không làm hỏng webhook.
+            inbox_events.publish_messages_after(session, mark, getattr(self, "_inbox_seen", None))
+        except Exception:  # noqa: BLE001
+            logger.warning("Không phát được sự kiện hộp thư", exc_info=True)
+
+    def _defer(self, fn: Any) -> None:
+        if not hasattr(self, "deferred"):
+            self.deferred = []
+        self.deferred.append(fn)
+
+    def run_deferred(self, session: Optional[Session] = None) -> None:
+        """Chạy các việc phụ đã xếp hàng; session=None -> tự mở phiên riêng (dùng trong tác vụ nền của webhook)."""
+        jobs, self.deferred = list(getattr(self, "deferred", [])), []
+        if not jobs:
+            return
+        own = None
+        if session is None:
+            from app.db import SessionLocal
+            own = session = SessionLocal()
+        try:
+            for job in jobs:
+                try:
+                    job(session)
+                except Exception:  # noqa: BLE001 - thông báo phụ không được làm hỏng luồng chính
+                    session.rollback()
+                    logger.warning("Việc phụ sau webhook thất bại", exc_info=True)
+        finally:
+            if own is not None:
+                own.close()
 
     @staticmethod
     def _record_paused_update(session: Session, message: dict[str, Any], raw_update_id: Any) -> dict[str, Any]:
@@ -631,24 +671,67 @@ class TelegramBotAgent:
         text: str,
         message: Optional[dict[str, Any]] = None,
     ) -> None:
-        """Lưu tin nhắn text thường của khách vào DB và chuyển tiếp ngay cho Admin / Nhân viên phụ trách."""
+        """Lưu tin của khách rồi chuyển tiếp ngay cho Admin / Nhân viên phụ trách (đồng bộ)."""
+        self._record_inbound_message(session, chat_id, from_user, customer, text, message)
+        self._forward_inbound_message(session, chat_id, from_user, customer, text)
+
+    def _record_inbound_message(
+        self,
+        session: Session,
+        chat_id: Any,
+        from_user: dict[str, Any],
+        customer: Optional[Customer],
+        text: str,
+        message: Optional[dict[str, Any]] = None,
+    ) -> Optional[TelegramMessage]:
+        """Lưu tin (text/ảnh/tệp) của khách ở chat riêng, commit rồi đẩy SSE NGAY (D-103). Không gọi mạng ngoài."""
+        from app.services import inbox_events
+        from app.services.telegram_group_history import _media_info, _reply_info
+
+        message = message or {}
         raw_username = (from_user.get("username") or "").strip().lstrip("@") or None
         display_name = customer.name if customer else (from_user.get("first_name") or raw_username or "Khách mới")
-        session.add(
-            TelegramMessage(
-                chat_id=str(chat_id),
-                username=raw_username,
-                customer_id=customer.id if customer else None,
-                direction="INBOUND",
-                text=text,
-                is_read=False,
-                sender_display_name=display_name,
-                sender_telegram_id=str(from_user.get("id")) if from_user.get("id") is not None else None,
-                telegram_message_id=(message or {}).get("message_id") if isinstance((message or {}).get("message_id"), int) else None,
-                sent_at=datetime.fromtimestamp(message["date"], tz=timezone.utc) if isinstance((message or {}).get("date"), int) else None,
-            )
+        mid = message.get("message_id") if isinstance(message.get("message_id"), int) else None
+        existing = session.scalar(select(TelegramMessage).where(
+            TelegramMessage.chat_id == str(chat_id), TelegramMessage.telegram_message_id == mid)) if mid is not None else None
+        if existing is not None:  # tin được sửa hoặc Telegram giao lại: không tạo dòng/sự kiện mới
+            if message.get("edit_date") is not None and text:
+                existing.text = text
+            session.commit()
+            return existing
+        media = _media_info(message)
+        reply = _reply_info(message)
+        row = TelegramMessage(
+            chat_id=str(chat_id), username=raw_username, customer_id=customer.id if customer else None,
+            direction="INBOUND", text=text, is_read=False, sender_display_name=display_name,
+            sender_telegram_id=str(from_user.get("id")) if from_user.get("id") is not None else None,
+            sender_username=raw_username, telegram_message_id=mid,
+            sent_at=datetime.fromtimestamp(message["date"], tz=timezone.utc) if isinstance(message.get("date"), int) else None,
+            media_type=media["media_type"], telegram_file_id=media["file_id"], media_mime=media["mime"],
+            reply_to_message_id=reply["id"], reply_to_text=reply["text"], reply_to_sender_name=reply["name"],
+            reply_to_sender_telegram_id=reply["sender_id"],
         )
-        session.flush()
+        session.add(row)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return None
+        inbox_events.publish_row(row, getattr(self, "_inbox_seen", None))
+        return row
+
+    def _forward_inbound_message(
+        self,
+        session: Session,
+        chat_id: Any,
+        from_user: dict[str, Any],
+        customer: Optional[Customer],
+        text: str,
+    ) -> None:
+        """Chuyển tiếp thông báo phụ tới Admin/Nhân viên (HTTP Telegram, chậm): chạy SAU khi đã đẩy SSE."""
+        raw_username = (from_user.get("username") or "").strip().lstrip("@") or None
+        display_name = customer.name if customer else (from_user.get("first_name") or raw_username or "Khách mới")
+        text = text or "[Ảnh/tệp]"
 
         user_tag = f"@{html.escape(raw_username)}" if raw_username else "Chưa có username"
         fwd_msg = (
@@ -1146,6 +1229,7 @@ class TelegramBotAgent:
         except Exception:  # noqa: BLE001 - ghi lịch sử thụ động không được làm hỏng webhook (D-099)
             session.rollback()
             logger.warning("Không ghi được lịch sử nhóm", exc_info=True)
+        self._publish_new(session)  # tin nhóm đã commit: đẩy /inbox trước mọi xử lý khác (D-103)
         record_update(session, update, self.telegram)  # nghe ngầm thành viên nhóm, không gửi gì
         if handle_group_event(session, update, self.telegram):  # bot vào/rời nhóm, nhóm đổi tên
             return {"status": "group_update"}
@@ -1579,10 +1663,12 @@ class TelegramBotAgent:
             if not is_staff and not is_admin:
                 return {"status": "rejected", "chat_id": chat_id, "reason": "unauthorized"}
 
-        # Phân loại 3 tầng khi nhận tin nhắn text thường (không phải lệnh /...) ở private chat
+        # D-103: tin thường của khách ở chat riêng (text/ảnh/tệp) LUÔN được lưu + đẩy SSE /inbox ngay, rồi mới tới
+        # phản hồi cố định/chuyển tiếp (chạy nền sau webhook). Không bao giờ gọi AI trả lời khách.
         if not is_staff and not is_admin and not text.startswith("/") and not is_setcamp and chat_type == "private":
+            self._record_inbound_message(session, chat_id, from_user, linked_customer, text, message)
             if linked_customer is None:
-                # Tầng 1: Chưa liên kết -> trả ngay Chat ID + Username để gửi Admin, KHÔNG lưu DB
+                # Tầng 1: chưa liên kết -> trả Chat ID + Username để gửi Admin (tin vẫn lưu, chỉ Admin đọc được)
                 info_msg = (
                     f"{self._format_myid_reply(chat_id, from_user)}\n\n"
                     "📩 Gửi thông tin này cho Admin để được gắn tài khoản."
@@ -1591,18 +1677,26 @@ class TelegramBotAgent:
                 return {"status": "processed", "chat_id": chat_id, "tier": "unlinked_info", "text": info_msg}
 
             if not bool(getattr(linked_customer, "allow_bot_inbox", False)):
-                # Tầng 2: Đã liên kết nhưng chưa được chỉ định nhắn giao việc -> từ chối, KHÔNG lưu DB
+                # Tầng 2: đã liên kết nhưng chưa được phép nhắn giao việc -> từ chối, không chuyển tiếp
                 deny_msg = "⛔ Tài khoản của bạn chưa được cấp quyền nhắn tin giao việc trực tiếp qua Bot."
                 self.telegram.send_message(chat_id, deny_msg)
                 return {"status": "rejected", "chat_id": chat_id, "reason": "bot_inbox_not_allowed", "text": deny_msg}
 
-            # Tầng 3: Đã liên kết & allow_bot_inbox == True -> lưu DB + forward Admin kèm nút Đã xong
             deny_inbox = self._check_role_permission(session, actor_role, "inbound_inbox")
             if deny_inbox:
                 self.telegram.send_message(chat_id, deny_inbox)
                 return {"status": "rejected", "chat_id": chat_id, "reason": "permission_denied", "text": deny_inbox}
-            self._record_and_forward_inbound_message(session, chat_id, from_user, linked_customer, text, message)
-            session.commit()
+            # Tầng 3: chuyển tiếp thông báo cho Admin/Nhân viên phụ trách (HTTP chậm) -> xếp hàng chạy nền
+            customer_id, tg_text = linked_customer.id, text
+
+            def _forward(db: Session, _chat=chat_id, _user=dict(from_user), _cid=customer_id, _text=tg_text) -> None:
+                self._forward_inbound_message(db, _chat, _user, db.get(Customer, _cid), _text)
+
+            self._defer(_forward)
+            # Chỉ 4 loại việc có sẵn (thêm mail BM, thêm TKQC, tất toán, nạp) đi tiếp tới bộ điều phối cố định.
+            from app.services.task_dispatcher import classify_client_message
+            if not text or classify_client_message(text)[0] not in ("ADD_MAIL_TO_BM", "ADD_AD_ACCOUNT", "SETTLE_DEBT", "TOPUP_BUDGET"):
+                return {"status": "recorded", "chat_id": chat_id, "tier": "inbox"}
 
         if is_setcamp and linked_customer is None:
             reject_msg = "⛔ Lỗi: Telegram của bạn chưa được liên kết với khách hàng nào trên hệ thống."
@@ -1848,6 +1942,10 @@ class TelegramBotAgent:
         sender_name = from_user.get("first_name") or username
         verified_username = from_user.get("username") if linked_customer is not None else None
 
+        # D-103: lệnh /ai chỉ dành cho Admin đã xác thực ở chat riêng; ngoài ra im lặng, không gọi AI.
+        if cmd_first in ("/ai", "/copilot", "/hoi") and not (is_admin and chat_type == "private"):
+            return {"status": "ignored", "chat_id": chat_id, "reason": "ai_admin_private_only"}
+        reply_text = ""
         # Kiểm tra mẫu lệnh tự nhiên: "set ads tài khoản ID: <act_id> theo <draft>"
         nat_match = natural_setcamp
         if nat_match:
@@ -1883,7 +1981,8 @@ class TelegramBotAgent:
                 allowed_customer_ids=staff_customer_ids if is_staff else None,
             )
         else:
-            if is_staff:
+            # D-103: AI Copilot chỉ trả lời Admin đã xác thực nhắn riêng 1-1. Mọi tin tự do khác KHÔNG có AI.
+            if is_admin and chat_type == "private":
                 from app.services.ai.orchestrator import AIOrchestrator
                 ai_res = AIOrchestrator().process_chat(
                     db=session,
@@ -1894,15 +1993,10 @@ class TelegramBotAgent:
                     allowed_customer_ids=staff_customer_ids,
                 )
                 reply_text = ai_res.get("reply") or ""
-            else:
+            elif linked_customer is not None and chat_type == "private" and text:
                 from app.services.task_dispatcher import classify_client_message, dispatch_client_message
                 task_type, _, _ = classify_client_message(text)
-                if task_type in (
-                    "ADD_MAIL_TO_BM",
-                    "ADD_AD_ACCOUNT",
-                    "SETTLE_DEBT",
-                    "TOPUP_BUDGET",
-                ):
+                if task_type in ("ADD_MAIL_TO_BM", "ADD_AD_ACCOUNT", "SETTLE_DEBT", "TOPUP_BUDGET"):
                     res = dispatch_client_message(
                         session=session,
                         chat_id=str(chat_id),
@@ -1912,27 +2006,6 @@ class TelegramBotAgent:
                         telegram_connector=self.telegram,
                     )
                     reply_text = res["reply_text"]
-                else:
-                    # AI dùng cùng định danh Telegram đã xác thực như các lệnh của khách.
-                    from app.services.ai.orchestrator import AIOrchestrator
-                    ai_res = AIOrchestrator().process_chat(
-                        db=session,
-                        message=text,
-                        role="customer",
-                        telegram_chat_id=str(chat_id),
-                        telegram_username=verified_username,
-                    )
-                    reply_text = ai_res.get("reply") or ""
-                    if not reply_text:
-                        res = dispatch_client_message(
-                            session=session,
-                            chat_id=str(chat_id),
-                            username=verified_username,
-                            sender_name=sender_name,
-                            message_text=text,
-                            telegram_connector=self.telegram,
-                        )
-                        reply_text = res["reply_text"]
         if reply_text:
             if account_list_command:
                 return self._send_account_page(

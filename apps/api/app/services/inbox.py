@@ -201,15 +201,20 @@ def unread_count(db: Session, access: ChatAccess) -> dict[str, int]:
 # ------------------------------------------------------------------ lịch sử
 
 def list_messages(db: Session, access: ChatAccess, chat_id: str, *, before_id: Optional[int] = None, limit: int = 50,
-                  show_bills: bool = False) -> dict[str, Any]:
+                  show_bills: bool = False, after_id: Optional[int] = None) -> dict[str, Any]:
     chat_id = require_chat(db, access, chat_id)
     limit = max(1, min(int(limit), 100))
     stmt = select(TelegramMessage).where(TelegramMessage.chat_id == chat_id)
     if before_id is not None:
         stmt = stmt.where(TelegramMessage.id < int(before_id))
-    rows = list(db.scalars(stmt.order_by(TelegramMessage.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = list(reversed(rows[:limit]))
+    if after_id is not None:  # lấy gia tăng: chỉ tin mới hơn id đã có (cập nhật realtime nhẹ)
+        rows = list(db.scalars(stmt.where(TelegramMessage.id > int(after_id)).order_by(TelegramMessage.id).limit(limit + 1)))
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+    else:
+        rows = list(db.scalars(stmt.order_by(TelegramMessage.id.desc()).limit(limit + 1)))
+        has_more = len(rows) > limit
+        rows = list(reversed(rows[:limit]))
     staff = _staff_names(db, {r.sent_by_user_id for r in rows if r.sent_by_user_id is not None})
     tg_ids = {r.reply_to_message_id for r in rows if r.reply_to_message_id is not None}
     quoted = {m.telegram_message_id: m for m in db.scalars(select(TelegramMessage).where(

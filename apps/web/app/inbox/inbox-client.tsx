@@ -72,9 +72,12 @@ export function InboxClient() {
   const [error, setError] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<string | null>(null);
+  const itemsRef = useRef<Conversation[]>([]);
+  const messagesRef = useRef<Msg[]>([]);
   const filterRef = useRef(filter);
   const qRef = useRef(q);
   selectedRef.current = selected; filterRef.current = filter; qRef.current = q;
+  itemsRef.current = items; messagesRef.current = messages;
 
   const loadList = useCallback(async () => {
     try {
@@ -98,6 +101,25 @@ export function InboxClient() {
     } catch (e) { setError(e instanceof Error ? e.message : "Không tải được tin nhắn."); }
   }, [refreshUnread]);
 
+  // Tin mới của hội thoại đang mở: chỉ lấy phần gia tăng (after_id) thay vì tải lại 50 tin.
+  const loadNewMessages = useCallback(async (chat: string, markRead: boolean) => {
+    const last = messagesRef.current.reduce((max, m) => Math.max(max, m.id), 0);
+    if (!last) { await loadMessages(chat, markRead); return; }
+    try {
+      const data = await fetchJson<{ messages: Msg[] }>(`/inbox/conversations/${encodeURIComponent(chat)}/messages?after_id=${last}&limit=100`);
+      if (selectedRef.current !== chat) return;
+      if (data.messages.length) {
+        setMessages((prev) => {
+          const have = new Set(prev.map((m) => m.id));
+          return [...prev, ...data.messages.filter((m) => !have.has(m.id))];
+        });
+      }
+      if (markRead && document.visibilityState === "visible") {
+        void postJson(`/inbox/conversations/${encodeURIComponent(chat)}/read`).then(() => refreshUnread()).catch(() => undefined);
+      }
+    } catch { void loadMessages(chat, markRead); }
+  }, [loadMessages, refreshUnread]);
+
   useEffect(() => { const t = setTimeout(() => void loadList(), 250); return () => clearTimeout(t); }, [q, filter, loadList]);
 
   useEffect(() => {
@@ -115,11 +137,11 @@ export function InboxClient() {
       if (event.type === "read" && event.chat_id) { setItems((prev) => applyReadEvent(prev, event.chat_id as string)); return; }
       if (event.type !== "message" || !event.chat_id) return;
       const viewing = selectedRef.current === event.chat_id;
-      const next = applyMessageEvent(items, event, viewing && document.visibilityState === "visible" ? event.chat_id : null);
+      const next = applyMessageEvent(itemsRef.current, event, viewing && document.visibilityState === "visible" ? event.chat_id : null);
       if (next && filterRef.current === "all" && !qRef.current.trim()) setItems(next); else void loadList();
-      if (viewing) void loadMessages(event.chat_id, event.direction === "INBOUND");
+      if (viewing) void loadNewMessages(event.chat_id, event.direction === "INBOUND");
     });
-  }, [subscribe, items, loadList, loadMessages]);
+  }, [subscribe, loadList, loadMessages, loadNewMessages]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length, selected]);
   useEffect(() => () => { if (image) URL.revokeObjectURL(image.preview); }, [image]);

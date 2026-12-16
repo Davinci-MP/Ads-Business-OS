@@ -1,5 +1,6 @@
 """Telegram cho khách hàng: cách ly dữ liệu, cổng xác thực endpoint, webhook tự tạo secret, polling không cướp bot."""
 
+from app.models.telegram import TelegramMessage
 import asyncio
 import itertools
 from threading import Event
@@ -361,25 +362,23 @@ def test_nhan_vien_trong_whitelist_van_dung_day_du_lenh(db):
     assert "TRẠNG THÁI HỆ THỐNG" in _last_text(tg)
 
 
-def test_khach_chat_tu_do_di_qua_ai_voi_quyen_khach(db, monkeypatch):
+def test_khach_chat_tu_do_khong_goi_ai_chi_luu_va_day_inbox(db, monkeypatch):
+    """D-103: tin tự do của khách không bao giờ qua AI Copilot; chỉ lưu DB để nhân viên trả lời ở /inbox."""
     from app.services.ai.orchestrator import AIOrchestrator
 
-    captured = {}
-
-    def fake_chat(self, **kwargs):
-        captured.update(kwargs)
-        return {"reply": "Xin chào từ trợ lý"}
-
-    monkeypatch.setattr(AIOrchestrator, "process_chat", fake_chat)
+    calls = []
+    monkeypatch.setattr(AIOrchestrator, "process_chat", lambda self, **kw: calls.append(kw) or {"reply": "AI không được gọi"})
     agent, tg, _ = _agent()
     chat = _chat_id()
     cust_e = _customer(db, "Khach E", chat)
     cust_e.allow_bot_inbox = True
     db.commit()
+    before = len(tg.sent_messages)
     res = agent.process_update(db, _update(chat, "xin chao ban"))
-    assert res["status"] == "processed" and _last_text(tg) == "Xin chào từ trợ lý"
-    assert captured["role"] == "customer" and captured["telegram_chat_id"] == chat
-    assert captured["telegram_username"] == f"khach_{chat}"
+    assert res["status"] == "recorded" and calls == []
+    assert [m["chat_id"] for m in tg.sent_messages[before:]] != [chat]  # không có tin trả lời cho khách
+    row = db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == chat))
+    assert row.direction == "INBOUND" and row.text == "xin chao ban" and row.customer_id == cust_e.id
 
 
 def test_loi_noi_bo_khong_ro_ri_cho_khach(db, monkeypatch):

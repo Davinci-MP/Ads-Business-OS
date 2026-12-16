@@ -1291,8 +1291,11 @@ async def telegram_webhook_endpoint(
     async with _webhook_update_lock:
         connector = get_configured_telegram_connector(db)
         agent = TelegramBotAgent(telegram_connector=connector)
-        result = await run_in_threadpool(agent.process_update, db, body)
+        # D-103: lưu + đẩy SSE /inbox trước; chuyển tiếp Telegram phụ chạy nền sau khi trả 200.
+        result = await run_in_threadpool(agent.process_update, db, body, True)
         scan_ids = await run_in_threadpool(queued_bill_scan_ids, db, body)
+    if getattr(agent, "deferred", None):
+        background.add_task(run_in_threadpool, agent.run_deferred)
     if scan_ids:  # D-099: AI đọc bill chạy sau khi trả 200, không chặn webhook
         background.add_task(bill_ai.run_bill_scan_for_messages, scan_ids)
     return {"status": "ok", "result": result}
