@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, apiFetch, fetchJson, postJson } from "../../lib/api";
 import { PushControls } from "../../components/push-controls";
+import { InboxContext, type CtxDetail } from "../../components/inbox-context";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { useInbox, type InboxEvent } from "../../components/inbox-provider";
 import {
   applyMessageEvent, applyReadEvent, buildSendBody, inboxLink, contactKindLabel, contactMeta, contactTitle, formatBadge, isSendKey, validateImageFile,
@@ -22,12 +24,6 @@ type Msg = {
   reply_to: { message_id: number | null; text: string; sender_name: string | null } | null;
   bill: { id: number; status: string; amount: string | null; currency: string | null } | null;
 };
-type Detail = {
-  kind: string;
-  customers: Array<{ id: number; name: string; telegram_username: string | null; balances: Record<string, string>;
-    ad_accounts: Array<{ act_id: string; name: string; status: string }>; live_accounts: number; die_accounts: number }>;
-};
-
 const fmtTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "");
 
 function ChatImage({ id }: { id: number }) {
@@ -70,7 +66,9 @@ export function InboxClient() {
   const [listError, setListError] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [detail, setDetail] = useState<CtxDetail | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<Msg | null>(null);
   const [image, setImage] = useState<{ file: File; preview: string } | null>(null);
@@ -149,6 +147,8 @@ export function InboxClient() {
     return () => navigator.serviceWorker.removeEventListener("message", onMessage);
   }, [router]);
 
+  useEffect(() => setIsAdmin(isAdminUser(readStoredAuthUser())), []);
+  useEffect(() => setCtxOpen(false), [selected]);
   useEffect(() => { const t = setTimeout(() => void loadList(), 250); return () => clearTimeout(t); }, [q, filter, loadList]);
 
   useEffect(() => {
@@ -156,7 +156,7 @@ export function InboxClient() {
     setMessages([]); setDetail(null); setReplyTo(null); setError(null); setHasMore(false);
     if (!selected) return () => setActiveChat(null);
     void loadMessages(selected, true);
-    fetchJson<Detail>(`/inbox/conversations/${encodeURIComponent(selected)}`).then(setDetail).catch(() => undefined);
+    fetchJson<CtxDetail>(`/inbox/conversations/${encodeURIComponent(selected)}`).then(setDetail).catch(() => undefined);
     return () => setActiveChat(null);
   }, [selected, loadMessages, setActiveChat]);
 
@@ -207,7 +207,7 @@ export function InboxClient() {
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-hidden" style={{ border, borderRadius: 12, background: "var(--surface)" }}>
-      <div className="grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_300px]">
+      <div className="grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
         {/* Cột trái: danh sách hội thoại */}
         <section className={`${selected ? "hidden lg:flex" : "flex"} h-full min-h-0 flex-col overflow-hidden`} style={{ borderRight: border }} aria-label="Danh sách hội thoại">
           <div className="shrink-0 p-3 flex flex-col gap-2" style={{ borderBottom: border }}>
@@ -280,7 +280,8 @@ export function InboxClient() {
             <>
               <div className="shrink-0 flex items-center gap-2 p-3" style={{ borderBottom: border }}>
                 <button type="button" className="btn lg:!hidden" onClick={() => router.push("/inbox")} aria-label="Quay lại danh sách">←</button>
-                <strong className="truncate">{current?.title ?? (contactForSelected ? contactTitle(contactForSelected) : selected)}</strong>
+                <strong className="truncate flex-1">{current?.title ?? (contactForSelected ? contactTitle(contactForSelected) : selected)}</strong>
+                <button type="button" className="btn xl:!hidden shrink-0" onClick={() => setCtxOpen(true)} aria-label="Mở thông tin khách" style={{ fontSize: 12, fontWeight: 600 }}>ℹ Thông tin khách</button>
               </div>
               <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 flex flex-col gap-2" aria-live="polite">
                 {hasMore && <p className="text-xs text-center opacity-60">Hiển thị 50 tin gần nhất</p>}
@@ -343,28 +344,11 @@ export function InboxClient() {
           )}
         </section>
 
-        {/* Cột phải: thông tin khách */}
-        <aside className="hidden xl:flex h-full min-h-0 flex-col overflow-y-auto p-3 gap-3" style={{ borderLeft: border }} aria-label="Thông tin khách hàng">
-          {!selected && <p className="text-sm opacity-70">Thông tin khách sẽ hiện ở đây.</p>}
-          {selected && !detail && <p className="text-sm opacity-70">Đang tải…</p>}
-          {detail && detail.customers.length === 0 && <p className="text-sm opacity-70">Hội thoại chưa gắn khách hàng nào.</p>}
-          {detail?.customers.map((c) => (
-            <div key={c.id} className="text-sm" style={{ border, borderRadius: 10, padding: 10 }}>
-              <strong>{c.name}</strong> <span className="opacity-60">#{c.id}</span>
-              {c.telegram_username && <div className="text-xs opacity-70">@{c.telegram_username}</div>}
-              <div className="mt-2 text-xs font-semibold">Số dư ngân sách</div>
-              {Object.keys(c.balances).length === 0 ? <div className="text-xs opacity-70">Chưa có số dư.</div> :
-                Object.entries(c.balances).map(([cur, amt]) => <div key={cur} className="text-xs">{Number(amt).toLocaleString("vi-VN")} {cur}</div>)}
-              <div className="mt-2 text-xs font-semibold">TK quảng cáo · <span style={{ color: "#047857" }}>{c.live_accounts} LIVE</span> / <span style={{ color: "#b91c1c" }}>{c.die_accounts} DIE</span></div>
-              <ul className="text-xs mt-1" style={{ maxHeight: 140, overflowY: "auto" }}>
-                {c.ad_accounts.map((a) => <li key={a.act_id} className="truncate">{a.status === "LIVE" ? "🟢" : a.status === "DIE" ? "🔴" : "🟡"} {a.name}</li>)}
-              </ul>
-              <div className="flex gap-3 mt-2 text-xs">
-                <Link href="/customers" className="underline">Khách hàng</Link>
-                <Link href="/telegram" className="underline">Bot Telegram</Link>
-              </div>
-            </div>
-          ))}
+        {/* Cột phải: thông tin khách. Desktop xl: cột cố định; nhỏ hơn: panel toàn màn hình mở bằng nút "Thông tin khách". */}
+        <aside className={`${ctxOpen ? "fixed inset-0 z-40 flex" : "hidden xl:flex"} xl:static xl:z-auto h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-3 gap-3`}
+          style={{ borderLeft: border, background: "var(--surface)" }} aria-label="Thông tin khách hàng" data-testid="inbox-context-panel">
+          <button type="button" className="btn xl:!hidden self-end shrink-0" onClick={() => setCtxOpen(false)} aria-label="Đóng thông tin khách">✕ Đóng</button>
+          <InboxContext detail={detail} selected={selected} onOpen={open} isAdmin={isAdmin} />
         </aside>
       </div>
     </div>

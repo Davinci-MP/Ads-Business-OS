@@ -20,7 +20,7 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
     config = Config(str(api_dir / "alembic.ini"))
     config.set_main_option("script_location", str(api_dir / "alembic"))
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["c9b0c1d2e3f4"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["d0c1d2e3f4a5"]
     command.upgrade(config, "y5d6e7f8a9b0")
     engine = sa.create_engine(url)
     with engine.begin() as conn:
@@ -44,7 +44,11 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
             conn.execute(sa.text("INSERT INTO topup_submissions (group_chat_id, telegram_message_id, status, created_at, source) "
                                  "VALUES ('-100900001', 9, 'PENDING', '2026-12-13 10:00:00', 'AI_GROUP')"))
         assert "push_subscriptions" in sa.inspect(engine).get_table_names()  # D-106
+        assert "internal_note" in {c["name"] for c in sa.inspect(engine).get_columns("customers")}  # D-107
         if attempt == 0:
+            command.downgrade(config, "c9b0c1d2e3f4")  # chỉ gỡ ghi chú nội bộ
+            assert "internal_note" not in {c["name"] for c in sa.inspect(engine).get_columns("customers")}
+            assert "push_subscriptions" in sa.inspect(engine).get_table_names()
             command.downgrade(config, "b8a9b0c1d2e3")  # chỉ gỡ Web Push
             assert "push_subscriptions" not in sa.inspect(engine).get_table_names()
             assert "sent_by_user_id" in {c["name"] for c in sa.inspect(engine).get_columns("telegram_messages")}

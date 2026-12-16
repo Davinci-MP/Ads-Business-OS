@@ -44,7 +44,7 @@ PUBLIC_ROUTES = _compile(
 # Guard của chính route kiểm tra khóa trong DB hoặc secret máy chủ.
 SELF_AUTHENTICATED_ROUTES = _compile(
     r"POST /api/v1/vias/bridge-sync",
-    r"POST /api/v1/adscheck/(bridge-fallback-scan|bridge-spend-cap|sync-c4-customers)",
+    r"POST /api/v1/adscheck/(bridge-fallback-scan|bridge-spend-cap|sync-c4-customers|smit-sync)",
     r"GET /api/v1/adscheck/data",
     r"POST /api/v1/adscheck/accounts/[^/]+/spend-cap",
     r"GET|POST|PUT|DELETE /api/v1/exchange/.+",

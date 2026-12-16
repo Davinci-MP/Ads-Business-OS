@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     telegram_allowed_chat_ids: str = ""
     telegram_webhook_secret: str = ""
     # D-106: Web Push VAPID cho /inbox. Để trống = tắt push (hệ thống vẫn chạy bình thường).
+    # Token riêng cho Chrome Extension cầu nối SMIT Ads Check (D-108). Để trống = tắt đường token (chỉ Admin đăng nhập).
+    smit_bridge_token: str = ""
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:admin@vextech.vn"

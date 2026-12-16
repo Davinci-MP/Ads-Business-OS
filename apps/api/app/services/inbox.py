@@ -5,7 +5,9 @@ import base64
 import binascii
 import html
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update as sql_update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -16,14 +18,17 @@ from app.core.security import is_admin_staff, log_staff_action, resolve_staff_sc
 from app.models.customer import Customer, get_customer_telegram_contacts
 from app.models.finance import AuditLog
 from app.models.prepaid import ClientBalance
-from app.models.staff import StaffUser
+from app.models.staff import StaffCustomerAssignment, StaffMember, StaffUser
+from app.models.team import Team
 from app.models.telegram import TelegramMessage, TopupSubmission
 from app.models.via import SyncedAdAccount
 from app.services import inbox_events
+from app.services.customer_campaign_spend import accounts_for_customer
 from app.services.inbox_events import ChatAccess
 from app.services.telegram_bill_ai import sniff_image_mime
 from app.services.telegram_group_history import history_groups
 
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 MAX_TEXT = 4000
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
@@ -304,8 +309,95 @@ def list_messages(db: Session, access: ChatAccess, chat_id: str, *, before_id: O
     return {"chat_id": chat_id, "has_more": has_more, "messages": out}
 
 
+_MAX_NOTE = 5000
+_BILL_STATUS = {"PENDING", "APPROVED", "REJECTED"}
+
+
+def _money(value: Any) -> Optional[str]:
+    """Float/Decimal -> chuỗi Decimal 2 chữ số (ROUND_HALF_UP); None khi không có dữ liệu."""
+    if value is None:
+        return None
+    try:
+        return str(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _account_row(a: SyncedAdAccount) -> dict[str, Any]:
+    cap = Decimal(str(a.spend_cap)) if a.spend_cap not in (None, 0) and a.spend_cap > 0 else None
+    spent = Decimal(str(a.amount_spent or 0))
+    remaining = max(cap - spent, Decimal("0")) if cap is not None else None
+    return {"act_id": a.act_id, "account_id": a.act_id, "name": a.name, "status": a.status_dot, "currency": a.currency,
+            "spend_today": _money(a.spend_today), "total_spend": _money(a.amount_spent),
+            "spend_cap": _money(cap), "spend_cap_remaining": _money(remaining)}
+
+
+def sort_accounts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """LIVE lên đầu, rồi WARNING/khác, DIE cuối; trong cùng nhóm giữ thứ tự tên."""
+    rank = {"LIVE": 0, "DIE": 2}
+    return sorted(rows, key=lambda r: (rank.get(r["status"], 1), (r["name"] or "").casefold(), r["act_id"]))
+
+
+def _channels(db: Session, access: ChatAccess, customer: Customer, groups: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mọi kênh Telegram của khách mà người xem được phép mở: chat riêng (chính + phụ) và nhóm gắn với khách."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for contact in get_customer_telegram_contacts(customer):
+        cid = contact["chat_id"]
+        if not cid or cid.startswith("-") or cid in seen or not access.allows(cid):
+            continue
+        seen.add(cid)
+        label = f"#{cid}" + (f" · @{contact['username']}" if contact["username"] else "")
+        out.append({"chat_id": cid, "label": label, "type": "private"})
+    group_ids = [gid for gid, g in groups.items() if customer.id in g["customer_ids"]]
+    if customer.group_chat_id and customer.group_chat_id.startswith("-"):
+        group_ids.append(customer.group_chat_id)
+    for gid in group_ids:
+        if gid in seen or not access.allows(gid):
+            continue
+        seen.add(gid)
+        out.append({"chat_id": gid, "label": groups.get(gid, {}).get("title") or gid, "type": "group"})
+    return out
+
+
+def _bills(db: Session, customer_id: int, limit: int = 3) -> list[dict[str, Any]]:
+    rows = db.scalars(select(TopupSubmission).where(
+        (TopupSubmission.customer_id == customer_id) | (
+            TopupSubmission.customer_id.is_(None) & (TopupSubmission.suggested_customer_id == customer_id))
+    ).order_by(TopupSubmission.created_at.desc(), TopupSubmission.id.desc()).limit(limit))
+    out = []
+    for b in rows:
+        amount = b.amount if b.amount is not None else b.ai_amount
+        out.append({"id": b.id, "status": b.status if b.status in _BILL_STATUS else str(b.status),
+                    "amount": str(amount) if amount is not None else None,
+                    "currency": b.currency or b.ai_currency, "note": (b.bank_or_wallet or b.ai_summary or b.caption or "")[:80] or None,
+                    "created_at": _iso(b.created_at), "suggested": b.customer_id is None})
+    return out
+
+
+def _responsible(db: Session, customer_id: int) -> list[str]:
+    ids = list(db.scalars(select(StaffCustomerAssignment.staff_id).where(
+        StaffCustomerAssignment.customer_id == customer_id, StaffCustomerAssignment.is_active.is_(True))))
+    if not ids:
+        return []
+    return list(db.scalars(select(StaffMember.name).where(StaffMember.id.in_(ids), StaffMember.status == "ACTIVE").order_by(StaffMember.name)))
+
+
+def _started(db: Session, customer: Customer) -> Optional[bool]:
+    """Khách đã nhắn bot ở chat riêng chưa (có tin INBOUND). None khi khách chưa có chat_id riêng."""
+    ids = [c["chat_id"] for c in get_customer_telegram_contacts(customer) if c["chat_id"] and not c["chat_id"].startswith("-")]
+    if not ids:
+        return None
+    return db.scalar(select(TelegramMessage.id).where(
+        TelegramMessage.chat_id.in_(ids), TelegramMessage.direction == "INBOUND").limit(1)) is not None
+
+
 def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[str, Any]:
-    """Thẻ thông tin khách cho cột phải: số dư (từng tiền tệ, Decimal dạng chuỗi) và TK quảng cáo LIVE/DIE."""
+    """Cột phải /inbox (D-107): vận hành, kênh Telegram, đối soát, TKQC (LIVE trước), bill gần đây, ghi chú nội bộ."""
+    from app.services.app_settings import get_customer_fee_for_month
+    from app.services.customer_campaign_spend import refresh_shared_meta_cache, split_customer_ids
+    from app.services.spend_reconciliation import get_spend_recon_cache
+
     chat_id = require_chat(db, access, chat_id)
     if chat_id.startswith("-"):
         ids = history_groups(db).get(chat_id, {}).get("customer_ids", set())
@@ -314,16 +406,59 @@ def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[s
         if not ids:
             ids = {i for i in db.scalars(select(TelegramMessage.customer_id).where(
                 TelegramMessage.chat_id == chat_id, TelegramMessage.customer_id.isnot(None)).distinct())}
+    month = datetime.now(VN_TZ).strftime("%Y-%m")
+    recon = get_spend_recon_cache(db, month=month) if ids else {}
+    shared = split_customer_ids(db, list(ids)) if ids else set()  # như /customers: chi tiêu Meta chia theo Campaign
+    groups = history_groups(db) if ids else {}
+    teams = {t.id: t.name for t in db.scalars(select(Team))} if ids else {}
     customers = []
     for customer in db.scalars(select(Customer).where(Customer.id.in_(ids)).order_by(Customer.name)) if ids else []:
         balances = {b.currency: str(b.amount) for b in db.scalars(select(ClientBalance).where(ClientBalance.customer_id == customer.id))}
-        accounts = [{"act_id": a.act_id, "name": a.name, "status": a.status_dot}
-                    for a in db.scalars(select(SyncedAdAccount).where(SyncedAdAccount.customer_id == customer.id).limit(50))]
-        customers.append({"id": customer.id, "name": customer.name, "telegram_username": customer.telegram_username,
-                          "balances": balances, "ad_accounts": accounts,
-                          "live_accounts": sum(1 for a in accounts if a["status"] == "LIVE"),
-                          "die_accounts": sum(1 for a in accounts if a["status"] == "DIE")})
+        accounts = sort_accounts([_account_row(a) for a in accounts_for_customer(db, customer.id)][:200])
+        cache = recon.get(customer.id) or {}
+        if customer.id in shared:
+            cache = refresh_shared_meta_cache(db, customer, month, cache)
+        fee = get_customer_fee_for_month(db, customer.id, month, customer.fee_rate)
+        customers.append({
+            "id": customer.id, "name": customer.name, "telegram_username": customer.telegram_username,
+            "team_id": customer.team_id, "team_name": teams.get(customer.team_id),
+            "responsible_staff": _responsible(db, customer.id),
+            "allow_bot_inbox": bool(customer.allow_bot_inbox), "bot_started": _started(db, customer),
+            "channels": _channels(db, access, customer, groups),
+            "balances": balances,
+            "finance": {"month": month, "balances": balances, "fee_percent": str((Decimal(str(fee)) * 100).normalize()),
+                        "meta_spend": cache.get("meta_spend_vnd") or cache.get("meta_spend"),
+                        "report_spend": cache.get("sheet_spend_vnd") or cache.get("sheet_spend"),
+                        "meta_error": cache.get("meta_error"), "report_error": cache.get("sheet_error"), "currency": "VND"},
+            "customer_sheet_url": customer.public_sheet_url,
+            "internal_sheet_url": customer.internal_sheet_url,
+            "recent_bills": _bills(db, customer.id),
+            "internal_note": customer.internal_note or "",
+            "ad_accounts": accounts,
+            "live_accounts": sum(1 for a in accounts if a["status"] == "LIVE"),
+            "die_accounts": sum(1 for a in accounts if a["status"] == "DIE"),
+        })
     return {"chat_id": chat_id, "kind": "group" if chat_id.startswith("-") else "private", "customers": customers}
+
+
+def save_internal_note(db: Session, user: StaffUser, customer_id: int, note: str) -> dict[str, Any]:
+    """Lưu ghi chú nội bộ (chỉ DB, không gửi Telegram). Admin: mọi khách; Staff: khách trong resolve_staff_scope."""
+    scope = resolve_staff_scope(db, user)
+    if not scope["is_admin"] and customer_id not in set(scope["customer_ids"] or []):
+        raise InboxError(403, "Khách nằm ngoài phạm vi được phân công.")
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise InboxError(404, "Không tìm thấy khách hàng.")
+    note = (note or "").strip()
+    if len(note) > _MAX_NOTE:
+        raise InboxError(422, f"Ghi chú tối đa {_MAX_NOTE} ký tự.")
+    before = customer.internal_note or ""
+    customer.internal_note = note or None
+    db.add(AuditLog(actor=user.username, action="INBOX_NOTE_SAVE", entity_type="customer", entity_id=str(customer_id),
+                    detail={"length_before": len(before), "length_after": len(note)}))
+    log_staff_action(db, user, "INBOX_NOTE_SAVE", recipient_info=str(customer_id), detail=f"length={len(note)}")
+    db.commit()
+    return {"customer_id": customer_id, "internal_note": note}
 
 
 # ------------------------------------------------------------------ đọc / gửi

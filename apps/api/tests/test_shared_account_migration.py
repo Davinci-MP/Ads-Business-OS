@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import alembic.command
 import alembic.config
 import pytest
@@ -25,9 +27,12 @@ def test_shared_campaign_migration_roundtrip_preserves_primary_customer(tmp_path
     engine = sa.create_engine(url)
     try:
         with Session(engine) as db:
-            customer = Customer(name="Migration primary fixture")
+            # SQL thuần: ORM Customer có cột mới hơn revision cũ này (vd. internal_note, D-107).
+            db.execute(sa.text("INSERT INTO customers (name, fee_rate, recon_mode, profit_share_enabled, is_active, allow_bot_inbox, "
+                               "public_sheet_url_locked, created_at) VALUES ('Migration primary fixture', 0.04, 'SIMPLE_FEE', false, true, false, false, '2026-12-16 00:00:00')"))
+            customer = SimpleNamespace(id=db.execute(sa.text("SELECT id FROM customers WHERE name='Migration primary fixture'")).scalar_one())
             via = ViaProfile(uid="migration-shared", profile_name="Fixture", profile_dir="fixture", user_agent="pytest", encrypted_credentials="")
-            db.add_all([customer, via]); db.flush()
+            db.add(via); db.flush()
             account = SyncedAdAccount(act_id="796211631483777", name="Shared fixture", via_profile_id=via.id, customer_id=customer.id)
             db.add(account); db.commit()
             primary_id, account_id = customer.id, account.id

@@ -17,3 +17,17 @@ export type InboxContact = { chat_id: string; customer_id: number | null; custom
 export function contactTitle(c: InboxContact): string;
 export function contactKindLabel(c: InboxContact): string;
 export function contactMeta(c: InboxContact): string;
+export type CtxAccount = { act_id: string; account_id?: string; name: string; status: string; currency: string; spend_today: string | null;
+  total_spend: string | null; spend_cap: string | null; spend_cap_remaining: string | null };
+export function formatAmount(value: string | number | null | undefined, currency?: string | null): string;
+export function sortAccounts<T extends { status: string; name?: string | null }>(accounts: T[]): T[];
+export function filterAccounts<T extends { status: string; name?: string | null }>(accounts: T[], onlyLive: boolean): T[];
+export function accountCounts(accounts: Array<{ status: string }>): { live: number; die: number };
+export function accountDot(status: string): string;
+export function spendCapText(a: Pick<CtxAccount, "total_spend" | "spend_cap" | "currency">): string;
+export function billStatusLabel(status: string): string;
+export function pendingBillCount(bills: Array<{ status: string }>): number;
+export function botBadges(c: { allow_bot_inbox: boolean; bot_started: boolean | null }): Array<{ key: string; text: string; tone: "ok" | "off" }>;
+export function channelChips<T extends { chat_id: string; type: string; label: string }>(channels: T[], selected: string | null): Array<T & { active: boolean; text: string }>;
+export function copyText(text: string, env?: unknown): Promise<boolean>;
+export function safeExternalUrl(url: string | null | undefined): string | null;

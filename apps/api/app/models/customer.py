@@ -42,6 +42,7 @@ class Customer(Base):
     public_sheet_url_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     sync_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True, index=True)
     budget_alert_threshold_vnd: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2))
+    internal_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # D-107: ghi chú nội bộ cho /inbox, không gửi Telegram
     portal_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 

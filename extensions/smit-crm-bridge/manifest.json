@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "SMIT → VEX CRM Bridge",
+  "version": "1.0.0",
+  "description": "Đọc bảng TKQC trên adscheckv6.smit.vn và đồng bộ về VEX CRM. Không đụng tới Facebook/VIA.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://adscheckv6.smit.vn/*",
+    "https://api.vextech.vn/*",
+    "http://localhost:8000/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "SMIT → VEX CRM", "default_popup": "popup.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://adscheckv6.smit.vn/*"],
+      "js": ["parse.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
