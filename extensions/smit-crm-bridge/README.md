@@ -5,6 +5,8 @@ Extension nhỏ đọc bảng TKQC trên `https://adscheckv6.smit.vn/app/adschec
 **An toàn VIA:** chỉ khai báo quyền trên `adscheckv6.smit.vn`, `api.vextech.vn`, `localhost:8000` (+ quyền `storage`). Không có quyền/script nào trên `facebook.com`, không đọc cookie hay session VIA.
 
 ## Cài đặt
+Cách nhanh: OWNER/ADMIN bấm **Tải SMIT Bridge (.zip)** trên trang `/adscheck` của CRM, giải nén rồi làm từ bước 1 bên dưới.
+
 1. Mở `chrome://extensions`, bật **Developer mode**.
 2. **Load unpacked** → chọn thư mục `extensions/smit-crm-bridge`.
 3. Trên server CRM đặt biến môi trường (ví dụ trong `infra/server/.env`) rồi khởi động lại API:
@@ -32,3 +34,10 @@ Popup: công tắc **Tự động đồng bộ ngầm khi SMIT reload** (mặc �
 node --test tests/*.test.mjs
 ```
 Cột được map theo **tiêu đề thực tế** của bảng; `localStorage.adaccount_table_config` chỉ là gợi ý khi tiêu đề không nhận ra và số cột khớp. Logic debounce/hash/FORCE_SYNC có test riêng (`tests/autosync.test.mjs`). Chưa được kiểm trên giao diện SMIT thật.
+
+## Dành cho dev: gói tải từ CRM
+Image Docker của API chỉ có `apps/api` (không có `extensions/`), nên endpoint `GET /api/v1/adscheck/smit-bridge-extension/download` đọc bản chép tại `apps/api/app/static/smit-crm-bridge/`. **Mỗi khi sửa extension chạy:**
+```
+node extensions/smit-crm-bridge/build-bundle.mjs
+```
+`pytest tests/test_smit_bridge_download.py::test_docker_bundle_matches_source` sẽ báo lỗi nếu bản chép lệch mã nguồn.

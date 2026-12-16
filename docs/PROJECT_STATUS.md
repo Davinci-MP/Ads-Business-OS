@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Nút tải SMIT Bridge (.zip) trên /adscheck (D-110)
+
+- Backend: `GET /api/v1/adscheck/smit-bridge-extension/download` (`app/api/v1/smit_sync.py`, `app/core/extension_bundle.py`). Frontend: `components/SmitBridgeDownload.tsx` (nút + hướng dẫn 3 bước, chỉ OWNER/ADMIN), `downloadSmitBridgeZip` trong `lib/api.ts`.
+- Docker production: phát hiện container API không có `extensions/` (context `apps/api`). Giải pháp: bản chép `apps/api/app/static/smit-crm-bridge/`; sau khi sửa extension phải chạy `node extensions/smit-crm-bridge/build-bundle.mjs` (test `test_docker_bundle_matches_source` bắt quên). Đã mô phỏng layout container (chỉ copy `apps/api`) và build được zip; CHƯA chạy `docker build`/deploy thật.
+- Giới hạn: chưa thử tải qua domain production; nút chỉ hiển thị cho OWNER/ADMIN (Staff không thấy, API trả 403).
+
 ## Cập nhật 2026-12-16 — Extension SMIT chạy ngầm tự động đồng bộ (D-109)
 
 - `extensions/smit-crm-bridge/` v1.1.0: bỏ thanh nổi; `autosync.js` (debounce 3s, bỏ qua 0 dòng, hash chống trùng, single-flight), `content.js` không render UI; `background.js` đặt badge và lưu `lastSyncResult`; popup có công tắc tự động, trạng thái lần gần nhất và nút Đồng bộ ngay. Backend/DB không đổi.

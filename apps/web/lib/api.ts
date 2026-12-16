@@ -1,3 +1,4 @@
+import { filenameFromDisposition } from "./download.mjs";
 import { formatValidationDetail } from "./api-error.mjs";
 import { getSessionToken } from "./session.mjs";
 
@@ -2253,6 +2254,19 @@ export async function downloadExtensionZip(): Promise<void> {
   link.download = "metaos-extension.zip";
   link.click();
   URL.revokeObjectURL(url);
+}
+
+export async function downloadSmitBridgeZip(): Promise<string> {
+  const response = await apiFetch(`${API_BASE}/api/v1/adscheck/smit-bridge-extension/download`, { cache: "no-store" });
+  if (!response.ok) throw await apiFailure(response);
+  const name = filenameFromDisposition(response.headers.get("content-disposition"), "smit-crm-bridge.zip");
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+  return name;
 }
 
 export async function listExtensionClientKeys(): Promise<ExtensionClientKeyItem[]> {

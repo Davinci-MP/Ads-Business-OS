@@ -14,6 +14,7 @@ import { defaultWorkspaceSettings, type CurrencyFilter, type WorkspaceIdentity, 
 import { MonoIcon } from "../../components/mono-icon";
 import { csvCell } from "../../lib/admin-utils.mjs";
 import { getSessionToken, getSessionUser } from "../../lib/session.mjs";
+import { SmitBridgeDownload } from "../../components/SmitBridgeDownload";
 import { API_BASE, apiFetch, getAdsCheckData, getAdsCheckPixels, getVias, postJson, scanVia, type AdsCheckResponse, type PixelItem, type ScanResult,
   type SyncedBM, type SyncedPageItem, type ViaProfile } from "../../lib/api";
 import { AccountFeeAction, ImportViaAction } from "./AdsCheckActions";
@@ -1173,6 +1174,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               <MonoIcon name="link" /> <span>Bridge Token</span>
             </button>
           )}
+          {!isExt && <SmitBridgeDownload />}
           <button type="button" className="ws-button ws-toolbar-icon" onClick={() => void exportCsv(false)} disabled={exporting}
             aria-label="Xuất CSV" title="Xuất CSV"><MonoIcon name="export" /> <span>{exporting ? "Đang xuất…" : "Xuất CSV"}</span></button>
           {adsArea && <Link href="/campaigns" className="ws-button ws-toolbar-icon" title="Quản lý Camp" aria-label="Quản lý Camp">
