@@ -99,6 +99,7 @@ export function InboxProvider({ authUser, children }: { authUser: AuthUser | nul
     if (!enabled) { setUnread(0); setConnected(false); return; }
     const controller = new AbortController();
     let attempt = 0;
+    let everConnected = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const handle = (event: InboxEvent) => {
@@ -128,6 +129,9 @@ export function InboxProvider({ authUser, children }: { authUser: AuthUser | nul
         const decoder = new TextDecoder();
         const feed = createSseParser();
         setConnected(true); attempt = 0; refreshUnread();
+        // Sau khi nối lại, tin có thể đã tới lúc mất kết nối: yêu cầu trang /inbox tải lại để không sót.
+        if (everConnected) listeners.current.forEach((fn) => fn({ type: "resync" }));
+        everConnected = true;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -142,6 +146,16 @@ export function InboxProvider({ authUser, children }: { authUser: AuthUser | nul
     void run();
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   }, [enabled, userId, refreshUnread, router]);
+
+  // Dự phòng khi SSE mất kết nối: hỏi số chưa đọc mỗi 8 giây (và báo trang /inbox tải lại) cho tới khi nối lại được.
+  useEffect(() => {
+    if (!enabled || connected) return;
+    const id = setInterval(() => {
+      refreshUnread();
+      listeners.current.forEach((fn) => fn({ type: "resync" }));
+    }, 8000);
+    return () => clearInterval(id);
+  }, [enabled, connected, refreshUnread]);
 
   // Tiêu đề tab nhấp nháy "(N) Tin nhắn mới" khi còn tin chưa đọc.
   useEffect(() => {

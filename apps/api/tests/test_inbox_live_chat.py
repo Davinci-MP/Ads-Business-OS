@@ -318,7 +318,7 @@ def test_stream_endpoint_scope_and_headers(ctx):
     assert ctx.client.get("/api/v1/inbox/stream").status_code == 401
     resp = run(open_stream(ctx.staff))
     assert resp.media_type == "text/event-stream"
-    assert resp.headers["cache-control"] == "no-cache" and resp.headers["x-accel-buffering"] == "no"
+    assert resp.headers["cache-control"] == "no-cache, no-transform" and resp.headers["x-accel-buffering"] == "no"
 
     async def drain():
         return [c async for c in resp.body_iterator]

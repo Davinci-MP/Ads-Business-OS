@@ -55,9 +55,9 @@ def conversation(chat_id: str, user: StaffUser = Depends(inbox_user), db: Sessio
 
 
 @router.get("/conversations/{chat_id}/messages")
-def messages(chat_id: str, before_id: Optional[int] = None, limit: int = 50,
+def messages(chat_id: str, before_id: Optional[int] = None, after_id: Optional[int] = None, limit: int = 50,
              user: StaffUser = Depends(inbox_user), db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _guard(lambda: svc.list_messages(db, svc.build_access(db, user), chat_id, before_id=before_id, limit=limit,
+    return _guard(lambda: svc.list_messages(db, svc.build_access(db, user), chat_id, before_id=before_id, after_id=after_id, limit=limit,
                                             show_bills=is_admin_staff(user)))
 
 
@@ -105,4 +105,4 @@ async def stream(request: Request, user: StaffUser = Depends(inbox_user), db: Se
 
     return StreamingResponse(
         inbox_events.event_stream(sub, request.is_disconnected, refresh), media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"})

@@ -161,7 +161,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         brand="VEX TECH"
         authUser={authUser}
       />
-      <div className="admin-workspace min-w-0 overflow-x-hidden">
+      <div className={`admin-workspace min-w-0 overflow-x-hidden ${pathname.startsWith("/inbox") ? "inbox-fixed" : ""}`}>
         <header className="admin-header flex-wrap">
           <button className="btn icon-btn mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Mở điều hướng">
             <MonoIcon name="menu" width={18} height={18} />

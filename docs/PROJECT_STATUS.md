@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Tắt AI tự trả lời khách, /inbox tức thì (D-103)
+
+- Nguyên nhân AI trả lời khách (đã sửa): ở `telegram_bot.py` nhánh tin tự do cuối `_process_update` (a) gọi `AIOrchestrator` với `role="customer"` cho khách đã liên kết, kèm fallback `dispatch_client_message`; (b) gọi AI `role="staff"` cho mọi Staff/Admin kể cả trong chat không phải 1-1; (c) khách đã liên kết `allow_bot_inbox` sau khi lưu tin vẫn rơi xuống nhánh AI. Nay chỉ Admin chat riêng 1-1 được AI; `/ai` bị chặn ngoài trường hợp đó.
+- Nguyên nhân `/inbox` chậm (đã sửa): SSE chỉ được phát ở cuối `process_update`, sau cả AI (nhiều giây) và chuyển tiếp HTTP tới Admin/Nhân viên; webhook còn giữ khóa tuần tự nên tin sau phải đợi tin trước. Nay phát ngay sau `commit()`; chuyển tiếp phụ chạy nền sau khi trả 200. Client: lấy gia tăng (`after_id`) thay vì tải lại 50 tin, tự đồng bộ lại sau khi SSE nối lại và poll dự phòng 8s khi mất kết nối.
+- Chat riêng: ảnh/tệp khách gửi nay được lưu (trước đây mất). Chưa đưa ảnh chat riêng vào hàng đợi AI Vision bóc bill (chỉ nhóm).
+- Chưa đo độ trễ trên môi trường thật (Cloudflare Tunnel); test chỉ xác minh thứ tự: SSE tới trước bước chuyển tiếp chậm.
+
 ## Cập nhật 2026-12-16 — Live Chat 2 chiều `/inbox` (D-102)
 
 - Backend: `app/services/inbox.py` (phạm vi, danh sách, lịch sử, gửi, đọc, proxy ảnh), `inbox_events.py` (broker SSE trong tiến trình), router `/api/v1/inbox/*`; `authorize_staff_route` mở `/inbox` cho Staff có `can_send_telegram` (router + service vẫn kiểm từng `chat_id`). Migration `b8a9b0c1d2e3` (cột gửi/đọc cho `telegram_messages`). `process_update` phát sự kiện sau khi ghi tin (chỉ khi có người đang nghe; không gọi Telegram). Tin riêng của khách nay lưu thêm `telegram_message_id`, `sent_at`, tên hiển thị.

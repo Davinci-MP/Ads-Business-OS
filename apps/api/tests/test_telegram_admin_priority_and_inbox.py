@@ -208,7 +208,8 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
         assert r1["tier"] == "unlinked_info"
         assert "667001" in r1["text"]
         assert "@guest_new" in r1["text"]
-        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667001")) is None
+        # D-103: tin vẫn được lưu để Admin trả lời qua /inbox (chỉ Admin thấy vì chưa gắn khách)
+        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667001")).direction == "INBOUND"
 
         # Tầng 2: Khách đã gắn ID nhưng allow_bot_inbox=False -> từ chối, KHÔNG lưu DB
         r2 = bot.process_update(
@@ -224,7 +225,7 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
         )
         assert r2["status"] == "rejected"
         assert r2["reason"] == "bot_inbox_not_allowed"
-        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667002")) is None
+        assert db.scalar(select(TelegramMessage).where(TelegramMessage.chat_id == "667002")).direction == "INBOUND"  # lưu, không chuyển tiếp
 
         # Tầng 3: Khách được chỉ định (allow_bot_inbox=True) nhắn 2 tin -> gom 1 dòng, forward Admin nút msg_read:
         bot.process_update(
@@ -296,7 +297,7 @@ def test_3_tier_bot_inbox_classification_and_mark_read_sync(db):
             client = TestClient(app)
             mr = client.post("/api/v1/telegram/messages/mark-read", json={"mark_all": True})
             assert mr.status_code == 200
-            assert mr.json()["marked_count"] == 1
+            assert mr.json()["marked_count"] == 3  # gồm 2 tin chat riêng chưa liên kết/chưa cấp quyền nay cũng được lưu (D-103)
             assert operational_dashboard(db)["recent_telegram_messages"]["unread_count"] == 0
 
             # Kiểm tra endpoint bulk PUT /api/v1/customers/bot-inbox/bulk

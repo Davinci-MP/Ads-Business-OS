@@ -70,11 +70,14 @@ export function InboxClient() {
   const [image, setImage] = useState<{ file: File; preview: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<string | null>(null);
+  const itemsRef = useRef<Conversation[]>([]);
+  const messagesRef = useRef<Msg[]>([]);
   const filterRef = useRef(filter);
   const qRef = useRef(q);
   selectedRef.current = selected; filterRef.current = filter; qRef.current = q;
+  itemsRef.current = items; messagesRef.current = messages;
 
   const loadList = useCallback(async () => {
     try {
@@ -98,6 +101,25 @@ export function InboxClient() {
     } catch (e) { setError(e instanceof Error ? e.message : "Không tải được tin nhắn."); }
   }, [refreshUnread]);
 
+  // Tin mới của hội thoại đang mở: chỉ lấy phần gia tăng (after_id) thay vì tải lại 50 tin.
+  const loadNewMessages = useCallback(async (chat: string, markRead: boolean) => {
+    const last = messagesRef.current.reduce((max, m) => Math.max(max, m.id), 0);
+    if (!last) { await loadMessages(chat, markRead); return; }
+    try {
+      const data = await fetchJson<{ messages: Msg[] }>(`/inbox/conversations/${encodeURIComponent(chat)}/messages?after_id=${last}&limit=100`);
+      if (selectedRef.current !== chat) return;
+      if (data.messages.length) {
+        setMessages((prev) => {
+          const have = new Set(prev.map((m) => m.id));
+          return [...prev, ...data.messages.filter((m) => !have.has(m.id))];
+        });
+      }
+      if (markRead && document.visibilityState === "visible") {
+        void postJson(`/inbox/conversations/${encodeURIComponent(chat)}/read`).then(() => refreshUnread()).catch(() => undefined);
+      }
+    } catch { void loadMessages(chat, markRead); }
+  }, [loadMessages, refreshUnread]);
+
   useEffect(() => { const t = setTimeout(() => void loadList(), 250); return () => clearTimeout(t); }, [q, filter, loadList]);
 
   useEffect(() => {
@@ -115,13 +137,13 @@ export function InboxClient() {
       if (event.type === "read" && event.chat_id) { setItems((prev) => applyReadEvent(prev, event.chat_id as string)); return; }
       if (event.type !== "message" || !event.chat_id) return;
       const viewing = selectedRef.current === event.chat_id;
-      const next = applyMessageEvent(items, event, viewing && document.visibilityState === "visible" ? event.chat_id : null);
+      const next = applyMessageEvent(itemsRef.current, event, viewing && document.visibilityState === "visible" ? event.chat_id : null);
       if (next && filterRef.current === "all" && !qRef.current.trim()) setItems(next); else void loadList();
-      if (viewing) void loadMessages(event.chat_id, event.direction === "INBOUND");
+      if (viewing) void loadNewMessages(event.chat_id, event.direction === "INBOUND");
     });
-  }, [subscribe, items, loadList, loadMessages]);
+  }, [subscribe, loadList, loadMessages, loadNewMessages]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length, selected]);
+  useEffect(() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }, [messages.length, selected]);
   useEffect(() => () => { if (image) URL.revokeObjectURL(image.preview); }, [image]);
 
   const pickImage = (file: File | null | undefined) => {
@@ -153,11 +175,11 @@ export function InboxClient() {
   const border = "1px solid var(--line)";
 
   return (
-    <div className="grid min-w-0" style={{ gridTemplateColumns: "minmax(0,1fr)", height: "calc(100vh - 150px)", minHeight: 480, border, borderRadius: 12, overflow: "hidden", background: "var(--surface)" }}>
-      <div className="grid min-w-0 h-full lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_300px]">
+    <div className="min-h-0 min-w-0 flex-1 overflow-hidden" style={{ border, borderRadius: 12, background: "var(--surface)" }}>
+      <div className="grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_300px]">
         {/* Cột trái: danh sách hội thoại */}
-        <section className={`${selected ? "hidden lg:flex" : "flex"} min-h-0 flex-col`} style={{ borderRight: border }} aria-label="Danh sách hội thoại">
-          <div className="p-3 flex flex-col gap-2" style={{ borderBottom: border }}>
+        <section className={`${selected ? "hidden lg:flex" : "flex"} h-full min-h-0 flex-col overflow-hidden`} style={{ borderRight: border }} aria-label="Danh sách hội thoại">
+          <div className="shrink-0 p-3 flex flex-col gap-2" style={{ borderBottom: border }}>
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm khách, nhóm, nội dung…" aria-label="Tìm hội thoại"
               className="w-full" style={{ padding: "8px 10px", border, borderRadius: 8, background: "var(--surface-2)" }} />
             <div role="group" aria-label="Bộ lọc" className="flex gap-2">
@@ -167,7 +189,7 @@ export function InboxClient() {
               ))}
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {listError && <p className="p-3 text-sm" role="alert">{listError}</p>}
             {!listError && items.length === 0 && <p className="p-4 text-sm opacity-70">Chưa có hội thoại nào.</p>}
             {items.map((c) => (
@@ -197,16 +219,16 @@ export function InboxClient() {
         </section>
 
         {/* Cột giữa: chat 2 chiều */}
-        <section className={`${selected ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-col`} aria-label="Nội dung hội thoại">
+        <section className={`${selected ? "flex" : "hidden lg:flex"} h-full min-h-0 min-w-0 flex-col overflow-hidden`} aria-label="Nội dung hội thoại">
           {!selected ? (
             <div className="m-auto text-sm opacity-70 p-6">Chọn một hội thoại để bắt đầu.</div>
           ) : (
             <>
-              <div className="flex items-center gap-2 p-3" style={{ borderBottom: border }}>
-                <button type="button" className="btn lg:hidden" onClick={() => router.push("/inbox")} aria-label="Quay lại danh sách">←</button>
+              <div className="shrink-0 flex items-center gap-2 p-3" style={{ borderBottom: border }}>
+                <button type="button" className="btn lg:!hidden" onClick={() => router.push("/inbox")} aria-label="Quay lại danh sách">←</button>
                 <strong className="truncate">{current?.title ?? selected}</strong>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-3 flex flex-col gap-2" aria-live="polite">
+              <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 flex flex-col gap-2" aria-live="polite">
                 {hasMore && <p className="text-xs text-center opacity-60">Hiển thị 50 tin gần nhất</p>}
                 {messages.map((m) => {
                   const mine = m.direction === "OUTBOUND";
@@ -234,9 +256,8 @@ export function InboxClient() {
                     </div>
                   );
                 })}
-                <div ref={bottom} />
               </div>
-              <div className="p-3" style={{ borderTop: border }}>
+              <div className="shrink-0 p-3" style={{ borderTop: border }}>
                 {replyTo && (
                   <div className="flex items-center gap-2 text-xs mb-2" style={{ borderLeft: "3px solid #2563eb", paddingLeft: 6 }}>
                     <span className="truncate flex-1">Trả lời {replyTo.sender_name}: {replyTo.text || "[Ảnh]"}</span>
@@ -269,7 +290,7 @@ export function InboxClient() {
         </section>
 
         {/* Cột phải: thông tin khách */}
-        <aside className="hidden xl:flex min-h-0 flex-col overflow-y-auto p-3 gap-3" style={{ borderLeft: border }} aria-label="Thông tin khách hàng">
+        <aside className="hidden xl:flex h-full min-h-0 flex-col overflow-y-auto p-3 gap-3" style={{ borderLeft: border }} aria-label="Thông tin khách hàng">
           {!selected && <p className="text-sm opacity-70">Thông tin khách sẽ hiện ở đây.</p>}
           {selected && !detail && <p className="text-sm opacity-70">Đang tải…</p>}
           {detail && detail.customers.length === 0 && <p className="text-sm opacity-70">Hội thoại chưa gắn khách hàng nào.</p>}

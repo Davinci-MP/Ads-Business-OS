@@ -208,14 +208,7 @@ def test_telegram_bot_process_update_with_ai_dispatcher(isolated_db, monkeypatch
         },
     }
     result = bot.process_update(db, update)
-    assert result is not None
-    assert result["status"] == "processed"
-    assert "vip@client.com" in result["text"]
-    assert "1020304050" in result["text"]
-    assert provider.chat.call_count == 2
-
-    # Kiểm tra task được tạo trong database
-    task = db.scalar(select(ClientTask).where(ClientTask.telegram_chat_id == "123456").order_by(desc(ClientTask.id)))
-    assert task is not None
-    assert task.task_type == TASK_TYPE_ADD_MAIL_TO_BM
-    assert task.customer_id == customer.id
+    # D-103: tin tự do không đi qua Copilot/AI nữa; chỉ lưu để nhân viên trả lời ở /inbox
+    assert result["status"] == "recorded"
+    assert provider.chat.call_count == 0
+    assert db.scalar(select(ClientTask).where(ClientTask.telegram_chat_id == "123456")) is None

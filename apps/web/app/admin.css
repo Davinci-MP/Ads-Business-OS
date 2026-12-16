@@ -366,3 +366,9 @@ input:not([type="checkbox"]):not([type="radio"]),select,textarea { border:1px so
 @keyframes session-loading-in { from { opacity:0; } to { opacity:1; } }
 @keyframes session-loading-pulse { 0%,100% { transform:scale(1); opacity:1; } 50% { transform:scale(.94); opacity:.8; } }
 @media (prefers-reduced-motion:reduce) { .session-loading, .session-loading-logo { animation:none; } }
+
+/* Hộp thư /inbox: khóa khung theo viewport, trang không cuộn; 3 cột tự cuộn độc lập (header sticky + main co giãn). */
+.admin-workspace.inbox-fixed { height:100dvh; min-height:0; overflow:hidden; }
+.inbox-fixed .app-content { min-height:0; overflow:hidden; display:flex; flex-direction:column; padding-bottom:16px; }
+.inbox-fixed .admin-footer { display:none; }
+@media (max-width:1023px) { .inbox-fixed .app-content { padding:10px 10px 12px; } }
