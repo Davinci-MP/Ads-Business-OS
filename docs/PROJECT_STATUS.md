@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Extension SMIT chạy ngầm tự động đồng bộ (D-109)
+
+- `extensions/smit-crm-bridge/` v1.1.0: bỏ thanh nổi; `autosync.js` (debounce 3s, bỏ qua 0 dòng, hash chống trùng, single-flight), `content.js` không render UI; `background.js` đặt badge và lưu `lastSyncResult`; popup có công tắc tự động, trạng thái lần gần nhất và nút Đồng bộ ngay. Backend/DB không đổi.
+- Đã kiểm: `node --test` extension 17/17; Playwright trên bảng HTML giả (debounce, 0 dòng, trùng hash, F5, tắt tự động, FORCE_SYNC).
+- Giới hạn: chưa chạy trên SMIT thật và chưa nạp extension vào Chrome thật (badge, popup, `chrome.tabs.query` theo host permission chưa kiểm trên trình duyệt thật). Bảng ảo hóa gửi từng phần đang hiển thị (mỗi phần có hash riêng). `lastSyncedHash` giữ qua F5 nên đổi dữ liệu phía CRM không tự gửi lại; dùng Đồng bộ ngay.
+
 ## Cập nhật 2026-12-16 — Đồng bộ TKQC từ SMIT Ads Check V6 (D-108)
 
 - Backend: `POST /api/v1/adscheck/smit-sync` (`app/api/v1/smit_sync.py`, `app/services/smit_sync.py`), env `ADSOS_SMIT_BRIDGE_TOKEN` (tùy chọn; trống = chỉ Admin đăng nhập). Hỗ trợ `accounts[]` hoặc `csv_text` dự phòng. Không có migration.

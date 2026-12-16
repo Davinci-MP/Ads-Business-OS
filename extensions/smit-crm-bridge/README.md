@@ -13,8 +13,13 @@ Extension nhỏ đọc bảng TKQC trên `https://adscheckv6.smit.vn/app/adschec
    ```
 4. Bấm biểu tượng extension → nhập **CRM API URL** (`https://api.vextech.vn` hoặc `http://localhost:8000`) và **Bridge Token** (đúng giá trị trên) → **Lưu**. Token lưu trong `chrome.storage.local` của trình duyệt này.
 
-## Dùng
-Mở trang `adscheck-pro` trên SMIT, lọc/tải bảng như thường. Thanh nổi góc dưới phải hiện số TKQC đang thấy (cập nhật khi cuộn/lọc) → bấm **Đồng bộ về VEX CRM**. Kết quả: `Đã đồng bộ: N cập nhật, M mới`.
+## Dùng (chạy ngầm, không có giao diện nổi trên SMIT)
+Mở `adscheck-pro` trên SMIT như thường. Extension tự theo dõi bảng; khi trang reload/đổi bộ lọc/cuộn và DOM **yên tĩnh 3 giây** thì mới đọc bảng:
+- Bảng trống (0 dòng hợp lệ, ví dụ đang F5) → bỏ qua, không gửi.
+- Tính hash ổn định của danh sách TKQC (sắp theo `account_id`). Hash giống lần đồng bộ thành công trước (lưu trong `chrome.storage.local`, còn nguyên sau khi F5) → không gọi API. Gửi lỗi thì không nhớ hash nên lần sau tự thử lại.
+- Icon trên thanh công cụ: `...` đang gửi; số TKQC nền xanh lá khi thành công; `!` nền đỏ khi lỗi (sai Token, 401/403, mất mạng); `OFF` nền xám khi tắt tự động.
+
+Popup: công tắc **Tự động đồng bộ ngầm khi SMIT reload** (mặc định bật), cấu hình URL/Token, nút **Đồng bộ ngay** (gửi `FORCE_SYNC` tới tab SMIT đang mở, bỏ qua hash và công tắc) và trạng thái lần gần nhất (thời gian, tổng đọc / cập nhật / bỏ qua vì chưa có trong CRM, lỗi nếu có).
 
 ## Hành vi phía CRM
 - Khớp theo `synced_ad_accounts.act_id` (không có tiền tố `act_`).
@@ -26,4 +31,4 @@ Mở trang `adscheck-pro` trên SMIT, lọc/tải bảng như thường. Thanh n
 ```
 node --test tests/*.test.mjs
 ```
-Cột được map theo **tiêu đề thực tế** của bảng; `localStorage.adaccount_table_config` chỉ là gợi ý khi tiêu đề không nhận ra và số cột khớp. Chưa được kiểm trên giao diện SMIT thật.
+Cột được map theo **tiêu đề thực tế** của bảng; `localStorage.adaccount_table_config` chỉ là gợi ý khi tiêu đề không nhận ra và số cột khớp. Logic debounce/hash/FORCE_SYNC có test riêng (`tests/autosync.test.mjs`). Chưa được kiểm trên giao diện SMIT thật.

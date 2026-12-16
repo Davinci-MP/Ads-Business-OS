@@ -48,6 +48,44 @@ async function syncAll(accounts) {
   return total;
 }
 
+// ---- Badge trên icon extension + lưu kết quả lần gần nhất ----
+const GREEN = "#16a34a", RED = "#dc2626", GRAY = "#6b7280";
+
+function setBadge(text, color) {
+  chrome.action.setBadgeText({ text });
+  chrome.action.setBadgeBackgroundColor({ color });
+}
+
+async function showIdleBadge() {
+  const { autoSyncEnabled, lastSyncResult } = await chrome.storage.local.get(["autoSyncEnabled", "lastSyncResult"]);
+  if (autoSyncEnabled === false) return setBadge("OFF", GRAY);
+  if (lastSyncResult && lastSyncResult.error) return setBadge("!", RED);
+  if (lastSyncResult) return setBadge(lastSyncResult.total > 999 ? "999+" : String(lastSyncResult.total), GREEN);
+  chrome.action.setBadgeText({ text: "" });
+}
+
+chrome.runtime.onInstalled.addListener(showIdleBadge);
+chrome.runtime.onStartup.addListener(showIdleBadge);
+chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes.autoSyncEnabled) showIdleBadge(); });
+
+async function runSync(accounts) {
+  setBadge("...", GRAY);
+  try {
+    const result = await syncAll(accounts);
+    await chrome.storage.local.set({ lastSyncResult: { time: new Date().toISOString(), total: result.total, updated: result.updated,
+      skipped: result.skipped, errors: result.errors, error: null } });
+    setBadge(result.total > 999 ? "999+" : String(result.total), GREEN);
+    return { ok: true, result };
+  } catch (e) {
+    const error = e && e.message ? e.message : "Đồng bộ thất bại.";
+    // Giữ số liệu cũ, chỉ ghi lỗi (không ghi đè bằng 0).
+    const { lastSyncResult } = await chrome.storage.local.get("lastSyncResult");
+    await chrome.storage.local.set({ lastSyncResult: { ...(lastSyncResult || {}), time: new Date().toISOString(), error } });
+    setBadge("!", RED);
+    return { ok: false, error };
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "smit-sync") return false;
   // Chỉ nhận từ content script chạy trên trang SMIT của chính extension này.
@@ -55,8 +93,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: false, error: "Nguồn gửi không hợp lệ." });
     return false;
   }
-  syncAll(Array.isArray(message.accounts) ? message.accounts : [])
-    .then((result) => sendResponse({ ok: true, result }))
-    .catch((e) => sendResponse({ ok: false, error: e && e.message ? e.message : "Đồng bộ thất bại." }));
+  runSync(Array.isArray(message.accounts) ? message.accounts : []).then(sendResponse);
   return true; // phản hồi bất đồng bộ
 });

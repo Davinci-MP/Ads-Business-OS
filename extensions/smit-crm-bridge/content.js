@@ -45,48 +45,33 @@
     return P.dedupe(rows);
   }
 
-  // ---- Thanh nổi (Shadow DOM để không đụng CSS của SMIT) ----
-  const host = document.createElement("div");
-  host.id = "vex-smit-bridge";
-  host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;";
-  const shadow = host.attachShadow({ mode: "open" });
-  shadow.innerHTML = `
-    <style>
-      .bar{font:13px/1.4 system-ui,sans-serif;background:#0f172a;color:#fff;border-radius:10px;padding:8px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.3)}
-      button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}
-      button:disabled{opacity:.5;cursor:default}
-      .msg{max-width:320px}.ok{color:#86efac}.err{color:#fca5a5}
-    </style>
-    <div class="bar"><span class="count">Đang đọc bảng…</span><button type="button" disabled>Đồng bộ về VEX CRM</button><span class="msg" role="status"></span></div>`;
-  const countEl = shadow.querySelector(".count");
-  const btn = shadow.querySelector("button");
-  const msg = shadow.querySelector(".msg");
-  let current = [];
+  // ---- Chạy ngầm: không render bất cứ thứ gì lên giao diện SMIT ----
+  const AS = globalThis.SmitAutoSync;
+  const store = chrome.storage.local;
 
-  function refresh() {
-    current = readAccounts();
-    countEl.textContent = current.length ? `${current.length} TKQC đang thấy` : "Chưa thấy bảng TKQC";
-    btn.disabled = !current.length;
-  }
-  let timer = null;
-  const schedule = () => { clearTimeout(timer); timer = setTimeout(refresh, 400); };
-  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window.addEventListener("scroll", schedule, true);
-
-  btn.addEventListener("click", () => {
-    refresh();
-    if (!current.length) return;
-    btn.disabled = true; msg.className = "msg"; msg.textContent = "Đang đồng bộ…";
-    chrome.runtime.sendMessage({ type: "smit-sync", accounts: current }, (res) => {
-      btn.disabled = false;
-      if (chrome.runtime.lastError || !res) { msg.className = "msg err"; msg.textContent = "Không gọi được extension nền."; return; }
-      if (!res.ok) { msg.className = "msg err"; msg.textContent = res.error || "Đồng bộ thất bại."; return; }
-      const r = res.result;
-      msg.className = "msg ok";
-      msg.textContent = `Đã đồng bộ: ${r.updated} cập nhật, ${r.created} mới` + (r.skipped ? `, ${r.skipped} bỏ qua (chưa có trong CRM)` : "") + (r.errors ? `, ${r.errors} lỗi` : "");
-    });
+  const sync = AS.createAutoSync({
+    readAccounts,
+    hash: P.hashAccounts,
+    isEnabled: async () => (await store.get("autoSyncEnabled")).autoSyncEnabled !== false,  // mặc định bật
+    getLastHash: async () => (await store.get("lastSyncedHash")).lastSyncedHash || null,
+    setLastHash: (h) => store.set({ lastSyncedHash: h }),
+    send: (accounts, source) => new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: "smit-sync", source, accounts }, (res) => {
+        resolve(chrome.runtime.lastError || !res ? { ok: false, error: "Không gọi được extension nền." } : res);
+      });
+    }),
   });
 
-  document.documentElement.appendChild(host);
-  refresh();
+  // Tải trang, bấm Reload của SMIT, đổi bộ lọc, cuộn bảng ảo hóa: DOM đổi -> debounce 3s rồi mới parse.
+  new MutationObserver(() => sync.notify()).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  window.addEventListener("scroll", () => sync.notify(), true);
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== "FORCE_SYNC" || sender.id !== chrome.runtime.id) return false;
+    sync.force().then((out) => sendResponse(out.skipped ? { ok: false, error: "Chưa thấy bảng TKQC trên trang SMIT." } : out.result))
+      .catch((e) => sendResponse({ ok: false, error: e && e.message ? e.message : "Đồng bộ thất bại." }));
+    return true;
+  });
+
+  sync.notify();
 })();
