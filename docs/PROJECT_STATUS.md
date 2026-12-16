@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-16 — Bot im lặng với tin tự do của khách (D-104) + layout /inbox
+
+- Bỏ phản hồi Chat ID (khách chưa liên kết) và câu từ chối `allow_bot_inbox`/thiếu quyền `inbound_inbox`; tin chỉ lưu + đẩy SSE. Lệnh `/` giữ nguyên.
+- Layout `/inbox` khóa theo `100dvh`, 3 cột cuộn độc lập, ô nhập ghim đáy (đã merge trong PR #81); đã kiểm Playwright ở 1440/1280/390 với API giả.
+
 ## Cập nhật 2026-12-16 — Tắt AI tự trả lời khách, /inbox tức thì (D-103)
 
 - Nguyên nhân AI trả lời khách (đã sửa): ở `telegram_bot.py` nhánh tin tự do cuối `_process_update` (a) gọi `AIOrchestrator` với `role="customer"` cho khách đã liên kết, kèm fallback `dispatch_client_message`; (b) gọi AI `role="staff"` cho mọi Staff/Admin kể cả trong chat không phải 1-1; (c) khách đã liên kết `allow_bot_inbox` sau khi lưu tin vẫn rơi xuống nhánh AI. Nay chỉ Admin chat riêng 1-1 được AI; `/ai` bị chặn ngoài trường hợp đó.

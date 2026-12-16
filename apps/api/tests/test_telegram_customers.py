@@ -121,11 +121,15 @@ def _last_text(tg) -> str:
 def test_chat_la_bi_tu_choi_voi_thong_bao_trung_tinh(db):
     agent, tg, _ = _agent()
     chat = _chat_id()
+    # D-104: tin tự do của khách chưa liên kết chỉ được lưu cho /inbox, bot im lặng
     res = agent.process_update(db, _update(chat, "xin chào"))
-    assert res["status"] == "processed" and res["tier"] == "unlinked_info"
+    assert res["status"] == "recorded" and res["tier"] == "inbox_silent"
+    assert [m for m in tg.sent_messages if m["chat_id"] == chat] == []
+    # lệnh "/" có sẵn vẫn trả lời bình thường, không lộ tên biến môi trường nội bộ
+    agent.process_update(db, _update(chat, "/myid"))
     text = _last_text(tg)
     assert chat in text and "Chat ID" in text
-    assert "ADSOS_" not in text  # không lộ tên biến môi trường nội bộ cho khách
+    assert "ADSOS_" not in text
 
 
 def test_khach_chi_thay_tai_khoan_cua_minh(db):
