@@ -32,7 +32,7 @@ export const STAFF_PERMISSION_OPTIONS: Array<{ key: StaffPermission; label: stri
   { key: "can_auto_set_camp", label: "Auto Set Camp" },
   { key: "can_view_finance", label: "Tài chính" },
   { key: "can_send_telegram", label: "Gửi Telegram" },
-  { key: "can_manage_materials", label: "Kho nguyên liệu" },
+  { key: "can_manage_materials", label: "Cho phép dùng Kho & Bán nguyên liệu (gồm xuất file VIA)" },
 ];
 
 export function readStoredAuthUser(): AuthUser | null {

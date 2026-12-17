@@ -5,6 +5,7 @@ import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import AssignmentsTab from "./assignments-tab";
 import ReportTab from "./report-tab";
 import SalesTab from "./sales-tab";
+import StaffAccessModal from "./staff-access-modal";
 import StockTab from "./stock-tab";
 import ViasTab from "./vias-tab";
 
@@ -20,6 +21,7 @@ const ALL_TABS: Array<{ id: TabId; label: string; adminOnly: boolean }> = [
 export default function MaterialsPage() {
   const [admin, setAdmin] = useState<boolean | null>(null);
   const [tab, setTab] = useState<TabId>("sales");
+  const [showAccess, setShowAccess] = useState(false);
   useEffect(() => {
     const isAdmin = isAdminUser(readStoredAuthUser());
     setAdmin(isAdmin);
@@ -29,10 +31,14 @@ export default function MaterialsPage() {
   const tabs = ALL_TABS.filter((t) => admin || !t.adminOnly);
 
   return <main className="space-y-4 p-4 text-slate-900">
-    <div>
-      <h1 className="text-lg font-bold">Kho & Bán nguyên liệu</h1>
-      <p className="text-xs text-slate-500">Bán VIA / TKQC / Page, theo dõi nhập hàng và vốn quỹ. Khách lẻ nằm trong danh bạ riêng, không lẫn vào danh sách khách CRM.</p>
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <h1 className="text-lg font-bold">Kho & Bán nguyên liệu</h1>
+        <p className="text-xs text-slate-500">Bán VIA / TKQC / Page, theo dõi nhập hàng và vốn quỹ. Khách lẻ nằm trong danh bạ riêng, không lẫn vào danh sách khách CRM.</p>
+      </div>
+      {admin && <button type="button" className="btn" onClick={() => setShowAccess(true)}>Phân quyền nhân viên</button>}
     </div>
+    {showAccess && <StaffAccessModal onClose={() => setShowAccess(false)} />}
     <nav className="flex flex-wrap gap-2" aria-label="Kho nguyên liệu">
       {tabs.map((t) => <button key={t.id} type="button" className={`btn ${tab === t.id ? "primary" : ""}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
     </nav>

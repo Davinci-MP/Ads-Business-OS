@@ -463,3 +463,23 @@ def sell_vias(db: Session, vias: list[MaterialVia], *, sale_date: date, customer
         "via_ids": [v.id for v in vias], "fb_uids": uids, "customer_id": cid, "buyer_id": bid, "quantity": len(vias),
         "unit_price_usd": plain(price), "total_usd": plain(sale.total_usd), "payment_status": payment_status})
     return sale
+
+
+# ------------------------------------------------------------------ Xuất file .txt đầy đủ thông tin VIA
+EXPORT_COLUMNS_FULL = ("fb_password", "two_fa", "email", "email_password", "backup_email", "cookie", "token")
+EXPORT_COLUMNS_COMPACT = ("fb_password", "two_fa", "email", "email_password", "backup_email")  # bỏ cookie/token (rất dài)
+
+
+def _one_line(value: Optional[str]) -> str:
+    return re.sub(r"[\r\n]+", " ", (value or "").strip())
+
+
+def export_via_lines(vias: list[MaterialVia], fmt: str = "full") -> str:
+    """Mỗi VIA đúng 1 dòng `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN`; trường trống giữ nguyên ô rỗng (không lệch cột)."""
+    columns = EXPORT_COLUMNS_COMPACT if fmt == "compact" else EXPORT_COLUMNS_FULL
+    lines = []
+    for via in vias:
+        revealed = reveal_via(via)
+        values = {**revealed, "email": via.email, "backup_email": via.backup_email}
+        lines.append("|".join([via.fb_uid, *(_one_line(values.get(c)) for c in columns)]))
+    return "\n".join(lines) + "\n"

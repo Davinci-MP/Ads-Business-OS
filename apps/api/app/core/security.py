@@ -293,7 +293,7 @@ def authorize_staff_route(
     if has_permission(staff, "can_manage_materials") and (
         (request.method in {"GET", "POST", "PATCH"} and re.fullmatch(r"/materials/(sales|assignments|buyers)(/\d+)?", path))
         or (request.method == "GET" and path == "/materials/vias")
-        or (request.method == "POST" and path in {"/materials/vias/sell", "/materials/vias/check-live"})
+        or (request.method == "POST" and path in {"/materials/vias/sell", "/materials/vias/check-live", "/materials/vias/export"})
     ):
         return
     if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):

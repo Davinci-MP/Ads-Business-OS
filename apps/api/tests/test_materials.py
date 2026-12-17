@@ -571,6 +571,80 @@ def test_sell_vias_staff_scope(ctx):
     assert ctx.db.scalar(select(func.count()).select_from(MaterialSale)) == 2
 
 
+# ---------------------------------------------------------------- Xuất .txt & phân quyền Staff
+def full_via(ctx, uid, **kw):
+    via = MaterialVia(fb_uid=uid, status="LIVE", email=kw.pop("email", "h@hotmail.com"), backup_email=kw.pop("backup_email", "bk@x.com"), **kw)
+    svc.apply_via_secrets(via, {"fb_password": "PwSecret1", "two_fa": "JBSWY3DPEHPK3PXP", "email_password": "MailPwSecret",
+                                "cookie": "c_user=1;\nxs=COOKIESECRET", "token": "EAAGTOKENSECRET"})
+    ctx.db.add(via)
+    ctx.db.commit()
+    return via
+
+
+def test_export_txt_full_format_decrypts_in_order_keeps_empty_columns_and_audits_without_secrets(ctx):
+    a = full_via(ctx, "9001")
+    b = make_via(ctx, "9002")  # chỉ có UID: mọi cột rỗng vẫn đủ 7 dấu |
+    c = make_via(ctx, "9003", email="m@hotmail.com", fb_password_enc=svc.encrypt_secret("OnlyPw"))
+    res = call(ctx, "post", "/vias/export", json={"via_ids": [a.id, b.id, c.id]})
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"] == "text/plain; charset=utf-8"
+    import re
+    assert re.fullmatch(r'attachment; filename="via-export-\d{8}-\d{4}\.txt"', res.headers["content-disposition"])
+    lines = res.text.splitlines()
+    assert lines == ["9001|PwSecret1|JBSWY3DPEHPK3PXP|h@hotmail.com|MailPwSecret|bk@x.com|c_user=1; xs=COOKIESECRET|EAAGTOKENSECRET",
+                     "9002|||||||", "9003|OnlyPw||m@hotmail.com||||"]
+    assert all(line.count("|") == 7 for line in lines)  # 1 VIA = 1 dòng, đủ 8 cột
+    compact = call(ctx, "post", "/vias/export", json={"via_ids": [a.id], "format": "compact"}).text.strip()
+    assert compact == "9001|PwSecret1|JBSWY3DPEHPK3PXP|h@hotmail.com|MailPwSecret|bk@x.com"
+    logs = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_EXPORTED")).all()
+    assert len(logs) == 2 and logs[0].actor == "mat-admin" and logs[0].detail["count"] == 3 and logs[0].detail["via_ids"] == [a.id, b.id, c.id]
+    assert "exported_at" in logs[0].detail
+    dump = " ".join(str(x.detail) for x in logs)
+    assert all(secret not in dump for secret in ("PwSecret1", "JBSWY3DPEHPK3PXP", "MailPwSecret", "COOKIESECRET", "EAAGTOKENSECRET", "OnlyPw"))
+    assert call(ctx, "post", "/vias/export", json={"via_ids": [a.id, 424242]}).status_code == 404
+    assert call(ctx, "post", "/vias/export", json={"via_ids": []}).status_code == 422
+
+
+def test_export_staff_scope_and_permission(ctx):
+    free = full_via(ctx, "9101")
+    mine = full_via(ctx, "9102", customer_id=ctx.mine.id)
+    theirs = full_via(ctx, "9103", customer_id=ctx.other.id)
+    assert call(ctx, "post", "/vias/export", user=ctx.staff, json={"via_ids": [free.id, mine.id]}).status_code == 200
+    assert call(ctx, "post", "/vias/export", user=ctx.staff, json={"via_ids": [theirs.id]}).status_code == 403
+    ctx.staff.permissions = []
+    ctx.db.commit()
+    from fastapi import HTTPException, Request
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.security import authorize_staff_route
+    req = Request({"type": "http", "method": "POST", "path": "/api/v1/materials/vias/export", "headers": [], "query_string": b"",
+                   "client": ("203.0.113.9", 1), "server": ("x", 80), "scheme": "https"})
+    cred = HTTPAuthorizationCredentials(scheme="Bearer", credentials=create_access_token(ctx.staff.id, token_version=ctx.staff.token_version))
+    with pytest.raises(HTTPException) as exc:
+        authorize_staff_route(req, cred, ctx.db)
+    assert exc.value.status_code == 403  # Staff không có can_manage_materials → 403
+
+
+def test_staff_access_toggle_is_admin_only_and_audited(ctx):
+    listing = call(ctx, "get", "/staff-access").json()
+    assert [(u["username"], u["enabled"]) for u in listing] == [("mat-staff", True)]  # admin không nằm trong danh sách
+    assert call(ctx, "get", "/staff-access", user=ctx.staff).status_code == 403
+    assert call(ctx, "put", f"/staff-access/{ctx.staff.id}", user=ctx.staff, json={"enabled": False}).status_code == 403
+    off = call(ctx, "put", f"/staff-access/{ctx.staff.id}", json={"enabled": False})
+    assert off.status_code == 200 and off.json()["enabled"] is False
+    ctx.db.expire_all()
+    assert "can_manage_materials" not in (ctx.staff.permissions or [])
+    assert call(ctx, "get", "/staff-access").json()[0]["enabled"] is False
+    ctx.staff.permissions = ["can_send_telegram"]
+    ctx.db.commit()
+    assert call(ctx, "put", f"/staff-access/{ctx.staff.id}", json={"enabled": True}).status_code == 200
+    ctx.db.expire_all()
+    assert sorted(ctx.staff.permissions) == ["can_manage_materials", "can_send_telegram"]  # giữ quyền khác
+    logs = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_STAFF_ACCESS_CHANGED").order_by(AuditLog.id)).all()
+    assert [(l.actor, l.detail["before"], l.detail["after"]) for l in logs] == [("mat-admin", True, False), ("mat-admin", False, True)]
+    assert call(ctx, "put", "/staff-access/999999", json={"enabled": True}).status_code == 404
+    assert call(ctx, "put", f"/staff-access/{ctx.admin.id}", json={"enabled": True}).status_code == 422
+
+
 # ---------------------------------------------------------------- guard toàn cục (default-deny)
 def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx):
     from fastapi import HTTPException, Request
@@ -585,10 +659,10 @@ def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx
 
     for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
                          ("GET", "/buyers"), ("POST", "/buyers"), ("PATCH", "/buyers/2"), ("GET", "/vias"),
-                         ("POST", "/vias/sell"), ("POST", "/vias/check-live")]:
+                         ("POST", "/vias/sell"), ("POST", "/vias/check-live"), ("POST", "/vias/export")]:
         assert guard(ctx.staff, f"/api/v1/materials{path}", method) is None, (method, path)
     for method, path in [("GET", "/report"), ("GET", "/purchases"), ("GET", "/fund-entries"), ("DELETE", "/sales/3"), ("POST", "/vias"),
-                         ("POST", "/vias/3/reveal"), ("POST", "/vias/import-text"), ("PATCH", "/vias/3"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
+                         ("POST", "/vias/3/reveal"), ("GET", "/staff-access"), ("PUT", "/staff-access/3"), ("POST", "/vias/import-text"), ("PATCH", "/vias/3"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
         with pytest.raises(HTTPException) as exc:
             guard(ctx.staff, f"/api/v1/materials{path}", method)
         assert exc.value.status_code == 403, (method, path)

@@ -62,14 +62,23 @@ export function PartyBadge({ kind }: { kind: "CRM" | "RETAIL" | string }) {
   return kind === "CRM" ? <Badge tone="crm">Khách CRM</Badge> : <Badge tone="retail">Khách lẻ</Badge>;
 }
 
-/** Dropdown trạng thái ngay trên dòng: đổi là gọi onChange (PATCH) ngay; màu theo giá trị. */
+// Màu ép bằng inline style: admin.css có rule `select { background: var(--surface) }` không nằm trong @layer nên thắng class Tailwind.
+const SELECT_STYLE: Record<string, { background: string; borderColor: string; color: string }> = {
+  ok: { background: "#dcfce7", borderColor: "#86efac", color: "#166534" },
+  bad: { background: "#fee2e2", borderColor: "#fca5a5", color: "#991b1b" },
+  warn: { background: "#fef3c7", borderColor: "#fcd34d", color: "#92400e" },
+  muted: { background: "#f1f5f9", borderColor: "#cbd5e1", color: "#475569" },
+};
+
+/** Dropdown trạng thái ngay trên dòng: đổi là gọi onChange (PATCH) ngay; xanh = Đã thanh toán/LIVE, đỏ = Chưa thanh toán/DIE. */
 export function StatusSelect({ value, options, onChange, disabled, label }: {
   value: string; options: Array<[string, string]>; onChange: (next: string) => void; disabled?: boolean; label: string;
 }) {
-  const tone = badgeTone(options.find(([v]) => v === value)?.[1] ?? value) as BadgeTone;
-  return <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}
-    className={`cursor-pointer rounded border-0 py-0.5 pl-1.5 pr-5 text-[11px] font-semibold ${TONE_CLS[tone]} ${disabled ? "cursor-default" : ""}`}>
-    {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+  const tone = badgeTone(options.find(([v]) => v === value)?.[1] ?? value);
+  const colors = SELECT_STYLE[tone] ?? SELECT_STYLE.muted;
+  return <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} data-tone={tone}
+    style={{ ...colors, borderWidth: 1, borderStyle: "solid", borderRadius: 6, fontWeight: 600, fontSize: 11, minHeight: 26, padding: "2px 22px 2px 8px", cursor: disabled ? "default" : "pointer" }}>
+    {options.map(([v, l]) => <option key={v} value={v} style={{ background: "#fff", color: "#0f172a" }}>{l}</option>)}
   </select>;
 }
 

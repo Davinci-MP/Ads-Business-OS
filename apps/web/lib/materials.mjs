@@ -177,3 +177,11 @@ export function currentMonthKey(now = new Date()) {
 }
 
 export { formatVi };
+
+/** Tên file xuất cho khách: "ZED", "2026-12-18" -> "via-ZED-20261218.txt" (bỏ dấu, chỉ A-Z0-9). */
+export function exportFileName(customerName, saleDate) {
+  const slug = String(customerName ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d")
+    .toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  const day = String(saleDate ?? "").replace(/-/g, "");
+  return `via-${slug || "KHACH"}${/^\d{8}$/.test(day) ? `-${day}` : ""}.txt`;
+}
