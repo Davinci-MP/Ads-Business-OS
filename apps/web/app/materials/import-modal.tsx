@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { fetchJson, postJson } from "../../lib/api";
 import { errText, inputCls, Notice, type CustomerRef } from "./shared";
 
-type Tab = { title: string; kind: string; status: string; valid_rows: number; skipped_rows: number; message?: string; skipped_samples: Array<{ row: number; reason: string }>; columns: Record<string, string> };
+type Tab = { title: string; kind: string; status: string; valid_rows: number; skipped_rows: number; message?: string; skipped_samples: Array<{ row: number; reason: string }>; price_overrides?: number; blocks?: { sales: number; purchases: number; funds: number }; columns: Record<string, string> };
 type Suggestion = { action: "CRM" | "RETAIL"; customer_id?: number; customer_name?: string };
 type BuyerRow = { name: string; rows: number; ambiguous_crm: boolean; suggestion: Suggestion };
-type Preview = { spreadsheet_id: string; tabs: Tab[]; totals: { vias: number; assignments: number; sales: number }; buyers: BuyerRow[] };
+type Preview = { spreadsheet_id: string; tabs: Tab[]; totals: { vias: number; assignments: number; sales: number; purchases: number; funds: number }; buyers: BuyerRow[] };
 type Mapping = { action: "CRM" | "RETAIL" | "IGNORE"; customer_id?: number };
 type Stats = Record<string, Record<string, number>>;
 
@@ -49,11 +49,13 @@ export default function ImportModal({ onClose, onDone }: { onClose: () => void; 
         <button type="button" className="btn primary" disabled={busy} onClick={() => void run(false)}>Xem trước</button></div>
       <Notice {...msg} />
       {preview && <>
-        <p>Sẽ import: <b>{preview.totals.vias}</b> VIA · <b>{preview.totals.assignments}</b> TKQC · <b>{preview.totals.sales}</b> dòng bán.</p>
+        <p>Sẽ import: <b>{preview.totals.vias}</b> VIA · <b>{preview.totals.assignments}</b> TKQC · <b>{preview.totals.sales}</b> dòng bán · <b>{preview.totals.purchases}</b> dòng nhập hàng · <b>{preview.totals.funds}</b> dòng ngân sách.</p>
+        {preview.tabs.some((t) => t.status === "HIDDEN") && <p className="text-amber-700">Có tab đang ẩn trong Google Sheet — bỏ ẩn tab rồi xem trước lại để import.</p>}
+        {preview.tabs.some((t) => (t.price_overrides ?? 0) > 0) && <p className="text-slate-600">Một số dòng có đơn giá khác tiêu đề cột; đã dùng đơn giá thực = THÀNH TIỀN ÷ số lượng ({preview.tabs.reduce((n, t) => n + (t.price_overrides ?? 0), 0)} dòng).</p>}
         <table className="w-full"><thead><tr className="text-left text-slate-500"><th>Tab</th><th>Kết quả</th><th>Hợp lệ</th><th>Bỏ qua</th></tr></thead>
           <tbody>{preview.tabs.map((t) => <tr key={t.title} className="border-t border-slate-100 align-top">
             <td>{t.title}</td>
-            <td><span className={`pill ${t.status === "OK" ? "text-emerald-700" : t.status === "UNRECOGNIZED" ? "text-red-600" : ""}`}>{t.status}</span>{t.message ? <div className="text-slate-500">{t.message}</div> : null}
+            <td><span className={`pill ${t.status === "OK" ? "text-emerald-700" : (t.status === "UNRECOGNIZED" || t.status === "HIDDEN") ? "text-red-600" : ""}`}>{t.status}</span>{t.message ? <div className="text-slate-500">{t.message}</div> : null}
               {Object.keys(t.columns).length > 0 && <div className="text-slate-500">Cột nhận diện: {Object.entries(t.columns).map(([k, v]) => `${k}→${v}`).join(" · ")}</div>}</td>
             <td>{t.valid_rows}</td>
             <td>{t.skipped_rows}{t.skipped_samples.length > 0 && <div className="text-slate-500">{t.skipped_samples.map((s) => `dòng ${s.row}: ${s.reason}`).join("; ")}</div>}</td></tr>)}</tbody></table>

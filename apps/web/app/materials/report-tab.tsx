@@ -69,6 +69,10 @@ export default function ReportTab() {
           <div className="text-lg font-bold">{report.profit_margin_pct === null ? "—" : `${Number(report.profit_margin_pct).toFixed(1)}%`}</div>
           <div className="text-xs text-slate-600">Vốn chờ về: {formatVndAmount(report.pending_fund_vnd)}</div>
         </div>
+        <div className="rounded-lg border border-slate-200 p-3">
+          <div className="text-xs text-slate-500">Tỷ lệ thu hồi nợ (đã thu / doanh thu)</div>
+          <div className="text-lg font-bold">{report.collection_rate_pct == null ? "—" : `${Number(report.collection_rate_pct).toFixed(1)}%`}</div>
+        </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <section>

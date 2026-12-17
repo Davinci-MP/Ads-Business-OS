@@ -9,7 +9,7 @@ import hashlib
 import re
 import unicodedata
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.connectors.sheets import GoogleSheetsConnector, parse_spreadsheet_url
 from app.models.customer import Customer
-from app.models.materials import MaterialAdAccountAssignment, MaterialBuyer, MaterialSale, MaterialVia
+from app.models.materials import (
+    MaterialAdAccountAssignment, MaterialBuyer, MaterialFundEntry, MaterialPurchase, MaterialSale, MaterialVia,
+)
 from app.services import materials as svc
 
 DEFAULT_SPREADSHEET_ID = "1xWsS7WO-D899MKrC5z-zwBQMF5s0wwPyugunwgARJYU"
@@ -26,12 +28,12 @@ SAMPLE_LIMIT = 8
 
 # field -> (exact, words). Thứ tự khai báo = thứ tự ưu tiên chiếm cột.
 VIA_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "email_password": (("pass mail", "mk mail", "mat khau mail", "hotmail pass", "pass hotmail", "mk hotmail", "mk email", "pass email", "email password"),
+    "email_password": (("pass", "pass mail", "mk mail", "mat khau mail", "hotmail pass", "pass hotmail", "mk hotmail", "mk email", "pass email", "email password"),
                        ("pass mail", "mk mail", "pass hotmail", "mk hotmail", "hotmail pass")),
     "backup_email": (("mail khoi phuc", "email khoi phuc", "mail kp", "email du phong", "mail du phong", "backup email", "backup"),
                      ("khoi phuc", "du phong", "backup")),
     "email": (("email", "mail", "hotmail"), ("email", "hotmail", "mail")),
-    "fb_password": (("mk", "pass", "password", "mat khau", "mk fb", "pass fb", "mk via", "pass via"), ("mk", "pass", "password", "mat khau")),
+    "fb_password": (("mk", "password", "mat khau", "mk fb", "pass fb", "mk via", "pass via"), ("mk", "password", "mat khau")),
     "two_fa": (("2fa", "two fa", "twofa", "ma 2fa", "key 2fa"), ("2fa", "twofa")),
     "cookie": (("cookie", "cookies"), ("cookie", "cookies")),
     "token": (("token", "eaab", "eaag"), ("token",)),
@@ -119,6 +121,23 @@ def parse_int(text: str) -> Optional[int]:
     return int(raw) or None
 
 
+def parse_vnd(text: str) -> Optional[Decimal]:
+    """`120.000 đ` -> 120000 (VNĐ không có phần lẻ; dấu chấm là phân cách nghìn)."""
+    raw = re.sub(r"[^\d-]", "", text or "")
+    return Decimal(raw) if re.fullmatch(r"-?\d+", raw) else None
+
+
+def parse_usd(text: str) -> Optional[Decimal]:
+    """`$1.234,50` / `$20,00` / `$14` -> Decimal (dấu chấm = nghìn, dấu phẩy = thập phân kiểu Việt Nam)."""
+    raw = (text or "").replace("$", "").replace(" ", "")
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})*(,\d+)?", raw) or re.fullmatch(r"-?\d+(,\d+)?", raw):
+        try:
+            return Decimal(raw.replace(".", "").replace(",", "."))
+        except InvalidOperation:
+            return None
+    return None
+
+
 def tab_kind(title: str) -> str:
     key = norm(title)
     if key == "info via":
@@ -158,7 +177,7 @@ def resolve_spreadsheet_id(value: Optional[str]) -> str:
 
 def parse_workbook(connector: Any, default_year: int) -> dict[str, Any]:
     """Đọc mọi tab → dữ liệu chuẩn hóa + tóm tắt từng tab. Không ghi DB."""
-    result: dict[str, Any] = {"tabs": [], "vias": [], "assignments": [], "sales": []}
+    result: dict[str, Any] = {"tabs": [], "vias": [], "assignments": [], "sales": [], "purchases": [], "funds": []}
     for sheet in connector.list_sheets():
         title = sheet["title"]
         kind = tab_kind(title)
@@ -168,7 +187,9 @@ def parse_workbook(connector: Any, default_year: int) -> dict[str, Any]:
             summary["message"] = "Tab không thuộc phạm vi import (INFO VIA, INFO TKQC, BÁN T*)."
             continue
         if sheet.get("hidden"):
-            summary["message"] = "Tab ẩn: bỏ qua."
+            summary["status"] = "HIDDEN"
+            summary["message"] = ("Tab đang ẩn nên hệ thống không đọc (quy tắc bảo vệ tab ẩn). Bỏ ẩn tab trong Google Sheets rồi "
+                                  "bấm Xem trước lại nếu muốn import tab này.")
             continue
         rows = connector.read_grid(title).get("rows") or []
         {"VIA": _parse_vias, "TKQC": _parse_assignments, "SALES": _parse_sales}[kind](rows, title, summary, result, tab_year(title, default_year))
@@ -223,6 +244,9 @@ def _parse_assignments(rows, title, summary, result, year):
     if not found:
         return
     header_idx, m = found
+    if "flag" not in m and "status" in m and m["status"] + 1 < max(len(r) for r in rows[:HEADER_SCAN_ROWS] or [[]]):
+        if not cell(rows[header_idx], m["status"] + 1):  # cột đánh dấu `v` ngay sau TÌNH TRẠNG không có tiêu đề
+            m["flag"] = m["status"] + 1
     occurrences: dict[str, int] = {}
     for offset, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
         acct = svc.normalize_act_id(re.sub(r"\s", "", cell(row, m["ad_account"])))
@@ -244,52 +268,134 @@ def _parse_assignments(rows, title, summary, result, year):
             "status": status_of(cell(row, m.get("status"))), "flag_note": cell(row, m.get("flag")) or None, "row": offset})
 
 
+def _find(cells: list[str], names: tuple[str, ...], start: int = 0, stop: Optional[int] = None) -> Optional[int]:
+    return next((i for i in range(start, len(cells) if stop is None else stop) if cells[i] in names), None)
+
+
+def _row_blank(row: list[Any], cols: list[Optional[int]]) -> bool:
+    return not any(cell(row, c) for c in cols if c is not None)
+
+
 def _parse_sales(rows, title, summary, result, year):
-    found = None
-    for r_idx, row in enumerate(rows[:HEADER_SCAN_ROWS]):
-        qty_cols = {}
-        for i, h in enumerate(row):
-            hit = PRICED_QTY.match(norm(h))
-            if hit:
-                qty_cols[i] = (ITEM_OF[hit.group(1)], Decimal(hit.group(2).replace(",", ".")))
-        mapping = map_columns(row, SALE_FIELDS)
-        if qty_cols and "buyer" in mapping:
-            found = (r_idx, mapping, qty_cols)
-            break
-    if found is None:
+    """Tab BÁN T*: 3 khối cạnh nhau — BÁN HÀNG (NGÀY, <loại> <giá>$..., THÀNH TIỀN, <khách>, TÌNH TRẠNG),
+    NHẬP HÀNG (NGÀY NHẬP, LOẠI HÀNG, ĐƠN GIÁ, SỐ LƯỢNG, ...) và NGÂN SÁCH (NGÀY, SỐ TIỀN, TÌNH TRẠNG)."""
+    header_idx = next((r for r, row in enumerate(rows[:HEADER_SCAN_ROWS]) if any(PRICED_QTY.match(norm(h)) for h in row)), None)
+    if header_idx is None:
         summary["status"] = "UNRECOGNIZED"
-        summary["message"] = "Không thấy dòng tiêu đề có cột khách/JOB và cột số lượng kèm đơn giá (vd `VIA 7$`); tab này chưa được import."
+        summary["message"] = "Không thấy dòng tiêu đề có cột số lượng kèm đơn giá (vd `VIA 7$`); tab này chưa được import."
         return
-    header_idx, m, qty_cols = found
+    cells = [norm(h) for h in rows[header_idx]]
+    purchase_start = _find(cells, ("ngay nhap",))
+    sale_end = purchase_start if purchase_start is not None else len(cells)
+    qty_cols = {i: (ITEM_OF[m.group(1)], Decimal(m.group(2).replace(",", "."))) for i, c in enumerate(cells[:sale_end]) if (m := PRICED_QTY.match(c))}
+    date_col = _find(cells, ("ngay", "date", "ngay ban"), 0, sale_end)
+    total_col = _find(cells, ("thanh tien",), 0, sale_end)
+    buyer_col = next((i for i, c in enumerate(cells[:sale_end]) if c in SALE_FIELDS["buyer"][0]), None)
+    if buyer_col is None and total_col is not None and total_col + 1 < sale_end and cells[total_col + 1] not in ("tinh trang", "tong"):
+        buyer_col = total_col + 1  # tiêu đề cột khách là tên một khách (vd "Tommy"); cột nằm ngay sau THÀNH TIỀN
+    pay_col = _find(cells, ("tinh trang", "thanh toan", "trang thai"), (buyer_col or 0) + 1, sale_end)
+    if buyer_col is None or date_col is None or not qty_cols:
+        summary["status"] = "UNRECOGNIZED"
+        summary["message"] = "Không xác định được cột NGÀY / cột khách (ngay sau THÀNH TIỀN) / cột số lượng; tab này chưa được import."
+        return
     summary["status"] = "OK"
     header = rows[header_idx]
-    summary["columns"] = {**{f: str(header[i]).strip() for f, i in m.items()},
-                          **{f"qty:{str(header[i]).strip()}": f"{t} × {p}$" for i, (t, p) in qty_cols.items()}}
+    summary["columns"] = {"date": str(header[date_col]).strip(), "buyer": f"cột {buyer_col + 1} (sau THÀNH TIỀN)",
+                          "payment": str(header[pay_col]).strip() if pay_col is not None else "—",
+                          **{f"qty:{str(header[i]).strip()}": f"{t} × {p}$" for i, (t, p) in qty_cols.items()},
+                          "blocks": "bán" + (" · nhập hàng" if purchase_start is not None else "")}
+    summary["blocks"] = {"sales": 0, "purchases": 0, "funds": 0}
+    summary["price_overrides"] = 0
     occurrences: dict[str, int] = {}
     for offset, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
-        buyer = cell(row, m["buyer"])
-        if not any(str(c).strip() for c in row) or norm(buyer).startswith("tong"):
+        if _row_blank(row, [date_col, buyer_col, *qty_cols]):
+            continue
+        buyer = cell(row, buyer_col)
+        if norm(buyer).startswith("tong"):
             continue
         if not buyer:
-            _skip(summary, offset, "thiếu tên khách/JOB")
+            _skip(summary, offset, "thiếu tên khách")
             continue
-        day = parse_date(cell(row, m.get("date")), year)
+        day = parse_date(cell(row, date_col), year)
         if day is None:
             _skip(summary, offset, "thiếu hoặc sai định dạng ngày")
             continue
-        lines = [(t, p, parse_int(cell(row, i))) for i, (t, p) in qty_cols.items() if cell(row, i)]
-        lines = [(t, p, q) for t, p, q in lines if q]
+        lines = [(t, p, q) for i, (t, p) in qty_cols.items() if (q := parse_int(cell(row, i)))]
         if not lines:
             _skip(summary, offset, "không có số lượng hợp lệ")
             continue
-        paid = norm(cell(row, m.get("payment"))) in PAID_WORDS
+        sheet_total = parse_usd(cell(row, total_col)) if total_col is not None else None
+        header_total = sum((p * q for _, p, q in lines), Decimal(0))
+        if sheet_total is not None and sheet_total != header_total:
+            if len(lines) == 1 and (sheet_total / lines[0][2]).quantize(Decimal("0.0001")) * lines[0][2] == sheet_total:
+                item, _, qty = lines[0]  # đơn giá thực tế của dòng khác tiêu đề cột: lấy theo THÀNH TIỀN trong Sheet
+                lines = [(item, (sheet_total / qty).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP), qty)]
+                summary["price_overrides"] += 1
+            else:
+                summary.setdefault("warnings", []).append(f"dòng {offset}: THÀNH TIỀN {sheet_total} ≠ {header_total} theo tiêu đề; đã dùng đơn giá tiêu đề")
+        paid = norm(cell(row, pay_col)) in PAID_WORDS
         for item, price, qty in lines:
             base = digest(title, day, norm(buyer), item, qty, price, paid)
             occurrences[base] = occurrences.get(base, 0) + 1
             summary["valid_rows"] += 1
+            summary["blocks"]["sales"] += 1
             result["sales"].append({"source_key": digest(base, occurrences[base]), "sale_date": day, "buyer_name": buyer, "item_type": item,
                                     "quantity": qty, "unit_price_usd": price, "payment_status": "PAID" if paid else "UNPAID",
-                                    "note": cell(row, m.get("note")) or None, "row": offset, "tab": title})
+                                    "note": None, "row": offset, "tab": title})
+    if purchase_start is not None:
+        _parse_purchases(rows, title, summary, result, year, header_idx, cells, purchase_start)
+    _parse_funds(rows, title, summary, result, year)
+
+
+def _parse_purchases(rows, title, summary, result, year, header_idx, cells, start):
+    cat = _find(cells, ("loai hang",), start)
+    price_col = _find(cells, ("don gia",), start)
+    qty_col = _find(cells, ("so luong",), start)
+    status_col = _find(cells, ("tinh trang",), start)
+    if cat is None or price_col is None or qty_col is None:
+        summary["message"] = "Khối NHẬP HÀNG thiếu cột LOẠI HÀNG / ĐƠN GIÁ / SỐ LƯỢNG: chưa import phần nhập hàng."
+        return
+    occurrences: dict[str, int] = {}
+    for offset, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
+        if _row_blank(row, [start, cat, price_col, qty_col]):
+            continue
+        day, category, price, qty = parse_date(cell(row, start), year), cell(row, cat), parse_vnd(cell(row, price_col)), parse_int(cell(row, qty_col))
+        if day is None or not category or price is None or price <= 0 or not qty:
+            _skip(summary, offset, "khối nhập hàng thiếu ngày/loại hàng/đơn giá/số lượng")
+            continue
+        paid = norm(cell(row, status_col)) in PAID_WORDS
+        base = digest(title, "buy", day, norm(category), price, qty, paid)
+        occurrences[base] = occurrences.get(base, 0) + 1
+        summary["valid_rows"] += 1
+        summary["blocks"]["purchases"] += 1
+        result["purchases"].append({"source_key": digest(base, occurrences[base]), "purchase_date": day, "item_category": category,
+                                    "unit_price_vnd": price, "quantity": qty, "payment_status": "PAID" if paid else "UNPAID", "row": offset})
+
+
+def _parse_funds(rows, title, summary, result, year):
+    """Khối NGÂN SÁCH: dòng tiêu đề riêng (NGÀY | SỐ TIỀN | TÌNH TRẠNG) nằm trong cùng tab, thường ở dòng dữ liệu đầu tiên."""
+    for r_idx, row in enumerate(rows[:HEADER_SCAN_ROWS]):
+        cells = [norm(c) for c in row]
+        col = _find(cells, ("so tien",))
+        if col is not None and col >= 1 and cells[col - 1] == "ngay":
+            break
+    else:
+        return
+    status_col = col + 1 if col + 1 < len(cells) and cells[col + 1] == "tinh trang" else None
+    occurrences: dict[str, int] = {}
+    for offset, row in enumerate(rows[r_idx + 1:], start=r_idx + 2):
+        if _row_blank(row, [col - 1, col]):
+            continue
+        day, amount = parse_date(cell(row, col - 1), year), parse_vnd(cell(row, col))
+        if day is None or amount is None or amount <= 0:
+            _skip(summary, offset, "khối ngân sách thiếu ngày hoặc số tiền (có thể là dòng tổng)")
+            continue
+        status = "DONE" if norm(cell(row, status_col)) in PAID_WORDS else "PENDING"
+        base = digest(title, "fund", day, amount, status)
+        occurrences[base] = occurrences.get(base, 0) + 1
+        summary["valid_rows"] += 1
+        summary["blocks"]["funds"] += 1
+        result["funds"].append({"source_key": digest(base, occurrences[base]), "entry_date": day, "amount_vnd": amount, "status": status, "row": offset})
 
 
 def collect_names(parsed: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -324,7 +430,7 @@ def suggest_mappings(db: Session, names: dict[str, dict[str, Any]]) -> list[dict
 def preview(db: Session, spreadsheet: Optional[str], default_year: int, connector: Any = None) -> dict[str, Any]:
     sid = resolve_spreadsheet_id(spreadsheet)
     parsed = parse_workbook(connector or build_connector(sid), default_year)
-    return {"spreadsheet_id": sid, "tabs": parsed["tabs"], "totals": {k: len(parsed[k]) for k in ("vias", "assignments", "sales")},
+    return {"spreadsheet_id": sid, "tabs": parsed["tabs"], "totals": {k: len(parsed[k]) for k in ("vias", "assignments", "sales", "purchases", "funds")},
             "buyers": suggest_mappings(db, parsed["names"])}
 
 
@@ -362,7 +468,8 @@ def confirm(db: Session, spreadsheet: Optional[str], default_year: int, mappings
         return party.get(svc.name_key(name), (None, None, False)) if name else (None, None, False)
 
     stats = {"vias": {"created": 0, "updated": 0, "unchanged": 0}, "assignments": {"created": 0, "unchanged": 0},
-             "sales": {"created": 0, "unchanged": 0, "ignored": 0}}
+             "sales": {"created": 0, "unchanged": 0, "ignored": 0}, "purchases": {"created": 0, "unchanged": 0},
+             "funds": {"created": 0, "unchanged": 0}}
     for item in parsed["vias"]:
         cid, bid, _ = who(item["customer_name"])
         via = db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == item["fb_uid"]))
@@ -412,5 +519,23 @@ def confirm(db: Session, spreadsheet: Optional[str], default_year: int, mappings
             total_usd=svc.sale_total(item["quantity"], price), payment_status=item["payment_status"], note=item["note"],
             created_by=actor, source_key=item["source_key"]))
         stats["sales"]["created"] += 1
+    for item in parsed["purchases"]:
+        if db.scalar(select(MaterialPurchase.id).where(MaterialPurchase.source_key == item["source_key"])):
+            stats["purchases"]["unchanged"] += 1
+            continue
+        price = svc.positive(item["unit_price_vnd"], "Đơn giá nhập", places=2)
+        db.add(MaterialPurchase(
+            purchase_date=item["purchase_date"], month_key=svc.month_key(item["purchase_date"]), item_category=item["item_category"][:64],
+            unit_price_vnd=price, quantity=item["quantity"], total_vnd=svc.purchase_total(item["quantity"], price),
+            payment_status=item["payment_status"], created_by=actor, source_key=item["source_key"]))
+        stats["purchases"]["created"] += 1
+    for item in parsed["funds"]:
+        if db.scalar(select(MaterialFundEntry.id).where(MaterialFundEntry.source_key == item["source_key"])):
+            stats["funds"]["unchanged"] += 1
+            continue
+        db.add(MaterialFundEntry(
+            entry_date=item["entry_date"], month_key=svc.month_key(item["entry_date"]),
+            amount_vnd=svc.positive(item["amount_vnd"], "Số tiền", places=0), status=item["status"], created_by=actor, source_key=item["source_key"]))
+        stats["funds"]["created"] += 1
     svc.audit(db, actor, "MATERIAL_IMPORT_CONFIRMED", "material_import", sid, {"stats": stats, "tabs": [t["title"] for t in parsed["tabs"] if t["status"] == "OK"]})
     return {"spreadsheet_id": sid, "stats": stats, "tabs": parsed["tabs"]}

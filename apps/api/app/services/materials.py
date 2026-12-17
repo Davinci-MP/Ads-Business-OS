@@ -259,6 +259,7 @@ def build_report(db: Session, month: Optional[str], rate: Decimal) -> dict[str, 
     realized_usd = paid_usd - purchase_usd
     balance_usd = fund_usd - purchase_usd + paid_usd
     margin = _ratio_pct(expected_usd, purchase_usd)
+    collection = _ratio_pct(paid_usd, revenue_usd)  # "Tỷ lệ thu hồi nợ" của tab BÁO CÁO
 
     labels = buyer_labels(db, sales)
     debts: dict[str, dict[str, Any]] = {}
@@ -297,6 +298,7 @@ def build_report(db: Session, month: Optional[str], rate: Decimal) -> dict[str, 
         "expected_profit_usd": exp[0], "expected_profit_vnd": exp[1], "realized_profit_usd": real[0], "realized_profit_vnd": real[1],
         "fund_balance_usd": bal[0], "fund_balance_vnd": bal[1],
         "profit_margin_pct": str(margin) if margin is not None else None,
+        "collection_rate_pct": str(collection) if collection is not None else None,
         "debts": debt_rows,
         "sales_by_item": {k: {"quantity": int(v["quantity"]), "total_usd": str(q_usd(v["total_usd"]))} for k, v in sorted(by_sale.items())},
         "purchases_by_item": {k: {"quantity": int(v["quantity"]), "total_vnd": str(q_vnd(v["total_vnd"]))} for k, v in sorted(by_purchase.items())},

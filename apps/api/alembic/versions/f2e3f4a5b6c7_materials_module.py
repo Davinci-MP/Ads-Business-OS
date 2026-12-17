@@ -108,6 +108,7 @@ def upgrade():
         sa.Column("payment_status", sa.String(8), nullable=False, server_default="PAID"),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("created_by", sa.String(120), nullable=True),
+        sa.Column("source_key", sa.String(64), nullable=True, unique=True),
         *_stamps(),
         sa.CheckConstraint("quantity > 0", name="ck_material_purchases_qty_pos"),
     )
@@ -122,6 +123,7 @@ def upgrade():
         sa.Column("status", sa.String(8), nullable=False, server_default="DONE"),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("created_by", sa.String(120), nullable=True),
+        sa.Column("source_key", sa.String(64), nullable=True, unique=True),
         *_stamps(),
     )
     op.create_index("ix_material_fund_entries_month_key", "material_fund_entries", ["month_key"])

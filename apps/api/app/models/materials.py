@@ -101,6 +101,7 @@ class MaterialPurchase(_Stamped, Base):
     payment_status: Mapped[str] = mapped_column(String(8), default="PAID")
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    source_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, unique=True)  # import idempotent
 
 
 class MaterialFundEntry(_Stamped, Base):
@@ -113,6 +114,7 @@ class MaterialFundEntry(_Stamped, Base):
     status: Mapped[str] = mapped_column(String(8), default="DONE")  # DONE | PENDING
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    source_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, unique=True)  # import idempotent
 
 
 class MaterialSetting(Base):

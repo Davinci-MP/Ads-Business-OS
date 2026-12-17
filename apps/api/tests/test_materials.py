@@ -189,44 +189,45 @@ def test_assignment_shows_smit_status_and_flags_mismatch(ctx):
 
 # ---------------------------------------------------------------- báo cáo Decimal
 def seed_report(ctx):
+    """Số liệu tab BÁO CÁO thật của Sheet `Nguyên Liệu` (tháng 11): vốn 10.5tr, nhập 10.326tr, bán $511 (đã thu $497, nợ $14)."""
     db = ctx.db
+    nov = date(2026, 11, 15)
     db.add_all([
-        MaterialPurchase(purchase_date=date(2026, 12, 1), month_key="2026-12", item_category="VIA XMDT", unit_price_vnd=Decimal(200000),
-                         quantity=50, total_vnd=Decimal(10000000)),
-        MaterialPurchase(purchase_date=date(2026, 12, 2), month_key="2026-12", item_category="TKQC", unit_price_vnd=Decimal(325900),
-                         quantity=1, total_vnd=Decimal(325900)),
-        MaterialFundEntry(entry_date=date(2026, 12, 1), month_key="2026-12", amount_vnd=Decimal(15000000), status="DONE"),
-        MaterialFundEntry(entry_date=date(2026, 12, 3), month_key="2026-12", amount_vnd=Decimal(5000000), status="PENDING"),
+        MaterialPurchase(purchase_date=nov, month_key="2026-11", item_category="VIA XMDT", unit_price_vnd=Decimal(120000), quantity=86, total_vnd=Decimal(10320000)),
+        MaterialPurchase(purchase_date=nov, month_key="2026-11", item_category="NAP TIỀN ĐT", unit_price_vnd=Decimal(6000), quantity=1, total_vnd=Decimal(6000)),
+        MaterialFundEntry(entry_date=nov, month_key="2026-11", amount_vnd=Decimal(10500000), status="DONE"),
+        MaterialFundEntry(entry_date=nov, month_key="2026-11", amount_vnd=Decimal(5000000), status="PENDING"),
     ])
     db.commit()
-    assert sale(ctx, quantity=1, unit_price_usd="403.85", payment_status="PAID", item_type="TKQC").status_code == 201
-    assert sale(ctx, buyer_name="Khách B", quantity=1, unit_price_usd="107.15").status_code == 201
+    assert sale(ctx, sale_date="2026-11-15", buyer_name="Tommy", quantity=71, unit_price_usd="7", payment_status="PAID").status_code == 201
+    assert sale(ctx, sale_date="2026-11-25", buyer_name="nika", quantity=2, unit_price_usd="7").status_code == 201
 
 
-def test_report_matches_bao_cao_sample_with_decimal(ctx):
+def test_report_matches_real_bao_cao_sheet_with_decimal(ctx):
     seed_report(ctx)
-    rep = call(ctx, "get", "/report", params={"month": "2026-12", "exchange_rate": "26000"}).json()
-    assert (rep["total_purchase_vnd"], rep["total_purchase_usd"]) == ("10325900", "397.15")
+    rep = call(ctx, "get", "/report", params={"month": "2026-11", "exchange_rate": "26000"}).json()
+    assert (rep["total_fund_usd"], rep["total_fund_vnd"]) == ("403.85", "10500000")  # chỉ DONE; vốn chờ về hiện riêng
+    assert rep["pending_fund_vnd"] == "5000000"
+    assert (rep["total_purchase_usd"], rep["total_purchase_vnd"]) == ("397.15", "10326000")
     assert (rep["total_revenue_usd"], rep["total_revenue_vnd"]) == ("511.00", "13286000")
-    assert (rep["paid_revenue_usd"], rep["unpaid_debt_usd"]) == ("403.85", "107.15")
-    assert (rep["expected_profit_usd"], rep["expected_profit_vnd"]) == ("113.85", "2960100")
-    assert (rep["realized_profit_usd"], rep["realized_profit_vnd"]) == ("6.70", "174200")
-    assert (rep["total_fund_vnd"], rep["pending_fund_vnd"]) == ("15000000", "5000000")  # chỉ DONE tính vào số vốn
-    assert (rep["fund_balance_vnd"], rep["fund_balance_usd"]) == ("15174200", "583.62")
-    assert rep["profit_margin_pct"] == "28.67" and round(Decimal(rep["profit_margin_pct"]), 1) == Decimal("28.7")
-    assert rep["sales_by_item"] == {"TKQC": {"quantity": 1, "total_usd": "403.85"}, "VIA": {"quantity": 1, "total_usd": "107.15"}}
-    assert rep["purchases_by_item"]["VIA XMDT"] == {"quantity": 50, "total_vnd": "10000000"}
-    assert [(d["label"], d["kind"], d["debt_usd"]) for d in rep["debts"]] == [("Khách B", "RETAIL", "107.15")]
+    assert (rep["paid_revenue_usd"], rep["paid_revenue_vnd"]) == ("497.00", "12922000")
+    assert (rep["unpaid_debt_usd"], rep["unpaid_debt_vnd"]) == ("14.00", "364000")
+    assert (rep["expected_profit_usd"], rep["expected_profit_vnd"]) == ("113.85", "2960000")
+    assert (rep["realized_profit_usd"], rep["realized_profit_vnd"]) == ("99.85", "2596000")
+    assert (rep["fund_balance_usd"], rep["fund_balance_vnd"]) == ("503.69", "13096000")
+    assert round(Decimal(rep["profit_margin_pct"]), 1) == Decimal("28.7") and round(Decimal(rep["collection_rate_pct"]), 1) == Decimal("97.3")
+    assert rep["sales_by_item"] == {"VIA": {"quantity": 73, "total_usd": "511.00"}}
+    assert [(d["label"], d["kind"], d["debt_usd"]) for d in rep["debts"]] == [("nika", "RETAIL", "14.00")]
 
 
 def test_report_rate_default_override_empty_and_all_months(ctx):
     empty = call(ctx, "get", "/report", params={"month": "2026-11"}).json()
     assert empty["profit_margin_pct"] is None and empty["exchange_rate"] == "26000" and empty["total_revenue_usd"] == "0.00"  # chia 0 an toàn
     seed_report(ctx)
-    assert call(ctx, "put", "/settings/rate", json={"rate": "25000", "month": "2026-12"}).status_code == 200
-    assert call(ctx, "get", "/report", params={"month": "2026-12"}).json()["exchange_rate"] == "25000"
+    assert call(ctx, "put", "/settings/rate", json={"rate": "25000", "month": "2026-11"}).status_code == 200
+    assert call(ctx, "get", "/report", params={"month": "2026-11"}).json()["exchange_rate"] == "25000"
     assert call(ctx, "get", "/report", params={"month": "ALL"}).json()["exchange_rate"] == "26000"
-    assert call(ctx, "get", "/report", params={"month": "2026-12", "exchange_rate": "30000"}).json()["total_purchase_usd"] == "344.20"
+    assert call(ctx, "get", "/report", params={"month": "2026-11", "exchange_rate": "30000"}).json()["total_purchase_usd"] == "344.20"
     assert call(ctx, "get", "/report", params={"month": "2026-13"}).status_code == 422
     assert call(ctx, "get", "/report", params={"exchange_rate": "0"}).status_code == 422
     assert call(ctx, "put", "/settings/rate", json={"rate": "-1"}).status_code == 422
@@ -244,114 +245,142 @@ def test_purchase_and_fund_crud_decimal_and_filters(ctx):
     assert call(ctx, "delete", f"/fund-entries/{fid}").status_code == 200 and call(ctx, "delete", f"/purchases/{pid}").status_code == 200
 
 
-# ---------------------------------------------------------------- import Google Sheet
-VIA_TAB = [["STT", "UID", "MK", "2FA", "Email", "Pass Mail", "Mail khôi phục", "Cookie", "Token", "Trạng thái", "Job bán", "Ghi chú"],
-           ["1", "100001", "pw-1", "TWOFA1", "v1@hotmail.com", "mailpw1", "bk1@x.com", "ck1", "EAAG1", "LIVE", "Khach Trong Pham Vi", ""],
-           ["2", "100002", "pw-2", "", "v2@hotmail.com", "mailpw2", "", "", "", "DIE", "Anh Lẻ", "bị khóa"],
-           ["3", "100001", "dup", "", "", "", "", "", "", "", "", ""],
-           ["4", "", "", "", "", "", "", "", "", "", "", ""]]
-TKQC_TAB = [["Ngày", "ID VIA", "ID TKQC", "Tên TK", "Khách", "Trạng thái", "v"],
-            ["01/12/2026", "100001", "act_1111", "TK Một", "Khach Trong Pham Vi", "LIVE", ""],
-            ["02/12/2026", "100002", "2222", "TK Hai", "Anh Lẻ", "DIE", "v"],
-            ["03/12/2026", "100002", "abc", "TK Lỗi", "Anh Lẻ", "LIVE", ""]]
-BAN_T11 = [["BÁN T11"], ["Ngày", "JOB", "VIA 7$", "PAGE 5$", "Thành tiền", "Thanh toán"],
-           ["05/11/2026", "Khach Trong Pham Vi", "3", "", "21", "DONE"],
-           ["06/11/2026", "Anh Lẻ", "", "2", "10", "CHƯA TT"],
-           ["Tổng", "", "3", "2", "31", ""]]
-BAN_T12 = [["Ngày", "Khách", "TKQC 10$", "VIA 5$", "PAGE 5$", "THÀNH TIỀN", "TT"],
-           ["01/12/2026", "Anh Lẻ", "2", "1", "", "25", "DONE"],
-           ["01/12/2026", "Anh Lẻ", "2", "1", "", "25", "DONE"],  # dòng giống hệt: vẫn là 2 đơn khác nhau
-           ["02/12", "Khách Mới", "1", "", "", "10", "CHƯA TT"],
-           ["", "Thiếu Ngày", "1", "", "", "10", ""]]
+# ---------------------------------------------------------------- import Google Sheet (cấu trúc thật, bí mật là giá trị giả)
+VIA_TAB = [["stt", "job bán", "TÌNH TRẠNG", "ID", "MK", "2FA", "HOTMAIL", "PASS", "MAIL BACKUP", "cookie", "token"],
+           ["1", "", "DIE", "61578045576039", "pw-0", "", "h0@hotmail.com", "hp0", "", "", ""],
+           ["2", "Tommy", "LIVE", "61578326279333", "pw-1", "TWOFA1", "v1@hotmail.com", "hotmailpw1", "bk1@x.com", "ck1", "EAAG1"],
+           ["3", "Tommy", "LIVE", "61578326279333", "dup", "", "", "", "", "", ""],
+           ["4", "", "", "", "", "", "", "", "", "", ""]]
+TKQC_TAB = [["NGÀY CẤP", "ID VIA", "ID TKQC", "Tên TK", "JOB", "TÌNH TRẠNG"],
+            ["20/11", "61577378745245", "1092620667199200", "HT38(+7) LOCK 5 20/11", "Lock", "DIE", "v"],
+            ["20/11", "61577354955263", "2073831243551982", "HT38(+7) LOCK 4 20/11", "Lock", "DIE"],
+            ["21/11", "61577929643928", "act_1154885933762660", "HT38(+7) LOCK 3", "Hunter", "LIVE"],
+            ["21/11", "61577929643928", "chua-co-id", "lỗi", "Hunter", "LIVE"]]
+BAN_HEADER = ["NGÀY", "TKQC\n10$", "VIA\n5$", "PAGE\n5$", "THÀNH TIỀN", "Tommy", "TÌNH TRẠNG", "TỔNG", "Chưa TT", "NGÀY NHẬP", "LOẠI HÀNG",
+              "ĐƠN GIÁ", "SỐ LƯỢNG", "THÀNH TIỀN", "TÌNH TRẠNG", "TỔNG", "", "NGÂN SÁCH", "", "", "TỔNG"]
+BAN_T12 = [BAN_HEADER,
+           ["05/12", "2", "", "", "$20,00", "goblin", "CHƯA TT", "$449,00", "$329", "02/12", "VIA XMDT", "120.000 đ", "25", "3.000.000 đ", "DONE",
+            "8.779.000 đ", "2.895.000 đ", "NGÀY", "SỐ TIỀN", "TÌNH TRẠNG", "8.773.000 đ", "-6.000 đ"],
+           ["06/12", "4", "", "", "$40,00", "pedri", "CHƯA TT", "", "", "02/12", "VIA XMDT", "90.000 đ", "1", "90.000 đ", "DONE", "", "", "02/12", "90.000 đ", "DONE"],
+           ["06/12", "2", "", "", "$20,00", "NIN NIN", "DONE", "", "", "05/12", "MỒI", "57.000 đ", "2", "114.000 đ", "DONE", "", "", "", "174.000 đ", "DONE"],
+           ["12/12", "", "3", "", "$15,00", "Tommy", "CHƯA TT", "", "", "12/12", "TKQC", "30.000 đ", "10", "300.000 đ", "DONE", "", "", "12/12", "300.000 đ", "DONE"],
+           ["16/12", "2", "", "", "$14,00", "Zed", "CHƯA TT", "", "", "", "", "", "", "0 đ", "", "", "", "16/12", "300.000 đ", "DONE"],
+           ["", "", "", "", "$0,00", "", "", "", "", "", "", "", "", "0 đ"],
+           ["", "", "", "", "$0,00", "", "", "", "", "", "", "", "", "0 đ"]]
 BAN_T9 = [["lung tung"], ["a", "b"]]
 
 
 class FakeSheet:
+    HIDDEN = {"BÁN T11"}
+
     def __init__(self, tabs):
         self.tabs = tabs
 
     def list_sheets(self):
-        return [{"title": t, "hidden": False} for t in self.tabs] + [{"title": "BÁO CÁO", "hidden": False}, {"title": "BÁN T10", "hidden": True}]
+        return [{"title": t, "hidden": t in self.HIDDEN} for t in self.tabs] + [{"title": "BÁO CÁO", "hidden": False}]
 
     def read_grid(self, title):
+        assert title not in self.HIDDEN, "tab ẩn không được đọc"
         return {"title": title, "rows": self.tabs[title]}
+
+
+TABS = lambda: {"INFO VIA": VIA_TAB, "BÁN T12": BAN_T12, "INFO TKQC": TKQC_TAB, "BÁN T11": [["x"]], "BÁN T9": BAN_T9}
 
 
 @pytest.fixture
 def sheet(monkeypatch):
-    fake = FakeSheet({"INFO VIA": VIA_TAB, "INFO TKQC": TKQC_TAB, "BÁN T11": BAN_T11, "BÁN T12": BAN_T12, "BÁN T9": BAN_T9})
+    fake = FakeSheet(TABS())
     monkeypatch.setattr(importer, "build_connector", lambda sid: fake)
     return fake
 
 
-def test_parser_reads_both_ban_layouts_and_prices_from_headers():
-    parsed = importer.parse_workbook(FakeSheet({"INFO VIA": VIA_TAB, "INFO TKQC": TKQC_TAB, "BÁN T11": BAN_T11, "BÁN T12": BAN_T12, "BÁN T9": BAN_T9}), 2026)
+def test_parser_reads_real_layout_three_blocks_and_row_level_prices():
+    parsed = importer.parse_workbook(FakeSheet(TABS()), 2026)
     tabs = {t["title"]: t for t in parsed["tabs"]}
-    assert tabs["BÁN T9"]["status"] == "UNRECOGNIZED" and tabs["BÁO CÁO"]["status"] == "IGNORED" and tabs["BÁN T10"]["status"] == "IGNORED"
-    t11 = [s for s in parsed["sales"] if s["tab"] == "BÁN T11"]
-    assert [(s["item_type"], s["quantity"], s["unit_price_usd"], s["payment_status"]) for s in t11] == [
-        ("VIA", 3, Decimal("7"), "PAID"), ("PAGE", 2, Decimal("5"), "UNPAID")]
-    t12 = [s for s in parsed["sales"] if s["tab"] == "BÁN T12"]
-    assert sorted((s["item_type"], s["quantity"], s["unit_price_usd"]) for s in t12 if s["buyer_name"] == "Anh Lẻ") == [
-        ("TKQC", 2, Decimal("10")), ("TKQC", 2, Decimal("10")), ("VIA", 1, Decimal("5")), ("VIA", 1, Decimal("5"))]
-    assert len({s["source_key"] for s in t12}) == len(t12)  # dòng giống nhau vẫn có khóa riêng
-    assert next(s for s in t12 if s["buyer_name"] == "Khách Mới")["sale_date"] == date(2026, 12, 2)
-    assert tabs["BÁN T12"]["skipped_rows"] == 1 and "ngày" in tabs["BÁN T12"]["skipped_samples"][0]["reason"]
-    assert tabs["BÁN T11"]["columns"]["qty:VIA 7$"] == "VIA × 7$"
-    assert [v["fb_uid"] for v in parsed["vias"]] == ["100001", "100002"] and tabs["INFO VIA"]["skipped_rows"] == 2
-    assert [a["ad_account_id"] for a in parsed["assignments"]] == ["1111", "2222"] and tabs["INFO TKQC"]["skipped_rows"] == 1
-    assert parsed["assignments"][0]["assigned_date"] == date(2026, 12, 1) and parsed["assignments"][1]["flag_note"] == "v"
+    assert tabs["BÁN T11"]["status"] == "HIDDEN" and "ẩn" in tabs["BÁN T11"]["message"]  # không đọc tab ẩn
+    assert tabs["BÁN T9"]["status"] == "UNRECOGNIZED" and tabs["BÁO CÁO"]["status"] == "IGNORED"
+    # khối BÁN HÀNG: khách = cột ngay sau THÀNH TIỀN (tiêu đề cột là "Tommy"); đơn giá lấy từ tiêu đề `TKQC\n10$`, `VIA\n5$`
+    assert [(s["buyer_name"], s["item_type"], s["quantity"], s["unit_price_usd"], s["payment_status"]) for s in parsed["sales"]] == [
+        ("goblin", "TKQC", 2, Decimal("10"), "UNPAID"), ("pedri", "TKQC", 4, Decimal("10"), "UNPAID"), ("NIN NIN", "TKQC", 2, Decimal("10"), "PAID"),
+        ("Tommy", "VIA", 3, Decimal("5"), "UNPAID"),
+        ("Zed", "TKQC", 2, Decimal("7"), "UNPAID")]  # THÀNH TIỀN $14 / 2 = $7: giá thực của dòng khác tiêu đề
+    assert parsed["sales"][0]["sale_date"] == date(2026, 12, 5) and tabs["BÁN T12"]["price_overrides"] == 1
+    # khối NHẬP HÀNG: "120.000 đ" -> 120000; dòng trống/`0 đ` bị bỏ qua im lặng
+    assert [(p["purchase_date"], p["item_category"], p["unit_price_vnd"], p["quantity"]) for p in parsed["purchases"]] == [
+        (date(2026, 12, 2), "VIA XMDT", Decimal(120000), 25), (date(2026, 12, 2), "VIA XMDT", Decimal(90000), 1),
+        (date(2026, 12, 5), "MỒI", Decimal(57000), 2), (date(2026, 12, 12), "TKQC", Decimal(30000), 10)]
+    # khối NGÂN SÁCH: tiêu đề NGÀY | SỐ TIỀN | TÌNH TRẠNG nằm ngay trong dòng dữ liệu đầu; dòng không ngày bị báo bỏ qua
+    assert [(f["entry_date"], f["amount_vnd"], f["status"]) for f in parsed["funds"]] == [
+        (date(2026, 12, 2), Decimal(90000), "DONE"), (date(2026, 12, 12), Decimal(300000), "DONE"), (date(2026, 12, 16), Decimal(300000), "DONE")]
+    assert tabs["BÁN T12"]["skipped_rows"] == 1 and "ngân sách" in tabs["BÁN T12"]["skipped_samples"][0]["reason"]
+    assert tabs["BÁN T12"]["blocks"] == {"sales": 5, "purchases": 4, "funds": 3}
+    # INFO VIA: PASS là mật khẩu hotmail, MK là mật khẩu Facebook
+    assert [v["fb_uid"] for v in parsed["vias"]] == ["61578045576039", "61578326279333"] and tabs["INFO VIA"]["skipped_rows"] == 2
+    via = parsed["vias"][1]
+    assert (via["fb_password"], via["email_password"], via["email"], via["backup_email"], via["customer_name"]) == ("pw-1", "hotmailpw1", "v1@hotmail.com", "bk1@x.com", "Tommy")
+    # INFO TKQC: cột cờ `v` không có tiêu đề; `act_` được bỏ; ID rác bị bỏ qua
+    assert [a["ad_account_id"] for a in parsed["assignments"]] == ["1092620667199200", "2073831243551982", "1154885933762660"] and tabs["INFO TKQC"]["skipped_rows"] == 1
+    assert (parsed["assignments"][0]["flag_note"], parsed["assignments"][1]["flag_note"], parsed["assignments"][0]["assigned_date"]) == ("v", None, date(2026, 11, 20))
+    assert parsed["assignments"][0]["customer_name"] == "Lock" and parsed["assignments"][0]["status"] == "DIE"
 
 
 def test_import_preview_suggests_mapping_and_confirm_is_idempotent(ctx, sheet):
+    tommy = Customer(name="tommy")
+    ctx.db.add(tommy)
+    ctx.db.commit()
     prev = call(ctx, "post", "/import/preview", json={"default_year": 2026})
     assert prev.status_code == 200, prev.text
     data = prev.json()
-    assert data["spreadsheet_id"] == importer.DEFAULT_SPREADSHEET_ID and data["totals"] == {"vias": 2, "assignments": 2, "sales": 7}
+    assert data["spreadsheet_id"] == importer.DEFAULT_SPREADSHEET_ID
+    assert data["totals"] == {"vias": 2, "assignments": 3, "sales": 5, "purchases": 4, "funds": 3}
     suggestion = {b["name"]: b["suggestion"] for b in data["buyers"]}
-    assert suggestion["Khach Trong Pham Vi"]["action"] == "CRM" and suggestion["Khach Trong Pham Vi"]["customer_id"] == ctx.mine.id
-    assert suggestion["Anh Lẻ"] == {"action": "RETAIL"}
+    assert suggestion["Tommy"] == {"action": "CRM", "customer_id": tommy.id, "customer_name": "tommy"}  # khớp tên không phân biệt hoa/thường
+    assert suggestion["goblin"] == {"action": "RETAIL"}
     assert ctx.db.scalars(select(MaterialSale)).all() == [] and ctx.db.scalars(select(MaterialVia)).all() == []  # preview không ghi
     customers = ctx.db.scalar(select(func.count()).select_from(Customer))
-    unmapped = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": [{"name": "Anh Lẻ", "action": "RETAIL"}]})
+    unmapped = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": [{"name": "goblin", "action": "RETAIL"}]})
     assert unmapped.status_code == 422 and "chưa được map" in unmapped.json()["detail"]
     assert ctx.db.scalars(select(MaterialSale)).all() == []
     mappings = [{"name": s["name"], "action": s["suggestion"]["action"], "customer_id": s["suggestion"].get("customer_id")} for s in data["buyers"]]
-    mappings = [{**m, "action": "IGNORE"} if m["name"] == "Khách Mới" else m for m in mappings]
+    mappings = [{**m, "action": "IGNORE"} if m["name"] == "goblin" else m for m in mappings]
     first = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings})
     assert first.status_code == 200, first.text
     stats = first.json()["stats"]
-    assert stats["vias"]["created"] == 2 and stats["assignments"]["created"] == 2 and stats["sales"]["created"] == 6 and stats["sales"]["ignored"] == 1
-    counts = lambda: (ctx.db.scalar(select(func.count()).select_from(MaterialSale)), ctx.db.scalar(select(func.count()).select_from(MaterialVia)),
-                      ctx.db.scalar(select(func.count()).select_from(MaterialAdAccountAssignment)))
-    assert counts() == (6, 2, 2)
+    assert stats["vias"]["created"] == 2 and stats["assignments"]["created"] == 3 and stats["sales"] == {"created": 4, "unchanged": 0, "ignored": 1}
+    assert stats["purchases"]["created"] == 4 and stats["funds"]["created"] == 3
+    count = lambda m: ctx.db.scalar(select(func.count()).select_from(m))
+    sizes = lambda: tuple(count(m) for m in (MaterialSale, MaterialVia, MaterialAdAccountAssignment, MaterialPurchase, MaterialFundEntry))
+    assert sizes() == (4, 2, 3, 4, 3)
     second = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
-    assert counts() == (6, 2, 2)  # chạy lại không nhân đôi
-    assert second["vias"] == {"created": 0, "updated": 0, "unchanged": 2} and second["sales"]["created"] == 0 and second["assignments"]["created"] == 0
-    # khách lẻ → material_buyers, KHÔNG vào customers
-    assert ctx.db.scalar(select(func.count()).select_from(Customer)) == customers
-    assert [b.name for b in ctx.db.scalars(select(MaterialBuyer))] == ["Anh Lẻ"]
-    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "100001"))
-    assert via.customer_id == ctx.mine.id and via.status == "LIVE" and via.fb_password_enc != "pw-1" and "pw-1" not in (via.cookie_enc or "")
-    assert svc.decrypt_secret(via.fb_password_enc) == "pw-1" and svc.decrypt_secret(via.token_enc) == "EAAG1" and via.email == "v1@hotmail.com"
-    assert ctx.db.scalar(select(MaterialVia.status).where(MaterialVia.fb_uid == "100002")) == "DIE"
-    assignment = ctx.db.scalar(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == "1111"))
-    assert assignment.via_id == via.id and assignment.customer_id == ctx.mine.id
+    assert sizes() == (4, 2, 3, 4, 3)  # chạy lại không nhân đôi
+    assert second["vias"] == {"created": 0, "updated": 0, "unchanged": 2} and second["sales"]["created"] == 0 and second["purchases"]["created"] == 0 and second["funds"]["created"] == 0
+    assert count(Customer) == customers  # khách lẻ vào material_buyers, KHÔNG vào customers
+    assert sorted(b.name for b in ctx.db.scalars(select(MaterialBuyer))) == ["Hunter", "Lock", "NIN NIN", "Zed", "pedri"]
+    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61578326279333"))
+    assert via.customer_id == tommy.id and via.status == "LIVE" and "pw-1" not in (via.fb_password_enc or "") and via.email == "v1@hotmail.com"
+    assert svc.decrypt_secret(via.fb_password_enc) == "pw-1" and svc.decrypt_secret(via.email_password_enc) == "hotmailpw1" and svc.decrypt_secret(via.token_enc) == "EAAG1"
+    assert ctx.db.scalar(select(MaterialVia.status).where(MaterialVia.fb_uid == "61578045576039")) == "DIE"
+    lock5 = ctx.db.scalar(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == "1092620667199200"))
+    assert lock5.flag_note == "v" and lock5.status == "DIE" and lock5.buyer_id is not None and lock5.customer_id is None
+    zed = ctx.db.scalar(select(MaterialSale).join(MaterialBuyer, MaterialSale.buyer_id == MaterialBuyer.id).where(MaterialBuyer.name == "Zed"))
+    assert (zed.unit_price_usd, zed.total_usd, zed.month_key) == (Decimal("7"), Decimal("14"), "2026-12")
     report = call(ctx, "get", "/report", params={"month": "2026-12"}).json()
-    assert report["total_revenue_usd"] == "50.00" and report["paid_revenue_usd"] == "50.00"  # 2×(2×10+1×5); 'Khách Mới' bị bỏ qua
+    assert report["total_revenue_usd"] == "89.00" and report["paid_revenue_usd"] == "20.00" and report["unpaid_debt_usd"] == "69.00"  # goblin bị bỏ qua
+    assert report["total_purchase_vnd"] == "3504000" and report["total_fund_vnd"] == "690000"
     assert "pw-1" not in str([a.detail for a in ctx.db.scalars(select(AuditLog))])
 
 
 def test_import_updates_changed_via_secret_and_reports_sheet_errors(ctx, sheet, monkeypatch):
-    mappings = [{"name": n, "action": "RETAIL"} for n in ("Khach Trong Pham Vi", "Anh Lẻ", "Khách Mới")]
+    names = ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")
+    mappings = [{"name": n, "action": "RETAIL"} for n in names]
     call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings})
-    VIA_TAB[1][2] = "pw-1-changed"
+    VIA_TAB[2][4] = "pw-1-changed"
     try:
         stats = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
     finally:
-        VIA_TAB[1][2] = "pw-1"
+        VIA_TAB[2][4] = "pw-1"
     assert stats["vias"]["updated"] == 1
-    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "100001"))
+    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61578326279333"))
     ctx.db.refresh(via)
     assert svc.decrypt_secret(via.fb_password_enc) == "pw-1-changed"
     from app.connectors.sheets import SheetsAPIError
@@ -363,7 +392,7 @@ def test_import_updates_changed_via_secret_and_reports_sheet_errors(ctx, sheet, 
 
 
 def test_import_confirm_rolls_back_on_failure(ctx, sheet, monkeypatch):
-    mappings = [{"name": n, "action": "RETAIL"} for n in ("Khach Trong Pham Vi", "Anh Lẻ", "Khách Mới")]
+    mappings = [{"name": n, "action": "RETAIL"} for n in ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")]
     def explode(*a, **k):
         raise RuntimeError("db down")
     monkeypatch.setattr(importer.svc, "sale_total", explode)
