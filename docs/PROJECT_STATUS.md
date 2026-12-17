@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-17 — Sửa import thật & gọn UI `/materials` (D-114)
+
+- Backend: `INFO VIA` — email chỉ nhận chuỗi có `@` (đếm `invalid_email_rows`), repair email lệch của VIA cũ, khách từ `job bán`; `INFO TKQC` upsert theo `ad_account_id` (ưu tiên khớp `source_key`, sau đó cùng ngày cấp) cập nhật ID VIA/Tên TK/khách/trạng thái/cờ, không tạo trùng; `stats.assignments.updated` mới. Test: `tests/test_materials.py` (repair VIA + TKQC lệch, email không nhận mật khẩu).
+- Frontend: `formatVndAmount` dùng helper có dấu (số âm), thêm `paginate/pageLabel/badgeTone/sumDecimals` (BigInt) + test `node --test`; `shared.tsx` thêm `Badge/PartyBadge/Pager/FormModal`; 5 tab dùng bảng gọn + phân trang 20/50 + modal thêm mới; Tab 1 KPI/dải phụ; Tab 2 nút `Đã TT`; Tab 5 sub-tab Nhập hàng / Vốn quỹ kèm dòng tổng.
+- Cần VXNQR làm: bấm lại Import → Xem trước → Xác nhận trên production để sửa các bản ghi VIA/TKQC đã import lệch (chưa chạy trên dữ liệu production).
+- Smoke Playwright với mock API: báo cáo, đơn bán (modal), reveal VIA, badge lệch SMIT, import modal — không lỗi trang.
+
+# PROJECT_STATUS.md — Trạng thái dự án
+
 ## Cập nhật 2026-12-17 — Module Kho & Bán Nguyên Liệu `/materials` (D-113)
 
 - Backend: migration `f2e3f4a5b6c7`, `app/models/materials.py`, `app/services/materials.py` (Decimal, mã hóa, báo cáo), `app/services/materials_import.py` (parser theo tiêu đề cột), router `app/api/v1/materials.py`; quyền mới `can_manage_materials` (`app/core/security.py`). Head Alembic: `f2e3f4a5b6c7`.

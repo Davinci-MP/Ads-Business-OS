@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchJson } from "../../lib/api";
+import { type BadgeTone, PAGE_SIZES, badgeTone, pageLabel, paginate } from "../../lib/materials.mjs";
 
 export type CustomerRef = { id: number; name: string };
 export type BuyerRef = { id: number; name: string; contact: string | null; linked_customer_id: number | null };
@@ -36,3 +37,70 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
 }
 
 export const inputCls = "mt-1 block w-full rounded border border-slate-300 px-2 py-1 text-xs";
+
+const TONE_CLS: Record<BadgeTone, string> = {
+  ok: "bg-emerald-100 text-emerald-800",
+  bad: "bg-rose-100 text-rose-800",
+  warn: "bg-amber-100 text-amber-800",
+  crm: "bg-blue-100 text-blue-800",
+  retail: "bg-violet-100 text-violet-800",
+  muted: "bg-slate-100 text-slate-600",
+};
+
+/** Badge màu: tone suy từ nhãn (LIVE/DONE xanh lá, DIE/CHƯA TT đỏ, CRM xanh dương, Lẻ tím…). */
+export function Badge({ children, tone, as = "span", onClick, title, disabled }: {
+  children: React.ReactNode; tone?: BadgeTone | string; as?: "span" | "button"; onClick?: () => void; title?: string; disabled?: boolean;
+}) {
+  const resolved = (tone && tone in TONE_CLS ? tone : badgeTone(tone ?? (typeof children === "string" ? children : ""))) as BadgeTone;
+  const cls = `inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold leading-4 ${TONE_CLS[resolved]}`;
+  if (as === "button") return <button type="button" title={title} disabled={disabled} onClick={onClick} className={`${cls} ${disabled ? "cursor-default" : "cursor-pointer hover:brightness-95"}`}>{children}</button>;
+  return <span className={cls} title={title}>{children}</span>;
+}
+
+/** Badge loại khách: Khách CRM (xanh dương) / Khách lẻ (tím). */
+export function PartyBadge({ kind }: { kind: "CRM" | "RETAIL" | string }) {
+  return kind === "CRM" ? <Badge tone="crm">Khách CRM</Badge> : <Badge tone="retail">Khách lẻ</Badge>;
+}
+
+export function usePager<T>(rows: T[], resetKey: string = "") {
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(PAGE_SIZES[0]);
+  useEffect(() => { setPage(1); }, [resetKey, size, rows.length]);
+  return { ...paginate(rows, page, size), size, setSize, setPage };
+}
+
+type PagerState = { page: number; pages: number; total: number; from: number; to: number; size: number; setSize: (n: number) => void; setPage: (n: number) => void };
+
+export function Pager({ pager }: { pager: PagerState }) {
+  return <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
+    <span>{pageLabel(pager)}</span>
+    <div className="flex items-center gap-2">
+      <label className="flex items-center gap-1">Dòng/trang
+        <select className="rounded border border-slate-300 px-1 py-0.5" value={pager.size} onChange={(e) => pager.setSize(Number(e.target.value))}>
+          {PAGE_SIZES.map((n: number) => <option key={n} value={n}>{n}</option>)}</select></label>
+      <button type="button" className="btn" disabled={pager.page <= 1} onClick={() => pager.setPage(pager.page - 1)}>‹ Trước</button>
+      <span>{pager.page}/{pager.pages}</span>
+      <button type="button" className="btn" disabled={pager.page >= pager.pages} onClick={() => pager.setPage(pager.page + 1)}>Sau ›</button>
+    </div>
+  </div>;
+}
+
+/** Hộp thoại gọn để chứa form thêm mới; đóng bằng nút hoặc phím Esc. */
+export function FormModal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+    <div className="max-h-[90vh] w-full max-w-2xl space-y-3 overflow-auto rounded-xl bg-white p-4 text-xs text-slate-900 shadow-xl">
+      <div className="flex items-center justify-between"><h2 className="text-sm font-bold">{title}</h2><button type="button" className="btn" onClick={onClose}>Đóng</button></div>
+      {children}
+    </div>
+  </div>;
+}
+
+export const tableCls = "w-full text-xs";
+export const thCls = "px-2 py-2 text-left font-medium text-slate-500";
+export const tdCls = "px-2 py-1.5";
+export const tdMoney = "px-2 py-1.5 text-right tabular-nums";

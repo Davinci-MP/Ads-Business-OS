@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal } from "../lib/materials.mjs";
+import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal } from "../lib/materials.mjs";
 
 test("định dạng USD và VNĐ kiểu Việt Nam", () => {
   assert.equal(formatUsd("403.85"), "$403,85");
@@ -58,4 +58,42 @@ test("nhãn thanh toán và tháng hiện tại theo giờ Việt Nam", () => {
   assert.equal(paymentLabel("PAID"), "DONE");
   assert.equal(paymentLabel("UNPAID"), "CHƯA TT");
   assert.equal(currentMonthKey(new Date("2026-12-31T20:00:00Z")), "2027-01"); // đã sang 01/01 ở Việt Nam
+});
+
+test("formatVndAmount giữ dấu chấm nghìn cho cả số âm", () => {
+  assert.equal(formatVndAmount("-5659000"), "-5.659.000 đ");
+  assert.equal(formatVndAmount("-5659000.00"), "-5.659.000 đ");
+  assert.equal(formatVndAmount("-0.4"), "0 đ");
+  assert.equal(formatVndAmount("0"), "0 đ");
+  assert.equal(formatVndAmount("abc"), "abc");
+});
+
+test("paginate cắt trang 20/50 và kẹp số trang", () => {
+  const rows = Array.from({ length: 134 }, (_, i) => i + 1);
+  const first = paginate(rows, 1, 20);
+  assert.deepEqual([first.rows.length, first.pages, first.from, first.to, first.total], [20, 7, 1, 20, 134]);
+  assert.equal(pageLabel(first), "Hiển thị 1–20 / 134 dòng");
+  const last = paginate(rows, 99, 20);
+  assert.deepEqual([last.page, last.rows.length, last.from, last.to], [7, 14, 121, 134]);
+  assert.equal(paginate(rows, 1, 50).pages, 3);
+  assert.equal(paginate(rows, 1, 7).rows.length, 20); // cỡ trang lạ -> mặc định 20
+  const empty = paginate([], 3, 20);
+  assert.deepEqual([empty.page, empty.pages, empty.from, empty.to], [1, 1, 0, 0]);
+  assert.equal(pageLabel(empty), "Hiển thị 0–0 / 0 dòng");
+});
+
+test("badgeTone phân màu LIVE/DONE xanh, DIE/CHƯA TT đỏ, CRM xanh dương, khách lẻ khác màu", () => {
+  assert.deepEqual(["LIVE", "DONE", "PAID"].map(badgeTone), ["ok", "ok", "ok"]);
+  assert.deepEqual(["DIE", "CHƯA TT", "UNPAID"].map(badgeTone), ["bad", "bad", "bad"]);
+  assert.equal(badgeTone("CRM"), "crm");
+  assert.equal(badgeTone("RETAIL"), "retail");
+  assert.equal(badgeTone("PENDING"), "warn");
+  assert.equal(badgeTone("khác"), "muted");
+});
+
+test("sumDecimals cộng chính xác bằng BigInt", () => {
+  assert.equal(sumDecimals(["1200000.00", "136000", "0.1", "0.2"]), "1336000.3");
+  assert.equal(sumDecimals(["-5", "2"]), "-3");
+  assert.equal(sumDecimals([]), "0");
+  assert.equal(sumDecimals(["x", null, "3"]), "3");
 });

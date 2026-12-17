@@ -1,5 +1,6 @@
 /** Kho nguyên liệu (D-113). Tiền/số lượng luôn là chuỗi thập phân; tính bằng BigInt, KHÔNG dùng Number cho tiền. */
-import { formatVi, formatVnd, normalizeAmountInput } from "./group-bill.mjs";
+import { formatVi, normalizeAmountInput } from "./group-bill.mjs";
+import { formatVnd as formatVndSigned } from "./vnd.mjs";
 
 export const ITEM_TYPES = ["TKQC", "VIA", "PAGE", "OTHER"];
 export const BUYER_KINDS = [["ALL", "Tất cả khách"], ["CRM", "Khách CRM"], ["RETAIL", "Khách lẻ"]];
@@ -14,9 +15,53 @@ export function formatUsd(value) {
   return `${negative ? "-" : ""}$${grouped},${frac.padEnd(2, "0")}`;
 }
 
+/** "-5659000.00" -> "-5.659.000 đ" (hỗ trợ số âm, làm tròn half-up bằng BigInt). Giá trị không phải số trả nguyên văn. */
 export function formatVndAmount(value) {
   const text = String(value ?? "").trim();
-  return /^-?\d+(\.\d+)?$/.test(text) ? formatVnd(text.replace(/\.0+$/, "")) : text;
+  return /^[+-]?\d+(\.\d+)?$/.test(text) ? `${formatVndSigned(text)} đ` : text;
+}
+
+/** Cộng các chuỗi thập phân bằng BigInt (thang 1e6), trả chuỗi thập phân; giá trị không hợp lệ bị bỏ qua. */
+export function sumDecimals(values) {
+  let total = 0n;
+  for (const v of values) {
+    const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(v ?? "").trim());
+    if (!m) continue;
+    const n = BigInt(m[2]) * 1000000n + BigInt((m[3] ?? "").slice(0, 6).padEnd(6, "0"));
+    total += m[1] ? -n : n;
+  }
+  const neg = total < 0n;
+  const abs = (neg ? -total : total).toString().padStart(7, "0");
+  const frac = abs.slice(-6).replace(/0+$/, "");
+  return `${neg ? "-" : ""}${abs.slice(0, -6)}${frac ? "." + frac : ""}`;
+}
+
+export const PAGE_SIZES = [20, 50];
+
+/** Cắt 1 trang: page bắt đầu từ 1, tự kẹp vào khoảng hợp lệ. */
+export function paginate(rows, page, size) {
+  const pageSize = PAGE_SIZES.includes(size) ? size : PAGE_SIZES[0];
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const current = Math.min(Math.max(1, Number(page) || 1), pages);
+  const start = (current - 1) * pageSize;
+  return { rows: rows.slice(start, start + pageSize), page: current, pages, total: rows.length, from: rows.length ? start + 1 : 0, to: Math.min(rows.length, start + pageSize) };
+}
+
+/** "Hiển thị 1–20 / 134 dòng" */
+export function pageLabel({ from, to, total }) {
+  return `Hiển thị ${from}–${to} / ${total} dòng`;
+}
+
+/** Tên tông màu cho badge: LIVE/DONE → ok, DIE/CHƯA TT → bad, CRM → crm, RETAIL → retail, còn lại → muted. */
+export function badgeTone(value) {
+  switch (String(value ?? "").trim().toUpperCase()) {
+    case "LIVE": case "DONE": case "PAID": return "ok";
+    case "DIE": case "CHƯA TT": case "UNPAID": return "bad";
+    case "PENDING": case "CHỜ VỀ": return "warn";
+    case "CRM": return "crm";
+    case "RETAIL": return "retail";
+    default: return "muted";
+  }
 }
 
 /** Số lượng nguyên dương dạng chuỗi -> chuỗi, hoặc null. */
