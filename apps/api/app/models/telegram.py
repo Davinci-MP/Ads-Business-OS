@@ -147,6 +147,14 @@ class TopupSubmission(Base):
     suggested_confidence: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # high | medium | low
     match_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sender_display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # D-112: tỉ giá USDT→VND do Admin nhập khi Duyệt và trạng thái ghi dòng lên Sheet khách xem.
+    exchange_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 6), nullable=True)
+    converted_vnd_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(20, 6), nullable=True)
+    sheet_sync_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)  # SYNCED | FAILED | SKIPPED
+    sheet_tab_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    sheet_row: Mapped[Optional[int]] = mapped_column(nullable=True)
+    sheet_synced_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    sheet_sync_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index("uq_topup_group_message", "group_chat_id", "telegram_message_id", unique=True),

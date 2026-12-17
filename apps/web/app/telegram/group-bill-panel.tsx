@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch, API_BASE, fetchJson, postJson } from "../../lib/api";
-import { BILL_CURRENCIES, buildApproveBody, confidenceLabel, initialCustomerId, orderCustomers, suggestionBadge } from "../../lib/group-bill.mjs";
+import { BILL_CURRENCIES, buildApproveBody, confidenceLabel, formatVnd, initialCustomerId, orderCustomers, previewUsdtVnd, rateReminder, sheetBadge, suggestionBadge } from "../../lib/group-bill.mjs";
 
 type Bill = {
   id: number; status: string; group_chat_id: string | null; group_title: string | null; sender_user_id: string | null;
@@ -14,9 +14,11 @@ type Bill = {
   suggested_customer_id: number | null; suggested_confidence: string | null; match_reason: string | null;
   sender_display_name: string | null; sender_is_leader?: boolean; sender_role?: string | null; sender_bill_count?: number;
   reply_to_text?: string | null; reply_to_sender_name?: string | null; scope_customer_ids?: number[];
+  exchange_rate?: string | null; converted_vnd_amount?: string | null; sheet_sync_status?: string | null;
+  sheet_tab_name?: string | null; sheet_row?: number | null; sheet_sync_error?: string | null;
 };
 type CustomerRef = { id: number; name: string };
-type Draft = { customerId: string; amount: string; currency: string; confirmDuplicate: boolean };
+type Draft = { customerId: string; amount: string; currency: string; confirmDuplicate: boolean; exchangeRate: string };
 
 /** Ảnh bill tải qua backend có xác thực (blob), không bao giờ dùng URL Telegram/BOT_TOKEN. */
 function BillImage({ id }: { id: number }) {
@@ -41,6 +43,7 @@ function BillImage({ id }: { id: number }) {
 
 export default function GroupBillPanel() {
   const [bills, setBills] = useState<Bill[]>([]);
+  const [approved, setApproved] = useState<Bill[]>([]);
   const [customers, setCustomers] = useState<CustomerRef[]>([]);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -49,15 +52,17 @@ export default function GroupBillPanel() {
 
   const load = useCallback(async () => {
     try {
-      const [rows, custs] = await Promise.all([
+      const [rows, custs, done] = await Promise.all([
         fetchJson<Bill[]>("/telegram/topup-submissions?source=AI_GROUP&status=PENDING&limit=50"),
         fetchJson<CustomerRef[]>("/customers").catch(() => [] as CustomerRef[]),
+        fetchJson<Bill[]>("/telegram/topup-submissions?source=AI_GROUP&status=APPROVED&limit=15").catch(() => [] as Bill[]),
       ]);
       setBills(rows);
+      setApproved(done);
       setCustomers(custs);
       setDrafts((prev) => Object.fromEntries(rows.map((b) => [b.id, prev[b.id] ?? {
         customerId: initialCustomerId(b), amount: b.amount ? b.amount.replace(/\.?0+$/, "") : "",
-        currency: b.currency ?? "VND", confirmDuplicate: false,
+        currency: b.currency ?? "VND", confirmDuplicate: false, exchangeRate: "",
       }])));
       setError("");
     } catch (e) { setError(e instanceof Error ? e.message : "Không tải được bill từ nhóm."); }
@@ -79,6 +84,17 @@ export default function GroupBillPanel() {
       await postJson(`/telegram/topup-submissions/${bill.id}/review`, body, { detailedErrors: true });
       await load();
     } catch (e) { setFeedback((f) => ({ ...f, [bill.id]: e instanceof Error ? e.message : "Không xử lý được." })); }
+    finally { setBusyId(null); }
+  };
+
+  const retrySheet = async (bill: Bill) => {
+    setBusyId(bill.id);
+    try {
+      const res = await postJson<{ sheet_sync?: { status: string; message: string } }>(
+        `/telegram/topup-submissions/${bill.id}/retry-sheet`, {}, { detailedErrors: true });
+      setFeedback((f) => ({ ...f, [bill.id]: res?.sheet_sync?.message ?? "" }));
+      await load();
+    } catch (e) { setFeedback((f) => ({ ...f, [bill.id]: e instanceof Error ? e.message : "Không ghi lại được Sheet." })); }
     finally { setBusyId(null); }
   };
 
@@ -144,6 +160,14 @@ export default function GroupBillPanel() {
               </select>
             </label>
           </div>
+          {draft.currency === "USDT" && <div>
+            <label className="block">Tỉ giá (VNĐ/USDT)
+              <input className="mt-1 block w-full" inputMode="decimal" placeholder="26200" value={draft.exchangeRate}
+                onChange={(e) => patch(bill.id, { exchangeRate: e.target.value })} />
+            </label>
+            {previewUsdtVnd(draft.amount, draft.exchangeRate) && <p className="mt-1 font-medium text-emerald-700">{previewUsdtVnd(draft.amount, draft.exchangeRate)}</p>}
+            {rateReminder("USDT", draft.exchangeRate) && <p role="status" className="mt-1 text-amber-700">{rateReminder("USDT", draft.exchangeRate)}</p>}
+          </div>}
           {bill.duplicate_warning && <label className="flex items-center gap-2"><input type="checkbox" checked={draft.confirmDuplicate} onChange={(e) => patch(bill.id, { confirmDuplicate: e.target.checked })} /> Đây là khoản khác, vẫn duyệt</label>}
           <div className="flex gap-2">
             <button type="button" className="btn primary" disabled={busyId === bill.id} onClick={() => void act(bill, true)}>Sửa số / chọn khách → Duyệt</button>
@@ -153,5 +177,19 @@ export default function GroupBillPanel() {
         </div>
       </article>;
     })}
+    {approved.length > 0 && <div className="space-y-2 border-t border-slate-200 pt-4">
+      <h3 className="text-xs font-bold">Bill đã duyệt gần đây · trạng thái ghi Sheet khách xem</h3>
+      {approved.map((bill) => {
+        const badge = sheetBadge(bill);
+        return <div key={bill.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 p-2 text-xs">
+          <span className="font-mono font-bold">#{bill.id}</span>
+          <span>{bill.customer_name ?? "—"} · {bill.amount ? bill.amount.replace(/\.?0+$/, "") : "—"} {bill.currency}</span>
+          {bill.exchange_rate && bill.converted_vnd_amount && <span className="text-slate-600">× {bill.exchange_rate.replace(/\.?0+$/, "")} = {formatVnd(bill.converted_vnd_amount.replace(/\..*$/, ""))}</span>}
+          {badge && <span className={`rounded px-2 py-0.5 ${badge.tone === "ok" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{badge.label}</span>}
+          {badge?.canRetry && <button type="button" className="btn" disabled={busyId === bill.id} onClick={() => void retrySheet(bill)}>Ghi lại Sheet</button>}
+          {feedback[bill.id] && <span role="status" className="text-slate-600">{feedback[bill.id]}</span>}
+        </div>;
+      })}
+    </div>}
   </section>;
 }
