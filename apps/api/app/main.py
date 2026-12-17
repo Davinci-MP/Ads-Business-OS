@@ -15,6 +15,7 @@ from app.api.v1.sheets import router as sheets_router
 from app.api.v1.sheet_report_sources import router as sheet_report_sources_router
 from app.api.v1.reviews import router as reviews_router
 from app.api.v1.reports import router as reports_router
+from app.api.v1.analytics import router as analytics_router
 from app.api.v1.usdt import router as usdt_router
 from app.api.v1.wallets import router as wallets_router
 from app.api.v1.integration_settings import router as integration_settings_router
@@ -156,6 +157,7 @@ app.include_router(sheets_router, prefix="/api/v1")
 app.include_router(sheet_report_sources_router, prefix="/api/v1")
 app.include_router(reviews_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
 app.include_router(usdt_router, prefix="/api/v1")
 app.include_router(wallets_router, prefix="/api/v1")
 app.include_router(integration_settings_router, prefix="/api/v1")

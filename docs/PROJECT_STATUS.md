@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-20 — `/analytics` đọc 3 nguồn thật (D-118)
+
+- Backend: `app/services/analytics.py` + `app/api/v1/analytics.py` (`GET /analytics/overview`, chỉ OWNER/ADMIN). Chi tiêu/phí theo ngày và theo khách từ Sheets đối soát; cơ cấu BM và đếm LIVE/WARNING/DIE + lý do khóa từ `synced_ad_accounts`; P&L nguyên liệu (doanh thu/đã thu/còn nợ USD, nhập hàng/lãi dự kiến VNĐ, tỷ suất %) cộng theo các tháng của cửa sổ. Meta chỉ được ưu tiên khi live và có số; không dùng dữ liệu mock.
+- Frontend: `app/analytics/page.tsx` dùng endpoint mới, tiền tệ mặc định theo nút VND/USD toàn cục, bỏ banner "Nguồn Meta chưa ở chế độ trực tiếp" khỏi trang, huy hiệu nguồn trên từng khối, khối `Kinh doanh nguyên liệu (P&L)` (admin) có link `/materials`. Helper thuần `lib/analytics.mjs`. `SpendChart` của `/dashboard` giữ nguyên.
+- Kiểm thử: `tests/test_analytics_three_sources.py` (3 nguồn khi Meta không kết nối, lọc tiền tệ không trộn USD/VND, nguồn trống không chặn nguồn khác, Staff 403), `node --test` 103 đạt, `npm run build` đạt, Playwright smoke với API giả (mặc định VND, 3 nguồn đúng số, không còn banner Meta).
+- Giới hạn đã biết: P&L nguyên liệu ghi theo `month_key` nên cửa sổ 7/30 ngày lấy cả tháng chạm cửa sổ; chi tiêu BM là tích lũy, không lọc theo ngày. Tab Sheets có nhiều currency mà thiếu số của currency đang chọn thì bỏ qua (không quy đổi).
+
 ## Cập nhật 2026-12-19 — Staff toàn quyền `/materials` + tab Nhật ký admin-only (D-117)
 
 - Backend: dependency `require_materials_manager` (OWNER/ADMIN hoặc `can_manage_materials`) thay cho các guard admin-only/staff-scope; `_scope_ids` trả `None` (không lọc theo khách được giao). Guard toàn cục `authorize_staff_route` cho phép mọi route `/materials` trừ `staff-access` và `audit-logs`. `GET /materials/audit-logs` (admin-only, chỉ đọc, filter actor/action/from/to/q, `page_size` ≤ 50, che khóa nhạy cảm). AuditLog bổ sung: `MATERIAL_IMPORT_PREVIEWED`, trước/sau cho sửa VIA/TKQC/tỷ giá.
