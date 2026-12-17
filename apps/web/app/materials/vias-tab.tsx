@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchJson, patchJson, postJson } from "../../lib/api";
-import { BUYER_KINDS, PAYMENT_OPTIONS, buildSellBody, countViaLines, sellPreview } from "../../lib/materials.mjs";
+import { fetchJson, patchJson, postJson, postText } from "../../lib/api";
+import { BUYER_KINDS, PAYMENT_OPTIONS, buildSellBody, countViaLines, exportFileName, sellPreview } from "../../lib/materials.mjs";
 import { Badge, CopyButton, FormModal, Notice, Pager, errText, inputCls, tableCls, tdCls, thCls, useParties, usePager } from "./shared";
 
 type Via = {
@@ -15,6 +15,15 @@ const REVEAL_SECONDS = 30;
 type ImportResult = { created: number; updated: number; unchanged: number; errors: Array<{ line: number; reason: string }> };
 type CheckResult = { checked: number; live: number; die: number; unknown: number };
 const today = () => new Date().toISOString().slice(0, 10);
+
+function saveTextFile(text: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
   const [rows, setRows] = useState<Via[]>([]);
@@ -44,6 +53,13 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   const toggleOne = (id: number) => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const togglePage = () => setSelected((prev) => { const next = new Set(prev); pageIds.forEach((id) => (allOnPage ? next.delete(id) : next.add(id))); return next; });
+  const exportTxt = async () => {
+    try {
+      const file = await postText("/materials/vias/export", { via_ids: [...selected], format: "full" }, { detailedErrors: true });
+      saveTextFile(file.text, file.filename);
+      setMsg({ text: `Đã tải ${file.filename} (${selected.size} VIA, đủ UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN). Việc xuất được ghi nhật ký.`, error: false });
+    } catch (e) { setMsg({ text: errText(e), error: true }); }
+  };
   const checkLive = async () => {
     const ids = selected.size > 0 ? [...selected] : pageIds;  // không tick: check trang đang xem
     if (ids.length === 0) return;
@@ -82,6 +98,7 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
       <b>Đã chọn {selected.size} VIA</b>
       <button type="button" className="btn" disabled={checking} onClick={() => void checkLive()}>{checking ? "Đang check…" : `Check Live (${selected.size})`}</button>
       <button type="button" className="btn primary" onClick={() => setShowSell(true)}>Xuất hàng ({selected.size})</button>
+      <button type="button" className="btn" onClick={() => void exportTxt()}>Xuất file .txt ({selected.size})</button>
       <button type="button" className="btn" onClick={() => setSelected(new Set())}>Bỏ chọn</button>
     </div>}
     <p className="text-slate-500">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{isAdmin ? ` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.` : " Chỉ OWNER/ADMIN được xem."}</p>
@@ -134,6 +151,8 @@ function ImportViasModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 function SellModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => void; onDone: (text: string) => void }) {
   const { customers, buyers, reloadBuyers } = useParties();
   const [f, setF] = useState({ saleDate: today(), mode: "CRM", customerId: "", buyerId: "", buyerName: "", unitPrice: "", paymentStatus: "UNPAID", note: "" });
+  const [autoTxt, setAutoTxt] = useState(true);
+  const [exported, setExported] = useState<{ text: string; filename: string; summary: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ text: "", error: false });
   const set = (change: Partial<typeof f>) => setF((prev) => ({ ...prev, ...change }));
@@ -146,9 +165,25 @@ function SellModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => voi
     try {
       await postJson("/materials/vias/sell", built.body, { detailedErrors: true });
       void reloadBuyers();
-      onDone(`Đã xuất ${ids.length} VIA và tạo 1 đơn bán ${preview ?? ""}.`);
+      const summary = `Đã xuất ${ids.length} VIA và tạo 1 đơn bán ${preview ?? ""}.`;
+      if (!autoTxt) { onDone(summary); return; }
+      const who = f.mode === "CRM" ? customers.find((c) => String(c.id) === f.customerId)?.name : f.buyerName;
+      try {
+        const file = await postText("/materials/vias/export", { via_ids: ids, format: "full" }, { detailedErrors: true });
+        const filename = exportFileName(who, f.saleDate);
+        saveTextFile(file.text, filename);
+        setExported({ text: file.text, filename, summary });  // đơn đã tạo xong; giữ modal để Copy nội dung nếu cần
+      } catch (e) { onDone(`${summary} Nhưng tải file .txt lỗi: ${errText(e)} (dùng nút “Xuất file .txt” ở Tab 3).`); }
+      setBusy(false);
     } catch (e) { setMsg({ text: errText(e), error: true }); setBusy(false); }
   };
+  if (exported) return <FormModal title="Đã xuất hàng" onClose={() => onDone(exported.summary)}>
+    <p className="font-medium text-emerald-700">{exported.summary}</p>
+    <p>Đã tải về <b>{exported.filename}</b>. Nội dung chứa mật khẩu/2FA/cookie/token — chỉ gửi cho đúng khách.</p>
+    <div className="flex gap-2"><CopyButton value={exported.text} label="Copy nội dung" />
+      <button type="button" className="btn" onClick={() => saveTextFile(exported.text, exported.filename)}>Tải lại file</button>
+      <button type="button" className="btn primary" onClick={() => onDone(exported.summary)}>Đóng</button></div>
+  </FormModal>;
   return <FormModal title={`Xuất hàng (${ids.length} VIA)`} onClose={onClose}>
     <div className="grid gap-2 sm:grid-cols-2">
       <label>Ngày bán<input type="date" className={inputCls} value={f.saleDate} onChange={(e) => set({ saleDate: e.target.value })} /></label>
@@ -162,6 +197,8 @@ function SellModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => voi
       <label>Trạng thái thanh toán<select className={inputCls} value={f.paymentStatus} onChange={(e) => set({ paymentStatus: e.target.value })}>{PAYMENT_OPTIONS.map(([v, l]: [string, string]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <label>Ghi chú (tuỳ chọn)<input className={inputCls} value={f.note} onChange={(e) => set({ note: e.target.value })} /></label>
     </div>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={autoTxt} onChange={(e) => setAutoTxt(e.target.checked)} />
+      Tự động tải file .txt gửi khách (đầy đủ UID|MK|2FA|HOTMAIL|PASS|MAIL_BACKUP|COOKIE|TOKEN)</label>
     <Notice {...msg} />
     <div className="flex items-center gap-3">
       <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>{busy ? "Đang xuất…" : "Xác nhận xuất hàng"}</button>

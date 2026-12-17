@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
+import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, exportFileName, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
 
 test("định dạng USD và VNĐ kiểu Việt Nam", () => {
   assert.equal(formatUsd("403.85"), "$403,85");
@@ -123,4 +123,10 @@ test("buildSellBody gửi đúng 1 loại khách và khử trùng via_ids", () =
 test("countViaLines bỏ dòng trống và chú thích", () => {
   assert.equal(countViaLines("a|b\n\n# c\n// d\r\ne|f"), 2);
   assert.equal(countViaLines(""), 0);
+});
+
+test("exportFileName đặt tên theo khách và ngày bán", () => {
+  assert.equal(exportFileName("Zed", "2026-12-18"), "via-ZED-20261218.txt");
+  assert.equal(exportFileName("Nguyễn Đức An / VIP", "2026-01-05"), "via-NGUYEN-DUC-AN-VIP-20260105.txt");
+  assert.equal(exportFileName("", ""), "via-KHACH.txt");
 });

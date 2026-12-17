@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from typing import Any, Callable, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
@@ -331,6 +332,54 @@ def sell_vias(body: SellViasBody, db: Session = Depends(get_db), user: StaffUser
     db.commit()  # gán khách + đơn bán + AuditLog trong 1 transaction; lỗi ở trên → không commit gì
     labels = svc.buyer_labels(db, vias)
     return {"sale": _sale_out(sale, svc.buyer_labels(db, [sale])), "vias": [svc.serialize_via(v, labels) for v in vias]}
+
+
+class ExportBody(BaseModel):
+    via_ids: list[int] = Field(..., min_length=1, max_length=500)
+    format: Literal["full", "compact"] = "full"
+
+
+@router.post("/vias/export")
+def export_vias(body: ExportBody, db: Session = Depends(get_db), user: StaffUser = Staff) -> Response:
+    """File .txt UTF-8 đủ trường (đã giải mã Fernet). OWNER/ADMIN hoặc Staff có can_manage_materials, Staff chỉ trong phạm vi.
+    AuditLog chỉ ghi người xuất, số lượng, via_ids và thời điểm — KHÔNG ghi giá trị bí mật."""
+    vias = _scoped_vias(db, user, body.via_ids)
+    content = svc.export_via_lines(vias, body.format)
+    now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+    svc.audit(db, user.username, "MATERIAL_VIA_EXPORTED", "material_via", "bulk",
+              {"count": len(vias), "via_ids": [v.id for v in vias], "format": body.format, "exported_at": now.isoformat()})
+    db.commit()
+    return Response(content=content, media_type="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="via-export-{now:%Y%m%d-%H%M}.txt"', "Cache-Control": "no-store"})
+
+
+@router.get("/staff-access")
+def list_staff_access(db: Session = Depends(get_db), user: StaffUser = Admin) -> list[dict[str, Any]]:
+    """Danh sách Staff (không phải OWNER/ADMIN) kèm cờ can_manage_materials."""
+    rows = db.scalars(select(StaffUser).where(StaffUser.is_active.is_(True)).order_by(StaffUser.username)).all()
+    return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role,
+             "enabled": "can_manage_materials" in (u.permissions or [])} for u in rows if not is_admin_staff(u)]
+
+
+class StaffAccessBody(BaseModel):
+    enabled: bool
+
+
+@router.put("/staff-access/{user_id}")
+def set_staff_access(user_id: int, body: StaffAccessBody, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
+    target = db.get(StaffUser, user_id)
+    if target is None:
+        raise HTTPException(404, "Không tìm thấy nhân viên.")
+    if is_admin_staff(target):
+        raise HTTPException(422, "OWNER/ADMIN luôn có quyền dùng Kho nguyên liệu.")
+    current = list(target.permissions or [])
+    before = "can_manage_materials" in current
+    updated = sorted((set(current) | {"can_manage_materials"}) if body.enabled else (set(current) - {"can_manage_materials"}))
+    target.permissions = updated  # gán list mới để SQLAlchemy ghi nhận thay đổi JSON
+    svc.audit(db, user.username, "MATERIAL_STAFF_ACCESS_CHANGED", "staff_user", target.id,
+              {"username": target.username, "before": before, "after": body.enabled})
+    db.commit()
+    return {"id": target.id, "username": target.username, "enabled": body.enabled}
 
 
 @router.post("/vias/{via_id}/reveal")

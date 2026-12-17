@@ -35,3 +35,4 @@ export function buildSellBody(input: {
   error?: undefined;
 };
 export function countViaLines(text: unknown): number;
+export function exportFileName(customerName: unknown, saleDate: unknown): string;

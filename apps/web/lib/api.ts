@@ -94,6 +94,18 @@ export async function postJson<T>(
 }
 
 
+/** POST JSON, nhận về văn bản (vd. file .txt xuất VIA) kèm tên file từ Content-Disposition. */
+export async function postText(path: string, body: unknown, opts?: MutationOptions): Promise<{ text: string; filename: string }> {
+  const res = await apiFetch(`${API_URL}/api/v1${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: opts?.signal,
+  });
+  if (!res.ok) throw await apiFailure(res, opts?.detailedErrors);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fallback = `via-export-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+  return { text: await res.text(), filename: filenameFromDisposition(res.headers.get("content-disposition"), fallback) };
+}
+
 export async function deleteJson<T>(path: string): Promise<T> {
   const res = await apiFetch(`${API_URL}/api/v1${path}`, {
     method: "DELETE",

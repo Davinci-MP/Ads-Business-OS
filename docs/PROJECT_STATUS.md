@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-18 — Màu dropdown, xuất file .txt VIA, phân quyền Staff cho `/materials` (D-116)
+
+- Màu `<select>`: nguyên nhân là rule `select{background:var(--surface)}` trong `admin.css` (không thuộc layer) thắng class Tailwind → dùng inline style; Playwright xác nhận computed style: Đã thanh toán/LIVE `rgb(220,252,231)`/chữ `rgb(22,101,52)`, Chưa thanh toán `rgb(254,226,226)`/chữ `rgb(153,27,27)` (DIE dùng cùng style đỏ, mock chỉ có dòng LIVE).
+- `vias/export`, `staff-access`, modal phân quyền, checkbox tự tải `.txt` khi Xuất hàng; test `tests/test_materials.py` (8 trường đúng thứ tự, cột trống, AuditLog không chứa secret, Staff đúng phạm vi/403, bật-tắt quyền + 403) và `node --test` (`exportFileName`).
+- NEEDS_CONFIRMATION: định nghĩa `format=compact` (UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP, bỏ COOKIE/TOKEN) do tôi đặt; trường chứa ký tự `|` sẽ làm lệch cột (chưa gặp). File .txt chứa bí mật dạng rõ — chỉ gửi đúng khách.
+
 ## Cập nhật 2026-12-17 — Import dàn VIA, Check Live, Xuất hàng, dropdown trạng thái `/materials` (D-115)
 
 - Backend: `import-text`, `check-live`, `sell` (xem D-115); test trong `tests/test_materials.py` (biến thể 3/5/8 cột, Fernet, upsert, check-live mock LIVE/DIE/timeout/5xx, sell atomic + Decimal, Staff 403 ngoài phạm vi, guard toàn cục). Frontend: dropdown thanh toán/trạng thái TKQC, tickbox + thanh thao tác Tab 3, modal Import VIA / Xuất hàng, helper `sellPreview/buildSellBody/countViaLines` (BigInt) + test node.
