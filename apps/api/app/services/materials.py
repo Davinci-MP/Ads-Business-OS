@@ -1,0 +1,319 @@
+"""D-113: nghiệp vụ Kho & bán nguyên liệu. Tiền/số lượng/tỉ giá luôn Decimal, ROUND_HALF_UP, không float."""
+from __future__ import annotations
+
+import re
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any, Iterable, Optional
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.customer import Customer
+from app.models.finance import AuditLog
+from app.models.materials import (
+    MaterialAdAccountAssignment, MaterialBuyer, MaterialFundEntry, MaterialPurchase, MaterialSale, MaterialSetting, MaterialVia,
+)
+from app.models.via import SyncedAdAccount
+
+DEFAULT_RATE = Decimal("26000")
+RATE_KEY = "usd_to_vnd_rate"
+ITEM_TYPES = ("TKQC", "VIA", "PAGE", "OTHER")
+SECRET_FIELDS = {  # tên API -> cột mã hóa
+    "fb_password": "fb_password_enc", "two_fa": "two_fa_enc", "email_password": "email_password_enc",
+    "cookie": "cookie_enc", "token": "token_enc",
+}
+USD2, VND0 = Decimal("0.01"), Decimal("1")
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class MaterialsError(Exception):
+    def __init__(self, message: str, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.message, self.status_code = message, status_code
+
+
+# ------------------------------------------------------------------ số & tháng
+def dec(value: Any, label: str = "Giá trị") -> Decimal:
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise MaterialsError(f"{label} không hợp lệ.") from None
+    if not number.is_finite():
+        raise MaterialsError(f"{label} không hợp lệ.")
+    return number
+
+
+def positive(value: Any, label: str, *, places: int = 6, maximum: Decimal = Decimal("100000000000000")) -> Decimal:
+    number = dec(value, label).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    if number <= 0 or number >= maximum:
+        raise MaterialsError(f"{label} phải là số dương trong giới hạn lưu trữ.")
+    return number
+
+
+def month_key(day: date) -> str:
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def check_month(value: Optional[str]) -> Optional[str]:
+    if value in (None, "", "ALL"):
+        return None
+    if not MONTH_RE.match(value):
+        raise MaterialsError("Tháng phải có dạng YYYY-MM hoặc ALL.")
+    return value
+
+
+def plain(value: Decimal) -> str:
+    """Chuỗi thập phân thuần, bỏ số 0 thừa (không dạng khoa học)."""
+    text = format(value.normalize(), "f")
+    return text
+
+
+def usd_str(value: Decimal) -> str:
+    """USD hiển thị tối thiểu 2 chữ số thập phân, giữ tối đa 4 nếu đơn giá lẻ (vd 7.5 -> 7.50, 0.125 -> 0.125)."""
+    text = plain(value)
+    whole, _, frac = text.partition(".")
+    return f"{whole}.{frac.ljust(2, '0')}"
+
+
+def q_usd(value: Decimal) -> Decimal:
+    return value.quantize(USD2, rounding=ROUND_HALF_UP)
+
+
+def q_vnd(value: Decimal) -> Decimal:
+    return value.quantize(VND0, rounding=ROUND_HALF_UP)
+
+
+def sale_total(quantity: int, unit_price_usd: Decimal) -> Decimal:
+    return Decimal(quantity) * unit_price_usd
+
+
+def purchase_total(quantity: int, unit_price_vnd: Decimal) -> Decimal:
+    return q_vnd(Decimal(quantity) * unit_price_vnd)
+
+
+# ------------------------------------------------------------------ mã hóa secret VIA
+def _fernet() -> Fernet:
+    key = (settings.exchange_master_key or "").strip()
+    if not key:
+        raise MaterialsError("Chưa đặt ADSOS_EXCHANGE_MASTER_KEY nên không thể lưu thông tin nhạy cảm của VIA.", 503)
+    try:
+        return Fernet(key.encode("utf-8"))
+    except Exception:
+        raise MaterialsError("ADSOS_EXCHANGE_MASTER_KEY không phải Fernet key hợp lệ.", 503) from None
+
+
+def encrypt_secret(value: Optional[str]) -> Optional[str]:
+    text = (value or "").strip()
+    return _fernet().encrypt(text.encode("utf-8")).decode("ascii") if text else None
+
+
+def decrypt_secret(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    try:
+        return _fernet().decrypt(token.encode("ascii")).decode("utf-8")
+    except InvalidToken:
+        raise MaterialsError("Không giải mã được dữ liệu (sai master key?).", 500) from None
+
+
+def apply_via_secrets(via: MaterialVia, data: dict[str, Any]) -> None:
+    """Ghi các trường nhạy cảm đã mã hóa. Giá trị None = giữ nguyên; chuỗi rỗng = xoá."""
+    for api_name, column in SECRET_FIELDS.items():
+        if api_name in data and data[api_name] is not None:
+            setattr(via, column, encrypt_secret(data[api_name]))
+
+
+def serialize_via(via: MaterialVia, labels: dict[str, str]) -> dict[str, Any]:
+    """Bản list: KHÔNG có plaintext hay ciphertext; chỉ cờ has_*."""
+    return {
+        "id": via.id, "fb_uid": via.fb_uid, "status": via.status, "customer_id": via.customer_id, "buyer_id": via.buyer_id,
+        "buyer_label": labels.get(buyer_key(via.customer_id, via.buyer_id)), "email": via.email, "backup_email": via.backup_email,
+        "note": via.note, "source_sheet_row": via.source_sheet_row,
+        **{f"has_{name}": bool(getattr(via, col)) for name, col in SECRET_FIELDS.items()},
+        "created_at": via.created_at.isoformat() if via.created_at else None,
+    }
+
+
+def reveal_via(via: MaterialVia) -> dict[str, Any]:
+    return {"id": via.id, "fb_uid": via.fb_uid, **{name: decrypt_secret(getattr(via, col)) for name, col in SECRET_FIELDS.items()}}
+
+
+# ------------------------------------------------------------------ khách (CRM hoặc khách lẻ)
+def name_key(name: str) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip()).casefold()
+
+
+def buyer_key(customer_id: Optional[int], buyer_id: Optional[int]) -> Optional[str]:
+    if customer_id:
+        return f"C{customer_id}"
+    if buyer_id:
+        return f"B{buyer_id}"
+    return None
+
+
+def buyer_labels(db: Session, rows: Iterable[Any]) -> dict[str, str]:
+    cust_ids = {r.customer_id for r in rows if r.customer_id}
+    buyer_ids = {r.buyer_id for r in rows if r.buyer_id}
+    labels: dict[str, str] = {}
+    if cust_ids:
+        labels.update({f"C{c.id}": c.name for c in db.scalars(select(Customer).where(Customer.id.in_(cust_ids)))})
+    if buyer_ids:
+        labels.update({f"B{b.id}": b.name for b in db.scalars(select(MaterialBuyer).where(MaterialBuyer.id.in_(buyer_ids)))})
+    return labels
+
+
+def get_or_create_buyer(db: Session, name: str, *, contact: Optional[str] = None) -> MaterialBuyer:
+    clean = re.sub(r"\s+", " ", (name or "").strip())
+    if not clean:
+        raise MaterialsError("Tên khách lẻ không được để trống.")
+    key = name_key(clean)
+    buyer = db.scalar(select(MaterialBuyer).where(MaterialBuyer.name_key == key))
+    if buyer is None:
+        buyer = MaterialBuyer(name=clean[:255], name_key=key[:255], contact=contact)
+        db.add(buyer)
+        db.flush()
+    return buyer
+
+
+def resolve_party(db: Session, *, customer_id: Optional[int], buyer_id: Optional[int], buyer_name: Optional[str],
+                  required: bool = True) -> tuple[Optional[int], Optional[int]]:
+    """Trả (customer_id, buyer_id) — đúng 1 trong 2 (hoặc không có nếu required=False). Không bao giờ tạo Customer."""
+    given = [x for x in (customer_id, buyer_id, (buyer_name or "").strip() or None) if x]
+    if len(given) > 1:
+        raise MaterialsError("Chỉ chọn một: khách CRM, khách lẻ có sẵn hoặc tên khách lẻ mới.")
+    if not given:
+        if required:
+            raise MaterialsError("Cần chọn khách CRM hoặc khách lẻ.")
+        return None, None
+    if customer_id:
+        if db.get(Customer, customer_id) is None:
+            raise MaterialsError("Không tìm thấy khách CRM.", 404)
+        return customer_id, None
+    if buyer_id:
+        if db.get(MaterialBuyer, buyer_id) is None:
+            raise MaterialsError("Không tìm thấy khách lẻ.", 404)
+        return None, buyer_id
+    return None, get_or_create_buyer(db, buyer_name or "").id
+
+
+def audit(db: Session, actor: str, action: str, entity: str, entity_id: Any, detail: dict[str, Any]) -> None:
+    db.add(AuditLog(actor=actor, action=action, entity_type=entity, entity_id=str(entity_id), detail=detail))
+
+
+# ------------------------------------------------------------------ tỉ giá
+def get_rate(db: Session, month: Optional[str] = None) -> Decimal:
+    for key in ([f"{RATE_KEY}:{month}"] if month else []) + [RATE_KEY]:
+        row = db.get(MaterialSetting, key)
+        if row is not None:
+            return positive(row.value, "Tỉ giá", places=4)
+    return DEFAULT_RATE
+
+
+def set_rate(db: Session, rate: Any, *, month: Optional[str], actor: str) -> Decimal:
+    value = positive(rate, "Tỉ giá", places=4, maximum=Decimal("1000000000"))
+    key = f"{RATE_KEY}:{month}" if month else RATE_KEY
+    row = db.get(MaterialSetting, key)
+    if row is None:
+        db.add(MaterialSetting(key=key, value=format(value, "f"), updated_by=actor))
+    else:
+        row.value, row.updated_by = format(value, "f"), actor
+    audit(db, actor, "MATERIAL_RATE_SET", "material_setting", key, {"rate": format(value, "f")})
+    return value
+
+
+# ------------------------------------------------------------------ báo cáo (tương đương tab BÁO CÁO)
+def _ratio_pct(numerator: Decimal, denominator: Decimal) -> Optional[Decimal]:
+    if denominator == 0:
+        return None
+    return (numerator / denominator * 100).quantize(USD2, rounding=ROUND_HALF_UP)
+
+
+def build_report(db: Session, month: Optional[str], rate: Decimal) -> dict[str, Any]:
+    month = check_month(month)
+    if rate <= 0:
+        raise MaterialsError("Tỉ giá phải dương.")
+
+    def month_filter(stmt, col):
+        return stmt.where(col == month) if month else stmt
+
+    sales = db.scalars(month_filter(select(MaterialSale), MaterialSale.month_key)).all()
+    purchases = db.scalars(month_filter(select(MaterialPurchase), MaterialPurchase.month_key)).all()
+    funds = db.scalars(month_filter(select(MaterialFundEntry), MaterialFundEntry.month_key)).all()
+
+    fund_vnd = sum((f.amount_vnd for f in funds if f.status == "DONE"), Decimal(0))
+    fund_pending_vnd = sum((f.amount_vnd for f in funds if f.status != "DONE"), Decimal(0))
+    purchase_vnd = sum((p.total_vnd for p in purchases), Decimal(0))
+    revenue_usd = sum((s.total_usd for s in sales), Decimal(0))
+    paid_usd = sum((s.total_usd for s in sales if s.payment_status == "PAID"), Decimal(0))
+    debt_usd = revenue_usd - paid_usd
+    purchase_usd = purchase_vnd / rate
+    fund_usd = fund_vnd / rate
+
+    def pair(usd: Decimal) -> tuple[str, str]:
+        return str(q_usd(usd)), str(q_vnd(usd * rate))
+
+    expected_usd = revenue_usd - purchase_usd
+    realized_usd = paid_usd - purchase_usd
+    balance_usd = fund_usd - purchase_usd + paid_usd
+    margin = _ratio_pct(expected_usd, purchase_usd)
+    collection = _ratio_pct(paid_usd, revenue_usd)  # "Tỷ lệ thu hồi nợ" của tab BÁO CÁO
+
+    labels = buyer_labels(db, sales)
+    debts: dict[str, dict[str, Any]] = {}
+    for s in sales:
+        if s.payment_status == "PAID":
+            continue
+        key = buyer_key(s.customer_id, s.buyer_id) or "?"
+        row = debts.setdefault(key, {"customer_id": s.customer_id, "buyer_id": s.buyer_id, "label": labels.get(key, "Không rõ"),
+                                      "kind": "CRM" if s.customer_id else "RETAIL", "orders": 0, "debt_usd": Decimal(0)})
+        row["orders"] += 1
+        row["debt_usd"] += s.total_usd
+    debt_rows = sorted(debts.values(), key=lambda r: r["debt_usd"], reverse=True)
+    for row in debt_rows:
+        row["debt_vnd"] = str(q_vnd(row["debt_usd"] * rate))
+        row["debt_usd"] = str(q_usd(row["debt_usd"]))
+
+    by_sale: dict[str, dict[str, Decimal]] = {}
+    for s in sales:
+        slot = by_sale.setdefault(s.item_type, {"quantity": Decimal(0), "total_usd": Decimal(0)})
+        slot["quantity"] += s.quantity
+        slot["total_usd"] += s.total_usd
+    by_purchase: dict[str, dict[str, Decimal]] = {}
+    for p in purchases:
+        slot = by_purchase.setdefault(p.item_category, {"quantity": Decimal(0), "total_vnd": Decimal(0)})
+        slot["quantity"] += p.quantity
+        slot["total_vnd"] += p.total_vnd
+
+    rev, paid, debt = pair(revenue_usd), pair(paid_usd), pair(debt_usd)
+    exp, real, bal = pair(expected_usd), pair(realized_usd), pair(balance_usd)
+    return {
+        "month": month or "ALL", "exchange_rate": plain(rate),
+        "total_fund_vnd": str(q_vnd(fund_vnd)), "total_fund_usd": str(q_usd(fund_usd)), "pending_fund_vnd": str(q_vnd(fund_pending_vnd)),
+        "total_purchase_vnd": str(q_vnd(purchase_vnd)), "total_purchase_usd": str(q_usd(purchase_usd)),
+        "total_revenue_usd": rev[0], "total_revenue_vnd": rev[1], "paid_revenue_usd": paid[0], "paid_revenue_vnd": paid[1],
+        "unpaid_debt_usd": debt[0], "unpaid_debt_vnd": debt[1],
+        "expected_profit_usd": exp[0], "expected_profit_vnd": exp[1], "realized_profit_usd": real[0], "realized_profit_vnd": real[1],
+        "fund_balance_usd": bal[0], "fund_balance_vnd": bal[1],
+        "profit_margin_pct": str(margin) if margin is not None else None,
+        "collection_rate_pct": str(collection) if collection is not None else None,
+        "debts": debt_rows,
+        "sales_by_item": {k: {"quantity": int(v["quantity"]), "total_usd": str(q_usd(v["total_usd"]))} for k, v in sorted(by_sale.items())},
+        "purchases_by_item": {k: {"quantity": int(v["quantity"]), "total_vnd": str(q_vnd(v["total_vnd"]))} for k, v in sorted(by_purchase.items())},
+    }
+
+
+# ------------------------------------------------------------------ SMIT sync
+def normalize_act_id(value: Any) -> str:
+    return re.sub(r"^act_", "", str(value or "").strip(), flags=re.IGNORECASE)
+
+
+def crm_status_map(db: Session, ad_account_ids: Iterable[str]) -> dict[str, str]:
+    ids = {normalize_act_id(i) for i in ad_account_ids if i}
+    if not ids:
+        return {}
+    wanted = ids | {f"act_{i}" for i in ids}
+    rows = db.execute(select(SyncedAdAccount.act_id, SyncedAdAccount.status_dot).where(SyncedAdAccount.act_id.in_(wanted)))
+    return {normalize_act_id(act): status for act, status in rows}

@@ -6,7 +6,8 @@ export type StaffPermission =
   | "can_sync_sheets"
   | "can_auto_set_camp"
   | "can_view_finance"
-  | "can_send_telegram";
+  | "can_send_telegram"
+  | "can_manage_materials";
 
 export type AuthUser = {
   id: number;
@@ -31,6 +32,7 @@ export const STAFF_PERMISSION_OPTIONS: Array<{ key: StaffPermission; label: stri
   { key: "can_auto_set_camp", label: "Auto Set Camp" },
   { key: "can_view_finance", label: "Tài chính" },
   { key: "can_send_telegram", label: "Gửi Telegram" },
+  { key: "can_manage_materials", label: "Kho nguyên liệu" },
 ];
 
 export function readStoredAuthUser(): AuthUser | null {
@@ -69,6 +71,8 @@ export function canAccessPath(user: AuthUser | null | undefined, pathname: strin
   // Hộp thư Live Chat (D-102): backend lọc từng chat_id theo phạm vi Team/Customer.
   if (pathname === "/inbox") return hasUserPermission(user, "can_send_telegram");
   if (pathname === "/telegram") return hasUserPermission(user, "can_send_telegram");
+  // Kho nguyên liệu (D-113): Staff có quyền riêng; backend vẫn chặn báo cáo/giá nhập/vốn/import/reveal.
+  if (pathname === "/materials") return hasUserPermission(user, "can_manage_materials");
   // Trang danh sách khách (chỉ /customers chính xác) mở cho Staff: backend đã lọc theo
   // resolve_staff_scope. KHÔNG mở /customers/finance hay /customers/{id} (admin-only) — rơi xuống return false.
   if (pathname === "/customers") return true;

@@ -88,3 +88,12 @@ test("revoked sessions clear cookie and server errors fail closed", async () => 
     assert.equal((await middleware(request("/login", ""))).status, 200);
   } finally { globalThis.fetch = original; }
 });
+
+test("kho nguyên liệu (D-113) chỉ mở cho Staff có quyền riêng; Admin luôn vào được", () => {
+  const seller = { ...staff, permissions: ["can_manage_materials"] };
+  assert.equal(rbac.canAccessPath(seller, "/materials"), true);
+  assert.equal(rbac.canAccessPath(staff, "/materials"), false);
+  assert.equal(rbac.canAccessPath(seller, "/materials/anything"), false);
+  assert.equal(rbac.canAccessPath({ id: 1, role: "OWNER" }, "/materials"), true);
+  assert.ok(rbac.STAFF_PERMISSION_OPTIONS.some((o) => o.key === "can_manage_materials"));
+});

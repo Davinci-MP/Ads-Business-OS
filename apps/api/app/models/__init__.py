@@ -127,3 +127,6 @@ __all__ = [
     "Team",
     "StaffTeamAssignment",
 ]
+from app.models.materials import (  # noqa: E402,F401
+    MaterialAdAccountAssignment, MaterialBuyer, MaterialFundEntry, MaterialPurchase, MaterialSale, MaterialSetting, MaterialVia,
+)

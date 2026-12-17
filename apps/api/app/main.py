@@ -27,6 +27,7 @@ from app.api.v1.pingpong_webhooks import router as pingpong_webhooks_router
 from app.api.v1.meta_risk import router as meta_risk_router
 from app.api.v1.prepaid import router as prepaid_router
 from app.api.v1.inventory import router as inventory_router
+from app.api.v1.materials import router as materials_router
 from app.api.v1.portal import router as portal_router
 from app.api.v1.unified import router as unified_router
 from app.api.v1.clients import router as clients_router
@@ -167,6 +168,7 @@ app.include_router(pingpong_webhooks_router, prefix="/api/v1")
 app.include_router(meta_risk_router, prefix="/api/v1")
 app.include_router(prepaid_router, prefix="/api/v1")
 app.include_router(inventory_router, prefix="/api/v1")
+app.include_router(materials_router, prefix="/api/v1")
 app.include_router(portal_router, prefix="/api/v1")
 app.include_router(unified_router, prefix="/api/v1")
 app.include_router(clients_router, prefix="/api/v1")

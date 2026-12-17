@@ -20,7 +20,7 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
     config = Config(str(api_dir / "alembic.ini"))
     config.set_main_option("script_location", str(api_dir / "alembic"))
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["e1d2e3f4a5b6"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["f2e3f4a5b6c7"]
     command.upgrade(config, "y5d6e7f8a9b0")
     engine = sa.create_engine(url)
     with engine.begin() as conn:
@@ -45,9 +45,14 @@ def test_group_bill_ai_migration_roundtrip(tmp_path, backend):
                                  "VALUES ('-100900001', 9, 'PENDING', '2026-12-13 10:00:00', 'AI_GROUP')"))
         assert "push_subscriptions" in sa.inspect(engine).get_table_names()  # D-106
         assert "internal_note" in {c["name"] for c in sa.inspect(engine).get_columns("customers")}  # D-107
+        assert {"material_buyers", "material_vias", "material_sales", "material_purchases", "material_fund_entries",
+                "material_ad_account_assignments", "material_settings"} <= set(sa.inspect(engine).get_table_names())  # D-113
         d112 = {"exchange_rate", "converted_vnd_amount", "sheet_sync_status", "sheet_tab_name", "sheet_row", "sheet_synced_at", "sheet_sync_error"}
         assert d112 <= {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}  # D-112
         if attempt == 0:
+            command.downgrade(config, "e1d2e3f4a5b6")  # chỉ gỡ module Kho nguyên liệu (D-113)
+            assert not [t for t in sa.inspect(engine).get_table_names() if t.startswith("material_")]
+            assert "customers" in sa.inspect(engine).get_table_names()
             command.downgrade(config, "d0c1d2e3f4a5")  # chỉ gỡ tỉ giá/ghi Sheet
             assert not d112 & {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}
             assert "suggested_customer_id" in {c["name"] for c in sa.inspect(engine).get_columns("topup_submissions")}

@@ -1,0 +1,427 @@
+"""D-113: Kho & bán nguyên liệu. Google Sheets được giả lập (connector giả), không gọi mạng."""
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app.api.v1.materials import router as materials_router
+from app.core.config import settings
+from app.core.security import create_access_token
+from app.db import get_db
+from app.models.customer import Customer
+from app.models.finance import AuditLog
+from app.models.materials import (
+    MaterialAdAccountAssignment, MaterialBuyer, MaterialFundEntry, MaterialPurchase, MaterialSale, MaterialVia,
+)
+from app.models.staff import StaffCustomerAssignment, StaffMember, StaffUser
+from app.models.via import SyncedAdAccount, ViaProfile
+from app.services import materials as svc
+from app.services import materials_import as importer
+
+SECRETS = {"fb_password": "Pw!Secret-123", "two_fa": "JBSWY3DPEHPK3PXP", "email_password": "MailPw#999",
+           "cookie": "c_user=1;xs=SECRETCOOKIE", "token": "EAAGSECRETTOKEN"}
+
+
+@pytest.fixture
+def ctx(isolated_db, monkeypatch):
+    db = isolated_db
+    monkeypatch.setattr(settings, "staff_auth_secret", "materials-fixture-signing-key")
+    monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
+    admin = StaffUser(username="mat-admin", role="ADMIN", password_hash="fixture", is_active=True)
+    staff = StaffUser(username="mat-staff", role="STAFF_OPS", password_hash="fixture", is_active=True)
+    db.add_all([admin, staff])
+    db.flush()
+    mine = Customer(name="Khach Trong Pham Vi")
+    other = Customer(name="Khach Ngoai Pham Vi")
+    db.add_all([mine, other])
+    db.flush()
+    staff.permissions = ["can_manage_materials"]
+    member = StaffMember(name="Mat staff", user_id=staff.id, telegram_chat_id="777")
+    db.add(member)
+    db.flush()
+    db.add(StaffCustomerAssignment(staff_id=member.id, customer_id=mine.id, is_active=True))
+    db.commit()
+    app = FastAPI()
+    app.include_router(materials_router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = lambda: db
+    return SimpleNamespace(db=db, admin=admin, staff=staff, mine=mine, other=other, client=TestClient(app),
+                           auth=lambda u: {"Authorization": f"Bearer {create_access_token(u.id, token_version=u.token_version)}"})
+
+
+def call(ctx, method, url, user=None, **kw):
+    return getattr(ctx.client, method)(f"/api/v1/materials{url}", headers=ctx.auth(user or ctx.admin), **kw)
+
+
+def sale(ctx, **kw):
+    body = {"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 2, "unit_price_usd": "5", "buyer_name": "Anh Lẻ", **kw}
+    return call(ctx, "post", "/sales", json=body)
+
+
+# ---------------------------------------------------------------- mã hóa & reveal
+def test_via_secrets_encrypted_masked_in_list_and_reveal_is_admin_only_and_audited(ctx):
+    created = call(ctx, "post", "/vias", json={"fb_uid": "100001", "email": "a@hotmail.com", **SECRETS})
+    assert created.status_code == 201, created.text
+    row = ctx.db.scalars(select(MaterialVia)).one()
+    stored = " ".join(filter(None, [row.fb_password_enc, row.two_fa_enc, row.email_password_enc, row.cookie_enc, row.token_enc]))
+    assert all(plain not in stored for plain in SECRETS.values())  # DB không chứa plaintext
+    for resp in (created, call(ctx, "get", "/vias"), call(ctx, "get", "/vias", user=ctx.staff)):
+        assert resp.status_code == 200 or resp.status_code == 201
+        assert all(plain not in resp.text for plain in SECRETS.values()) and "_enc" not in resp.text
+    listing = call(ctx, "get", "/vias").json()[0]
+    assert listing["has_fb_password"] and listing["has_cookie"] and listing["email"] == "a@hotmail.com"
+    assert call(ctx, "post", f"/vias/{row.id}/reveal", user=ctx.staff).status_code == 403
+    revealed = call(ctx, "post", f"/vias/{row.id}/reveal")
+    assert revealed.status_code == 200 and revealed.json()["fb_password"] == SECRETS["fb_password"] and revealed.json()["token"] == SECRETS["token"]
+    log = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_REVEALED")).one()
+    assert log.actor == "mat-admin" and log.entity_id == str(row.id) and not any(v in str(log.detail) for v in SECRETS.values())
+    assert call(ctx, "post", "/vias/999/reveal").status_code == 404
+
+
+def test_via_write_is_admin_only_and_patch_audit_never_stores_values(ctx):
+    assert call(ctx, "post", "/vias", user=ctx.staff, json={"fb_uid": "100002"}).status_code == 403
+    via_id = call(ctx, "post", "/vias", json={"fb_uid": "100002"}).json()["id"]
+    assert call(ctx, "patch", f"/vias/{via_id}", user=ctx.staff, json={"status": "DIE"}).status_code == 403
+    assert call(ctx, "patch", f"/vias/{via_id}", json={"status": "DIE", "cookie": "NEWCOOKIE"}).json()["has_cookie"] is True
+    assert "NEWCOOKIE" not in str([a.detail for a in ctx.db.scalars(select(AuditLog))])
+    assert call(ctx, "post", "/vias", json={"fb_uid": "100002"}).status_code == 409
+
+
+def test_missing_master_key_refuses_to_store_secrets(ctx, monkeypatch):
+    monkeypatch.setattr(settings, "exchange_master_key", "")
+    res = call(ctx, "post", "/vias", json={"fb_uid": "100003", "cookie": "x"})
+    assert res.status_code == 503 and ctx.db.scalars(select(MaterialVia)).all() == []
+
+
+# ---------------------------------------------------------------- khách lẻ
+def test_retail_buyer_never_creates_customer_but_appears_in_report_and_link_customer_moves_rows(ctx):
+    before = ctx.db.scalar(select(func.count()).select_from(Customer))
+    assert sale(ctx, buyer_name="  Anh   Lẻ ").status_code == 201
+    assert sale(ctx, buyer_name="anh lẻ", quantity=1).status_code == 201  # cùng khách (không phân biệt hoa/thường)
+    assert call(ctx, "post", "/sales", json={"sale_date": "2026-12-06", "item_type": "PAGE", "quantity": 1, "unit_price_usd": "5",
+                                              "customer_id": ctx.mine.id, "payment_status": "PAID"}).status_code == 201
+    assert ctx.db.scalar(select(func.count()).select_from(Customer)) == before
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialBuyer)) == 1
+    report = call(ctx, "get", "/report", params={"month": "2026-12"}).json()
+    assert report["total_revenue_usd"] == "20.00" and report["paid_revenue_usd"] == "5.00" and report["unpaid_debt_usd"] == "15.00"
+    assert [(d["kind"], d["label"], d["debt_usd"]) for d in report["debts"]] == [("RETAIL", "Anh Lẻ", "15.00")]
+    assert len(call(ctx, "get", "/sales", params={"kind": "RETAIL"}).json()) == 2
+    assert len(call(ctx, "get", "/sales", params={"kind": "CRM"}).json()) == 1
+    buyer = ctx.db.scalars(select(MaterialBuyer)).one()
+    linked = call(ctx, "post", f"/buyers/{buyer.id}/link-customer", json={"customer_id": ctx.other.id})
+    assert linked.status_code == 200 and linked.json()["moved"]["sales"] == 2 and linked.json()["linked_customer_id"] == ctx.other.id
+    assert call(ctx, "post", f"/buyers/{buyer.id}/link-customer", user=ctx.staff, json={"customer_id": ctx.other.id}).status_code == 403
+    assert call(ctx, "post", f"/buyers/{buyer.id}/link-customer", json={"customer_id": 99999}).status_code == 404
+    report = call(ctx, "get", "/report", params={"month": "2026-12"}).json()
+    assert report["debts"][0]["kind"] == "CRM" and report["debts"][0]["label"] == ctx.other.name
+    assert ctx.db.scalar(select(func.count()).select_from(Customer)) == before
+
+
+def test_sale_validation_party_and_decimal_total(ctx):
+    both = call(ctx, "post", "/sales", json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5",
+                                              "customer_id": ctx.mine.id, "buyer_name": "X"})
+    assert both.status_code == 422
+    assert call(ctx, "post", "/sales", json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5"}).status_code == 422
+    for bad in ({"quantity": 0}, {"unit_price_usd": "0"}, {"unit_price_usd": "-1"}, {"item_type": "BM"}):
+        assert sale(ctx, **bad).status_code == 422
+    res = sale(ctx, quantity=3, unit_price_usd="0.1").json()
+    assert Decimal(res["total_usd"]) == Decimal("0.3")  # không lỗi float 0.30000000000000004
+    patched = call(ctx, "patch", f"/sales/{res['id']}", json={"unit_price_usd": "7.5", "quantity": 4, "sale_date": "2027-01-02"}).json()
+    assert (patched["total_usd"], patched["month_key"]) == ("30.00", "2027-01")  # đổi giá/tháng chỉ ảnh hưởng dòng này
+    other = sale(ctx, quantity=2, unit_price_usd="5").json()
+    assert other["total_usd"] == "10.00" and other["month_key"] == "2026-12"
+
+
+def test_delete_requires_admin_and_keeps_snapshot_in_audit(ctx):
+    sid = sale(ctx).json()["id"]
+    assert call(ctx, "delete", f"/sales/{sid}", user=ctx.staff).status_code == 403
+    assert call(ctx, "delete", f"/sales/{sid}").status_code == 200
+    assert ctx.db.scalars(select(MaterialSale)).all() == []
+    assert ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_SALE_DELETED")).one().detail["quantity"] == 2
+
+
+# ---------------------------------------------------------------- RBAC Staff
+def test_staff_forbidden_on_report_import_cost_and_settings(ctx):
+    forbidden = [("get", "/report", None), ("get", "/purchases", None), ("get", "/fund-entries", None), ("get", "/settings", None),
+                 ("post", "/purchases", {"purchase_date": "2026-12-01", "item_category": "VIA", "unit_price_vnd": "1", "quantity": 1}),
+                 ("post", "/fund-entries", {"entry_date": "2026-12-01", "amount_vnd": "1"}), ("put", "/settings/rate", {"rate": "26000"}),
+                 ("post", "/import/preview", {}), ("post", "/import/confirm", {"mappings": []})]
+    for method, url, body in forbidden:
+        res = call(ctx, method, url, user=ctx.staff, **({"json": body} if body is not None else {}))
+        assert res.status_code == 403, (method, url, res.text)
+    assert ctx.client.get("/api/v1/materials/sales").status_code == 401  # chưa đăng nhập
+
+
+def test_staff_scope_on_sales_and_assignments(ctx):
+    ok = call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1,
+                                                          "unit_price_usd": "5", "customer_id": ctx.mine.id})
+    assert ok.status_code == 201
+    assert call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1,
+                                                           "unit_price_usd": "5", "customer_id": ctx.other.id}).status_code == 403
+    hidden = call(ctx, "post", "/sales", json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5",
+                                               "customer_id": ctx.other.id}).json()
+    assert call(ctx, "patch", f"/sales/{hidden['id']}", user=ctx.staff, json={"quantity": 9}).status_code == 403
+    assert [s["id"] for s in call(ctx, "get", "/sales", user=ctx.staff).json()] == [ok.json()["id"]]
+    assert len(call(ctx, "get", "/sales").json()) == 2
+    assert call(ctx, "post", "/assignments", user=ctx.staff, json={"ad_account_id": "act_555", "customer_id": ctx.other.id}).status_code == 403
+    mine = call(ctx, "post", "/assignments", user=ctx.staff, json={"ad_account_id": "act_555", "customer_id": ctx.mine.id, "via_fb_uid": "100001"})
+    assert mine.status_code == 201 and mine.json()["ad_account_id"] == "555"
+    assert call(ctx, "post", "/assignments", json={"ad_account_id": "777", "customer_id": ctx.other.id}).status_code == 201
+    assert [a["ad_account_id"] for a in call(ctx, "get", "/assignments", user=ctx.staff).json()] == ["555"]
+
+
+def test_assignment_shows_smit_status_and_flags_mismatch(ctx):
+    profile = ViaProfile(uid="900", profile_name="p", profile_dir="/tmp/p900", user_agent="ua", encrypted_credentials="x")
+    ctx.db.add(profile)
+    ctx.db.flush()
+    ctx.db.add(SyncedAdAccount(via_profile_id=profile.id, act_id="act_123456", name="TK", status_dot="DIE"))
+    ctx.db.commit()
+    call(ctx, "post", "/assignments", json={"ad_account_id": "123456", "status": "LIVE", "buyer_name": "Lẻ"})
+    call(ctx, "post", "/assignments", json={"ad_account_id": "act_999999", "status": "LIVE"})
+    rows = {r["ad_account_id"]: r for r in call(ctx, "get", "/assignments").json()}
+    assert (rows["123456"]["crm_live_status"], rows["123456"]["status_mismatch"]) == ("DIE", True)
+    assert (rows["999999"]["crm_live_status"], rows["999999"]["status_mismatch"]) == (None, False)
+
+
+# ---------------------------------------------------------------- báo cáo Decimal
+def seed_report(ctx):
+    """Số liệu tab BÁO CÁO thật của Sheet `Nguyên Liệu` (tháng 11): vốn 10.5tr, nhập 10.326tr, bán $511 (đã thu $497, nợ $14)."""
+    db = ctx.db
+    nov = date(2026, 11, 15)
+    db.add_all([
+        MaterialPurchase(purchase_date=nov, month_key="2026-11", item_category="VIA XMDT", unit_price_vnd=Decimal(120000), quantity=86, total_vnd=Decimal(10320000)),
+        MaterialPurchase(purchase_date=nov, month_key="2026-11", item_category="NAP TIỀN ĐT", unit_price_vnd=Decimal(6000), quantity=1, total_vnd=Decimal(6000)),
+        MaterialFundEntry(entry_date=nov, month_key="2026-11", amount_vnd=Decimal(10500000), status="DONE"),
+        MaterialFundEntry(entry_date=nov, month_key="2026-11", amount_vnd=Decimal(5000000), status="PENDING"),
+    ])
+    db.commit()
+    assert sale(ctx, sale_date="2026-11-15", buyer_name="Tommy", quantity=71, unit_price_usd="7", payment_status="PAID").status_code == 201
+    assert sale(ctx, sale_date="2026-11-25", buyer_name="nika", quantity=2, unit_price_usd="7").status_code == 201
+
+
+def test_report_matches_real_bao_cao_sheet_with_decimal(ctx):
+    seed_report(ctx)
+    rep = call(ctx, "get", "/report", params={"month": "2026-11", "exchange_rate": "26000"}).json()
+    assert (rep["total_fund_usd"], rep["total_fund_vnd"]) == ("403.85", "10500000")  # chỉ DONE; vốn chờ về hiện riêng
+    assert rep["pending_fund_vnd"] == "5000000"
+    assert (rep["total_purchase_usd"], rep["total_purchase_vnd"]) == ("397.15", "10326000")
+    assert (rep["total_revenue_usd"], rep["total_revenue_vnd"]) == ("511.00", "13286000")
+    assert (rep["paid_revenue_usd"], rep["paid_revenue_vnd"]) == ("497.00", "12922000")
+    assert (rep["unpaid_debt_usd"], rep["unpaid_debt_vnd"]) == ("14.00", "364000")
+    assert (rep["expected_profit_usd"], rep["expected_profit_vnd"]) == ("113.85", "2960000")
+    assert (rep["realized_profit_usd"], rep["realized_profit_vnd"]) == ("99.85", "2596000")
+    assert (rep["fund_balance_usd"], rep["fund_balance_vnd"]) == ("503.69", "13096000")
+    assert round(Decimal(rep["profit_margin_pct"]), 1) == Decimal("28.7") and round(Decimal(rep["collection_rate_pct"]), 1) == Decimal("97.3")
+    assert rep["sales_by_item"] == {"VIA": {"quantity": 73, "total_usd": "511.00"}}
+    assert [(d["label"], d["kind"], d["debt_usd"]) for d in rep["debts"]] == [("nika", "RETAIL", "14.00")]
+
+
+def test_report_rate_default_override_empty_and_all_months(ctx):
+    empty = call(ctx, "get", "/report", params={"month": "2026-11"}).json()
+    assert empty["profit_margin_pct"] is None and empty["exchange_rate"] == "26000" and empty["total_revenue_usd"] == "0.00"  # chia 0 an toàn
+    seed_report(ctx)
+    assert call(ctx, "put", "/settings/rate", json={"rate": "25000", "month": "2026-11"}).status_code == 200
+    assert call(ctx, "get", "/report", params={"month": "2026-11"}).json()["exchange_rate"] == "25000"
+    assert call(ctx, "get", "/report", params={"month": "ALL"}).json()["exchange_rate"] == "26000"
+    assert call(ctx, "get", "/report", params={"month": "2026-11", "exchange_rate": "30000"}).json()["total_purchase_usd"] == "344.20"
+    assert call(ctx, "get", "/report", params={"month": "2026-13"}).status_code == 422
+    assert call(ctx, "get", "/report", params={"exchange_rate": "0"}).status_code == 422
+    assert call(ctx, "put", "/settings/rate", json={"rate": "-1"}).status_code == 422
+
+
+def test_purchase_and_fund_crud_decimal_and_filters(ctx):
+    res = call(ctx, "post", "/purchases", json={"purchase_date": "2026-12-02", "item_category": " MỒI ", "unit_price_vnd": "12345.5", "quantity": 3})
+    assert res.status_code == 201 and res.json()["total_vnd"] == "37037" and res.json()["item_category"] == "MỒI"  # ROUND_HALF_UP 37036.5
+    pid = res.json()["id"]
+    assert call(ctx, "patch", f"/purchases/{pid}", json={"quantity": 2, "payment_status": "UNPAID"}).json()["total_vnd"] == "24691"
+    assert len(call(ctx, "get", "/purchases", params={"month": "2026-12", "payment_status": "UNPAID"}).json()) == 1
+    assert call(ctx, "post", "/purchases", json={"purchase_date": "2026-12-02", "item_category": "x", "unit_price_vnd": "1", "quantity": 0}).status_code == 422
+    fid = call(ctx, "post", "/fund-entries", json={"entry_date": "2026-12-04", "amount_vnd": "5000000"}).json()["id"]
+    assert call(ctx, "patch", f"/fund-entries/{fid}", json={"status": "PENDING"}).json()["status"] == "PENDING"
+    assert call(ctx, "delete", f"/fund-entries/{fid}").status_code == 200 and call(ctx, "delete", f"/purchases/{pid}").status_code == 200
+
+
+# ---------------------------------------------------------------- import Google Sheet (cấu trúc thật, bí mật là giá trị giả)
+VIA_TAB = [["stt", "job bán", "TÌNH TRẠNG", "ID", "MK", "2FA", "HOTMAIL", "PASS", "MAIL BACKUP", "cookie", "token"],
+           ["1", "", "DIE", "61578045576039", "pw-0", "", "h0@hotmail.com", "hp0", "", "", ""],
+           ["2", "Tommy", "LIVE", "61578326279333", "pw-1", "TWOFA1", "v1@hotmail.com", "hotmailpw1", "bk1@x.com", "ck1", "EAAG1"],
+           ["3", "Tommy", "LIVE", "61578326279333", "dup", "", "", "", "", "", ""],
+           ["4", "", "", "", "", "", "", "", "", "", ""]]
+TKQC_TAB = [["NGÀY CẤP", "ID VIA", "ID TKQC", "Tên TK", "JOB", "TÌNH TRẠNG"],
+            ["20/11", "61577378745245", "1092620667199200", "HT38(+7) LOCK 5 20/11", "Lock", "DIE", "v"],
+            ["20/11", "61577354955263", "2073831243551982", "HT38(+7) LOCK 4 20/11", "Lock", "DIE"],
+            ["21/11", "61577929643928", "act_1154885933762660", "HT38(+7) LOCK 3", "Hunter", "LIVE"],
+            ["21/11", "61577929643928", "chua-co-id", "lỗi", "Hunter", "LIVE"]]
+BAN_HEADER = ["NGÀY", "TKQC\n10$", "VIA\n5$", "PAGE\n5$", "THÀNH TIỀN", "Tommy", "TÌNH TRẠNG", "TỔNG", "Chưa TT", "NGÀY NHẬP", "LOẠI HÀNG",
+              "ĐƠN GIÁ", "SỐ LƯỢNG", "THÀNH TIỀN", "TÌNH TRẠNG", "TỔNG", "", "NGÂN SÁCH", "", "", "TỔNG"]
+BAN_T12 = [BAN_HEADER,
+           ["05/12", "2", "", "", "$20,00", "goblin", "CHƯA TT", "$449,00", "$329", "02/12", "VIA XMDT", "120.000 đ", "25", "3.000.000 đ", "DONE",
+            "8.779.000 đ", "2.895.000 đ", "NGÀY", "SỐ TIỀN", "TÌNH TRẠNG", "8.773.000 đ", "-6.000 đ"],
+           ["06/12", "4", "", "", "$40,00", "pedri", "CHƯA TT", "", "", "02/12", "VIA XMDT", "90.000 đ", "1", "90.000 đ", "DONE", "", "", "02/12", "90.000 đ", "DONE"],
+           ["06/12", "2", "", "", "$20,00", "NIN NIN", "DONE", "", "", "05/12", "MỒI", "57.000 đ", "2", "114.000 đ", "DONE", "", "", "", "174.000 đ", "DONE"],
+           ["12/12", "", "3", "", "$15,00", "Tommy", "CHƯA TT", "", "", "12/12", "TKQC", "30.000 đ", "10", "300.000 đ", "DONE", "", "", "12/12", "300.000 đ", "DONE"],
+           ["16/12", "2", "", "", "$14,00", "Zed", "CHƯA TT", "", "", "", "", "", "", "0 đ", "", "", "", "16/12", "300.000 đ", "DONE"],
+           ["", "", "", "", "$0,00", "", "", "", "", "", "", "", "", "0 đ"],
+           ["", "", "", "", "$0,00", "", "", "", "", "", "", "", "", "0 đ"]]
+BAN_T9 = [["lung tung"], ["a", "b"]]
+
+
+class FakeSheet:
+    HIDDEN = {"BÁN T11"}
+
+    def __init__(self, tabs):
+        self.tabs = tabs
+
+    def list_sheets(self):
+        return [{"title": t, "hidden": t in self.HIDDEN} for t in self.tabs] + [{"title": "BÁO CÁO", "hidden": False}]
+
+    def read_grid(self, title):
+        assert title not in self.HIDDEN, "tab ẩn không được đọc"
+        return {"title": title, "rows": self.tabs[title]}
+
+
+TABS = lambda: {"INFO VIA": VIA_TAB, "BÁN T12": BAN_T12, "INFO TKQC": TKQC_TAB, "BÁN T11": [["x"]], "BÁN T9": BAN_T9}
+
+
+@pytest.fixture
+def sheet(monkeypatch):
+    fake = FakeSheet(TABS())
+    monkeypatch.setattr(importer, "build_connector", lambda sid: fake)
+    return fake
+
+
+def test_parser_reads_real_layout_three_blocks_and_row_level_prices():
+    parsed = importer.parse_workbook(FakeSheet(TABS()), 2026)
+    tabs = {t["title"]: t for t in parsed["tabs"]}
+    assert tabs["BÁN T11"]["status"] == "HIDDEN" and "ẩn" in tabs["BÁN T11"]["message"]  # không đọc tab ẩn
+    assert tabs["BÁN T9"]["status"] == "UNRECOGNIZED" and tabs["BÁO CÁO"]["status"] == "IGNORED"
+    # khối BÁN HÀNG: khách = cột ngay sau THÀNH TIỀN (tiêu đề cột là "Tommy"); đơn giá lấy từ tiêu đề `TKQC\n10$`, `VIA\n5$`
+    assert [(s["buyer_name"], s["item_type"], s["quantity"], s["unit_price_usd"], s["payment_status"]) for s in parsed["sales"]] == [
+        ("goblin", "TKQC", 2, Decimal("10"), "UNPAID"), ("pedri", "TKQC", 4, Decimal("10"), "UNPAID"), ("NIN NIN", "TKQC", 2, Decimal("10"), "PAID"),
+        ("Tommy", "VIA", 3, Decimal("5"), "UNPAID"),
+        ("Zed", "TKQC", 2, Decimal("7"), "UNPAID")]  # THÀNH TIỀN $14 / 2 = $7: giá thực của dòng khác tiêu đề
+    assert parsed["sales"][0]["sale_date"] == date(2026, 12, 5) and tabs["BÁN T12"]["price_overrides"] == 1
+    # khối NHẬP HÀNG: "120.000 đ" -> 120000; dòng trống/`0 đ` bị bỏ qua im lặng
+    assert [(p["purchase_date"], p["item_category"], p["unit_price_vnd"], p["quantity"]) for p in parsed["purchases"]] == [
+        (date(2026, 12, 2), "VIA XMDT", Decimal(120000), 25), (date(2026, 12, 2), "VIA XMDT", Decimal(90000), 1),
+        (date(2026, 12, 5), "MỒI", Decimal(57000), 2), (date(2026, 12, 12), "TKQC", Decimal(30000), 10)]
+    # khối NGÂN SÁCH: tiêu đề NGÀY | SỐ TIỀN | TÌNH TRẠNG nằm ngay trong dòng dữ liệu đầu; dòng không ngày bị báo bỏ qua
+    assert [(f["entry_date"], f["amount_vnd"], f["status"]) for f in parsed["funds"]] == [
+        (date(2026, 12, 2), Decimal(90000), "DONE"), (date(2026, 12, 12), Decimal(300000), "DONE"), (date(2026, 12, 16), Decimal(300000), "DONE")]
+    assert tabs["BÁN T12"]["skipped_rows"] == 1 and "ngân sách" in tabs["BÁN T12"]["skipped_samples"][0]["reason"]
+    assert tabs["BÁN T12"]["blocks"] == {"sales": 5, "purchases": 4, "funds": 3}
+    # INFO VIA: PASS là mật khẩu hotmail, MK là mật khẩu Facebook
+    assert [v["fb_uid"] for v in parsed["vias"]] == ["61578045576039", "61578326279333"] and tabs["INFO VIA"]["skipped_rows"] == 2
+    via = parsed["vias"][1]
+    assert (via["fb_password"], via["email_password"], via["email"], via["backup_email"], via["customer_name"]) == ("pw-1", "hotmailpw1", "v1@hotmail.com", "bk1@x.com", "Tommy")
+    # INFO TKQC: cột cờ `v` không có tiêu đề; `act_` được bỏ; ID rác bị bỏ qua
+    assert [a["ad_account_id"] for a in parsed["assignments"]] == ["1092620667199200", "2073831243551982", "1154885933762660"] and tabs["INFO TKQC"]["skipped_rows"] == 1
+    assert (parsed["assignments"][0]["flag_note"], parsed["assignments"][1]["flag_note"], parsed["assignments"][0]["assigned_date"]) == ("v", None, date(2026, 11, 20))
+    assert parsed["assignments"][0]["customer_name"] == "Lock" and parsed["assignments"][0]["status"] == "DIE"
+
+
+def test_import_preview_suggests_mapping_and_confirm_is_idempotent(ctx, sheet):
+    tommy = Customer(name="tommy")
+    ctx.db.add(tommy)
+    ctx.db.commit()
+    prev = call(ctx, "post", "/import/preview", json={"default_year": 2026})
+    assert prev.status_code == 200, prev.text
+    data = prev.json()
+    assert data["spreadsheet_id"] == importer.DEFAULT_SPREADSHEET_ID
+    assert data["totals"] == {"vias": 2, "assignments": 3, "sales": 5, "purchases": 4, "funds": 3}
+    suggestion = {b["name"]: b["suggestion"] for b in data["buyers"]}
+    assert suggestion["Tommy"] == {"action": "CRM", "customer_id": tommy.id, "customer_name": "tommy"}  # khớp tên không phân biệt hoa/thường
+    assert suggestion["goblin"] == {"action": "RETAIL"}
+    assert ctx.db.scalars(select(MaterialSale)).all() == [] and ctx.db.scalars(select(MaterialVia)).all() == []  # preview không ghi
+    customers = ctx.db.scalar(select(func.count()).select_from(Customer))
+    unmapped = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": [{"name": "goblin", "action": "RETAIL"}]})
+    assert unmapped.status_code == 422 and "chưa được map" in unmapped.json()["detail"]
+    assert ctx.db.scalars(select(MaterialSale)).all() == []
+    mappings = [{"name": s["name"], "action": s["suggestion"]["action"], "customer_id": s["suggestion"].get("customer_id")} for s in data["buyers"]]
+    mappings = [{**m, "action": "IGNORE"} if m["name"] == "goblin" else m for m in mappings]
+    first = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings})
+    assert first.status_code == 200, first.text
+    stats = first.json()["stats"]
+    assert stats["vias"]["created"] == 2 and stats["assignments"]["created"] == 3 and stats["sales"] == {"created": 4, "unchanged": 0, "ignored": 1}
+    assert stats["purchases"]["created"] == 4 and stats["funds"]["created"] == 3
+    count = lambda m: ctx.db.scalar(select(func.count()).select_from(m))
+    sizes = lambda: tuple(count(m) for m in (MaterialSale, MaterialVia, MaterialAdAccountAssignment, MaterialPurchase, MaterialFundEntry))
+    assert sizes() == (4, 2, 3, 4, 3)
+    second = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
+    assert sizes() == (4, 2, 3, 4, 3)  # chạy lại không nhân đôi
+    assert second["vias"] == {"created": 0, "updated": 0, "unchanged": 2} and second["sales"]["created"] == 0 and second["purchases"]["created"] == 0 and second["funds"]["created"] == 0
+    assert count(Customer) == customers  # khách lẻ vào material_buyers, KHÔNG vào customers
+    assert sorted(b.name for b in ctx.db.scalars(select(MaterialBuyer))) == ["Hunter", "Lock", "NIN NIN", "Zed", "pedri"]
+    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61578326279333"))
+    assert via.customer_id == tommy.id and via.status == "LIVE" and "pw-1" not in (via.fb_password_enc or "") and via.email == "v1@hotmail.com"
+    assert svc.decrypt_secret(via.fb_password_enc) == "pw-1" and svc.decrypt_secret(via.email_password_enc) == "hotmailpw1" and svc.decrypt_secret(via.token_enc) == "EAAG1"
+    assert ctx.db.scalar(select(MaterialVia.status).where(MaterialVia.fb_uid == "61578045576039")) == "DIE"
+    lock5 = ctx.db.scalar(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == "1092620667199200"))
+    assert lock5.flag_note == "v" and lock5.status == "DIE" and lock5.buyer_id is not None and lock5.customer_id is None
+    zed = ctx.db.scalar(select(MaterialSale).join(MaterialBuyer, MaterialSale.buyer_id == MaterialBuyer.id).where(MaterialBuyer.name == "Zed"))
+    assert (zed.unit_price_usd, zed.total_usd, zed.month_key) == (Decimal("7"), Decimal("14"), "2026-12")
+    report = call(ctx, "get", "/report", params={"month": "2026-12"}).json()
+    assert report["total_revenue_usd"] == "89.00" and report["paid_revenue_usd"] == "20.00" and report["unpaid_debt_usd"] == "69.00"  # goblin bị bỏ qua
+    assert report["total_purchase_vnd"] == "3504000" and report["total_fund_vnd"] == "690000"
+    assert "pw-1" not in str([a.detail for a in ctx.db.scalars(select(AuditLog))])
+
+
+def test_import_updates_changed_via_secret_and_reports_sheet_errors(ctx, sheet, monkeypatch):
+    names = ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")
+    mappings = [{"name": n, "action": "RETAIL"} for n in names]
+    call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings})
+    VIA_TAB[2][4] = "pw-1-changed"
+    try:
+        stats = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
+    finally:
+        VIA_TAB[2][4] = "pw-1"
+    assert stats["vias"]["updated"] == 1
+    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61578326279333"))
+    ctx.db.refresh(via)
+    assert svc.decrypt_secret(via.fb_password_enc) == "pw-1-changed"
+    from app.connectors.sheets import SheetsAPIError
+    def boom(sid):
+        raise SheetsAPIError("quota", status_code=429)
+    monkeypatch.setattr(importer, "build_connector", boom)
+    assert call(ctx, "post", "/import/preview", json={}).status_code == 502
+    assert call(ctx, "post", "/import/preview", json={"spreadsheet_url": "not a url"}).status_code == 422
+
+
+def test_import_confirm_rolls_back_on_failure(ctx, sheet, monkeypatch):
+    mappings = [{"name": n, "action": "RETAIL"} for n in ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")]
+    def explode(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(importer.svc, "sale_total", explode)
+    with pytest.raises(RuntimeError):
+        call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings})
+    assert ctx.db.scalars(select(MaterialSale)).all() == [] and ctx.db.scalars(select(MaterialVia)).all() == []
+
+
+# ---------------------------------------------------------------- guard toàn cục (default-deny)
+def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx):
+    from fastapi import HTTPException, Request
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.security import authorize_staff_route
+
+    def guard(user, path, method="GET"):
+        req = Request({"type": "http", "method": method, "path": path, "headers": [], "query_string": b"",
+                       "client": ("203.0.113.9", 1), "server": ("x", 80), "scheme": "https"})
+        cred = HTTPAuthorizationCredentials(scheme="Bearer", credentials=create_access_token(user.id, token_version=user.token_version))
+        return authorize_staff_route(req, cred, ctx.db)
+
+    for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
+                         ("GET", "/buyers"), ("POST", "/buyers"), ("PATCH", "/buyers/2"), ("GET", "/vias")]:
+        assert guard(ctx.staff, f"/api/v1/materials{path}", method) is None, (method, path)
+    for method, path in [("GET", "/report"), ("GET", "/purchases"), ("GET", "/fund-entries"), ("DELETE", "/sales/3"), ("POST", "/vias"),
+                         ("POST", "/vias/3/reveal"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
+        with pytest.raises(HTTPException) as exc:
+            guard(ctx.staff, f"/api/v1/materials{path}", method)
+        assert exc.value.status_code == 403, (method, path)
+    ctx.staff.permissions = ["can_send_telegram"]
+    with pytest.raises(HTTPException):
+        guard(ctx.staff, "/api/v1/materials/sales")
+    assert guard(ctx.admin, "/api/v1/materials/report") is None
