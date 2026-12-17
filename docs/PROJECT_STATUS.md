@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-17 — Tỉ giá USDT ở Tab 6 + tự ghi Sheet khách xem (D-112)
+
+- Backend: migration `e1d2e3f4a5b6` (7 cột nullable trên `topup_submissions`), `telegram_bill_ai.convert_usdt_to_vnd` (Decimal), service mới `app/services/customer_sheet_bill_sync.py` (client REST Google, tìm tab tháng, tìm tiêu đề, dòng trống đầu tiên, giữ công thức), endpoint `retry-sheet`, danh sách bill trả thêm tỉ giá/VNĐ/trạng thái Sheet. Head Alembic: `e1d2e3f4a5b6`.
+- Frontend: `lib/group-bill.mjs` (BigInt: `convertUsdtToVnd`, `previewUsdtVnd`, `rateReminder`, `sheetBadge`), `app/telegram/group-bill-panel.tsx` (ô tỉ giá, xem trước, bill đã duyệt + `Ghi lại Sheet`).
+- Đã kiểm: xem mục kết quả test trong PR; Google Sheets chỉ được GIẢ LẬP trong test, CHƯA ghi vào Sheet thật nào.
+- Để chạy thật: đặt `APP_ENV=production`, `ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED=true` (chỉ bằng env), và chia sẻ từng Sheet khách xem cho email Service Account với quyền Người chỉnh sửa (Editor). Tab phải có tiêu đề `USDT` · VNĐ · `Tỉ giá` liền nhau trong 10 dòng đầu.
+- NEEDS_CONFIRMATION: (1) bill USD chưa có quy tắc ghi Sheet (đang SKIPPED); (2) cột VNĐ `NS NHẬN` với bill VND ghi vào K theo mô tả của VXNQR, chưa đối chiếu Sheet thật; (3) tỉ giá nhập tay mỗi bill, chưa có tỉ giá mặc định.
+
 ## Cập nhật 2026-12-16 — Extension SMIT đọc DOM thật V6 (D-111)
 
 - `extensions/smit-crm-bridge/` v1.1.1: parser lưới `div` trong `.ads-check-container` theo `adaccount_table_config`, chuẩn hóa ô theo dữ liệu thật (xem D-111); bản chép Docker `apps/api/app/static/smit-crm-bridge/` đã cập nhật bằng `build-bundle.mjs`.

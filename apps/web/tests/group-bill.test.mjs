@@ -52,3 +52,45 @@ test("orderCustomers xếp khách cùng Team lên đầu", () => {
   assert.deepEqual(rest.map((c) => c.id), [4, 2]);
   assert.deepEqual(orderCustomers(all, undefined).inScope, []);
 });
+
+import { convertUsdtToVnd, formatVi, formatVnd, previewUsdtVnd, rateReminder, sheetBadge } from "../lib/group-bill.mjs";
+
+test("USDT × tỉ giá dùng BigInt, không lỗi float, làm tròn half-up", () => {
+  assert.equal(convertUsdtToVnd("400", "26200"), "10480000");
+  assert.equal(convertUsdtToVnd("0.1", "26199.5"), "2620"); // 2619.95 -> 2620
+  assert.equal(convertUsdtToVnd("0.3", "3"), "1"); // 0.9 -> 1, float cho 0.8999…
+  assert.equal(convertUsdtToVnd("1.5", "1"), "2"); // half-up
+  assert.equal(convertUsdtToVnd("1.4", "1"), "1");
+  assert.equal(convertUsdtToVnd("12345678.123456", "26200.5"), "323462939674"); // số lớn vẫn chính xác
+  assert.equal(convertUsdtToVnd("400", ""), null);
+  assert.equal(convertUsdtToVnd("400", "0"), null);
+  assert.equal(convertUsdtToVnd("abc", "26200"), null);
+});
+
+test("định dạng VNĐ và dòng xem trước", () => {
+  assert.equal(formatVi("10480000"), "10.480.000");
+  assert.equal(formatVi("26200.5"), "26.200,5");
+  assert.equal(formatVnd("1500000"), "1.500.000 đ");
+  assert.equal(previewUsdtVnd("400", "26200"), "400 USDT × 26.200 = 10.480.000 đ");
+  assert.equal(previewUsdtVnd("400", ""), null);
+});
+
+test("buildApproveBody gửi exchange_rate chỉ cho USDT", () => {
+  const usdt = buildApproveBody({ customerId: 1, amount: "400", currency: "USDT", exchangeRate: " 26200 " });
+  assert.equal(usdt.body.exchange_rate, "26200");
+  assert.equal(buildApproveBody({ customerId: 1, amount: "400", currency: "USDT", exchangeRate: "" }).body.exchange_rate, undefined);
+  assert.equal(buildApproveBody({ customerId: 1, amount: "400", currency: "VND", exchangeRate: "26200" }).body.exchange_rate, undefined);
+  assert.match(buildApproveBody({ customerId: 1, amount: "400", currency: "USDT", exchangeRate: "26,200" }).error, /Tỉ giá/);
+});
+
+test("nhắc tỉ giá và huy hiệu ghi Sheet", () => {
+  assert.match(rateReminder("USDT", ""), /Chưa nhập tỉ giá/);
+  assert.match(rateReminder("USDT", "26.2"), /quá thấp/);
+  assert.equal(rateReminder("USDT", "26200"), "");
+  assert.equal(rateReminder("VND", ""), "");
+  assert.deepEqual(sheetBadge({ status: "APPROVED", sheet_sync_status: "SYNCED", sheet_tab_name: "T12/2026", sheet_row: 5 }),
+    { tone: "ok", label: "Đã ghi Sheet (Tab T12/2026 · Dòng 5)", canRetry: false });
+  const failed = sheetBadge({ status: "APPROVED", sheet_sync_status: "FAILED", sheet_sync_error: "Cần quyền Editor" });
+  assert.deepEqual(failed, { tone: "error", label: "Cần quyền Editor", canRetry: true });
+  assert.equal(sheetBadge({ status: "PENDING" }), null);
+});

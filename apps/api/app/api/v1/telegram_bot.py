@@ -29,6 +29,7 @@ from app.models.customer import Customer
 from app.models.staff import StaffUser
 
 _tg_optional_bearer = HTTPBearer(auto_error=False)
+from app.models.finance import AuditLog
 from app.models.telegram import AutomationRule, TelegramActivityLog, TelegramBotConfig, TelegramGroup, TelegramMessage, TopupSubmission
 from app.services.app_settings import (
     AppSettingsError,
@@ -55,7 +56,7 @@ from app.services.daily_customer_report import (
 from app.services.telegram_bot import TelegramBotAgent, get_configured_telegram_connector
 from app.services.telegram_menu import staff_menu_targets
 from app.services import telegram_customer_messages as customer_messages
-from app.services import telegram_bill_ai as bill_ai, topup_reconciliation
+from app.services import customer_sheet_bill_sync as sheet_bill_sync, telegram_bill_ai as bill_ai, topup_reconciliation
 from app.services.telegram_group_history import queued_bill_scan_ids
 from app.services import telegram_group_admin as group_admin
 from app.services import telegram_group_watch as group_watch
@@ -989,6 +990,12 @@ class TopupReviewRequest(BaseModel):
     currency: Optional[Literal["VND", "USD", "USDT"]] = None
     confirm_duplicate: bool = False
     reason: Optional[str] = Field(None, max_length=300)
+    # D-112: tỉ giá VNĐ/USDT cho bill USDT (Decimal > 0); bỏ qua với VND/USD.
+    exchange_rate: Optional[Decimal] = Field(None, gt=0)
+
+
+class TopupSheetRetryRequest(BaseModel):
+    exchange_rate: Optional[Decimal] = Field(None, gt=0)
 
 
 @router.get("/topup-submissions", dependencies=[Depends(require_telegram_admin)])
@@ -1053,6 +1060,13 @@ def list_topup_submissions(
             "ai_summary": r.ai_summary,
             "duplicate_warning": r.duplicate_warning,
             "ledger_transaction_id": r.ledger_transaction_id,
+            "exchange_rate": str(r.exchange_rate) if r.exchange_rate is not None else None,
+            "converted_vnd_amount": str(r.converted_vnd_amount) if r.converted_vnd_amount is not None else None,
+            "sheet_sync_status": r.sheet_sync_status,
+            "sheet_tab_name": r.sheet_tab_name,
+            "sheet_row": r.sheet_row,
+            "sheet_synced_at": r.sheet_synced_at.isoformat() if r.sheet_synced_at else None,
+            "sheet_sync_error": r.sheet_sync_error,
             "has_image": bool(r.telegram_file_id),
             "group_title": group_titles.get(r.group_chat_id) if r.group_chat_id else None,
             "suggested_customer_id": r.suggested_customer_id,
@@ -1078,12 +1092,14 @@ def review_topup_submission_endpoint(
             if body.approve:
                 res = bill_ai.approve_submission(
                     db, submission_id, actor="web_admin", customer_id=body.customer_id, amount=body.amount,
-                    currency=body.currency, confirm_duplicate=body.confirm_duplicate)
+                    currency=body.currency, confirm_duplicate=body.confirm_duplicate, exchange_rate=body.exchange_rate)
             else:
                 res = bill_ai.reject_submission(db, submission_id, actor="web_admin", reason=body.reason)
         except bill_ai.BillError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
-        db.commit()
+        db.commit()  # D-112: chốt duyệt + sổ cái TRƯỚC khi gọi Google; lỗi Sheet không làm mất trạng thái duyệt.
+        if body.approve:
+            res = {**res, **_sheet_sync_result(db, submission_id, actor="web_admin")}
         return res
     res = TelegramBotAgent.review_topup_submission(
         db,
@@ -1096,6 +1112,37 @@ def review_topup_submission_endpoint(
         raise HTTPException(status_code=400, detail=res.get("message") or "Không xử lý được phiếu bill")
     db.commit()
     return res
+
+
+def _sheet_sync_result(db: Session, submission_id: int, *, actor: str) -> dict[str, Any]:
+    sub = db.get(TopupSubmission, submission_id)
+    result = sheet_bill_sync.sync_bill_to_customer_sheet(db, sub, actor=actor)
+    db.commit()
+    return {"sheet_sync": {"status": result["status"], "message": result["message"],
+                           "tab": sub.sheet_tab_name, "row": sub.sheet_row}}
+
+
+@router.post("/topup-submissions/{submission_id}/retry-sheet", dependencies=[Depends(require_telegram_admin)])
+def retry_topup_sheet_sync(
+    submission_id: int,
+    body: Optional[TopupSheetRetryRequest] = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Ghi lại dòng lên Sheet khách xem cho bill AI đã duyệt (FAILED/SKIPPED). Đã SYNCED thì không ghi thêm."""
+    sub = db.get(TopupSubmission, submission_id)
+    if sub is None or sub.source != "AI_GROUP":
+        raise HTTPException(status_code=404, detail="Không tìm thấy bill AI.")
+    if sub.status != "APPROVED":
+        raise HTTPException(status_code=409, detail="Chỉ ghi Sheet cho bill đã duyệt.")
+    if body and body.exchange_rate is not None and sub.currency == "USDT" and sub.sheet_sync_status != "SYNCED":
+        try:
+            sub.exchange_rate, sub.converted_vnd_amount = bill_ai.convert_usdt_to_vnd(sub.amount, body.exchange_rate)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        db.add(AuditLog(actor="web_admin", action="TOPUP_BILL_RATE_SET", entity_type="topup_submission", entity_id=str(sub.id),
+                        detail={"exchange_rate": str(sub.exchange_rate), "converted_vnd_amount": str(sub.converted_vnd_amount)}))
+        db.commit()
+    return {"ok": True, **_sheet_sync_result(db, submission_id, actor="web_admin")}
 
 
 @router.get("/topup-submissions/{submission_id}/image", dependencies=[Depends(require_telegram_admin)])

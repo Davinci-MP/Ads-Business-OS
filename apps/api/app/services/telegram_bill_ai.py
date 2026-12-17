@@ -551,9 +551,30 @@ def _pending_ai(db: Session, submission_id: int) -> TopupSubmission:
     return sub
 
 
+def parse_exchange_rate(value: Any) -> Decimal:
+    """Tỉ giá VNĐ/USDT > 0, 6 chữ số thập phân, ROUND_HALF_UP. ValueError tiếng Việt nếu không hợp lệ."""
+    try:
+        rate = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError("Tỉ giá không hợp lệ.") from None
+    if not rate.is_finite() or rate <= 0 or rate >= Decimal("1000000000"):
+        raise ValueError("Tỉ giá phải là số dương hợp lệ.")
+    rate = rate.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    if rate <= 0:
+        raise ValueError("Tỉ giá phải là số dương hợp lệ.")
+    return rate
+
+
+def convert_usdt_to_vnd(usdt_amount: Any, exchange_rate: Any) -> tuple[Decimal, Decimal]:
+    """(tỉ giá đã chuẩn hoá, số VNĐ = USDT × tỉ giá, làm tròn VNĐ nguyên ROUND_HALF_UP)."""
+    rate = parse_exchange_rate(exchange_rate)
+    vnd = (Decimal(str(usdt_amount)) * rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return rate, vnd
+
+
 def approve_submission(
     db: Session, submission_id: int, *, actor: str, customer_id: Optional[int] = None, amount: Any = None,
-    currency: Optional[str] = None, confirm_duplicate: bool = False,
+    currency: Optional[str] = None, confirm_duplicate: bool = False, exchange_rate: Any = None,
 ) -> dict[str, Any]:
     """Admin duyệt bill AI: tạo LedgerTransaction DEPOSIT (idempotent) và thực thi bằng luồng prepaid sẵn có."""
     from app.services import prepaid
@@ -571,6 +592,12 @@ def approve_submission(
         final = quantize_money(raw_amount, cur)
     except ValueError as exc:
         raise BillError(422, str(exc), "amount_invalid") from None
+    rate_pair = None
+    if cur == "USDT" and exchange_rate not in (None, ""):
+        try:
+            rate_pair = convert_usdt_to_vnd(final, exchange_rate)
+        except ValueError as exc:
+            raise BillError(422, str(exc), "exchange_rate_invalid") from None
     if sub.duplicate_warning and not confirm_duplicate:
         raise BillError(409, f"{sub.duplicate_warning} Xác nhận lại (confirm_duplicate) nếu đây là khoản khác.", "duplicate_warning")
     evidence = (f"Bill nhóm Telegram phiếu #{sub.id}; nhóm {sub.group_chat_id}; tin {sub.telegram_message_id}; "
@@ -585,10 +612,14 @@ def approve_submission(
         raise BillError(409, str(exc), "ledger_blocked") from None
     before = {"customer_id": sub.customer_id, "amount": str(sub.amount) if sub.amount is not None else None, "currency": sub.currency}
     sub.customer_id, sub.amount, sub.currency = customer.id, final, cur
+    # D-112: chỉ bill USDT mới lưu tỉ giá; VND đã là VNĐ. Decimal + ROUND_HALF_UP, không float.
+    sub.exchange_rate, sub.converted_vnd_amount = rate_pair or (None, None)
     sub.status, sub.reviewed_by, sub.reviewed_at, sub.ledger_transaction_id = "APPROVED", actor, datetime.now(timezone.utc), tx.id
     after = {"customer_id": customer.id, "amount": str(final), "currency": cur}
     if before != after:
         _audit(db, actor, "TOPUP_BILL_EDITED", sub, {"before": before, "after": after, "ai_amount": str(sub.ai_amount) if sub.ai_amount is not None else None})
+    if sub.exchange_rate is not None:
+        after = {**after, "exchange_rate": str(sub.exchange_rate), "converted_vnd_amount": str(sub.converted_vnd_amount)}
     _audit(db, actor, "TOPUP_BILL_APPROVED", sub, {**after, "ledger_transaction_id": tx.id, "ledger_status": tx.status,
                                                     "duplicate_confirmed": bool(sub.duplicate_warning),
                                                     "suggested_customer_id": sub.suggested_customer_id,
