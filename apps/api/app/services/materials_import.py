@@ -232,9 +232,13 @@ def _parse_vias(rows, title, summary, result, year):
             continue
         seen.add(uid)
         summary["valid_rows"] += 1
+        mail = cell(row, m.get("email"))
+        if mail and "@" not in mail:  # cột email chỉ nhận địa chỉ thật, không bao giờ nhận mật khẩu
+            summary["invalid_email_rows"] = summary.get("invalid_email_rows", 0) + 1
+            mail = ""
         result["vias"].append({
             "fb_uid": uid, "row": offset, "status": status_of(cell(row, m.get("status"))), "customer_name": cell(row, m.get("customer")),
-            "fb_password": cell(row, m.get("fb_password")), "two_fa": cell(row, m.get("two_fa")), "email": cell(row, m.get("email")),
+            "fb_password": cell(row, m.get("fb_password")), "two_fa": cell(row, m.get("two_fa")), "email": mail,
             "email_password": cell(row, m.get("email_password")), "backup_email": cell(row, m.get("backup_email")),
             "cookie": cell(row, m.get("cookie")), "token": cell(row, m.get("token")), "note": cell(row, m.get("note"))})
 
@@ -467,7 +471,7 @@ def confirm(db: Session, spreadsheet: Optional[str], default_year: int, mappings
     def who(name: str) -> tuple[Optional[int], Optional[int], bool]:
         return party.get(svc.name_key(name), (None, None, False)) if name else (None, None, False)
 
-    stats = {"vias": {"created": 0, "updated": 0, "unchanged": 0}, "assignments": {"created": 0, "unchanged": 0},
+    stats = {"vias": {"created": 0, "updated": 0, "unchanged": 0}, "assignments": {"created": 0, "updated": 0, "unchanged": 0},
              "sales": {"created": 0, "unchanged": 0, "ignored": 0}, "purchases": {"created": 0, "unchanged": 0},
              "funds": {"created": 0, "unchanged": 0}}
     for item in parsed["vias"]:
@@ -478,6 +482,8 @@ def confirm(db: Session, spreadsheet: Optional[str], default_year: int, mappings
             via = MaterialVia(fb_uid=item["fb_uid"], status=item["status"])
             db.add(via)
         changed = created
+        if not created and not item["email"] and via.email and "@" not in via.email:
+            via.email, changed = None, True  # sửa bản ghi cũ bị nhận nhầm mật khẩu vào cột email
         for plain in ("email", "backup_email", "note"):
             if item[plain] and getattr(via, plain) != item[plain]:
                 setattr(via, plain, item[plain])
@@ -494,16 +500,40 @@ def confirm(db: Session, spreadsheet: Optional[str], default_year: int, mappings
         stats["vias"]["created" if created else "updated" if changed else "unchanged"] += 1
     db.flush()
     via_ids = {v.fb_uid: v.id for v in db.scalars(select(MaterialVia))}
+    existing: dict[str, list[MaterialAdAccountAssignment]] = {}
+    by_key: dict[str, MaterialAdAccountAssignment] = {}
+    for a in db.scalars(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.source_key.is_not(None))):
+        existing.setdefault(a.ad_account_id, []).append(a)
+        by_key[a.source_key] = a
+    claimed: set[int] = set()
     for item in parsed["assignments"]:
-        if db.scalar(select(MaterialAdAccountAssignment.id).where(MaterialAdAccountAssignment.source_key == item["source_key"])):
-            stats["assignments"]["unchanged"] += 1
-            continue
         cid, bid, _ = who(item["customer_name"])
-        db.add(MaterialAdAccountAssignment(
-            assigned_date=item["assigned_date"], via_fb_uid=item["via_fb_uid"], via_id=via_ids.get(item["via_fb_uid"] or ""),
-            ad_account_id=item["ad_account_id"], account_name=item["account_name"], customer_id=cid, buyer_id=bid,
-            status=item["status"], flag_note=item["flag_note"], source_key=item["source_key"]))
-        stats["assignments"]["created"] += 1
+        row = by_key.get(item["source_key"])
+        if row is None:  # bản ghi cũ bị lệch cột có source_key khác → khớp theo ad_account_id (ưu tiên cùng ngày cấp)
+            free = [a for a in existing.get(item["ad_account_id"], []) if a.id not in claimed]
+            row = next((a for a in free if a.assigned_date == item["assigned_date"]), free[0] if free else None)
+        if row is None:
+            db.add(MaterialAdAccountAssignment(
+                assigned_date=item["assigned_date"], via_fb_uid=item["via_fb_uid"], via_id=via_ids.get(item["via_fb_uid"] or ""),
+                ad_account_id=item["ad_account_id"], account_name=item["account_name"], customer_id=cid, buyer_id=bid,
+                status=item["status"], flag_note=item["flag_note"], source_key=item["source_key"]))
+            stats["assignments"]["created"] += 1
+            continue
+        claimed.add(row.id)
+        changed = False
+        wanted = {"assigned_date": item["assigned_date"], "via_fb_uid": item["via_fb_uid"], "via_id": via_ids.get(item["via_fb_uid"] or ""),
+                  "account_name": item["account_name"], "flag_note": item["flag_note"]}
+        for attr, value in wanted.items():
+            if value is not None and getattr(row, attr) != value:
+                setattr(row, attr, value)
+                changed = True
+        if (cid or bid) and (row.customer_id, row.buyer_id) != (cid, bid):
+            row.customer_id, row.buyer_id, changed = cid, bid, True
+        if row.status != item["status"]:
+            row.status, changed = item["status"], True
+        if row.source_key != item["source_key"] and item["source_key"] not in by_key:
+            row.source_key, changed = item["source_key"], True
+        stats["assignments"]["updated" if changed else "unchanged"] += 1
     for item in parsed["sales"]:
         cid, bid, ignored = who(item["buyer_name"])
         if ignored:

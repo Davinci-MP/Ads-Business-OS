@@ -18,3 +18,10 @@ export function buildSaleBody(input: {
 }): { error: string; body?: undefined } | { body: SaleBody; error?: undefined };
 export function currentMonthKey(now?: Date): string;
 export function formatVi(value: unknown): string;
+export const PAGE_SIZES: number[];
+export type Page<T> = { rows: T[]; page: number; pages: number; total: number; from: number; to: number };
+export function paginate<T>(rows: T[], page: number, size: number): Page<T>;
+export function pageLabel(p: { from: number; to: number; total: number }): string;
+export type BadgeTone = "ok" | "bad" | "warn" | "crm" | "retail" | "muted";
+export function badgeTone(value: unknown): BadgeTone;
+export function sumDecimals(values: unknown[]): string;

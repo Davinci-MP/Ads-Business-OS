@@ -391,6 +391,36 @@ def test_import_updates_changed_via_secret_and_reports_sheet_errors(ctx, sheet, 
     assert call(ctx, "post", "/import/preview", json={"spreadsheet_url": "not a url"}).status_code == 422
 
 
+def test_import_repairs_misaligned_rows_by_fb_uid_and_ad_account_id(ctx, sheet):
+    """Bản ghi cũ bị lệch cột (email = mật khẩu, thiếu khách / ID VIA / tên TK) được cập nhật tại chỗ, không tạo trùng."""
+    bad_via = MaterialVia(fb_uid="61578326279333", status="LIVE", email="hotmailpw1")
+    bad_acc = MaterialAdAccountAssignment(assigned_date=date(2026, 11, 20), ad_account_id="1092620667199200", status="LIVE", source_key="legacy-key")
+    ctx.db.add_all([bad_via, bad_acc])
+    ctx.db.commit()
+    mappings = [{"name": n, "action": "RETAIL"} for n in ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")]
+    stats = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
+    assert stats["vias"] == {"created": 1, "updated": 1, "unchanged": 0}
+    assert stats["assignments"] == {"created": 2, "updated": 1, "unchanged": 0}
+    ctx.db.expire_all()
+    vias = ctx.db.scalars(select(MaterialVia).where(MaterialVia.fb_uid == "61578326279333")).all()
+    assert len(vias) == 1 and vias[0].email == "v1@hotmail.com" and "@" in vias[0].email and vias[0].buyer_id is not None
+    accs = ctx.db.scalars(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == "1092620667199200")).all()
+    assert len(accs) == 1 and (accs[0].via_fb_uid, accs[0].account_name) == ("61577378745245", "HT38(+7) LOCK 5 20/11")
+    assert accs[0].buyer_id is not None and accs[0].flag_note == "v" and accs[0].status == "DIE" and accs[0].source_key != "legacy-key"
+    again = call(ctx, "post", "/import/confirm", json={"default_year": 2026, "mappings": mappings}).json()["stats"]
+    assert again["assignments"] == {"created": 0, "updated": 0, "unchanged": 3} and again["vias"]["updated"] == 0
+
+
+def test_via_email_column_never_takes_a_password(ctx, sheet):
+    VIA_TAB[2][6] = "not-an-email"
+    try:
+        parsed = importer.parse_workbook(FakeSheet(TABS()), 2026)
+    finally:
+        VIA_TAB[2][6] = "v1@hotmail.com"
+    via = [v for v in parsed["vias"] if v["fb_uid"] == "61578326279333"][0]
+    assert via["email"] == "" and via["customer_name"] == "Tommy" and via["email_password"] == "hotmailpw1"
+
+
 def test_import_confirm_rolls_back_on_failure(ctx, sheet, monkeypatch):
     mappings = [{"name": n, "action": "RETAIL"} for n in ("Tommy", "goblin", "pedri", "NIN NIN", "Zed", "Lock", "Hunter")]
     def explode(*a, **k):
