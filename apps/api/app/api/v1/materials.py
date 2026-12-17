@@ -1,7 +1,8 @@
 """D-113: API Kho & bán nguyên liệu. OWNER/ADMIN toàn quyền; Staff chỉ bán hàng + VIA/TKQC trong phạm vi khách được giao."""
 from __future__ import annotations
 
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 from typing import Any, Callable, Literal, Optional
@@ -9,12 +10,13 @@ from typing import Any, Callable, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_staff, is_admin_staff, require_owner, resolve_staff_scope
+from app.core.security import get_current_staff, has_permission, is_admin_staff, require_owner
 from app.db import get_db
 from app.models.customer import Customer
+from app.models.finance import AuditLog
 from app.models.materials import (
     MaterialAdAccountAssignment, MaterialBuyer, MaterialFundEntry, MaterialPurchase, MaterialSale, MaterialVia,
 )
@@ -39,15 +41,25 @@ class _MaterialsRoute(APIRoute):
 
 
 router = APIRouter(prefix="/materials", tags=["materials"], route_class=_MaterialsRoute)
-Staff = Depends(get_current_staff)
-Admin = Depends(require_owner)
+
+
+def require_materials_manager(current: StaffUser = Depends(get_current_staff)) -> StaffUser:
+    """D-117: OWNER/ADMIN hoặc Staff được Admin bật can_manage_materials dùng toàn bộ nghiệp vụ /materials."""
+    if not has_permission(current, "can_manage_materials"):
+        raise HTTPException(403, "Bạn chưa được cấp quyền dùng Kho & Bán nguyên liệu.")
+    return current
+
+
+Staff = Depends(require_materials_manager)  # tên giữ lại cho gọn: người dùng nghiệp vụ /materials
+Admin = Depends(require_materials_manager)  # trước đây admin-only; nay cả Staff có quyền (trừ AdminOnly bên dưới)
+AdminOnly = Depends(require_owner)  # chỉ OWNER/ADMIN: staff-access và audit-logs
 Kind = Literal["ALL", "CRM", "RETAIL"]
 
 
-# ------------------------------------------------------------------ phạm vi Staff
+# ------------------------------------------------------------------ phạm vi (D-117)
 def _scope_ids(db: Session, user: StaffUser) -> Optional[set[int]]:
-    scope = resolve_staff_scope(db, user)
-    return None if scope["is_admin"] else set(scope["customer_ids"] or [])
+    """Người dùng /materials thấy toàn bộ kho/đơn/công nợ của module: không giới hạn theo khách CRM được giao (None = không lọc)."""
+    return None
 
 
 def _scoped(stmt, model, ids: Optional[set[int]]):
@@ -261,17 +273,24 @@ def patch_via(via_id: int, body: ViaPatch, db: Session = Depends(get_db), user: 
     if via is None:
         raise HTTPException(404, "Không tìm thấy VIA.")
     data = body.model_dump(exclude_unset=True)
+    changes: dict[str, Any] = {}
     for field in ("status", "email", "backup_email", "note"):
         if field in data:
+            if getattr(via, field) != data[field]:
+                changes[field] = {"before": getattr(via, field), "after": data[field]}
             setattr(via, field, data[field])
+    before_party = (via.customer_id, via.buyer_id)
     if body.clear_party:
         via.customer_id = via.buyer_id = None
     elif {"customer_id", "buyer_id", "buyer_name"} & set(data):
         via.customer_id, via.buyer_id = svc.resolve_party(db, customer_id=body.customer_id, buyer_id=body.buyer_id,
                                                           buyer_name=body.buyer_name, required=False)
     svc.apply_via_secrets(via, data)
-    # AuditLog chỉ ghi tên trường đã đổi, KHÔNG ghi giá trị bí mật.
-    svc.audit(db, user.username, "MATERIAL_VIA_UPDATED", "material_via", via.id, {"fields": sorted(k for k in data if k != "clear_party")})
+    if before_party != (via.customer_id, via.buyer_id):
+        changes["party"] = {"before": {"customer_id": before_party[0], "buyer_id": before_party[1]}, "after": {"customer_id": via.customer_id, "buyer_id": via.buyer_id}}
+    # AuditLog chỉ ghi tên trường đã đổi + trước/sau của trường KHÔNG nhạy cảm; KHÔNG ghi giá trị bí mật.
+    svc.audit(db, user.username, "MATERIAL_VIA_UPDATED", "material_via", via.id, {
+        "fb_uid": via.fb_uid, "fields": sorted(k for k in data if k != "clear_party"), "changes": changes})
     db.commit()
     return svc.serialize_via(via, svc.buyer_labels(db, [via]))
 
@@ -354,7 +373,7 @@ def export_vias(body: ExportBody, db: Session = Depends(get_db), user: StaffUser
 
 
 @router.get("/staff-access")
-def list_staff_access(db: Session = Depends(get_db), user: StaffUser = Admin) -> list[dict[str, Any]]:
+def list_staff_access(db: Session = Depends(get_db), user: StaffUser = AdminOnly) -> list[dict[str, Any]]:
     """Danh sách Staff (không phải OWNER/ADMIN) kèm cờ can_manage_materials."""
     rows = db.scalars(select(StaffUser).where(StaffUser.is_active.is_(True)).order_by(StaffUser.username)).all()
     return [{"id": u.id, "username": u.username, "full_name": u.full_name, "role": u.role,
@@ -366,7 +385,7 @@ class StaffAccessBody(BaseModel):
 
 
 @router.put("/staff-access/{user_id}")
-def set_staff_access(user_id: int, body: StaffAccessBody, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
+def set_staff_access(user_id: int, body: StaffAccessBody, db: Session = Depends(get_db), user: StaffUser = AdminOnly) -> dict[str, Any]:
     target = db.get(StaffUser, user_id)
     if target is None:
         raise HTTPException(404, "Không tìm thấy nhân viên.")
@@ -474,8 +493,13 @@ def patch_assignment(row_id: int, body: AssignmentPatch, db: Session = Depends(g
     row = _owned(db, MaterialAdAccountAssignment, row_id, ids)
     data = body.model_dump(exclude_unset=True)
     _check_party_scope(body.customer_id, ids)
+    changes: dict[str, Any] = {}
     for field in ("assigned_date", "account_name", "status", "flag_note"):
         if field in data:
+            old = getattr(row, field)
+            if old != data[field]:
+                changes[field] = {"before": old.isoformat() if isinstance(old, date) else old,
+                                  "after": data[field].isoformat() if isinstance(data[field], date) else data[field]}
             setattr(row, field, data[field])
     if "via_fb_uid" in data:
         uid = (data["via_fb_uid"] or "").strip() or None
@@ -484,7 +508,7 @@ def patch_assignment(row_id: int, body: AssignmentPatch, db: Session = Depends(g
     if {"customer_id", "buyer_id", "buyer_name"} & set(data):
         row.customer_id, row.buyer_id = svc.resolve_party(db, customer_id=body.customer_id, buyer_id=body.buyer_id,
                                                           buyer_name=body.buyer_name, required=False)
-    svc.audit(db, user.username, "MATERIAL_ASSIGNMENT_UPDATED", "material_assignment", row.id, {"fields": sorted(data)})
+    svc.audit(db, user.username, "MATERIAL_ASSIGNMENT_UPDATED", "material_assignment", row.id, {"ad_account_id": row.ad_account_id, "fields": sorted(data), "changes": changes})
     db.commit()
     return _assignments_out(db, [row])[0]
 
@@ -784,7 +808,10 @@ def _wrap_sheet_errors(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 @router.post("/import/preview")
 def import_preview(body: ImportPreviewBody, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
-    return _wrap_sheet_errors(lambda: importer.preview(db, body.spreadsheet_url or body.spreadsheet_id, _year(body)))
+    result = _wrap_sheet_errors(lambda: importer.preview(db, body.spreadsheet_url or body.spreadsheet_id, _year(body)))
+    svc.audit(db, user.username, "MATERIAL_IMPORT_PREVIEWED", "material_import", result.get("spreadsheet_id", ""), {"totals": result.get("totals")})
+    db.commit()
+    return result
 
 
 @router.post("/import/confirm")
@@ -797,3 +824,52 @@ def import_confirm(body: ImportConfirmBody, db: Session = Depends(get_db), user:
         raise
     db.commit()
     return result
+
+
+# ------------------------------------------------------------------ Nhật ký hoạt động (chỉ OWNER/ADMIN, chỉ đọc)
+SENSITIVE_KEYS = {"fb_password", "two_fa", "email_password", "cookie", "token", "password", "secret", "access_token", "fb_dtsg"}
+
+
+def _redact(value: Any) -> Any:
+    """Phòng thủ: dù log đã không chứa bí mật, vẫn che mọi khóa nhạy cảm trước khi trả ra."""
+    if isinstance(value, dict):
+        return {k: ("***" if str(k).lower() in SENSITIVE_KEYS else _redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
+def _vn_day_start(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh")).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+@router.get("/audit-logs")
+def list_audit_logs(actor: Optional[str] = None, action: Optional[str] = None, from_date: Optional[date] = None, to_date: Optional[date] = None,
+                    q: Optional[str] = Query(None, max_length=100), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=50),
+                    db: Session = Depends(get_db), user: StaffUser = AdminOnly) -> dict[str, Any]:
+    """Chỉ log của module /materials (action bắt đầu bằng MATERIAL_). Chỉ đọc: không có endpoint sửa/xoá nhật ký."""
+    base = select(AuditLog).where(AuditLog.action.like("MATERIAL\\_%", escape="\\"))
+    stmt = base
+    if actor:
+        stmt = stmt.where(AuditLog.actor == actor)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
+    if from_date:
+        stmt = stmt.where(AuditLog.created_at >= _vn_day_start(from_date))
+    if to_date:
+        stmt = stmt.where(AuditLog.created_at < _vn_day_start(to_date) + timedelta(days=1))
+    if q and q.strip():
+        needle = q.strip().lower()
+        like = f"%{needle}%"
+        escaped = f"%{json.dumps(needle)[1:-1]}%"  # JSON lưu dạng \\uXXXX cho ký tự có dấu
+        detail = func.lower(cast(AuditLog.detail, Text))
+        stmt = stmt.where(or_(func.lower(AuditLog.actor).like(like), func.lower(AuditLog.action).like(like),
+                              func.lower(AuditLog.entity_id).like(like), detail.like(like), detail.like(escaped)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(AuditLog.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    actors = [a for a in db.scalars(select(AuditLog.actor).where(AuditLog.id.in_(select(base.with_only_columns(AuditLog.id).subquery().c.id))).distinct().order_by(AuditLog.actor))]
+    actions = [a for a in db.scalars(select(AuditLog.action).where(AuditLog.action.like("MATERIAL\\_%", escape="\\")).distinct().order_by(AuditLog.action))]
+    return {"items": [{"id": r.id, "created_at": (r.created_at.replace(tzinfo=ZoneInfo("UTC")) if r.created_at.tzinfo is None else r.created_at).isoformat(),
+                       "actor": r.actor, "action": r.action, "entity_type": r.entity_type, "entity_id": r.entity_id,
+                       "detail": _redact(r.detail)} for r in rows],
+            "total": total, "page": page, "page_size": page_size, "actors": actors, "actions": actions}

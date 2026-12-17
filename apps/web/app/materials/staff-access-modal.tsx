@@ -19,7 +19,7 @@ export default function StaffAccessModal({ onClose }: { onClose: () => void }) {
     } catch (e) { setMsg({ text: errText(e), error: true }); }
   };
   return <FormModal title="Phân quyền nhân viên — Kho & Bán nguyên liệu" onClose={onClose}>
-    <p className="text-slate-500">Nhân viên được bật có thể bán hàng, xem VIA, check live, xuất hàng và tải file .txt VIA (trong phạm vi khách được giao). Báo cáo, giá nhập, vốn quỹ, import vẫn chỉ dành cho OWNER/ADMIN.</p>
+    <p className="text-slate-500">Nhân viên được bật dùng đầy đủ 5 tab Kho & Bán nguyên liệu (báo cáo, bán hàng, kho VIA gồm xem bí mật/import/xuất file, cấp phát TKQC, nhập hàng, vốn quỹ, import Google Sheet) và thấy toàn bộ dữ liệu của module. Chỉ OWNER/ADMIN xem Nhật ký và đổi phân quyền.</p>
     <Notice {...msg} />
     <ul className="divide-y divide-slate-100">
       {rows.map((r) => <li key={r.id} className="flex items-center justify-between py-2">

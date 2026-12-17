@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — Staff toàn quyền `/materials` + tab Nhật ký admin-only (D-117)
+
+- Backend: dependency `require_materials_manager` (OWNER/ADMIN hoặc `can_manage_materials`) thay cho các guard admin-only/staff-scope; `_scope_ids` trả `None` (không lọc theo khách được giao). Guard toàn cục `authorize_staff_route` cho phép mọi route `/materials` trừ `staff-access` và `audit-logs`. `GET /materials/audit-logs` (admin-only, chỉ đọc, filter actor/action/from/to/q, `page_size` ≤ 50, che khóa nhạy cảm). AuditLog bổ sung: `MATERIAL_IMPORT_PREVIEWED`, trước/sau cho sửa VIA/TKQC/tỷ giá.
+- Frontend: Staff có quyền thấy 5 tab và các nút Import/Reveal/Xoá; tab `6. Nhật ký` và nút `Phân quyền nhân viên` chỉ admin. Test `pytest` (full workflow Staff + mọi action có AuditLog không bí mật; 403 cho staff-access/audit-logs; 403 toàn bộ cho tài khoản không có cờ), `node --test`, Playwright (API giả): Staff 5 tab/không nút phân quyền, Admin 6 tab.
+- **Rủi ro cần VXNQR biết (NEEDS_CONFIRMATION):** Staff có cờ nay xem được báo cáo tài chính/vốn quỹ, bí mật VIA dạng rõ và dữ liệu mọi khách trong `/materials`, bỏ qua phạm vi Team/Customer — trái mặc định ở AGENTS.md nên đã ghi D-117 như ngoại lệ riêng; chỉ bật cho người tin cậy. Xoá đơn/nhập hàng/vốn quỹ vẫn là xoá dòng nhưng giữ snapshot trong AuditLog (xung đột quy tắc "không xoá dữ liệu lịch sử" đã nêu từ D-113). Nhật ký cũ (trước D-117) không có trước/sau cho một số thao tác.
+
 ## Cập nhật 2026-12-18 — Màu dropdown, xuất file .txt VIA, phân quyền Staff cho `/materials` (D-116)
 
 - Màu `<select>`: nguyên nhân là rule `select{background:var(--surface)}` trong `admin.css` (không thuộc layer) thắng class Tailwind → dùng inline style; Playwright xác nhận computed style: Đã thanh toán/LIVE `rgb(220,252,231)`/chữ `rgb(22,101,52)`, Chưa thanh toán `rgb(254,226,226)`/chữ `rgb(153,27,27)` (DIE dùng cùng style đỏ, mock chỉ có dòng LIVE).
