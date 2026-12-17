@@ -25,3 +25,13 @@ export function pageLabel(p: { from: number; to: number; total: number }): strin
 export type BadgeTone = "ok" | "bad" | "warn" | "crm" | "retail" | "muted";
 export function badgeTone(value: unknown): BadgeTone;
 export function sumDecimals(values: unknown[]): string;
+export const PAYMENT_OPTIONS: Array<[string, string]>;
+export function sellPreview(count: number, unitPrice: unknown): string | null;
+export function buildSellBody(input: {
+  viaIds: unknown[]; saleDate: string; party: { mode: "CRM"; customerId: unknown } | { mode: "RETAIL"; buyerId?: unknown; buyerName?: string };
+  unitPrice: unknown; paymentStatus: string; note?: string;
+}): { error: string; body?: undefined } | {
+  body: { via_ids: number[]; sale_date: string; unit_price_usd: string; payment_status: "PAID" | "UNPAID"; note?: string; customer_id?: number; buyer_id?: number; buyer_name?: string };
+  error?: undefined;
+};
+export function countViaLines(text: unknown): number;

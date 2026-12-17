@@ -317,3 +317,149 @@ def crm_status_map(db: Session, ad_account_ids: Iterable[str]) -> dict[str, str]
     wanted = ids | {f"act_{i}" for i in ids}
     rows = db.execute(select(SyncedAdAccount.act_id, SyncedAdAccount.status_dot).where(SyncedAdAccount.act_id.in_(wanted)))
     return {normalize_act_id(act): status for act, status in rows}
+
+
+# ------------------------------------------------------------------ Import dàn VIA (`|`) — tái dùng parser của /vias
+MAX_IMPORT_LINES = 500
+UID_RE = re.compile(r"^\d{5,20}$")
+MAX_CHECK_BATCH = 100
+CHECK_WORKERS = 5
+CHECK_TIMEOUT = 6.0
+CHECK_TRANSPORT: Any = None  # test có thể gán httpx.MockTransport; production để None
+
+
+def parse_via_import_text(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Dán nhiều dòng `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN` (số cột linh hoạt).
+    Dùng lại `parse_via_string_line` của /vias để nhận diện cookie/token/mail/2FA ở vị trí bất kỳ."""
+    from app.services.via_manager import parse_via_string_line  # import trễ: module /vias nặng
+
+    lines = (text or "").splitlines()
+    if len([ln for ln in lines if ln.strip()]) > MAX_IMPORT_LINES:
+        raise MaterialsError(f"Tối đa {MAX_IMPORT_LINES} dòng mỗi lần import.")
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for number, raw in enumerate(lines, start=1):
+        if not raw.strip() or raw.strip().startswith(("#", "//")):
+            continue
+        parsed = parse_via_string_line(raw)
+        if parsed is None:
+            errors.append({"line": number, "reason": "Dòng cần ít nhất UID|MK."})
+            continue
+        uid = re.sub(r"\s", "", parsed["uid"])
+        if not UID_RE.fullmatch(uid):
+            errors.append({"line": number, "reason": "UID phải là dãy số (5–20 chữ số)."})
+            continue
+        if uid in seen:
+            errors.append({"line": number, "reason": f"UID {uid} bị trùng trong nội dung dán."})
+            continue
+        seen.add(uid)
+        email, backup = parsed["email"], parsed["backup_email"]
+        rows.append({
+            "line": number, "fb_uid": uid, "fb_password": parsed["password"], "two_fa": parsed["two_fa_secret"],
+            "email": email if "@" in email else "", "email_password": parsed["email_password"],
+            "backup_email": backup if "@" in backup else "", "cookie": parsed["cookie"], "token": parsed["access_token"] or "",
+        })
+    return rows, errors
+
+
+def import_via_text(db: Session, text: str, *, actor: str) -> dict[str, Any]:
+    """Upsert theo fb_uid; trường bí mật mã hóa Fernet; ô trống không ghi đè dữ liệu cũ. Không ghi giá trị bí mật vào log."""
+    rows, errors = parse_via_import_text(text)
+    stats = {"created": 0, "updated": 0, "unchanged": 0}
+    for item in rows:
+        via = db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == item["fb_uid"]))
+        created = via is None
+        if created:
+            via = MaterialVia(fb_uid=item["fb_uid"], status="LIVE")
+            db.add(via)
+        changed = created
+        for plain in ("email", "backup_email"):
+            if item[plain] and getattr(via, plain) != item[plain]:
+                setattr(via, plain, item[plain])
+                changed = True
+        for api_name, column in SECRET_FIELDS.items():
+            value = item[api_name]
+            if value and (created or decrypt_secret(getattr(via, column)) != value):
+                setattr(via, column, encrypt_secret(value))
+                changed = True
+        stats["created" if created else "updated" if changed else "unchanged"] += 1
+    db.flush()
+    audit(db, actor, "MATERIAL_VIA_TEXT_IMPORTED", "material_via", "bulk", {"stats": stats, "errors": len(errors), "lines": len(rows) + len(errors)})
+    return {**stats, "errors": errors}
+
+
+# ------------------------------------------------------------------ Check Live UID (công khai, KHÔNG gửi cookie/token/mật khẩu)
+def classify_uid_picture(uid: str, transport: Any = None) -> str:
+    """LIVE / DIE / UNKNOWN từ ảnh đại diện công khai của UID. Lỗi mạng/timeout/5xx/429 → UNKNOWN (không bao giờ đoán DIE)."""
+    import httpx
+
+    kwargs: dict[str, Any] = {"timeout": CHECK_TIMEOUT, "headers": {"User-Agent": "Mozilla/5.0 (compatible; AdsOS-UIDCheck)"}}
+    transport = transport if transport is not None else CHECK_TRANSPORT
+    if transport is not None:
+        kwargs["transport"] = transport
+    try:
+        with httpx.Client(**kwargs) as client:
+            resp = client.get(f"https://graph.facebook.com/{uid}/picture?type=normal", follow_redirects=False)
+    except httpx.HTTPError:
+        return "UNKNOWN"
+    code = resp.status_code
+    if code in (301, 302, 303, 307, 308):
+        loc = resp.headers.get("location", "").lower()
+        if "silhouette" in loc or "static.xx.fbcdn.net" in loc:
+            return "DIE"
+        if "scontent" in loc or "fbcdn.net" in loc:
+            return "LIVE"
+        return "UNKNOWN"
+    if code == 200:
+        return "LIVE" if "image" in resp.headers.get("content-type", "").lower() else "UNKNOWN"
+    if code in (400, 404):
+        return "DIE"
+    return "UNKNOWN"
+
+
+def check_live(db: Session, vias: list[MaterialVia], *, actor: str, transport: Any = None) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not vias:
+        raise MaterialsError("Chưa chọn VIA nào để check.")
+    if len(vias) > MAX_CHECK_BATCH:
+        raise MaterialsError(f"Mỗi lượt check tối đa {MAX_CHECK_BATCH} VIA.")
+    with ThreadPoolExecutor(max_workers=CHECK_WORKERS) as pool:
+        verdicts = list(pool.map(lambda v: classify_uid_picture(v.fb_uid, transport), vias))
+    stats = {"checked": len(vias), "live": 0, "die": 0, "unknown": 0}
+    results = []
+    for via, verdict in zip(vias, verdicts):
+        if verdict in ("LIVE", "DIE"):
+            stats[verdict.lower()] += 1
+            via.status = verdict
+        else:
+            stats["unknown"] += 1  # giữ nguyên trạng thái cũ
+        results.append({"id": via.id, "fb_uid": via.fb_uid, "result": verdict, "status": via.status})
+    audit(db, actor, "MATERIAL_VIA_CHECK_LIVE", "material_via", "bulk", {"stats": stats})
+    return {**stats, "results": results}
+
+
+# ------------------------------------------------------------------ Xuất hàng: gán khách cho các VIA + 1 đơn bán
+def sell_vias(db: Session, vias: list[MaterialVia], *, sale_date: date, customer_id: Optional[int], buyer_id: Optional[int],
+              buyer_name: Optional[str], unit_price_usd: Any, payment_status: str, note: Optional[str], actor: str) -> MaterialSale:
+    """Một transaction (caller commit): gán khách, tạo 1 đơn VIA = len(vias) × đơn giá (Decimal), ghi AuditLog."""
+    if not vias:
+        raise MaterialsError("Chưa chọn VIA nào để xuất.")
+    cid, bid = resolve_party(db, customer_id=customer_id, buyer_id=buyer_id, buyer_name=buyer_name)
+    price = positive(unit_price_usd, "Đơn giá", places=4)
+    uids = [v.fb_uid for v in vias]
+    text = f"Xuất {len(uids)} VIA: {', '.join(uids)}"
+    if note and note.strip():
+        text = f"{note.strip()} | {text}"
+    sale = MaterialSale(
+        sale_date=sale_date, month_key=month_key(sale_date), customer_id=cid, buyer_id=bid, item_type="VIA", quantity=len(vias),
+        unit_price_usd=price, total_usd=sale_total(len(vias), price), payment_status=payment_status, note=text, created_by=actor)
+    db.add(sale)
+    for via in vias:
+        via.customer_id, via.buyer_id = cid, bid
+    db.flush()
+    audit(db, actor, "MATERIAL_VIA_SOLD", "material_sale", sale.id, {
+        "via_ids": [v.id for v in vias], "fb_uids": uids, "customer_id": cid, "buyer_id": bid, "quantity": len(vias),
+        "unit_price_usd": plain(price), "total_usd": plain(sale.total_usd), "payment_status": payment_status})
+    return sale

@@ -13,7 +13,7 @@ type Report = Record<string, string | null> & {
 // [nhãn, khóa USD, khóa VNĐ, class nền/viền, class chữ số]
 const KPI: Array<[string, string, string, string, string]> = [
   ["Doanh thu", "total_revenue_usd", "total_revenue_vnd", "border-slate-300 bg-white", "text-slate-900"],
-  ["Còn nợ (CHƯA TT)", "unpaid_debt_usd", "unpaid_debt_vnd", "border-rose-300 bg-rose-50", "text-rose-700"],
+  ["Chưa thanh toán", "unpaid_debt_usd", "unpaid_debt_vnd", "border-rose-300 bg-rose-50", "text-rose-700"],
   ["Lãi dự kiến", "expected_profit_usd", "expected_profit_vnd", "border-emerald-300 bg-emerald-50", "text-emerald-700"],
   ["Vốn còn lại", "fund_balance_usd", "fund_balance_vnd", "border-blue-300 bg-blue-50", "text-blue-700"],
 ];

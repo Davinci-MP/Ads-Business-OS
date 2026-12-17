@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal } from "../lib/materials.mjs";
+import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
 
 test("định dạng USD và VNĐ kiểu Việt Nam", () => {
   assert.equal(formatUsd("403.85"), "$403,85");
@@ -55,8 +55,10 @@ test("buildSaleBody chỉ gửi một loại khách", () => {
 });
 
 test("nhãn thanh toán và tháng hiện tại theo giờ Việt Nam", () => {
-  assert.equal(paymentLabel("PAID"), "DONE");
-  assert.equal(paymentLabel("UNPAID"), "CHƯA TT");
+  assert.equal(paymentLabel("PAID"), "Đã thanh toán");
+  assert.equal(paymentLabel("UNPAID"), "Chưa thanh toán");
+  assert.deepEqual(PAYMENT_OPTIONS.map(([, label]) => label), ["Đã thanh toán", "Chưa thanh toán"]);
+  assert.deepEqual(["Đã thanh toán", "Chưa thanh toán"].map(badgeTone), ["ok", "bad"]);
   assert.equal(currentMonthKey(new Date("2026-12-31T20:00:00Z")), "2027-01"); // đã sang 01/01 ở Việt Nam
 });
 
@@ -96,4 +98,29 @@ test("sumDecimals cộng chính xác bằng BigInt", () => {
   assert.equal(sumDecimals(["-5", "2"]), "-3");
   assert.equal(sumDecimals([]), "0");
   assert.equal(sumDecimals(["x", null, "3"]), "3");
+});
+
+test("sellPreview nhân đơn giá với số VIA bằng BigInt", () => {
+  assert.equal(sellPreview(3, "6.3333"), "3 VIA × $6,3333 = $18,9999");
+  assert.equal(sellPreview(25, "0.1"), "25 VIA × $0,10 = $2,50");
+  assert.equal(sellPreview(2, "abc"), null);
+  assert.equal(sellPreview(0, "5"), null);
+});
+
+test("buildSellBody gửi đúng 1 loại khách và khử trùng via_ids", () => {
+  const base = { viaIds: [3, "3", 4], saleDate: "2026-12-10", unitPrice: "5", paymentStatus: "PAID", note: " gói A " };
+  assert.deepEqual(buildSellBody({ ...base, party: { mode: "CRM", customerId: "7" } }).body,
+    { via_ids: [3, 4], sale_date: "2026-12-10", unit_price_usd: "5", payment_status: "PAID", note: "gói A", customer_id: 7 });
+  assert.deepEqual(buildSellBody({ ...base, note: "", paymentStatus: "x", party: { mode: "RETAIL", buyerName: " Lẻ A " } }).body,
+    { via_ids: [3, 4], sale_date: "2026-12-10", unit_price_usd: "5", payment_status: "UNPAID", buyer_name: "Lẻ A" });
+  assert.equal(buildSellBody({ ...base, party: { mode: "RETAIL", buyerId: "9", buyerName: "x" } }).body.buyer_id, 9);
+  assert.match(buildSellBody({ ...base, viaIds: [], party: { mode: "CRM", customerId: 1 } }).error, /ít nhất 1 VIA/);
+  assert.match(buildSellBody({ ...base, party: { mode: "CRM", customerId: "" } }).error, /khách CRM/);
+  assert.match(buildSellBody({ ...base, party: { mode: "RETAIL" } }).error, /khách lẻ/);
+  assert.match(buildSellBody({ ...base, unitPrice: "0", party: { mode: "CRM", customerId: 1 } }).error, /Đơn giá/);
+});
+
+test("countViaLines bỏ dòng trống và chú thích", () => {
+  assert.equal(countViaLines("a|b\n\n# c\n// d\r\ne|f"), 2);
+  assert.equal(countViaLines(""), 0);
 });

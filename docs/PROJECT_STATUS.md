@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-17 — Import dàn VIA, Check Live, Xuất hàng, dropdown trạng thái `/materials` (D-115)
+
+- Backend: `import-text`, `check-live`, `sell` (xem D-115); test trong `tests/test_materials.py` (biến thể 3/5/8 cột, Fernet, upsert, check-live mock LIVE/DIE/timeout/5xx, sell atomic + Decimal, Staff 403 ngoài phạm vi, guard toàn cục). Frontend: dropdown thanh toán/trạng thái TKQC, tickbox + thanh thao tác Tab 3, modal Import VIA / Xuất hàng, helper `sellPreview/buildSellBody/countViaLines` (BigInt) + test node.
+- CHƯA kiểm: Check Live chạy thật với Facebook (môi trường phát triển chặn graph.facebook.com; chỉ test bằng HTTP giả). Hành vi redirect của Graph có thể đổi; kết quả không chắc → `unknown`, không đánh DIE. NEEDS_CONFIRMATION: (1) VIA đã gán khách khác vẫn được xuất lại và ghi đè khách; (2) danh sách UID được lưu trong ghi chú đơn bán.
+- Việc VXNQR: kiểm tra Check Live trên vài UID thật sau khi deploy.
+
 ## Cập nhật 2026-12-17 — Sửa import thật & gọn UI `/materials` (D-114)
 
 - Backend: `INFO VIA` — email chỉ nhận chuỗi có `@` (đếm `invalid_email_rows`), repair email lệch của VIA cũ, khách từ `job bán`; `INFO TKQC` upsert theo `ad_account_id` (ưu tiên khớp `source_key`, sau đó cùng ngày cấp) cập nhật ID VIA/Tên TK/khách/trạng thái/cờ, không tạo trùng; `stats.assignments.updated` mới. Test: `tests/test_materials.py` (repair VIA + TKQC lệch, email không nhận mật khẩu).

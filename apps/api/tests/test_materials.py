@@ -431,6 +431,146 @@ def test_import_confirm_rolls_back_on_failure(ctx, sheet, monkeypatch):
     assert ctx.db.scalars(select(MaterialSale)).all() == [] and ctx.db.scalars(select(MaterialVia)).all() == []
 
 
+# ---------------------------------------------------------------- Import dàn VIA `|`, Check Live, Xuất hàng
+def make_via(ctx, uid, **kw):
+    via = MaterialVia(fb_uid=uid, status=kw.pop("status", "LIVE"), **kw)
+    ctx.db.add(via)
+    ctx.db.commit()
+    return via
+
+
+def test_import_via_text_variants_encrypts_and_upserts_by_fb_uid(ctx):
+    text = "\n".join([
+        "61500000001|Pw1|JBSWY3DPEHPK3PXP|a1@hotmail.com|MailPw1|bk1@x.com|c_user=61500000001; xs=SECRETXS|EAAGTOKENTOKENTOKEN12345",  # 8 cột
+        "61500000002|Pw2|JBSWY3DPEHPK3PXP",  # UID|MK|2FA
+        "61500000003|Pw3|JBSWY3DPEHPK3PXP|a3@hotmail.com|MailPw3",  # 5 cột
+        "", "# ghi chú", "abc|Pw|2fa", "61500000004", "61500000002|Pw-dup|JBSWY3DPEHPK3PXP",
+        "61500000005|Pw5|JBSWY3DPEHPK3PXP|khong-phai-email|MailPw5"])
+    res = call(ctx, "post", "/vias/import-text", json={"text": text})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert (out["created"], out["updated"], out["unchanged"]) == (4, 0, 0)
+    assert [(e["line"], e["reason"][:12]) for e in out["errors"]] == [(6, "UID phải là "), (7, "Dòng cần ít "), (8, "UID 61500000")]
+    row = lambda uid: ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == uid))
+    v1 = row("61500000001")
+    assert v1.email == "a1@hotmail.com" and v1.backup_email == "bk1@x.com" and v1.status == "LIVE"
+    assert svc.decrypt_secret(v1.fb_password_enc) == "Pw1" and svc.decrypt_secret(v1.token_enc) == "EAAGTOKENTOKENTOKEN12345"
+    assert svc.decrypt_secret(v1.email_password_enc) == "MailPw1" and "SECRETXS" in svc.decrypt_secret(v1.cookie_enc)
+    stored = " ".join(filter(None, [v1.fb_password_enc, v1.two_fa_enc, v1.email_password_enc, v1.cookie_enc, v1.token_enc]))
+    assert "Pw1" not in stored and "SECRETXS" not in stored and "MailPw1" not in stored
+    assert row("61500000005").email is None and "@" in (row("61500000003").email or "")  # email chỉ nhận chuỗi có @
+    assert all(p not in res.text for p in ("Pw1", "MailPw1", "SECRETXS", "EAAGTOKEN"))
+    again = call(ctx, "post", "/vias/import-text", json={"text": "61500000001|Pw1-new\n61500000002|Pw2|JBSWY3DPEHPK3PXP"}).json()
+    assert (again["created"], again["updated"], again["unchanged"]) == (0, 1, 1)  # upsert, không tạo trùng
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialVia)) == 4
+    ctx.db.expire_all()
+    assert svc.decrypt_secret(row("61500000001").fb_password_enc) == "Pw1-new" and row("61500000001").email == "a1@hotmail.com"  # ô trống không xoá
+    audit = " ".join(str(a.detail) for a in ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_TEXT_IMPORTED")))
+    assert "Pw1" not in audit and "MailPw" not in audit
+    assert call(ctx, "post", "/vias/import-text", user=ctx.staff, json={"text": "61500000009|x"}).status_code == 403
+    assert call(ctx, "post", "/vias/import-text", json={"text": "\n".join(f"{61600000000 + i}|p" for i in range(501))}).status_code == 422
+
+
+class _Seen:
+    def __init__(self, handler):
+        self.requests, self.handler = [], handler
+
+    def __call__(self, request):
+        self.requests.append(request)
+        return self.handler(request)
+
+
+def _transport(monkeypatch, handler):
+    import httpx
+    seen = _Seen(handler)
+    monkeypatch.setattr(svc, "CHECK_TRANSPORT", httpx.MockTransport(seen))
+    return seen
+
+
+def test_check_live_updates_only_known_results_and_keeps_status_on_errors(ctx, monkeypatch):
+    import httpx
+    live = make_via(ctx, "7001", status="DIE", cookie_enc=svc.encrypt_secret("c_user=7001"), token_enc=svc.encrypt_secret("EAAGSECRET"), fb_password_enc=svc.encrypt_secret("pw"))
+    die = make_via(ctx, "7002", status="LIVE")
+    timeout = make_via(ctx, "7003", status="LIVE")
+    server = make_via(ctx, "7004", status="DIE")
+
+    def handler(request):
+        uid = request.url.path.split("/")[1]
+        if uid == "7001":
+            return httpx.Response(302, headers={"location": "https://scontent.xx.fbcdn.net/v/abc.jpg"})
+        if uid == "7002":
+            return httpx.Response(302, headers={"location": "https://static.xx.fbcdn.net/rsrc.php/silhouette.png"})
+        if uid == "7003":
+            raise httpx.ConnectTimeout("timeout")
+        return httpx.Response(503)
+
+    seen = _transport(monkeypatch, handler)
+    res = call(ctx, "post", "/vias/check-live", json={"via_ids": [live.id, die.id, timeout.id, server.id]})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert {k: body[k] for k in ("checked", "live", "die", "unknown")} == {"checked": 4, "live": 1, "die": 1, "unknown": 2}
+    ctx.db.expire_all()
+    assert [v.status for v in (live, die, timeout, server)] == ["LIVE", "DIE", "LIVE", "DIE"]  # lỗi mạng/5xx giữ nguyên trạng thái cũ
+    assert {r["fb_uid"]: r["result"] for r in body["results"]} == {"7001": "LIVE", "7002": "DIE", "7003": "UNKNOWN", "7004": "UNKNOWN"}
+    # chỉ gọi URL ảnh công khai theo UID: không cookie/token/mật khẩu/Authorization
+    for req in seen.requests:
+        assert req.url.host == "graph.facebook.com" and req.url.path.endswith("/picture") and not req.url.query.decode().replace("type=normal", "")
+        assert "cookie" not in req.headers and "authorization" not in req.headers and b"SECRET" not in req.content and "EAAG" not in str(req.url)
+    assert call(ctx, "post", "/vias/check-live", json={"via_ids": list(range(1, 102))}).status_code == 422
+    assert call(ctx, "post", "/vias/check-live", json={"via_ids": [999999]}).status_code == 404
+
+
+def test_check_live_staff_scope(ctx, monkeypatch):
+    import httpx
+    _transport(monkeypatch, lambda r: httpx.Response(404))
+    mine = make_via(ctx, "7101", customer_id=ctx.mine.id)
+    other = make_via(ctx, "7102", customer_id=ctx.other.id)
+    assert call(ctx, "post", "/vias/check-live", user=ctx.staff, json={"via_ids": [other.id]}).status_code == 403
+    ok = call(ctx, "post", "/vias/check-live", user=ctx.staff, json={"via_ids": [mine.id]})
+    assert ok.status_code == 200 and ok.json()["die"] == 1
+
+
+def test_sell_vias_assigns_party_and_creates_one_sale_atomically(ctx):
+    a, b, c = make_via(ctx, "8001"), make_via(ctx, "8002"), make_via(ctx, "8003")
+    res = call(ctx, "post", "/vias/sell", json={"via_ids": [a.id, b.id, c.id], "sale_date": "2026-12-10", "buyer_name": "Khách Xuất",
+                                                  "unit_price_usd": "6.3333", "payment_status": "UNPAID", "note": "gói A"})
+    assert res.status_code == 200, res.text
+    sales = ctx.db.scalars(select(MaterialSale)).all()
+    assert len(sales) == 1
+    sale_row = sales[0]
+    assert (sale_row.item_type, sale_row.quantity, sale_row.unit_price_usd, sale_row.total_usd, sale_row.payment_status) == ("VIA", 3, Decimal("6.3333"), Decimal("18.9999"), "UNPAID")
+    assert "8001" in sale_row.note and "8003" in sale_row.note and sale_row.note.startswith("gói A")
+    ctx.db.expire_all()
+    buyer = ctx.db.scalar(select(MaterialBuyer).where(MaterialBuyer.name == "Khách Xuất"))
+    assert all(v.buyer_id == buyer.id and v.customer_id is None for v in (a, b, c))
+    assert sale_row.buyer_id == buyer.id and res.json()["sale"]["total_usd"] == "18.9999"
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialBuyer)) == 1  # không tạo Customer
+    log = ctx.db.scalar(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_SOLD"))
+    assert log.detail["quantity"] == 3 and log.detail["fb_uids"] == ["8001", "8002", "8003"]
+    # lỗi → không gán, không tạo đơn
+    d = make_via(ctx, "8004")
+    bad = call(ctx, "post", "/vias/sell", json={"via_ids": [d.id], "sale_date": "2026-12-10", "unit_price_usd": "5"})  # thiếu khách
+    assert bad.status_code == 422
+    assert call(ctx, "post", "/vias/sell", json={"via_ids": [d.id, 424242], "sale_date": "2026-12-10", "customer_id": ctx.mine.id, "unit_price_usd": "5"}).status_code == 404
+    ctx.db.expire_all()
+    assert d.customer_id is None and d.buyer_id is None and ctx.db.scalar(select(func.count()).select_from(MaterialSale)) == 1
+
+
+def test_sell_vias_staff_scope(ctx):
+    free = make_via(ctx, "8101")
+    theirs = make_via(ctx, "8102", customer_id=ctx.other.id)
+    body = {"sale_date": "2026-12-10", "unit_price_usd": "5"}
+    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [free.id], "customer_id": ctx.other.id}).status_code == 403  # khách ngoài phạm vi
+    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [theirs.id], "customer_id": ctx.mine.id}).status_code == 403  # VIA của khách ngoài phạm vi
+    ok = call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [free.id], "customer_id": ctx.mine.id})
+    assert ok.status_code == 200
+    retail = make_via(ctx, "8103")
+    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [retail.id], "buyer_name": "Lẻ A"}).status_code == 200
+    ctx.db.expire_all()
+    assert free.customer_id == ctx.mine.id and theirs.customer_id == ctx.other.id
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialSale)) == 2
+
+
 # ---------------------------------------------------------------- guard toàn cục (default-deny)
 def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx):
     from fastapi import HTTPException, Request
@@ -444,10 +584,11 @@ def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx
         return authorize_staff_route(req, cred, ctx.db)
 
     for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
-                         ("GET", "/buyers"), ("POST", "/buyers"), ("PATCH", "/buyers/2"), ("GET", "/vias")]:
+                         ("GET", "/buyers"), ("POST", "/buyers"), ("PATCH", "/buyers/2"), ("GET", "/vias"),
+                         ("POST", "/vias/sell"), ("POST", "/vias/check-live")]:
         assert guard(ctx.staff, f"/api/v1/materials{path}", method) is None, (method, path)
     for method, path in [("GET", "/report"), ("GET", "/purchases"), ("GET", "/fund-entries"), ("DELETE", "/sales/3"), ("POST", "/vias"),
-                         ("POST", "/vias/3/reveal"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
+                         ("POST", "/vias/3/reveal"), ("POST", "/vias/import-text"), ("PATCH", "/vias/3"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
         with pytest.raises(HTTPException) as exc:
             guard(ctx.staff, f"/api/v1/materials{path}", method)
         assert exc.value.status_code == 403, (method, path)
