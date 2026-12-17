@@ -36,3 +36,9 @@ export function buildSellBody(input: {
 };
 export function countViaLines(text: unknown): number;
 export function exportFileName(customerName: unknown, saleDate: unknown): string;
+export function visibleTabIds(input: { admin: boolean; manager: boolean }): string[];
+export const AUDIT_ACTION_LABELS: Record<string, string>;
+export function auditActionLabel(action: string): string;
+export function auditTone(action: string): BadgeTone;
+export function auditSummary(item: { action: string; entity_id: string; detail: Record<string, any> | null }): string;
+export function formatVnTime(iso: string): string;

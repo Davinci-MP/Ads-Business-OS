@@ -288,12 +288,9 @@ def authorize_staff_route(
     # Hộp thư Live Chat (D-102): router + service kiểm phạm vi Team/Customer của từng chat_id.
     if (path == "/inbox" or path.startswith("/inbox/")) and has_permission(staff, "can_send_telegram"):
         return
-    # Kho nguyên liệu (D-113): chỉ quyền can_manage_materials; chỉ bán hàng/khách lẻ/VIA-TKQC (VIA luôn che bí mật).
-    # Báo cáo, giá nhập, vốn quỹ, import, reveal, xoá, link-customer KHÔNG nằm trong danh sách này (admin-only).
-    if has_permission(staff, "can_manage_materials") and (
-        (request.method in {"GET", "POST", "PATCH"} and re.fullmatch(r"/materials/(sales|assignments|buyers)(/\d+)?", path))
-        or (request.method == "GET" and path == "/materials/vias")
-        or (request.method == "POST" and path in {"/materials/vias/sell", "/materials/vias/check-live", "/materials/vias/export"})
+    # Kho nguyên liệu (D-117): Staff có can_manage_materials dùng toàn bộ /materials, trừ phân quyền và nhật ký (admin-only).
+    if has_permission(staff, "can_manage_materials") and (path == "/materials" or path.startswith("/materials/")) and not re.match(
+        r"^/materials/(staff-access|audit-logs)(/|$)", path
     ):
         return
     if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):

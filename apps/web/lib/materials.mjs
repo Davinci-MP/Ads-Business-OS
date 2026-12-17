@@ -185,3 +185,86 @@ export function exportFileName(customerName, saleDate) {
   const day = String(saleDate ?? "").replace(/-/g, "");
   return `via-${slug || "KHACH"}${/^\d{8}$/.test(day) ? `-${day}` : ""}.txt`;
 }
+
+/** Tab hiển thị theo quyền: manager (OWNER/ADMIN hoặc Staff có can_manage_materials) thấy 5 tab; chỉ admin thêm tab 6 Nhật ký. */
+export function visibleTabIds({ admin, manager }) {
+  if (!admin && !manager) return [];
+  const ids = ["report", "sales", "vias", "assignments", "stock"];
+  return admin ? [...ids, "audit"] : ids;
+}
+
+export const AUDIT_ACTION_LABELS = {
+  MATERIAL_SALE_CREATED: "Tạo đơn bán",
+  MATERIAL_SALE_UPDATED: "Sửa đơn / Đổi thanh toán",
+  MATERIAL_SALE_DELETED: "Xoá đơn bán",
+  MATERIAL_VIA_SOLD: "Xuất hàng",
+  MATERIAL_VIA_EXPORTED: "Xuất file .txt",
+  MATERIAL_VIA_REVEALED: "Xem bí mật VIA",
+  MATERIAL_VIA_TEXT_IMPORTED: "Import VIA",
+  MATERIAL_VIA_CHECK_LIVE: "Check Live",
+  MATERIAL_VIA_CREATED: "Thêm VIA",
+  MATERIAL_VIA_UPDATED: "Sửa VIA",
+  MATERIAL_IMPORT_PREVIEWED: "Xem trước Import Google Sheet",
+  MATERIAL_IMPORT_CONFIRMED: "Import Google Sheet",
+  MATERIAL_ASSIGNMENT_CREATED: "Ghi cấp phát TKQC",
+  MATERIAL_ASSIGNMENT_UPDATED: "Sửa trạng thái TKQC",
+  MATERIAL_PURCHASE_CREATED: "Thêm nhập hàng",
+  MATERIAL_PURCHASE_UPDATED: "Sửa nhập hàng",
+  MATERIAL_PURCHASE_DELETED: "Xoá nhập hàng",
+  MATERIAL_FUND_CREATED: "Thêm vốn quỹ",
+  MATERIAL_FUND_UPDATED: "Sửa vốn quỹ",
+  MATERIAL_FUND_DELETED: "Xoá vốn quỹ",
+  MATERIAL_BUYER_CREATED: "Thêm khách lẻ",
+  MATERIAL_BUYER_UPDATED: "Sửa khách lẻ",
+  MATERIAL_BUYER_LINKED: "Liên kết khách lẻ → CRM",
+  MATERIAL_RATE_SET: "Đổi tỷ giá",
+  MATERIAL_STAFF_ACCESS_CHANGED: "Phân quyền",
+};
+
+export function auditActionLabel(action) {
+  return AUDIT_ACTION_LABELS[action] ?? String(action ?? "").replace(/^MATERIAL_/, "");
+}
+
+/** Tông badge: xoá = bad, xem bí mật/xuất file = warn, phân quyền = crm, xuất hàng/import = retail, còn lại = muted. */
+export function auditTone(action) {
+  if (/_DELETED$/.test(action)) return "bad";
+  if (action === "MATERIAL_VIA_REVEALED" || action === "MATERIAL_VIA_EXPORTED") return "warn";
+  if (action === "MATERIAL_STAFF_ACCESS_CHANGED") return "crm";
+  if (action === "MATERIAL_VIA_SOLD" || action === "MATERIAL_VIA_TEXT_IMPORTED" || action === "MATERIAL_IMPORT_CONFIRMED") return "retail";
+  return "muted";
+}
+
+/** Tóm tắt tiếng Việt từ detail có cấu trúc (không bao giờ chứa bí mật). */
+export function auditSummary(item) {
+  const d = item?.detail ?? {};
+  const pay = (v) => (v === "PAID" ? "Đã thanh toán" : v === "UNPAID" ? "Chưa thanh toán" : String(v ?? "—"));
+  const usd = (v) => "\u0024" + String(v ?? "?");
+  switch (item?.action) {
+    case "MATERIAL_SALE_CREATED": return `${d.quantity ?? "?"} × ${d.item_type ?? "?"} · ${usd(d.total_usd)} · ${pay(d.payment_status)}`;
+    case "MATERIAL_SALE_UPDATED":
+      if (d.before && d.after && d.before.payment_status !== d.after.payment_status) return `Đơn #${item.entity_id}: ${pay(d.before.payment_status)} → ${pay(d.after.payment_status)}`;
+      return `Sửa đơn #${item.entity_id}`;
+    case "MATERIAL_SALE_DELETED": return `Xoá đơn #${item.entity_id} (${d.quantity ?? "?"} × ${d.item_type ?? "?"}, ${usd(d.total_usd)})`;
+    case "MATERIAL_VIA_SOLD": return `Xuất ${d.quantity ?? "?"} VIA · ${usd(d.total_usd)} · ${pay(d.payment_status)}`;
+    case "MATERIAL_VIA_EXPORTED": return `Xuất file .txt ${d.count ?? "?"} VIA`;
+    case "MATERIAL_VIA_REVEALED": return `Xem bí mật VIA ${d.fb_uid ?? item.entity_id}`;
+    case "MATERIAL_VIA_TEXT_IMPORTED": return `Import VIA: ${d.stats?.created ?? 0} mới, ${d.stats?.updated ?? 0} cập nhật, ${d.errors ?? 0} lỗi`;
+    case "MATERIAL_VIA_CHECK_LIVE": return `Check ${d.stats?.checked ?? "?"} UID: ${d.stats?.live ?? 0} LIVE, ${d.stats?.die ?? 0} DIE, ${d.stats?.unknown ?? 0} không rõ`;
+    case "MATERIAL_ASSIGNMENT_UPDATED": return `TKQC ${d.ad_account_id ?? item.entity_id}: ${d.changes?.status ? `${d.changes.status.before} → ${d.changes.status.after}` : (d.fields ?? []).join(", ")}`;
+    case "MATERIAL_VIA_UPDATED": return `VIA ${d.fb_uid ?? item.entity_id}: ${(d.fields ?? []).join(", ") || "—"}`;
+    case "MATERIAL_RATE_SET": return `Tỷ giá ${d.before ?? "—"} → ${d.after ?? "?"}${d.month ? ` (${d.month})` : ""}`;
+    case "MATERIAL_STAFF_ACCESS_CHANGED": return `${d.username ?? item.entity_id}: ${d.after ? "bật" : "tắt"} quyền Kho & Bán nguyên liệu`;
+    case "MATERIAL_IMPORT_CONFIRMED": return "Xác nhận import dữ liệu từ Google Sheet";
+    case "MATERIAL_IMPORT_PREVIEWED": return "Xem trước import Google Sheet";
+    default: return Object.keys(d).length ? Object.keys(d).slice(0, 4).join(", ") : "—";
+  }
+}
+
+/** ISO UTC → "dd/mm/yyyy HH:mm" theo giờ Việt Nam (UTC+7). */
+export function formatVnTime(iso) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return String(iso ?? "");
+  const d = new Date(t + 7 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}

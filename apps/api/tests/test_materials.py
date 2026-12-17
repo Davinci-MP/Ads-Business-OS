@@ -34,7 +34,8 @@ def ctx(isolated_db, monkeypatch):
     monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
     admin = StaffUser(username="mat-admin", role="ADMIN", password_hash="fixture", is_active=True)
     staff = StaffUser(username="mat-staff", role="STAFF_OPS", password_hash="fixture", is_active=True)
-    db.add_all([admin, staff])
+    outsider = StaffUser(username="mat-outsider", role="STAFF_OPS", password_hash="fixture", is_active=True)  # không có can_manage_materials
+    db.add_all([admin, staff, outsider])
     db.flush()
     mine = Customer(name="Khach Trong Pham Vi")
     other = Customer(name="Khach Ngoai Pham Vi")
@@ -49,7 +50,7 @@ def ctx(isolated_db, monkeypatch):
     app = FastAPI()
     app.include_router(materials_router, prefix="/api/v1")
     app.dependency_overrides[get_db] = lambda: db
-    return SimpleNamespace(db=db, admin=admin, staff=staff, mine=mine, other=other, client=TestClient(app),
+    return SimpleNamespace(db=db, admin=admin, staff=staff, outsider=outsider, mine=mine, other=other, client=TestClient(app),
                            auth=lambda u: {"Authorization": f"Bearer {create_access_token(u.id, token_version=u.token_version)}"})
 
 
@@ -63,7 +64,7 @@ def sale(ctx, **kw):
 
 
 # ---------------------------------------------------------------- mã hóa & reveal
-def test_via_secrets_encrypted_masked_in_list_and_reveal_is_admin_only_and_audited(ctx):
+def test_via_secrets_encrypted_masked_in_list_and_reveal_needs_permission_and_is_audited(ctx):
     created = call(ctx, "post", "/vias", json={"fb_uid": "100001", "email": "a@hotmail.com", **SECRETS})
     assert created.status_code == 201, created.text
     row = ctx.db.scalars(select(MaterialVia)).one()
@@ -74,7 +75,7 @@ def test_via_secrets_encrypted_masked_in_list_and_reveal_is_admin_only_and_audit
         assert all(plain not in resp.text for plain in SECRETS.values()) and "_enc" not in resp.text
     listing = call(ctx, "get", "/vias").json()[0]
     assert listing["has_fb_password"] and listing["has_cookie"] and listing["email"] == "a@hotmail.com"
-    assert call(ctx, "post", f"/vias/{row.id}/reveal", user=ctx.staff).status_code == 403
+    assert call(ctx, "post", f"/vias/{row.id}/reveal", user=ctx.outsider).status_code == 403
     revealed = call(ctx, "post", f"/vias/{row.id}/reveal")
     assert revealed.status_code == 200 and revealed.json()["fb_password"] == SECRETS["fb_password"] and revealed.json()["token"] == SECRETS["token"]
     log = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_REVEALED")).one()
@@ -82,10 +83,10 @@ def test_via_secrets_encrypted_masked_in_list_and_reveal_is_admin_only_and_audit
     assert call(ctx, "post", "/vias/999/reveal").status_code == 404
 
 
-def test_via_write_is_admin_only_and_patch_audit_never_stores_values(ctx):
-    assert call(ctx, "post", "/vias", user=ctx.staff, json={"fb_uid": "100002"}).status_code == 403
+def test_via_write_needs_materials_permission_and_patch_audit_never_stores_values(ctx):
+    assert call(ctx, "post", "/vias", user=ctx.outsider, json={"fb_uid": "100002"}).status_code == 403
     via_id = call(ctx, "post", "/vias", json={"fb_uid": "100002"}).json()["id"]
-    assert call(ctx, "patch", f"/vias/{via_id}", user=ctx.staff, json={"status": "DIE"}).status_code == 403
+    assert call(ctx, "patch", f"/vias/{via_id}", user=ctx.outsider, json={"status": "DIE"}).status_code == 403
     assert call(ctx, "patch", f"/vias/{via_id}", json={"status": "DIE", "cookie": "NEWCOOKIE"}).json()["has_cookie"] is True
     assert "NEWCOOKIE" not in str([a.detail for a in ctx.db.scalars(select(AuditLog))])
     assert call(ctx, "post", "/vias", json={"fb_uid": "100002"}).status_code == 409
@@ -114,7 +115,7 @@ def test_retail_buyer_never_creates_customer_but_appears_in_report_and_link_cust
     buyer = ctx.db.scalars(select(MaterialBuyer)).one()
     linked = call(ctx, "post", f"/buyers/{buyer.id}/link-customer", json={"customer_id": ctx.other.id})
     assert linked.status_code == 200 and linked.json()["moved"]["sales"] == 2 and linked.json()["linked_customer_id"] == ctx.other.id
-    assert call(ctx, "post", f"/buyers/{buyer.id}/link-customer", user=ctx.staff, json={"customer_id": ctx.other.id}).status_code == 403
+    assert call(ctx, "post", f"/buyers/{buyer.id}/link-customer", user=ctx.outsider, json={"customer_id": ctx.other.id}).status_code == 403
     assert call(ctx, "post", f"/buyers/{buyer.id}/link-customer", json={"customer_id": 99999}).status_code == 404
     report = call(ctx, "get", "/report", params={"month": "2026-12"}).json()
     assert report["debts"][0]["kind"] == "CRM" and report["debts"][0]["label"] == ctx.other.name
@@ -136,42 +137,35 @@ def test_sale_validation_party_and_decimal_total(ctx):
     assert other["total_usd"] == "10.00" and other["month_key"] == "2026-12"
 
 
-def test_delete_requires_admin_and_keeps_snapshot_in_audit(ctx):
+def test_delete_needs_materials_permission_and_keeps_snapshot_in_audit(ctx):
     sid = sale(ctx).json()["id"]
-    assert call(ctx, "delete", f"/sales/{sid}", user=ctx.staff).status_code == 403
+    assert call(ctx, "delete", f"/sales/{sid}", user=ctx.outsider).status_code == 403
     assert call(ctx, "delete", f"/sales/{sid}").status_code == 200
     assert ctx.db.scalars(select(MaterialSale)).all() == []
     assert ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_SALE_DELETED")).one().detail["quantity"] == 2
 
 
 # ---------------------------------------------------------------- RBAC Staff
-def test_staff_forbidden_on_report_import_cost_and_settings(ctx):
+def test_user_without_materials_permission_is_forbidden_everywhere(ctx):
     forbidden = [("get", "/report", None), ("get", "/purchases", None), ("get", "/fund-entries", None), ("get", "/settings", None),
                  ("post", "/purchases", {"purchase_date": "2026-12-01", "item_category": "VIA", "unit_price_vnd": "1", "quantity": 1}),
                  ("post", "/fund-entries", {"entry_date": "2026-12-01", "amount_vnd": "1"}), ("put", "/settings/rate", {"rate": "26000"}),
                  ("post", "/import/preview", {}), ("post", "/import/confirm", {"mappings": []})]
     for method, url, body in forbidden:
-        res = call(ctx, method, url, user=ctx.staff, **({"json": body} if body is not None else {}))
+        res = call(ctx, method, url, user=ctx.outsider, **({"json": body} if body is not None else {}))
         assert res.status_code == 403, (method, url, res.text)
     assert ctx.client.get("/api/v1/materials/sales").status_code == 401  # chưa đăng nhập
 
 
-def test_staff_scope_on_sales_and_assignments(ctx):
-    ok = call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1,
-                                                          "unit_price_usd": "5", "customer_id": ctx.mine.id})
-    assert ok.status_code == 201
-    assert call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1,
-                                                           "unit_price_usd": "5", "customer_id": ctx.other.id}).status_code == 403
-    hidden = call(ctx, "post", "/sales", json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5",
-                                               "customer_id": ctx.other.id}).json()
-    assert call(ctx, "patch", f"/sales/{hidden['id']}", user=ctx.staff, json={"quantity": 9}).status_code == 403
-    assert [s["id"] for s in call(ctx, "get", "/sales", user=ctx.staff).json()] == [ok.json()["id"]]
-    assert len(call(ctx, "get", "/sales").json()) == 2
-    assert call(ctx, "post", "/assignments", user=ctx.staff, json={"ad_account_id": "act_555", "customer_id": ctx.other.id}).status_code == 403
-    mine = call(ctx, "post", "/assignments", user=ctx.staff, json={"ad_account_id": "act_555", "customer_id": ctx.mine.id, "via_fb_uid": "100001"})
-    assert mine.status_code == 201 and mine.json()["ad_account_id"] == "555"
-    assert call(ctx, "post", "/assignments", json={"ad_account_id": "777", "customer_id": ctx.other.id}).status_code == 201
-    assert [a["ad_account_id"] for a in call(ctx, "get", "/assignments", user=ctx.staff).json()] == ["555"]
+def test_staff_with_permission_sees_everything_in_materials_without_customer_scope(ctx):
+    mine = call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5", "customer_id": ctx.mine.id})
+    theirs = call(ctx, "post", "/sales", user=ctx.staff, json={"sale_date": "2026-12-05", "item_type": "VIA", "quantity": 1, "unit_price_usd": "5", "customer_id": ctx.other.id})
+    assert mine.status_code == theirs.status_code == 201  # không bị khóa theo khách được giao
+    assert call(ctx, "patch", f"/sales/{theirs.json()['id']}", user=ctx.staff, json={"quantity": 9}).status_code == 200
+    assert len(call(ctx, "get", "/sales", user=ctx.staff).json()) == 2
+    a = call(ctx, "post", "/assignments", user=ctx.staff, json={"ad_account_id": "act_555", "customer_id": ctx.other.id})
+    assert a.status_code == 201
+    assert len(call(ctx, "get", "/assignments", user=ctx.staff).json()) == 1
 
 
 def test_assignment_shows_smit_status_and_flags_mismatch(ctx):
@@ -467,7 +461,7 @@ def test_import_via_text_variants_encrypts_and_upserts_by_fb_uid(ctx):
     assert svc.decrypt_secret(row("61500000001").fb_password_enc) == "Pw1-new" and row("61500000001").email == "a1@hotmail.com"  # ô trống không xoá
     audit = " ".join(str(a.detail) for a in ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_TEXT_IMPORTED")))
     assert "Pw1" not in audit and "MailPw" not in audit
-    assert call(ctx, "post", "/vias/import-text", user=ctx.staff, json={"text": "61500000009|x"}).status_code == 403
+    assert call(ctx, "post", "/vias/import-text", user=ctx.outsider, json={"text": "61500000009|x"}).status_code == 403
     assert call(ctx, "post", "/vias/import-text", json={"text": "\n".join(f"{61600000000 + i}|p" for i in range(501))}).status_code == 422
 
 
@@ -520,13 +514,12 @@ def test_check_live_updates_only_known_results_and_keeps_status_on_errors(ctx, m
     assert call(ctx, "post", "/vias/check-live", json={"via_ids": [999999]}).status_code == 404
 
 
-def test_check_live_staff_scope(ctx, monkeypatch):
+def test_check_live_for_staff_with_permission_only(ctx, monkeypatch):
     import httpx
     _transport(monkeypatch, lambda r: httpx.Response(404))
-    mine = make_via(ctx, "7101", customer_id=ctx.mine.id)
     other = make_via(ctx, "7102", customer_id=ctx.other.id)
-    assert call(ctx, "post", "/vias/check-live", user=ctx.staff, json={"via_ids": [other.id]}).status_code == 403
-    ok = call(ctx, "post", "/vias/check-live", user=ctx.staff, json={"via_ids": [mine.id]})
+    assert call(ctx, "post", "/vias/check-live", user=ctx.outsider, json={"via_ids": [other.id]}).status_code == 403
+    ok = call(ctx, "post", "/vias/check-live", user=ctx.staff, json={"via_ids": [other.id]})
     assert ok.status_code == 200 and ok.json()["die"] == 1
 
 
@@ -556,19 +549,16 @@ def test_sell_vias_assigns_party_and_creates_one_sale_atomically(ctx):
     assert d.customer_id is None and d.buyer_id is None and ctx.db.scalar(select(func.count()).select_from(MaterialSale)) == 1
 
 
-def test_sell_vias_staff_scope(ctx):
+def test_sell_vias_staff_with_permission(ctx):
     free = make_via(ctx, "8101")
     theirs = make_via(ctx, "8102", customer_id=ctx.other.id)
     body = {"sale_date": "2026-12-10", "unit_price_usd": "5"}
-    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [free.id], "customer_id": ctx.other.id}).status_code == 403  # khách ngoài phạm vi
-    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [theirs.id], "customer_id": ctx.mine.id}).status_code == 403  # VIA của khách ngoài phạm vi
-    ok = call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [free.id], "customer_id": ctx.mine.id})
-    assert ok.status_code == 200
-    retail = make_via(ctx, "8103")
-    assert call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [retail.id], "buyer_name": "Lẻ A"}).status_code == 200
+    assert call(ctx, "post", "/vias/sell", user=ctx.outsider, json={**body, "via_ids": [free.id], "customer_id": ctx.mine.id}).status_code == 403
+    ok = call(ctx, "post", "/vias/sell", user=ctx.staff, json={**body, "via_ids": [free.id, theirs.id], "customer_id": ctx.other.id})
+    assert ok.status_code == 200, ok.text
     ctx.db.expire_all()
-    assert free.customer_id == ctx.mine.id and theirs.customer_id == ctx.other.id
-    assert ctx.db.scalar(select(func.count()).select_from(MaterialSale)) == 2
+    assert free.customer_id == theirs.customer_id == ctx.other.id
+    assert ctx.db.scalars(select(MaterialSale)).one().quantity == 2
 
 
 # ---------------------------------------------------------------- Xuất .txt & phân quyền Staff
@@ -605,35 +595,25 @@ def test_export_txt_full_format_decrypts_in_order_keeps_empty_columns_and_audits
     assert call(ctx, "post", "/vias/export", json={"via_ids": []}).status_code == 422
 
 
-def test_export_staff_scope_and_permission(ctx):
+def test_export_for_staff_with_permission_and_403_without(ctx):
     free = full_via(ctx, "9101")
-    mine = full_via(ctx, "9102", customer_id=ctx.mine.id)
     theirs = full_via(ctx, "9103", customer_id=ctx.other.id)
-    assert call(ctx, "post", "/vias/export", user=ctx.staff, json={"via_ids": [free.id, mine.id]}).status_code == 200
-    assert call(ctx, "post", "/vias/export", user=ctx.staff, json={"via_ids": [theirs.id]}).status_code == 403
-    ctx.staff.permissions = []
-    ctx.db.commit()
-    from fastapi import HTTPException, Request
-    from fastapi.security import HTTPAuthorizationCredentials
-    from app.core.security import authorize_staff_route
-    req = Request({"type": "http", "method": "POST", "path": "/api/v1/materials/vias/export", "headers": [], "query_string": b"",
-                   "client": ("203.0.113.9", 1), "server": ("x", 80), "scheme": "https"})
-    cred = HTTPAuthorizationCredentials(scheme="Bearer", credentials=create_access_token(ctx.staff.id, token_version=ctx.staff.token_version))
-    with pytest.raises(HTTPException) as exc:
-        authorize_staff_route(req, cred, ctx.db)
-    assert exc.value.status_code == 403  # Staff không có can_manage_materials → 403
+    assert call(ctx, "post", "/vias/export", user=ctx.staff, json={"via_ids": [free.id, theirs.id]}).status_code == 200
+    assert call(ctx, "post", "/vias/export", user=ctx.outsider, json={"via_ids": [free.id]}).status_code == 403
+    log = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_EXPORTED")).one()
+    assert log.actor == "mat-staff" and "PwSecret1" not in str(log.detail)
 
 
 def test_staff_access_toggle_is_admin_only_and_audited(ctx):
     listing = call(ctx, "get", "/staff-access").json()
-    assert [(u["username"], u["enabled"]) for u in listing] == [("mat-staff", True)]  # admin không nằm trong danh sách
+    assert [(u["username"], u["enabled"]) for u in listing] == [("mat-outsider", False), ("mat-staff", True)]  # admin không nằm trong danh sách
     assert call(ctx, "get", "/staff-access", user=ctx.staff).status_code == 403
     assert call(ctx, "put", f"/staff-access/{ctx.staff.id}", user=ctx.staff, json={"enabled": False}).status_code == 403
     off = call(ctx, "put", f"/staff-access/{ctx.staff.id}", json={"enabled": False})
     assert off.status_code == 200 and off.json()["enabled"] is False
     ctx.db.expire_all()
     assert "can_manage_materials" not in (ctx.staff.permissions or [])
-    assert call(ctx, "get", "/staff-access").json()[0]["enabled"] is False
+    assert [u["enabled"] for u in call(ctx, "get", "/staff-access").json() if u["username"] == "mat-staff"] == [False]
     ctx.staff.permissions = ["can_send_telegram"]
     ctx.db.commit()
     assert call(ctx, "put", f"/staff-access/{ctx.staff.id}", json={"enabled": True}).status_code == 200
@@ -643,6 +623,76 @@ def test_staff_access_toggle_is_admin_only_and_audited(ctx):
     assert [(l.actor, l.detail["before"], l.detail["after"]) for l in logs] == [("mat-admin", True, False), ("mat-admin", False, True)]
     assert call(ctx, "put", "/staff-access/999999", json={"enabled": True}).status_code == 404
     assert call(ctx, "put", f"/staff-access/{ctx.admin.id}", json={"enabled": True}).status_code == 422
+
+
+# ---------------------------------------------------------------- Staff toàn quyền + Nhật ký (admin-only)
+def test_staff_with_permission_full_workflow_and_every_action_is_audited_without_secrets(ctx, monkeypatch):
+    import httpx
+    _transport(monkeypatch, lambda r: httpx.Response(302, headers={"location": "https://scontent.x/fbcdn.net/a.jpg"}))
+    st = ctx.staff
+    created = call(ctx, "post", "/vias", user=st, json={"fb_uid": "5551001", "email": "a@x.com", **SECRETS}).json()
+    call(ctx, "patch", f"/vias/{created['id']}", user=st, json={"status": "DIE", "cookie": "NEWCOOKIE-SECRET"})
+    assert call(ctx, "post", f"/vias/{created['id']}/reveal", user=st).json()["token"] == SECRETS["token"]
+    call(ctx, "post", "/vias/import-text", user=st, json={"text": "5551002|ImportPw-SECRET|JBSWY3DPEHPK3PXP"})
+    call(ctx, "post", "/vias/check-live", user=st, json={"via_ids": [created["id"]]})
+    call(ctx, "post", "/vias/export", user=st, json={"via_ids": [created["id"]]})
+    other = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "5551002"))
+    call(ctx, "post", "/vias/sell", user=st, json={"via_ids": [other.id], "sale_date": "2026-12-10", "buyer_name": "Khách A", "unit_price_usd": "5"})
+    sid = sale(ctx, buyer_name="Khách B").json()["id"]
+    call(ctx, "patch", f"/sales/{sid}", user=st, json={"payment_status": "PAID"})
+    call(ctx, "delete", f"/sales/{sid}", user=st)
+    p = call(ctx, "post", "/purchases", user=st, json={"purchase_date": "2026-12-01", "item_category": "VIA", "unit_price_vnd": "1000", "quantity": 2}).json()
+    call(ctx, "delete", f"/purchases/{p['id']}", user=st)
+    f = call(ctx, "post", "/fund-entries", user=st, json={"entry_date": "2026-12-01", "amount_vnd": "5000"}).json()
+    call(ctx, "delete", f"/fund-entries/{f['id']}", user=st)
+    asg = call(ctx, "post", "/assignments", user=st, json={"ad_account_id": "act_8881", "customer_id": ctx.mine.id}).json()
+    call(ctx, "patch", f"/assignments/{asg['id']}", user=st, json={"status": "DIE"})
+    assert call(ctx, "put", "/settings/rate", user=st, json={"rate": "25500"}).status_code == 200
+    assert call(ctx, "get", "/report", user=st).status_code == 200
+    actions = {a.action for a in ctx.db.scalars(select(AuditLog)) if a.actor == "mat-staff"}
+    assert actions >= {"MATERIAL_VIA_CREATED", "MATERIAL_VIA_UPDATED", "MATERIAL_VIA_REVEALED", "MATERIAL_VIA_TEXT_IMPORTED", "MATERIAL_VIA_CHECK_LIVE",
+                       "MATERIAL_VIA_EXPORTED", "MATERIAL_VIA_SOLD", "MATERIAL_SALE_UPDATED", "MATERIAL_SALE_DELETED", "MATERIAL_PURCHASE_CREATED",
+                       "MATERIAL_PURCHASE_DELETED", "MATERIAL_FUND_CREATED", "MATERIAL_FUND_DELETED", "MATERIAL_ASSIGNMENT_CREATED",
+                       "MATERIAL_ASSIGNMENT_UPDATED", "MATERIAL_RATE_SET"}, actions
+    dump = " ".join(str(a.detail) for a in ctx.db.scalars(select(AuditLog)))
+    assert all(secret not in dump for secret in [*SECRETS.values(), "NEWCOOKIE-SECRET", "ImportPw-SECRET", "JBSWY3DPEHPK3PXP"])
+    upd = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_UPDATED")).one()
+    assert upd.detail["changes"]["status"] == {"before": "LIVE", "after": "DIE"} and upd.detail["fb_uid"] == "5551001"
+    rate = ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_RATE_SET")).one()
+    assert rate.detail["after"] == "25500"
+    # Staff có quyền vẫn KHÔNG vào được phân quyền / nhật ký
+    assert call(ctx, "get", "/audit-logs", user=st).status_code == 403
+    assert call(ctx, "get", "/staff-access", user=st).status_code == 403
+
+
+def test_audit_logs_endpoint_admin_only_filters_pagination_and_redaction(ctx):
+    from datetime import datetime, timezone
+    db = ctx.db
+    base = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)  # 12:00 giờ VN
+    rows = [AuditLog(actor="mat-staff", action="MATERIAL_SALE_CREATED", entity_type="material_sale", entity_id="1", detail={"quantity": 2}, created_at=base),
+            AuditLog(actor="mat-admin", action="MATERIAL_VIA_REVEALED", entity_type="material_via", entity_id="7", detail={"fb_uid": "9001", "token": "LEAKED"},
+                     created_at=base.replace(day=11)),
+            AuditLog(actor="mat-admin", action="STAFF_CRUD", entity_type="staff", entity_id="3", detail={"x": 1}, created_at=base),  # ngoài module
+            AuditLog(actor="mat-admin", action="MATERIAL_SALE_CREATED", entity_type="material_sale", entity_id="2", detail={"note": "ghi chú đặc biệt"}, created_at=base.replace(day=12))]
+    db.add_all(rows)
+    db.commit()
+    assert call(ctx, "get", "/audit-logs", user=ctx.staff).status_code == 403 and call(ctx, "get", "/audit-logs", user=ctx.outsider).status_code == 403
+    out = call(ctx, "get", "/audit-logs").json()
+    assert out["total"] == 3 and [i["entity_id"] for i in out["items"]] == ["2", "7", "1"]  # mới nhất trước, loại log ngoài module
+    assert "STAFF_CRUD" not in out["actions"] and out["actors"] == ["mat-admin", "mat-staff"]
+    assert "LEAKED" not in str(out) and out["items"][1]["detail"]["token"] == "***"  # che khóa nhạy cảm
+    assert out["items"][2]["created_at"].startswith("2026-12-10T05:00")
+    assert [i["entity_id"] for i in call(ctx, "get", "/audit-logs", params={"actor": "mat-staff"}).json()["items"]] == ["1"]
+    assert call(ctx, "get", "/audit-logs", params={"action": "MATERIAL_VIA_REVEALED"}).json()["total"] == 1
+    day = call(ctx, "get", "/audit-logs", params={"from_date": "2026-12-11", "to_date": "2026-12-11"}).json()
+    assert [i["entity_id"] for i in day["items"]] == ["7"]
+    assert call(ctx, "get", "/audit-logs", params={"q": "đặc biệt"}).json()["total"] == 1
+    assert call(ctx, "get", "/audit-logs", params={"q": "9001"}).json()["total"] == 1
+    paged = call(ctx, "get", "/audit-logs", params={"page_size": 2, "page": 2}).json()
+    assert paged["total"] == 3 and len(paged["items"]) == 1 and paged["page"] == 2
+    assert call(ctx, "get", "/audit-logs", params={"page_size": 100}).status_code == 422
+    for method in ("post", "put", "patch", "delete"):  # chỉ đọc
+        assert getattr(ctx.client, method)("/api/v1/materials/audit-logs", headers=ctx.auth(ctx.admin)).status_code in (404, 405)
 
 
 # ---------------------------------------------------------------- guard toàn cục (default-deny)
@@ -657,14 +707,20 @@ def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx
         cred = HTTPAuthorizationCredentials(scheme="Bearer", credentials=create_access_token(user.id, token_version=user.token_version))
         return authorize_staff_route(req, cred, ctx.db)
 
-    for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
-                         ("GET", "/buyers"), ("POST", "/buyers"), ("PATCH", "/buyers/2"), ("GET", "/vias"),
-                         ("POST", "/vias/sell"), ("POST", "/vias/check-live"), ("POST", "/vias/export")]:
+    for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("DELETE", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
+                         ("GET", "/buyers"), ("POST", "/buyers"), ("POST", "/buyers/2/link-customer"), ("GET", "/vias"), ("POST", "/vias"), ("PATCH", "/vias/3"),
+                         ("POST", "/vias/3/reveal"), ("POST", "/vias/sell"), ("POST", "/vias/check-live"), ("POST", "/vias/export"), ("POST", "/vias/import-text"),
+                         ("GET", "/report"), ("GET", "/settings"), ("PUT", "/settings/rate"), ("GET", "/purchases"), ("POST", "/purchases"), ("DELETE", "/fund-entries/2"),
+                         ("POST", "/import/preview"), ("POST", "/import/confirm")]:
         assert guard(ctx.staff, f"/api/v1/materials{path}", method) is None, (method, path)
-    for method, path in [("GET", "/report"), ("GET", "/purchases"), ("GET", "/fund-entries"), ("DELETE", "/sales/3"), ("POST", "/vias"),
-                         ("POST", "/vias/3/reveal"), ("GET", "/staff-access"), ("PUT", "/staff-access/3"), ("POST", "/vias/import-text"), ("PATCH", "/vias/3"), ("POST", "/buyers/2/link-customer"), ("POST", "/import/preview"), ("GET", "/settings")]:
+    for method, path in [("GET", "/staff-access"), ("PUT", "/staff-access/3"), ("GET", "/audit-logs")]:  # chỉ OWNER/ADMIN
         with pytest.raises(HTTPException) as exc:
             guard(ctx.staff, f"/api/v1/materials{path}", method)
+        assert exc.value.status_code == 403, (method, path)
+        assert guard(ctx.admin, f"/api/v1/materials{path}", method) is None
+    for method, path in [("GET", "/sales"), ("GET", "/report"), ("POST", "/vias/export"), ("GET", "/audit-logs")]:  # không có quyền → 403 toàn bộ
+        with pytest.raises(HTTPException) as exc:
+            guard(ctx.outsider, f"/api/v1/materials{path}", method)
         assert exc.value.status_code == 403, (method, path)
     ctx.staff.permissions = ["can_send_telegram"]
     with pytest.raises(HTTPException):

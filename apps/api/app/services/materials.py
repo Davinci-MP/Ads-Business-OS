@@ -216,11 +216,12 @@ def set_rate(db: Session, rate: Any, *, month: Optional[str], actor: str) -> Dec
     value = positive(rate, "Tỉ giá", places=4, maximum=Decimal("1000000000"))
     key = f"{RATE_KEY}:{month}" if month else RATE_KEY
     row = db.get(MaterialSetting, key)
+    before = row.value if row is not None else None
     if row is None:
         db.add(MaterialSetting(key=key, value=format(value, "f"), updated_by=actor))
     else:
         row.value, row.updated_by = format(value, "f"), actor
-    audit(db, actor, "MATERIAL_RATE_SET", "material_setting", key, {"rate": format(value, "f")})
+    audit(db, actor, "MATERIAL_RATE_SET", "material_setting", key, {"month": month, "before": before, "after": plain(value)})
     return value
 
 

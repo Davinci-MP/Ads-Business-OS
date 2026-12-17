@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, exportFileName, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
+import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, exportFileName, visibleTabIds, auditActionLabel, auditTone, auditSummary, formatVnTime, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
 
 test("định dạng USD và VNĐ kiểu Việt Nam", () => {
   assert.equal(formatUsd("403.85"), "$403,85");
@@ -129,4 +129,22 @@ test("exportFileName đặt tên theo khách và ngày bán", () => {
   assert.equal(exportFileName("Zed", "2026-12-18"), "via-ZED-20261218.txt");
   assert.equal(exportFileName("Nguyễn Đức An / VIP", "2026-01-05"), "via-NGUYEN-DUC-AN-VIP-20260105.txt");
   assert.equal(exportFileName("", ""), "via-KHACH.txt");
+});
+
+test("visibleTabIds: Staff có quyền thấy 5 tab, chỉ Admin thấy tab 6 Nhật ký", () => {
+  assert.deepEqual(visibleTabIds({ admin: true, manager: true }), ["report", "sales", "vias", "assignments", "stock", "audit"]);
+  assert.deepEqual(visibleTabIds({ admin: false, manager: true }), ["report", "sales", "vias", "assignments", "stock"]);
+  assert.deepEqual(visibleTabIds({ admin: false, manager: false }), []);
+});
+
+test("nhật ký: nhãn, tông màu, tóm tắt tiếng Việt và giờ VN", () => {
+  assert.equal(auditActionLabel("MATERIAL_VIA_EXPORTED"), "Xuất file .txt");
+  assert.equal(auditActionLabel("MATERIAL_UNKNOWN_X"), "UNKNOWN_X");
+  assert.deepEqual(["MATERIAL_SALE_DELETED", "MATERIAL_VIA_REVEALED", "MATERIAL_STAFF_ACCESS_CHANGED", "MATERIAL_SALE_CREATED"].map(auditTone), ["bad", "warn", "crm", "muted"]);
+  assert.equal(auditSummary({ action: "MATERIAL_SALE_UPDATED", entity_id: "5", detail: { before: { payment_status: "UNPAID" }, after: { payment_status: "PAID" } } }), "Đơn #5: Chưa thanh toán → Đã thanh toán");
+  assert.equal(auditSummary({ action: "MATERIAL_VIA_EXPORTED", entity_id: "bulk", detail: { count: 3 } }), "Xuất file .txt 3 VIA");
+  assert.equal(auditSummary({ action: "MATERIAL_VIA_REVEALED", entity_id: "9", detail: { fb_uid: "6150" } }), "Xem bí mật VIA 6150");
+  assert.equal(auditSummary({ action: "MATERIAL_STAFF_ACCESS_CHANGED", entity_id: "2", detail: { username: "nv1", after: false } }), "nv1: tắt quyền Kho & Bán nguyên liệu");
+  assert.equal(formatVnTime("2026-12-10T05:00:00+00:00"), "10/12/2026 12:00");
+  assert.equal(formatVnTime("2026-12-10T20:30:00Z"), "11/12/2026 03:30");
 });
