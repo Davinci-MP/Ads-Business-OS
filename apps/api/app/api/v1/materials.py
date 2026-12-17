@@ -275,6 +275,64 @@ def patch_via(via_id: int, body: ViaPatch, db: Session = Depends(get_db), user: 
     return svc.serialize_via(via, svc.buyer_labels(db, [via]))
 
 
+class ViaImportBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=400_000)
+
+
+@router.post("/vias/import-text")
+def import_via_text(body: ViaImportBody, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
+    """Dán dàn VIA `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN`; upsert theo fb_uid, mã hóa Fernet. Chỉ OWNER/ADMIN."""
+    result = svc.import_via_text(db, body.text, actor=user.username)
+    db.commit()
+    return result
+
+
+def _scoped_vias(db: Session, user: StaffUser, via_ids: list[int]) -> list[MaterialVia]:
+    ids = list(dict.fromkeys(via_ids))
+    rows = db.scalars(select(MaterialVia).where(MaterialVia.id.in_(ids))).all()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "Có VIA không tồn tại.")
+    scope = _scope_ids(db, user)
+    for via in rows:
+        _check_party_scope(via.customer_id, scope)  # Staff không đụng VIA của khách CRM ngoài phạm vi
+    return rows
+
+
+class CheckLiveBody(BaseModel):
+    via_ids: list[int] = Field(..., min_length=1, max_length=svc.MAX_CHECK_BATCH)
+
+
+@router.post("/vias/check-live")
+def check_live_vias(body: CheckLiveBody, db: Session = Depends(get_db), user: StaffUser = Staff) -> dict[str, Any]:
+    """Chỉ gọi ảnh đại diện công khai theo fb_uid; không gửi cookie/token/mật khẩu. Lỗi mạng → UNKNOWN, giữ trạng thái cũ."""
+    result = svc.check_live(db, _scoped_vias(db, user, body.via_ids), actor=user.username)
+    db.commit()
+    return result
+
+
+class SellViasBody(BaseModel):
+    via_ids: list[int] = Field(..., min_length=1, max_length=500)
+    sale_date: date
+    customer_id: Optional[int] = Field(None, ge=1)
+    buyer_id: Optional[int] = Field(None, ge=1)
+    buyer_name: Optional[str] = None
+    unit_price_usd: Decimal = Field(..., gt=0)
+    payment_status: Literal["PAID", "UNPAID"] = "UNPAID"
+    note: Optional[str] = None
+
+
+@router.post("/vias/sell")
+def sell_vias(body: SellViasBody, db: Session = Depends(get_db), user: StaffUser = Staff) -> dict[str, Any]:
+    scope = _scope_ids(db, user)
+    _check_party_scope(body.customer_id, scope)
+    vias = _scoped_vias(db, user, body.via_ids)
+    sale = svc.sell_vias(db, vias, sale_date=body.sale_date, customer_id=body.customer_id, buyer_id=body.buyer_id, buyer_name=body.buyer_name,
+                         unit_price_usd=body.unit_price_usd, payment_status=body.payment_status, note=body.note, actor=user.username)
+    db.commit()  # gán khách + đơn bán + AuditLog trong 1 transaction; lỗi ở trên → không commit gì
+    labels = svc.buyer_labels(db, vias)
+    return {"sale": _sale_out(sale, svc.buyer_labels(db, [sale])), "vias": [svc.serialize_via(v, labels) for v in vias]}
+
+
 @router.post("/vias/{via_id}/reveal")
 def reveal_via(via_id: int, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
     """Chỉ OWNER/ADMIN. Giải mã đúng 1 bản ghi và luôn ghi AuditLog (không ghi giá trị)."""

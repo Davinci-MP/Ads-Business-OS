@@ -62,6 +62,17 @@ export function PartyBadge({ kind }: { kind: "CRM" | "RETAIL" | string }) {
   return kind === "CRM" ? <Badge tone="crm">Khách CRM</Badge> : <Badge tone="retail">Khách lẻ</Badge>;
 }
 
+/** Dropdown trạng thái ngay trên dòng: đổi là gọi onChange (PATCH) ngay; màu theo giá trị. */
+export function StatusSelect({ value, options, onChange, disabled, label }: {
+  value: string; options: Array<[string, string]>; onChange: (next: string) => void; disabled?: boolean; label: string;
+}) {
+  const tone = badgeTone(options.find(([v]) => v === value)?.[1] ?? value) as BadgeTone;
+  return <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}
+    className={`cursor-pointer rounded border-0 py-0.5 pl-1.5 pr-5 text-[11px] font-semibold ${TONE_CLS[tone]} ${disabled ? "cursor-default" : ""}`}>
+    {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+  </select>;
+}
+
 export function usePager<T>(rows: T[], resetKey: string = "") {
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(PAGE_SIZES[0]);

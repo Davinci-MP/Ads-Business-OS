@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { deleteJson, fetchJson, patchJson, postJson } from "../../lib/api";
-import { currentMonthKey, formatVndAmount, sumDecimals } from "../../lib/materials.mjs";
+import { currentMonthKey, formatVndAmount, paymentLabel, sumDecimals } from "../../lib/materials.mjs";
 import { Badge, FormModal, Notice, Pager, errText, inputCls, tableCls, tdCls, tdMoney, thCls, usePager } from "./shared";
 import ImportModal from "./import-modal";
 
@@ -60,7 +60,7 @@ export default function StockTab() {
       <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày</th><th className={thCls}>Loại</th><th className={`${thCls} text-right`}>Đơn giá</th><th className={`${thCls} text-right`}>SL</th><th className={`${thCls} text-right`}>Thành tiền</th><th className={thCls}>Thanh toán</th><th className={thCls} /></tr></thead>
         <tbody>{pagerP.rows.map((r) => <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50"><td className={tdCls}>{r.purchase_date}</td><td className={tdCls}>{r.item_category}</td><td className={tdMoney}>{formatVndAmount(r.unit_price_vnd)}</td><td className={tdMoney}>{r.quantity}</td>
           <td className={`${tdMoney} font-semibold`}>{formatVndAmount(r.total_vnd)}</td>
-          <td className={tdCls}><Badge as="button" tone={r.payment_status} title="Bấm để đổi trạng thái" onClick={() => void act(() => patchJson(`/materials/purchases/${r.id}`, { payment_status: r.payment_status === "PAID" ? "UNPAID" : "PAID" }), "Đã cập nhật.")}>{r.payment_status === "PAID" ? "DONE" : "CHƯA TT"}</Badge></td>
+          <td className={tdCls}><Badge as="button" tone={r.payment_status} title="Bấm để đổi trạng thái" onClick={() => void act(() => patchJson(`/materials/purchases/${r.id}`, { payment_status: r.payment_status === "PAID" ? "UNPAID" : "PAID" }), "Đã cập nhật.")}>{paymentLabel(r.payment_status)}</Badge></td>
           <td className={`${tdCls} text-right`}><button type="button" className="text-[11px] text-slate-400 hover:text-rose-600" onClick={() => window.confirm("Xoá dòng nhập hàng? Bản chụp được giữ trong nhật ký.") && void act(() => deleteJson(`/materials/purchases/${r.id}`), "Đã xoá.")}>Xoá</button></td></tr>)}
           {purchases.length === 0 && <tr><td colSpan={7} className="py-3 text-center text-slate-500">Chưa có dòng nhập hàng.</td></tr>}</tbody>
         <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className={tdCls} colSpan={4}>Tổng cộng ({purchases.length} dòng)</td><td className={tdMoney}>{formatVndAmount(totalP)}</td><td colSpan={2} /></tr></tfoot></table></div>
@@ -68,10 +68,10 @@ export default function StockTab() {
     </> : <>
       <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày</th><th className={`${thCls} text-right`}>Số tiền</th><th className={thCls}>Trạng thái</th><th className={thCls}>Ghi chú</th><th className={thCls} /></tr></thead>
         <tbody>{pagerF.rows.map((r) => <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50"><td className={tdCls}>{r.entry_date}</td><td className={`${tdMoney} font-semibold`}>{formatVndAmount(r.amount_vnd)}</td>
-          <td className={tdCls}><Badge as="button" tone={r.status} title="Bấm để đổi trạng thái" onClick={() => void act(() => patchJson(`/materials/fund-entries/${r.id}`, { status: r.status === "DONE" ? "PENDING" : "DONE" }), "Đã cập nhật.")}>{r.status === "DONE" ? "DONE" : "CHỜ VỀ"}</Badge></td>
+          <td className={tdCls}><Badge as="button" tone={r.status} title="Bấm để đổi trạng thái" onClick={() => void act(() => patchJson(`/materials/fund-entries/${r.id}`, { status: r.status === "DONE" ? "PENDING" : "DONE" }), "Đã cập nhật.")}>{r.status === "DONE" ? "Đã về" : "Chờ về"}</Badge></td>
           <td className={tdCls}>{r.note ?? ""}</td><td className={`${tdCls} text-right`}><button type="button" className="text-[11px] text-slate-400 hover:text-rose-600" onClick={() => window.confirm("Xoá dòng vốn quỹ? Bản chụp được giữ trong nhật ký.") && void act(() => deleteJson(`/materials/fund-entries/${r.id}`), "Đã xoá.")}>Xoá</button></td></tr>)}
           {funds.length === 0 && <tr><td colSpan={5} className="py-3 text-center text-slate-500">Chưa có vốn quỹ.</td></tr>}</tbody>
-        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className={tdCls}>Tổng đã về (DONE)</td><td className={tdMoney}>{formatVndAmount(totalF)}</td><td className={tdCls} colSpan={3}>Chờ về: {formatVndAmount(pendingF)}</td></tr></tfoot></table></div>
+        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold"><td className={tdCls}>Tổng đã về</td><td className={tdMoney}>{formatVndAmount(totalF)}</td><td className={tdCls} colSpan={3}>Chờ về: {formatVndAmount(pendingF)}</td></tr></tfoot></table></div>
       <Pager pager={pagerF} />
     </>}
     {showForm && <FormModal title={sub === "purchases" ? "Thêm nhập hàng" : "Thêm vốn quỹ"} onClose={() => setShowForm(false)}>
@@ -80,11 +80,11 @@ export default function StockTab() {
         <label>Loại hàng<input className={inputCls} value={p.category} onChange={(e) => setP({ ...p, category: e.target.value })} /></label>
         <label>Đơn giá (VNĐ)<input className={inputCls} inputMode="decimal" value={p.price} onChange={(e) => setP({ ...p, price: e.target.value })} /></label>
         <label>Số lượng<input className={inputCls} inputMode="numeric" value={p.qty} onChange={(e) => setP({ ...p, qty: e.target.value })} /></label>
-        <label>Thanh toán<select className={inputCls} value={p.status} onChange={(e) => setP({ ...p, status: e.target.value })}><option value="PAID">DONE</option><option value="UNPAID">CHƯA TT</option></select></label>
+        <label>Thanh toán<select className={inputCls} value={p.status} onChange={(e) => setP({ ...p, status: e.target.value })}><option value="PAID">Đã thanh toán</option><option value="UNPAID">Chưa thanh toán</option></select></label>
       </div> : <div className="grid gap-2 sm:grid-cols-2">
         <label>Ngày<input type="date" className={inputCls} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
         <label>Số tiền (VNĐ)<input className={inputCls} inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>
-        <label>Trạng thái<select className={inputCls} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="DONE">DONE</option><option value="PENDING">CHỜ VỀ</option></select></label>
+        <label>Trạng thái<select className={inputCls} value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="DONE">Đã về</option><option value="PENDING">Chờ về</option></select></label>
         <label>Ghi chú<input className={inputCls} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
       </div>}
       <Notice {...msg} />

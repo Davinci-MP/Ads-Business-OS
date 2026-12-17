@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchJson, postJson } from "../../lib/api";
 import { BUYER_KINDS } from "../../lib/materials.mjs";
-import { Badge, CopyButton, FormModal, Notice, PartyBadge, Pager, errText, inputCls, tableCls, tdCls, thCls, useParties, usePager } from "./shared";
+import { patchJson } from "../../lib/api";
+import { CopyButton, FormModal, Notice, Pager, StatusSelect, errText, inputCls, tableCls, tdCls, thCls, useParties, usePager } from "./shared";
 
 type Assignment = {
   id: number; assigned_date: string | null; via_fb_uid: string | null; ad_account_id: string; account_name: string | null; buyer_label: string | null; customer_id?: number | null;
   status: "LIVE" | "DIE"; flag_note: string | null; crm_live_status: string | null; status_mismatch: boolean;
 };
+
+const STATUS_OPTIONS: Array<[string, string]> = [["LIVE", "LIVE"], ["DIE", "DIE"]];
 
 export default function AssignmentsTab() {
   const { customers, buyers, reloadBuyers } = useParties();
@@ -31,6 +34,12 @@ export default function AssignmentsTab() {
   }, [kind, status, q]);
   useEffect(() => { void load(); }, [load]);
 
+  const setStatusOf = async (a: Assignment, next: string) => {
+    if (next === a.status) return;
+    try { await patchJson(`/materials/assignments/${a.id}`, { status: next }, { detailedErrors: true }); await load(); }
+    catch (e) { setMsg({ text: errText(e), error: true }); }
+  };
+
   const submit = async () => {
     if (!form.act.trim()) { setMsg({ text: "Nhập ID TKQC.", error: true }); return; }
     const body: Record<string, unknown> = { assigned_date: form.date || null, via_fb_uid: form.via.trim() || null, ad_account_id: form.act.trim(), account_name: form.name.trim() || null };
@@ -48,21 +57,18 @@ export default function AssignmentsTab() {
   return <div className="space-y-3 text-xs">
     <div className="flex flex-wrap items-end gap-3">
       <label>Khách<select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>{BUYER_KINDS.map(([v, l]: [string, string]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <label>Trạng thái lúc cấp<select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả</option><option>LIVE</option><option>DIE</option></select></label>
+      <label>Trạng thái<select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả</option><option>LIVE</option><option>DIE</option></select></label>
       <label>ID TKQC<input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} /></label>
       <button type="button" className="btn primary ml-auto" onClick={() => setShowForm(true)}>+ Ghi cấp phát</button>
     </div>
     <Notice {...msg} />
-    <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày cấp</th><th className={thCls}>ID VIA</th><th className={thCls}>ID TKQC</th><th className={thCls}>Tên TK</th><th className={thCls}>Khách</th><th className={thCls}>Lúc cấp</th><th className={thCls}>SMIT hiện tại</th></tr></thead>
-      <tbody>{pager.rows.map((a) => <tr key={a.id} className={`border-t border-slate-100 hover:bg-slate-50 ${a.status_mismatch ? "bg-amber-50" : ""}`}>
+    <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày cấp</th><th className={thCls}>ID VIA</th><th className={thCls}>ID TKQC</th><th className={thCls}>Tên TK</th><th className={thCls}>Khách</th><th className={thCls}>Trạng thái</th></tr></thead>
+      <tbody>{pager.rows.map((a) => <tr key={a.id} className="border-t border-slate-100 hover:bg-slate-50">
         <td className={tdCls}>{a.assigned_date ?? "—"}</td><td className={`${tdCls} font-mono`}>{a.via_fb_uid ?? "—"}</td>
         <td className={`${tdCls} font-mono`}>{a.ad_account_id} <CopyButton value={a.ad_account_id} /></td><td className={tdCls}>{a.account_name ?? "—"}</td>
-        <td className={tdCls}>{a.buyer_label ? <>{a.buyer_label} <PartyBadge kind={a.customer_id ? "CRM" : "RETAIL"} /></> : <span className="text-slate-400">—</span>}</td>
-        <td className={tdCls}><Badge tone={a.status}>{a.status}</Badge>{a.flag_note ? <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{a.flag_note}</span> : null}</td>
-        <td className={tdCls}>{a.crm_live_status
-          ? (a.status_mismatch ? <span className="inline-flex items-center rounded bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold text-amber-950 ring-2 ring-amber-500">⚠ Lệch: cấp {a.status} → SMIT {a.crm_live_status}</span> : <Badge tone={a.crm_live_status}>{a.crm_live_status}</Badge>)
-          : <span className="text-[11px] text-slate-400">Chưa có trên SMIT</span>}</td></tr>)}
-        {rows.length === 0 && <tr><td colSpan={7} className="py-3 text-center text-slate-500">Chưa có TKQC được cấp.</td></tr>}</tbody></table></div>
+        <td className={tdCls}>{a.buyer_label ?? <span className="text-slate-400">—</span>}</td>
+        <td className={tdCls}><StatusSelect label={`Trạng thái TKQC ${a.ad_account_id}`} value={a.status} options={STATUS_OPTIONS} onChange={(next) => void setStatusOf(a, next)} />{a.flag_note ? <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{a.flag_note}</span> : null}</td></tr>)}
+        {rows.length === 0 && <tr><td colSpan={6} className="py-3 text-center text-slate-500">Chưa có TKQC được cấp.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showForm && <FormModal title="Ghi cấp phát TKQC" onClose={() => setShowForm(false)}>
       <div className="grid gap-2 sm:grid-cols-2">

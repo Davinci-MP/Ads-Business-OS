@@ -55,8 +55,8 @@ export function pageLabel({ from, to, total }) {
 /** Tên tông màu cho badge: LIVE/DONE → ok, DIE/CHƯA TT → bad, CRM → crm, RETAIL → retail, còn lại → muted. */
 export function badgeTone(value) {
   switch (String(value ?? "").trim().toUpperCase()) {
-    case "LIVE": case "DONE": case "PAID": return "ok";
-    case "DIE": case "CHƯA TT": case "UNPAID": return "bad";
+    case "LIVE": case "DONE": case "PAID": case "ĐÃ THANH TOÁN": case "ĐÃ VỀ": return "ok";
+    case "DIE": case "CHƯA TT": case "UNPAID": case "CHƯA THANH TOÁN": return "bad";
     case "PENDING": case "CHỜ VỀ": return "warn";
     case "CRM": return "crm";
     case "RETAIL": return "retail";
@@ -102,8 +102,45 @@ export function filterByBuyerKind(rows, kind) {
   return rows;
 }
 
+export const PAYMENT_OPTIONS = [["PAID", "Đã thanh toán"], ["UNPAID", "Chưa thanh toán"]];
+
 export function paymentLabel(status) {
-  return status === "PAID" ? "DONE" : "CHƯA TT";
+  return status === "PAID" ? "Đã thanh toán" : "Chưa thanh toán";
+}
+
+/** Đơn giá × số VIA đang chọn (BigInt, không dùng Number). Trả "$18,00" hoặc null nếu đơn giá/số lượng sai. */
+export function sellPreview(count, unitPrice) {
+  const total = saleTotal(String(count), unitPrice);
+  if (total === null) return null;
+  return `${count} VIA × ${formatUsd(normalizeUnitPrice(unitPrice))} = ${formatUsd(total)}`;
+}
+
+/** Body POST /materials/vias/sell; không bao giờ gửi cả khách CRM lẫn khách lẻ. */
+export function buildSellBody({ viaIds, saleDate, party, unitPrice, paymentStatus, note }) {
+  const ids = [...new Set((viaIds ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) return { error: "Chọn ít nhất 1 VIA để xuất." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(saleDate ?? ""))) return { error: "Chọn ngày bán." };
+  const price = normalizeUnitPrice(unitPrice);
+  if (price === null) return { error: "Đơn giá USD phải dương, tối đa 4 chữ số thập phân." };
+  const body = { via_ids: ids, sale_date: saleDate, unit_price_usd: price, payment_status: paymentStatus === "PAID" ? "PAID" : "UNPAID" };
+  if (note && String(note).trim()) body.note = String(note).trim();
+  if (party?.mode === "CRM") {
+    const id = Number(party.customerId);
+    if (!Number.isInteger(id) || id <= 0) return { error: "Chọn khách CRM." };
+    body.customer_id = id;
+  } else {
+    const buyerId = Number(party?.buyerId);
+    const name = String(party?.buyerName ?? "").trim();
+    if (Number.isInteger(buyerId) && buyerId > 0) body.buyer_id = buyerId;
+    else if (name) body.buyer_name = name;
+    else return { error: "Chọn hoặc nhập tên khách lẻ." };
+  }
+  return { body };
+}
+
+/** Đếm dòng lỗi/thành công từ văn bản dán dàn VIA để báo nhanh trước khi gửi (chỉ đếm, không đọc bí mật). */
+export function countViaLines(text) {
+  return String(text ?? "").split(/\r?\n/).filter((ln) => ln.trim() && !/^\s*(#|\/\/)/.test(ln)).length;
 }
 
 /**
