@@ -1,0 +1,70 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchJson, patchJson, postJson } from "../../lib/api";
+import { BUYER_KINDS } from "../../lib/materials.mjs";
+import { CopyButton, errText, Notice, inputCls } from "./shared";
+
+type Via = {
+  id: number; fb_uid: string; status: "LIVE" | "DIE"; buyer_label: string | null; email: string | null; backup_email: string | null; note: string | null;
+  has_fb_password: boolean; has_two_fa: boolean; has_email_password: boolean; has_cookie: boolean; has_token: boolean;
+};
+type Revealed = { id: number; fb_password: string | null; two_fa: string | null; email_password: string | null; cookie: string | null; token: string | null };
+const SECRET_LABELS: Array<[keyof Revealed, string]> = [["fb_password", "MK"], ["two_fa", "2FA"], ["email_password", "Hotmail Pass"], ["cookie", "Cookie"], ["token", "Token"]];
+const REVEAL_SECONDS = 30;
+
+export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
+  const [rows, setRows] = useState<Via[]>([]);
+  const [status, setStatus] = useState("");
+  const [kind, setKind] = useState("ALL");
+  const [q, setQ] = useState("");
+  const [revealed, setRevealed] = useState<Revealed | null>(null);
+  const [msg, setMsg] = useState({ text: "", error: false });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const load = useCallback(async () => {
+    const p = new URLSearchParams({ kind });
+    if (status) p.set("status", status);
+    if (q.trim()) p.set("q", q.trim());
+    try { setRows(await fetchJson<Via[]>(`/materials/vias?${p}`)); setMsg({ text: "", error: false }); }
+    catch (e) { setMsg({ text: errText(e), error: true }); }
+  }, [status, kind, q]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  const hide = () => { setRevealed(null); if (timer.current) clearTimeout(timer.current); };
+  const reveal = async (via: Via) => {
+    try {
+      setRevealed(await postJson<Revealed>(`/materials/vias/${via.id}/reveal`, {}, { detailedErrors: true }));
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setRevealed(null), REVEAL_SECONDS * 1000);  // tự ẩn lại
+    } catch (e) { setMsg({ text: errText(e), error: true }); }
+  };
+  const toggle = async (via: Via) => {
+    try { await patchJson(`/materials/vias/${via.id}`, { status: via.status === "LIVE" ? "DIE" : "LIVE" }, { detailedErrors: true }); await load(); }
+    catch (e) { setMsg({ text: errText(e), error: true }); }
+  };
+
+  return <div className="space-y-3 text-xs">
+    <div className="flex flex-wrap gap-3">
+      <label>Trạng thái<select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả</option><option>LIVE</option><option>DIE</option></select></label>
+      <label>Khách<select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>{BUYER_KINDS.map(([v, l]: [string, string]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label>UID<input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+    </div>
+    <p className="text-slate-500">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{isAdmin ? ` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.` : " Chỉ OWNER/ADMIN được xem."}</p>
+    <Notice {...msg} />
+    {revealed && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+      <div className="mb-2 flex items-center justify-between"><b>Thông tin nhạy cảm VIA #{revealed.id}</b><button type="button" className="btn" onClick={hide}>Ẩn</button></div>
+      {SECRET_LABELS.map(([key, label]) => <div key={key} className="flex items-center gap-2 py-0.5">
+        <span className="w-24 text-slate-600">{label}</span><code className="min-w-0 flex-1 truncate">{revealed[key] ?? "—"}</code>{revealed[key] && <CopyButton value={String(revealed[key])} />}</div>)}
+    </div>}
+    <table className="w-full"><thead><tr className="text-left text-slate-500"><th>UID</th><th>Trạng thái</th><th>Khách</th><th>Email</th><th>Bí mật</th><th /></tr></thead>
+      <tbody>{rows.map((v) => <tr key={v.id} className="border-t border-slate-100">
+        <td className="font-mono">{v.fb_uid} <CopyButton value={v.fb_uid} /></td>
+        <td><button type="button" disabled={!isAdmin} className={`pill ${v.status === "LIVE" ? "text-emerald-700" : "text-red-600"}`} onClick={() => void toggle(v)}>{v.status}</button></td>
+        <td>{v.buyer_label ?? "—"}</td><td>{v.email ?? "—"}</td>
+        <td>{[["MK", v.has_fb_password], ["2FA", v.has_two_fa], ["Mail", v.has_email_password], ["Cookie", v.has_cookie], ["Token", v.has_token]].filter(([, on]) => on).map(([l]) => <span key={String(l)} className="pill mr-1">{l} ••••</span>)}</td>
+        <td>{isAdmin && <button type="button" className="btn" onClick={() => void reveal(v)}>Hiện</button>}</td></tr>)}
+        {rows.length === 0 && <tr><td colSpan={6} className="py-3 text-slate-500">Chưa có VIA.</td></tr>}</tbody></table>
+  </div>;
+}

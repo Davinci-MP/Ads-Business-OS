@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-17 — Module Kho & Bán Nguyên Liệu `/materials` (D-113)
+
+- Backend: migration `f2e3f4a5b6c7`, `app/models/materials.py`, `app/services/materials.py` (Decimal, mã hóa, báo cáo), `app/services/materials_import.py` (parser theo tiêu đề cột), router `app/api/v1/materials.py`; quyền mới `can_manage_materials` (`app/core/security.py`). Head Alembic: `f2e3f4a5b6c7`.
+- Frontend: trang `/materials` (5 tab) tại `apps/web/app/materials/`, helper `lib/materials.mjs` (BigInt), mục sidebar "Kho nguyên liệu", quyền `can_manage_materials` ở `lib/rbac.ts`.
+- Đã kiểm: pytest toàn bộ + `tests/test_materials.py` (Sheets giả lập), migration upgrade/downgrade SQLite + Postgres 16, `node --test`, `npm run build`, smoke Playwright với API giả (KPI, xem trước thành tiền, reveal/ẩn, lệch SMIT, modal import).
+- CHƯA làm/kiểm: parser CHƯA chạy trên Sheet `Nguyên Liệu` thật (không truy cập được); alias tiêu đề cột và tên tab `INFO VIA` / `INFO TKQC` / `BÁN T*` là suy luận từ mô tả, xem bước "Xem trước" để đối chiếu cột nhận diện. Chưa import tab nhập hàng/ngân sách/báo cáo của Sheet (tên tab chưa được cung cấp): nhập tay trên tab 5.
+- NEEDS_CONFIRMATION: (1) "Số vốn" chỉ cộng dòng `DONE` (dòng `PENDING` hiển thị riêng là vốn chờ về); (2) tỷ giá báo cáo chung cho cả kỳ, đơn giá nhập tính bằng VNĐ và quy đổi USD theo tỷ giá này; (3) Staff có `can_manage_materials` thấy đơn giá bán và toàn bộ khách lẻ; (4) quy tắc năm khi ngày trong Sheet chỉ có `dd/mm` (dùng năm trong tên tab hoặc năm hiện tại); (5) dòng bán thiếu ngày bị bỏ qua và liệt kê ở bước xem trước.
+
 ## Cập nhật 2026-12-17 — Tỉ giá USDT ở Tab 6 + tự ghi Sheet khách xem (D-112)
 
 - Backend: migration `e1d2e3f4a5b6` (7 cột nullable trên `topup_submissions`), `telegram_bill_ai.convert_usdt_to_vnd` (Decimal), service mới `app/services/customer_sheet_bill_sync.py` (client REST Google, tìm tab tháng, tìm tiêu đề, dòng trống đầu tiên, giữ công thức), endpoint `retry-sheet`, danh sách bill trả thêm tỉ giá/VNĐ/trạng thái Sheet. Head Alembic: `e1d2e3f4a5b6`.

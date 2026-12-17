@@ -26,6 +26,7 @@ export const navigationGroups: NavGroup[] = [
       { href: "/adscheck", label: "ADS CHECK", icon: "shield" },
       { href: "/accounts", label: "Tài khoản quảng cáo", icon: "account" },
       { href: "/vias", label: "Dàn VIA", icon: "via" },
+      { href: "/materials", label: "Kho nguyên liệu", icon: "account" },
       { href: "/bms", label: "Business Manager", icon: "business" },
       { href: "/auto-set-camp", label: "Thiết lập chiến dịch", icon: "campaign" },
     ],

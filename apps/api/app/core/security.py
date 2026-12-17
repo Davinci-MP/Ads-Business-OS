@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import json
 import logging
 import secrets
@@ -162,6 +163,7 @@ ALL_STAFF_PERMISSIONS = (
     "can_auto_set_camp",
     "can_view_finance",
     "can_send_telegram",
+    "can_manage_materials",
 )
 
 
@@ -285,6 +287,13 @@ def authorize_staff_route(
         return
     # Hộp thư Live Chat (D-102): router + service kiểm phạm vi Team/Customer của từng chat_id.
     if (path == "/inbox" or path.startswith("/inbox/")) and has_permission(staff, "can_send_telegram"):
+        return
+    # Kho nguyên liệu (D-113): chỉ quyền can_manage_materials; chỉ bán hàng/khách lẻ/VIA-TKQC (VIA luôn che bí mật).
+    # Báo cáo, giá nhập, vốn quỹ, import, reveal, xoá, link-customer KHÔNG nằm trong danh sách này (admin-only).
+    if has_permission(staff, "can_manage_materials") and (
+        (request.method in {"GET", "POST", "PATCH"} and re.fullmatch(r"/materials/(sales|assignments|buyers)(/\d+)?", path))
+        or (request.method == "GET" and path == "/materials/vias")
+    ):
         return
     if path == "/ad-accounts/share-bm" or path.startswith("/ad-accounts/share-bm/"):
         if has_permission(staff, "can_share_bm") or has_permission(staff, "can_revoke_bm"):

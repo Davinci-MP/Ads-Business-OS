@@ -1,0 +1,97 @@
+/** Kho nguyên liệu (D-113). Tiền/số lượng luôn là chuỗi thập phân; tính bằng BigInt, KHÔNG dùng Number cho tiền. */
+import { formatVi, formatVnd, normalizeAmountInput } from "./group-bill.mjs";
+
+export const ITEM_TYPES = ["TKQC", "VIA", "PAGE", "OTHER"];
+export const BUYER_KINDS = [["ALL", "Tất cả khách"], ["CRM", "Khách CRM"], ["RETAIL", "Khách lẻ"]];
+
+/** "403.85" -> "$403,85" (dấu phẩy thập phân kiểu Việt Nam, luôn ≥ 2 chữ số thập phân). */
+export function formatUsd(value) {
+  const text = String(value ?? "").trim();
+  if (!/^-?\d+(\.\d+)?$/.test(text)) return text;
+  const negative = text.startsWith("-");
+  const [int, frac = ""] = text.replace("-", "").split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${negative ? "-" : ""}$${grouped},${frac.padEnd(2, "0")}`;
+}
+
+export function formatVndAmount(value) {
+  const text = String(value ?? "").trim();
+  return /^-?\d+(\.\d+)?$/.test(text) ? formatVnd(text.replace(/\.0+$/, "")) : text;
+}
+
+/** Số lượng nguyên dương dạng chuỗi -> chuỗi, hoặc null. */
+export function normalizeQuantity(value) {
+  const text = String(value ?? "").trim();
+  return /^[1-9]\d{0,5}$/.test(text) ? text : null;
+}
+
+/** Đơn giá USD: số dương, tối đa 4 chữ số thập phân. */
+export function normalizeUnitPrice(value) {
+  const text = normalizeAmountInput(value);
+  return text !== null && (text.split(".")[1] ?? "").length <= 4 ? text : null;
+}
+
+/** THÀNH TIỀN = Số lượng × Đơn giá, chính xác (BigInt). Trả chuỗi USD ≥ 2 chữ số thập phân, hoặc null. */
+export function saleTotal(quantity, unitPrice) {
+  const q = normalizeQuantity(quantity);
+  const p = normalizeUnitPrice(unitPrice);
+  if (q === null || p === null) return null;
+  const [int, frac = ""] = p.split(".");
+  const raw = (BigInt(int + frac) * BigInt(q)).toString().padStart(frac.length + 1, "0");
+  const whole = raw.slice(0, raw.length - frac.length) || "0";
+  const decimals = raw.slice(raw.length - frac.length).replace(/0+$/, "").padEnd(2, "0");
+  return `${whole}.${decimals}`;
+}
+
+/** Dòng xem trước đơn bán: "3 × $5,00 = $15,00". */
+export function salePreview(quantity, unitPrice) {
+  const total = saleTotal(quantity, unitPrice);
+  if (total === null) return null;
+  return `${normalizeQuantity(quantity)} × ${formatUsd(normalizeUnitPrice(unitPrice))} = ${formatUsd(total)}`;
+}
+
+/** Lọc theo loại khách: CRM (customer_id) / RETAIL (buyer_id) / ALL. */
+export function filterByBuyerKind(rows, kind) {
+  if (kind === "CRM") return rows.filter((r) => r.customer_id);
+  if (kind === "RETAIL") return rows.filter((r) => r.buyer_id && !r.customer_id);
+  return rows;
+}
+
+export function paymentLabel(status) {
+  return status === "PAID" ? "DONE" : "CHƯA TT";
+}
+
+/**
+ * Tạo body POST /materials/sales. party: { mode: "CRM", customerId } hoặc { mode: "RETAIL", buyerId?, buyerName? }.
+ * Không bao giờ gửi cả khách CRM lẫn khách lẻ.
+ */
+export function buildSaleBody({ saleDate, party, itemType, quantity, unitPrice, paymentStatus, note }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(saleDate ?? ""))) return { error: "Chọn ngày bán." };
+  if (!ITEM_TYPES.includes(itemType)) return { error: "Chọn loại hàng." };
+  const qty = normalizeQuantity(quantity);
+  if (qty === null) return { error: "Số lượng phải là số nguyên dương." };
+  const price = normalizeUnitPrice(unitPrice);
+  if (price === null) return { error: "Đơn giá USD phải dương, tối đa 4 chữ số thập phân." };
+  const body = { sale_date: saleDate, item_type: itemType, quantity: Number(qty), unit_price_usd: price, payment_status: paymentStatus === "PAID" ? "PAID" : "UNPAID" };
+  if (note) body.note = note;
+  if (party?.mode === "CRM") {
+    const id = Number(party.customerId);
+    if (!Number.isInteger(id) || id <= 0) return { error: "Chọn khách CRM." };
+    body.customer_id = id;
+  } else {
+    const buyerId = Number(party?.buyerId);
+    const name = String(party?.buyerName ?? "").trim();
+    if (Number.isInteger(buyerId) && buyerId > 0) body.buyer_id = buyerId;
+    else if (name) body.buyer_name = name;
+    else return { error: "Chọn hoặc nhập tên khách lẻ." };
+  }
+  return { body };
+}
+
+/** Giá trị mặc định ô chọn tháng: YYYY-MM theo giờ Việt Nam. */
+export function currentMonthKey(now = new Date()) {
+  const vn = new Date(now.getTime() + 7 * 3600 * 1000);
+  return `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+export { formatVi };
