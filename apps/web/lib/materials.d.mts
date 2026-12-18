@@ -35,6 +35,8 @@ export function buildSellBody(input: {
   error?: undefined;
 };
 export function countViaLines(text: unknown): number;
+export function buildAssignmentImportBody(input: { rawText: string; date?: string; status?: string; customerId?: string | number }): { raw_text: string; default_status: "LIVE" | "DIE"; default_date?: string; customer_id?: number };
+export function assignmentImportSummary(r: { created?: number; updated?: number; skipped?: number; errors?: unknown[] } | null | undefined): string;
 export function exportFileName(customerName: unknown, saleDate: unknown): string;
 export function visibleTabIds(input: { admin: boolean; manager: boolean }): string[];
 export const AUDIT_ACTION_LABELS: Record<string, string>;

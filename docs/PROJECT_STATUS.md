@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-18 — Import hàng loạt ID TKQC cho `/materials` (D-122)
+
+- Backend: `app/services/materials.py` (`parse_assignment_import_text`, `import_assignment_text`, `upsert_assignment`, `split_trailing_ad_accounts`, mở rộng `import_via_text`), `app/api/v1/materials.py` (`POST /materials/assignments/import`, `ViaImportBody.ad_accounts_text`). Không migration.
+- Frontend: nút `+ Import TKQC` + modal ở Tab 4 (`assignments-tab.tsx`), ô `TKQC đi kèm (tuỳ chọn)` ở modal `+ Import VIA` (`vias-tab.tsx`), helper `lib/materials.mjs`, nhãn nhật ký `Import TKQC`.
+- Kiểm thử: 7 test mới trong `tests/test_materials.py` (định dạng/act_/tên/VIA, upsert không ghi đè khách, lỗi dòng, validation, phân quyền Staff 200/403, TKQC đi kèm cột cuối + ô riêng, rollback, AuditLog không bí mật); `node --test` 110 đạt; `npm run build` đạt; Playwright (API giả) mở modal + hiện tóm tắt Mới/Cập nhật/Bỏ qua/Lỗi, ô TKQC đi kèm gửi đúng body.
+- Lưu ý: dòng TKQC đã tồn tại không bị đổi trạng thái/ngày cấp dù dòng dán ghi `LIVE`/`DIE` khác (theo yêu cầu không ghi đè). Cột cuối của dòng VIA chỉ được hiểu là TKQC khi toàn là số 12–18 chữ số (có thể `act_`, phân cách dấu phẩy) và dòng có ≥3 cột. Chưa có cột "loại tiền" hay quy tắc nghiệp vụ mới (không NEEDS_CONFIRMATION mới).
+
 ## Cập nhật 2026-12-23 — Gọn giao diện `/sheets` (D-121)
 
 - `apps/web/app/sheets/page.tsx`, `saved-sources.tsx`, `lib/sheets-ui.mjs`: Header 3 nút + menu `Tác vụ nâng cao ▾` (đóng khi click ngoài/Esc), thanh kỳ dạng pill có ★, công tắc `Tự sync 15p`, KPI `Cảnh báo nguồn` đồng tông, badge trạng thái tiếng Việt, chip lọc nhanh, dòng `TỔNG`, giảm padding hàng (`py-2.5`). Logic API/nghiệp vụ giữ nguyên (cùng các handler `handleSyncNow`, `handleToggleAutoSync`, `handleSetDefault`, backup dry-run).

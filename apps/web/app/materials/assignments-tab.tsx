@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { fetchJson, postJson } from "../../lib/api";
-import { BUYER_KINDS } from "../../lib/materials.mjs";
+import { BUYER_KINDS, assignmentImportSummary, buildAssignmentImportBody, countViaLines } from "../../lib/materials.mjs";
 import { patchJson } from "../../lib/api";
 import { CopyButton, FormModal, Notice, Pager, StatusSelect, errText, inputCls, tableCls, tdCls, thCls, useParties, usePager } from "./shared";
 
@@ -10,6 +10,8 @@ type Assignment = {
   id: number; assigned_date: string | null; via_fb_uid: string | null; ad_account_id: string; account_name: string | null; buyer_label: string | null; customer_id?: number | null;
   status: "LIVE" | "DIE"; flag_note: string | null; crm_live_status: string | null; status_mismatch: boolean;
 };
+
+type ImportResult = { created: number; updated: number; skipped: number; via_unmatched: number; errors: Array<{ line: number; reason: string }> };
 
 const STATUS_OPTIONS: Array<[string, string]> = [["LIVE", "LIVE"], ["DIE", "DIE"]];
 
@@ -20,6 +22,7 @@ export default function AssignmentsTab() {
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [msg, setMsg] = useState({ text: "", error: false });
   const [form, setForm] = useState({ date: new Date().toISOString().slice(0, 10), via: "", act: "", name: "", mode: "CRM", customerId: "", buyerName: "" });
   const pager = usePager(rows, `${kind}|${status}|${q}`);
@@ -59,7 +62,8 @@ export default function AssignmentsTab() {
       <label>Khách<select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>{BUYER_KINDS.map(([v, l]: [string, string]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <label>Trạng thái<select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả</option><option>LIVE</option><option>DIE</option></select></label>
       <label>ID TKQC<input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} /></label>
-      <button type="button" className="btn primary ml-auto" onClick={() => setShowForm(true)}>+ Ghi cấp phát</button>
+      <button type="button" className="btn ml-auto" onClick={() => setShowImport(true)}>+ Import TKQC</button>
+      <button type="button" className="btn primary" onClick={() => setShowForm(true)}>+ Ghi cấp phát</button>
     </div>
     <Notice {...msg} />
     <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày cấp</th><th className={thCls}>ID VIA</th><th className={thCls}>ID TKQC</th><th className={thCls}>Tên TK</th><th className={thCls}>Khách</th><th className={thCls}>Trạng thái</th></tr></thead>
@@ -70,6 +74,7 @@ export default function AssignmentsTab() {
         <td className={tdCls}><StatusSelect label={`Trạng thái TKQC ${a.ad_account_id}`} value={a.status} options={STATUS_OPTIONS} onChange={(next) => void setStatusOf(a, next)} />{a.flag_note ? <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{a.flag_note}</span> : null}</td></tr>)}
         {rows.length === 0 && <tr><td colSpan={6} className="py-3 text-center text-slate-500">Chưa có TKQC được cấp.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
+    {showImport && <ImportAssignmentsModal customers={customers} onClose={() => setShowImport(false)} onDone={() => void load()} />}
     {showForm && <FormModal title="Ghi cấp phát TKQC" onClose={() => setShowForm(false)}>
       <div className="grid gap-2 sm:grid-cols-2">
         <label>Ngày cấp<input type="date" className={inputCls} value={form.date} onChange={(e) => set({ date: e.target.value })} /></label>
@@ -86,4 +91,37 @@ export default function AssignmentsTab() {
       <button type="button" className="btn primary" onClick={() => void submit()}>Ghi cấp phát</button>
     </FormModal>}
   </div>;
+}
+
+function ImportAssignmentsModal({ customers, onClose, onDone }: { customers: Array<{ id: number; name: string }>; onClose: () => void; onDone: () => void }) {
+  const [text, setText] = useState("");
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [status, setStatus] = useState("LIVE");
+  const [customerId, setCustomerId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [msg, setMsg] = useState({ text: "", error: false });
+  const lines = countViaLines(text);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await postJson<ImportResult>("/materials/assignments/import", buildAssignmentImportBody({ rawText: text, date, status, customerId }), { detailedErrors: true });
+      setResult(r);
+      setMsg({ text: assignmentImportSummary(r), error: r.errors.length > 0 && r.created + r.updated + r.skipped === 0 });
+      if (r.created + r.updated > 0) { setText(""); onDone(); }
+    } catch (e) { setMsg({ text: errText(e), error: true }); } finally { setBusy(false); }
+  };
+  return <FormModal title="Import TKQC (mua riêng, không kèm VIA)" onClose={onClose}>
+    <p className="text-slate-500">Mỗi dòng 1 TKQC: <code>2169582450650033</code> hoặc <code>2169582450650033|Tên TK|ID VIA</code> (có thể thêm <code>LIVE</code>/<code>DIE</code> ở cuối; bỏ <code>act_</code> tự động). TKQC đã có chỉ được bổ sung tên/VIA/khách còn trống, không ghi đè khách đã gán.</p>
+    <textarea className={`${inputCls} h-40 font-mono`} spellCheck={false} aria-label="Danh sách TKQC" placeholder={"2169582450650033\n2169582450650034|Tên TK|61500000001"} value={text} onChange={(e) => setText(e.target.value)} />
+    <div className="grid gap-2 sm:grid-cols-3">
+      <label>Ngày cấp mặc định<input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+      <label>Trạng thái mặc định<select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value)}><option value="LIVE">LIVE</option><option value="DIE">DIE</option></select></label>
+      <label>Khách mặc định (tuỳ chọn)<select className={inputCls} value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">Chưa gán</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    </div>
+    <div className="flex items-center gap-3"><button type="button" className="btn primary" disabled={busy || lines === 0} onClick={() => void run()}>{busy ? "Đang import…" : `Import ${lines} dòng`}</button>
+      <Notice {...msg} /></div>
+    {result && result.via_unmatched > 0 && <p className="text-amber-700">{result.via_unmatched} dòng có ID VIA chưa có trong Kho VIA (đã lưu UID, chưa nối).</p>}
+    {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-rose-700">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}
+  </FormModal>;
 }

@@ -143,6 +143,19 @@ export function countViaLines(text) {
   return String(text ?? "").split(/\r?\n/).filter((ln) => ln.trim() && !/^\s*(#|\/\/)/.test(ln)).length;
 }
 
+/** Body POST /materials/assignments/import. Khách để trống = chưa gắn khách. */
+export function buildAssignmentImportBody({ rawText, date, status, customerId }) {
+  const body = { raw_text: String(rawText ?? ""), default_status: status === "DIE" ? "DIE" : "LIVE" };
+  if (date) body.default_date = date;
+  if (customerId) body.customer_id = Number(customerId);
+  return body;
+}
+
+/** Tóm tắt kết quả import TKQC: Mới / Cập nhật / Bỏ qua / Lỗi. */
+export function assignmentImportSummary(r) {
+  return `Mới ${r?.created ?? 0} · Cập nhật ${r?.updated ?? 0} · Bỏ qua ${r?.skipped ?? 0} · Lỗi ${r?.errors?.length ?? 0}`;
+}
+
 /**
  * Tạo body POST /materials/sales. party: { mode: "CRM", customerId } hoặc { mode: "RETAIL", buyerId?, buyerName? }.
  * Không bao giờ gửi cả khách CRM lẫn khách lẻ.
@@ -207,6 +220,7 @@ export const AUDIT_ACTION_LABELS = {
   MATERIAL_IMPORT_PREVIEWED: "Xem trước Import Google Sheet",
   MATERIAL_IMPORT_CONFIRMED: "Import Google Sheet",
   MATERIAL_ASSIGNMENT_CREATED: "Ghi cấp phát TKQC",
+  MATERIAL_ASSIGNMENT_IMPORT: "Import TKQC",
   MATERIAL_ASSIGNMENT_UPDATED: "Sửa trạng thái TKQC",
   MATERIAL_PURCHASE_CREATED: "Thêm nhập hàng",
   MATERIAL_PURCHASE_UPDATED: "Sửa nhập hàng",
@@ -248,7 +262,8 @@ export function auditSummary(item) {
     case "MATERIAL_VIA_SOLD": return `Xuất ${d.quantity ?? "?"} VIA · ${usd(d.total_usd)} · ${pay(d.payment_status)}`;
     case "MATERIAL_VIA_EXPORTED": return `Xuất file .txt ${d.count ?? "?"} VIA`;
     case "MATERIAL_VIA_REVEALED": return `Xem bí mật VIA ${d.fb_uid ?? item.entity_id}`;
-    case "MATERIAL_VIA_TEXT_IMPORTED": return `Import VIA: ${d.stats?.created ?? 0} mới, ${d.stats?.updated ?? 0} cập nhật, ${d.errors ?? 0} lỗi`;
+    case "MATERIAL_VIA_TEXT_IMPORTED": return `Import VIA: ${d.stats?.created ?? 0} mới, ${d.stats?.updated ?? 0} cập nhật, ${d.errors ?? 0} lỗi${d.assignments_created || d.assignments_updated ? `; TKQC đi kèm ${d.assignments_created ?? 0} mới, ${d.assignments_updated ?? 0} cập nhật` : ""}`;
+    case "MATERIAL_ASSIGNMENT_IMPORT": return `Import TKQC: ${d.stats?.created ?? 0} mới, ${d.stats?.updated ?? 0} cập nhật, ${d.stats?.skipped ?? 0} bỏ qua, ${d.errors ?? 0} lỗi`;
     case "MATERIAL_VIA_CHECK_LIVE": return `Check ${d.stats?.checked ?? "?"} UID: ${d.stats?.live ?? 0} LIVE, ${d.stats?.die ?? 0} DIE, ${d.stats?.unknown ?? 0} không rõ`;
     case "MATERIAL_ASSIGNMENT_UPDATED": return `TKQC ${d.ad_account_id ?? item.entity_id}: ${d.changes?.status ? `${d.changes.status.before} → ${d.changes.status.after}` : (d.fields ?? []).join(", ")}`;
     case "MATERIAL_VIA_UPDATED": return `VIA ${d.fb_uid ?? item.entity_id}: ${(d.fields ?? []).join(", ") || "—"}`;

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Iterable, Optional
 
@@ -329,7 +330,157 @@ CHECK_TIMEOUT = 6.0
 CHECK_TRANSPORT: Any = None  # test có thể gán httpx.MockTransport; production để None
 
 
-def parse_via_import_text(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+# ------------------------------------------------------------------ ID TKQC (Tab 4: cấp phát) — parse dùng chung
+AD_ACCOUNT_RE = re.compile(r"^\d{12,18}$")
+_AD_LIST_RE = re.compile(r"^(?:act_)?\d{12,18}(?:\s*,\s*(?:act_)?\d{12,18})*$", re.IGNORECASE)
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def today_vn() -> date:
+    return datetime.now(VN_TZ).date()
+
+
+def split_trailing_ad_accounts(raw: str) -> tuple[str, list[str]]:
+    """Nếu cột cuối của dòng VIA (từ cột thứ 3 trở đi) là ID TKQC (12–18 số, có thể `act_`, nhiều ID cách nhau dấu phẩy)
+    thì tách nó ra để parser VIA cũ không nhầm thành 2FA/mật khẩu. Dòng không có cột như vậy giữ nguyên 100%."""
+    parts = raw.split("|")
+    if len(parts) >= 3 and _AD_LIST_RE.fullmatch(parts[-1].strip()):
+        ids = [normalize_act_id(x) for x in parts[-1].split(",")]
+        return "|".join(parts[:-1]), list(dict.fromkeys(ids))
+    return raw, []
+
+
+def parse_ad_account_ids(cell: str) -> tuple[list[str], list[str]]:
+    """Ô TKQC đi kèm: nhiều ID cách nhau dấu phẩy/khoảng trắng/chấm phẩy. Trả (ids hợp lệ không trùng, token sai)."""
+    good: list[str] = []
+    bad: list[str] = []
+    for token in re.split(r"[,;\s]+", cell or ""):
+        if not token:
+            continue
+        clean = normalize_act_id(token)
+        (good if AD_ACCOUNT_RE.fullmatch(clean) else bad).append(clean if AD_ACCOUNT_RE.fullmatch(clean) else token)
+    return list(dict.fromkeys(good)), bad
+
+
+def _attach_side_ad_accounts(rows: list[dict[str, Any]], errors: list[dict[str, Any]], ad_accounts_text: str) -> None:
+    """Ô `TKQC đi kèm`: dòng thứ n của ô ứng với dòng thứ n của nội dung VIA (tính cả dòng trống)."""
+    if not (ad_accounts_text or "").strip():
+        return
+    by_line = {r["line"]: r for r in rows}
+    for number, cell in enumerate((ad_accounts_text or "").splitlines(), start=1):
+        if not cell.strip():
+            continue
+        ids, bad = parse_ad_account_ids(cell)
+        if bad:
+            errors.append({"line": number, "reason": f"Ô TKQC đi kèm: ID không hợp lệ (cần 12–18 chữ số): {', '.join(bad[:3])}."})
+            continue
+        row = by_line.get(number)
+        if row is None:
+            errors.append({"line": number, "reason": "Ô TKQC đi kèm: không có dòng VIA hợp lệ tương ứng."})
+            continue
+        row["ad_accounts"] = list(dict.fromkeys([*row["ad_accounts"], *ids]))
+
+
+def upsert_assignment(db: Session, *, ad_account_id: str, account_name: Optional[str] = None, via: Optional[MaterialVia] = None,
+                      via_fb_uid: Optional[str] = None, assigned_date: Optional[date] = None, status: str = "LIVE",
+                      customer_id: Optional[int] = None, buyer_id: Optional[int] = None) -> str:
+    """Upsert theo ad_account_id → 'created' | 'updated' | 'skipped'. Dòng đã có chỉ được BỔ SUNG ô đang trống
+    (tên TK, VIA, khách); ngày cấp và trạng thái của dòng cũ giữ nguyên; không ghi đè khách/VIA/trạng thái đã có."""
+    act = normalize_act_id(ad_account_id)
+    uid = via.fb_uid if via is not None else ((via_fb_uid or "").strip() or None)
+    row = db.scalar(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == act)
+                    .order_by(MaterialAdAccountAssignment.id))
+    if row is None:
+        db.add(MaterialAdAccountAssignment(
+            assigned_date=assigned_date, via_fb_uid=uid, via_id=via.id if via is not None else None, ad_account_id=act,
+            account_name=(account_name or None), customer_id=customer_id, buyer_id=buyer_id, status=status))
+        return "created"
+    changed = False
+    if account_name and not row.account_name:
+        row.account_name, changed = account_name, True
+    if uid and not row.via_fb_uid:
+        row.via_fb_uid, row.via_id, changed = uid, via.id if via is not None else None, True
+    elif uid and row.via_fb_uid == uid and row.via_id is None and via is not None:
+        row.via_id, changed = via.id, True
+    if (customer_id or buyer_id) and not (row.customer_id or row.buyer_id):
+        row.customer_id, row.buyer_id, changed = customer_id, buyer_id, True
+    return "updated" if changed else "skipped"
+
+
+def parse_assignment_import_text(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Mỗi dòng: `ID_TKQC` | `ID_TKQC|TEN_TK` | `ID_TKQC|TEN_TK|ID_VIA` | `ID_TKQC|ID_VIA`; cuối dòng có thể thêm `LIVE`/`DIE`.
+    Cột 2 chỉ gồm chữ số (5–20) và không có cột 3 thì hiểu là ID VIA."""
+    lines = (text or "").splitlines()
+    if len([ln for ln in lines if ln.strip()]) > MAX_IMPORT_LINES:
+        raise MaterialsError(f"Tối đa {MAX_IMPORT_LINES} dòng mỗi lần import.")
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for number, raw in enumerate(lines, start=1):
+        line = raw.strip()
+        if not line or line.startswith(("#", "//")):
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        status: Optional[str] = None
+        if len(parts) > 1 and parts[-1].upper() in ("LIVE", "DIE"):
+            status = parts.pop().upper()
+        act = normalize_act_id(parts[0])
+        if not AD_ACCOUNT_RE.fullmatch(act):
+            errors.append({"line": number, "reason": "ID TKQC phải là 12–18 chữ số (có thể có tiền tố act_)."})
+            continue
+        rest = parts[1:]
+        if len(rest) > 2:
+            errors.append({"line": number, "reason": "Quá nhiều cột (tối đa ID_TKQC|TEN_TK|ID_VIA, kèm LIVE/DIE ở cuối)."})
+            continue
+        name = uid = ""
+        if len(rest) == 2:
+            name, uid = rest
+        elif len(rest) == 1:
+            if UID_RE.fullmatch(rest[0]):
+                uid = rest[0]
+            else:
+                name = rest[0]
+        if uid and not UID_RE.fullmatch(uid):
+            errors.append({"line": number, "reason": "ID VIA phải là dãy số (5–20 chữ số)."})
+            continue
+        if len(name) > 255:
+            errors.append({"line": number, "reason": "Tên TK tối đa 255 ký tự."})
+            continue
+        if act in seen:
+            errors.append({"line": number, "reason": f"ID TKQC {act} bị trùng trong nội dung dán."})
+            continue
+        seen.add(act)
+        rows.append({"line": number, "ad_account_id": act, "account_name": name, "via_fb_uid": uid, "status": status})
+    return rows, errors
+
+
+def import_assignment_text(db: Session, text: str, *, actor: str, default_date: Optional[date], default_status: str,
+                           customer_id: Optional[int], buyer_id: Optional[int]) -> dict[str, Any]:
+    """Import hàng loạt TKQC mua riêng (không kèm VIA) vào Tab 4. Một transaction; AuditLog chỉ ghi số liệu."""
+    if default_status not in ("LIVE", "DIE"):
+        raise MaterialsError("Trạng thái mặc định chỉ nhận LIVE hoặc DIE.")
+    cid, bid = resolve_party(db, customer_id=customer_id, buyer_id=buyer_id, buyer_name=None, required=False)
+    day = default_date or today_vn()
+    rows, errors = parse_assignment_import_text(text)
+    stats = {"created": 0, "updated": 0, "skipped": 0}
+    via_unmatched = 0
+    for item in rows:
+        via = db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == item["via_fb_uid"])) if item["via_fb_uid"] else None
+        if item["via_fb_uid"] and via is None:
+            via_unmatched += 1  # vẫn lưu UID; chưa có trong Kho VIA nên chưa nối via_id
+        outcome = upsert_assignment(
+            db, ad_account_id=item["ad_account_id"], account_name=item["account_name"], via=via, via_fb_uid=item["via_fb_uid"],
+            assigned_date=day, status=item["status"] or default_status, customer_id=cid, buyer_id=bid)
+        stats[outcome] += 1
+    db.flush()
+    audit(db, actor, "MATERIAL_ASSIGNMENT_IMPORT", "material_assignment", "bulk", {
+        "stats": stats, "errors": len(errors), "lines": len(rows) + len(errors), "via_unmatched": via_unmatched,
+        "default_status": default_status, "default_date": day.isoformat(), "customer_id": cid, "buyer_id": bid})
+    return {**stats, "via_unmatched": via_unmatched, "errors": errors}
+
+
+
+def parse_via_import_text(text: str, ad_accounts_text: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Dán nhiều dòng `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN` (số cột linh hoạt).
     Dùng lại `parse_via_string_line` của /vias để nhận diện cookie/token/mail/2FA ở vị trí bất kỳ."""
     from app.services.via_manager import parse_via_string_line  # import trễ: module /vias nặng
@@ -343,6 +494,7 @@ def parse_via_import_text(text: str) -> tuple[list[dict[str, Any]], list[dict[st
     for number, raw in enumerate(lines, start=1):
         if not raw.strip() or raw.strip().startswith(("#", "//")):
             continue
+        raw, inline_ids = split_trailing_ad_accounts(raw)  # `...|ID_TKQC` hoặc `...|ID1,ID2` ở cột cuối
         parsed = parse_via_string_line(raw)
         if parsed is None:
             errors.append({"line": number, "reason": "Dòng cần ít nhất UID|MK."})
@@ -360,14 +512,18 @@ def parse_via_import_text(text: str) -> tuple[list[dict[str, Any]], list[dict[st
             "line": number, "fb_uid": uid, "fb_password": parsed["password"], "two_fa": parsed["two_fa_secret"],
             "email": email if "@" in email else "", "email_password": parsed["email_password"],
             "backup_email": backup if "@" in backup else "", "cookie": parsed["cookie"], "token": parsed["access_token"] or "",
+            "ad_accounts": inline_ids,
         })
+    _attach_side_ad_accounts(rows, errors, ad_accounts_text)
     return rows, errors
 
 
-def import_via_text(db: Session, text: str, *, actor: str) -> dict[str, Any]:
-    """Upsert theo fb_uid; trường bí mật mã hóa Fernet; ô trống không ghi đè dữ liệu cũ. Không ghi giá trị bí mật vào log."""
-    rows, errors = parse_via_import_text(text)
+def import_via_text(db: Session, text: str, *, actor: str, ad_accounts_text: str = "") -> dict[str, Any]:
+    """Upsert theo fb_uid; trường bí mật mã hóa Fernet; ô trống không ghi đè dữ liệu cũ. Không ghi giá trị bí mật vào log.
+    ID TKQC đi kèm (cột cuối hoặc ô `TKQC đi kèm`) được upsert sang Tab 4 trong cùng transaction."""
+    rows, errors = parse_via_import_text(text, ad_accounts_text)
     stats = {"created": 0, "updated": 0, "unchanged": 0}
+    pairs: list[tuple[MaterialVia, list[str]]] = []
     for item in rows:
         via = db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == item["fb_uid"]))
         created = via is None
@@ -385,9 +541,20 @@ def import_via_text(db: Session, text: str, *, actor: str) -> dict[str, Any]:
                 setattr(via, column, encrypt_secret(value))
                 changed = True
         stats["created" if created else "updated" if changed else "unchanged"] += 1
+        if item["ad_accounts"]:
+            pairs.append((via, item["ad_accounts"]))
+    db.flush()  # cần via.id để nối TKQC
+    ad_stats = {"assignments_created": 0, "assignments_updated": 0, "assignments_skipped": 0}
+    day = today_vn()
+    for via, ids in pairs:
+        for act in ids:
+            outcome = upsert_assignment(db, ad_account_id=act, via=via, assigned_date=day, status=via.status or "LIVE",
+                                        customer_id=via.customer_id, buyer_id=via.buyer_id)
+            ad_stats[f"assignments_{outcome}"] += 1
     db.flush()
-    audit(db, actor, "MATERIAL_VIA_TEXT_IMPORTED", "material_via", "bulk", {"stats": stats, "errors": len(errors), "lines": len(rows) + len(errors)})
-    return {**stats, "errors": errors}
+    audit(db, actor, "MATERIAL_VIA_TEXT_IMPORTED", "material_via", "bulk", {
+        "stats": stats, **ad_stats, "errors": len(errors), "lines": len(rows) + len(errors)})
+    return {**stats, **ad_stats, "errors": errors}
 
 
 # ------------------------------------------------------------------ Check Live UID (công khai, KHÔNG gửi cookie/token/mật khẩu)

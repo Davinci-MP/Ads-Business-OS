@@ -12,7 +12,7 @@ type Via = {
 type Revealed = { id: number; fb_password: string | null; two_fa: string | null; email_password: string | null; cookie: string | null; token: string | null };
 const SECRET_LABELS: Array<[keyof Revealed, string]> = [["fb_password", "MK"], ["two_fa", "2FA"], ["email_password", "Hotmail Pass"], ["cookie", "Cookie"], ["token", "Token"]];
 const REVEAL_SECONDS = 30;
-type ImportResult = { created: number; updated: number; unchanged: number; errors: Array<{ line: number; reason: string }> };
+type ImportResult = { created: number; updated: number; unchanged: number; assignments_created?: number; assignments_updated?: number; errors: Array<{ line: number; reason: string }> };
 type CheckResult = { checked: number; live: number; die: number; unknown: number };
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -126,6 +126,8 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
 
 function ImportViasModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [text, setText] = useState("");
+  const [adText, setAdText] = useState("");
+  const [showAd, setShowAd] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [msg, setMsg] = useState({ text: "", error: false });
@@ -133,15 +135,19 @@ function ImportViasModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   const run = async () => {
     setBusy(true);
     try {
-      const r = await postJson<ImportResult>("/materials/vias/import-text", { text }, { detailedErrors: true });
+      const r = await postJson<ImportResult>("/materials/vias/import-text", showAd && adText.trim() ? { text, ad_accounts_text: adText } : { text }, { detailedErrors: true });
       setResult(r);
-      setMsg({ text: `Mới ${r.created} · cập nhật ${r.updated} · giữ nguyên ${r.unchanged} · lỗi ${r.errors.length}.`, error: r.errors.length > 0 && r.created + r.updated + r.unchanged === 0 });
-      if (r.created + r.updated > 0) { setText(""); onDone(); }
+      const ads = (r.assignments_created ?? 0) + (r.assignments_updated ?? 0) > 0 ? ` · TKQC đi kèm: mới ${r.assignments_created ?? 0}, cập nhật ${r.assignments_updated ?? 0} (xem Tab 4)` : "";
+      setMsg({ text: `Mới ${r.created} · cập nhật ${r.updated} · giữ nguyên ${r.unchanged} · lỗi ${r.errors.length}${ads}.`, error: r.errors.length > 0 && r.created + r.updated + r.unchanged === 0 });
+      if (r.created + r.updated > 0) { setText(""); setAdText(""); onDone(); }
     } catch (e) { setMsg({ text: errText(e), error: true }); } finally { setBusy(false); }
   };
   return <FormModal title="Import VIA (dán dàn, phân tách bằng |)" onClose={onClose}>
-    <p className="text-slate-500">Mỗi dòng 1 VIA: <code>UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN</code> (số cột linh hoạt, tối thiểu <code>UID|MK</code>). MK, 2FA, PASS_MAIL, cookie, token được mã hóa khi lưu; cột email chỉ nhận chuỗi có @. Trùng UID thì cập nhật, không tạo trùng.</p>
+    <p className="text-slate-500">Mỗi dòng 1 VIA: <code>UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN</code> (số cột linh hoạt, tối thiểu <code>UID|MK</code>). MK, 2FA, PASS_MAIL, cookie, token được mã hóa khi lưu; cột email chỉ nhận chuỗi có @. Trùng UID thì cập nhật, không tạo trùng. Muốn kèm TKQC: thêm ID cuối dòng <code>...|ID_TKQC</code> (nhiều ID: <code>ID1,ID2</code>) hoặc dùng ô bên dưới; TKQC tự được ghi sang Tab 4 kèm VIA.</p>
     <textarea className={`${inputCls} h-48 font-mono`} spellCheck={false} autoComplete="off" placeholder="61500000001|matkhau|JBSWY3DPEHPK3PXP|a@hotmail.com|passmail|backup@mail.com" value={text} onChange={(e) => setText(e.target.value)} />
+    <label className="flex items-center gap-2"><input type="checkbox" checked={showAd} onChange={(e) => setShowAd(e.target.checked)} />TKQC đi kèm (tuỳ chọn)</label>
+    {showAd && <label>ID TKQC theo từng dòng VIA (dòng n ứng với dòng n ở trên; nhiều ID cách nhau dấu phẩy)
+      <textarea className={`${inputCls} h-24 font-mono`} spellCheck={false} autoComplete="off" aria-label="TKQC đi kèm" placeholder={"2169582450650033\n2169582450650034,2169582450650035"} value={adText} onChange={(e) => setAdText(e.target.value)} /></label>}
     <div className="flex items-center gap-3"><button type="button" className="btn primary" disabled={busy || lines === 0} onClick={() => void run()}>{busy ? "Đang import…" : `Import ${lines} dòng`}</button>
       <Notice {...msg} /></div>
     {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-rose-700">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}

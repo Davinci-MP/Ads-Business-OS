@@ -297,12 +297,14 @@ def patch_via(via_id: int, body: ViaPatch, db: Session = Depends(get_db), user: 
 
 class ViaImportBody(BaseModel):
     text: str = Field(..., min_length=1, max_length=400_000)
+    ad_accounts_text: str = Field("", max_length=100_000)  # ô `TKQC đi kèm`: dòng n ứng với dòng n của `text`
 
 
 @router.post("/vias/import-text")
 def import_via_text(body: ViaImportBody, db: Session = Depends(get_db), user: StaffUser = Admin) -> dict[str, Any]:
-    """Dán dàn VIA `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN`; upsert theo fb_uid, mã hóa Fernet. Chỉ OWNER/ADMIN."""
-    result = svc.import_via_text(db, body.text, actor=user.username)
+    """Dán dàn VIA `UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN[|ID_TKQC]`; upsert theo fb_uid, mã hóa Fernet.
+    ID TKQC đi kèm tự upsert sang Tab 4 (cấp phát). D-117: OWNER/ADMIN hoặc Staff có can_manage_materials."""
+    result = svc.import_via_text(db, body.text, actor=user.username, ad_accounts_text=body.ad_accounts_text)
     db.commit()
     return result
 
@@ -485,6 +487,24 @@ def create_assignment(body: AssignmentBody, db: Session = Depends(get_db), user:
     svc.audit(db, user.username, "MATERIAL_ASSIGNMENT_CREATED", "material_assignment", row.id, {"ad_account_id": row.ad_account_id})
     db.commit()
     return _assignments_out(db, [row])[0]
+
+
+class AssignmentImportBody(BaseModel):
+    raw_text: str = Field(..., min_length=1, max_length=400_000)
+    default_date: Optional[date] = None
+    default_status: Literal["LIVE", "DIE"] = "LIVE"
+    customer_id: Optional[int] = Field(None, ge=1)
+    buyer_id: Optional[int] = Field(None, ge=1)
+
+
+@router.post("/assignments/import")
+def import_assignments(body: AssignmentImportBody, db: Session = Depends(get_db), user: StaffUser = Staff) -> dict[str, Any]:
+    """Import hàng loạt ID TKQC mua riêng (không kèm VIA). Upsert theo ad_account_id, không ghi đè khách đã gán."""
+    _check_party_scope(body.customer_id, _scope_ids(db, user))
+    result = svc.import_assignment_text(db, body.raw_text, actor=user.username, default_date=body.default_date,
+                                        default_status=body.default_status, customer_id=body.customer_id, buyer_id=body.buyer_id)
+    db.commit()
+    return result
 
 
 @router.patch("/assignments/{row_id}")
