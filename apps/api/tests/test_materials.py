@@ -709,7 +709,7 @@ def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx
 
     for method, path in [("GET", "/sales"), ("POST", "/sales"), ("PATCH", "/sales/3"), ("DELETE", "/sales/3"), ("GET", "/assignments"), ("POST", "/assignments"),
                          ("GET", "/buyers"), ("POST", "/buyers"), ("POST", "/buyers/2/link-customer"), ("GET", "/vias"), ("POST", "/vias"), ("PATCH", "/vias/3"),
-                         ("POST", "/vias/3/reveal"), ("POST", "/vias/sell"), ("POST", "/vias/check-live"), ("POST", "/vias/export"), ("POST", "/vias/import-text"),
+                         ("POST", "/vias/3/reveal"), ("POST", "/vias/sell"), ("POST", "/vias/check-live"), ("POST", "/vias/export"), ("POST", "/vias/import-text"), ("POST", "/assignments/import"),
                          ("GET", "/report"), ("GET", "/settings"), ("PUT", "/settings/rate"), ("GET", "/purchases"), ("POST", "/purchases"), ("DELETE", "/fund-entries/2"),
                          ("POST", "/import/preview"), ("POST", "/import/confirm")]:
         assert guard(ctx.staff, f"/api/v1/materials{path}", method) is None, (method, path)
@@ -726,3 +726,128 @@ def test_global_guard_allows_staff_only_with_permission_and_only_safe_routes(ctx
     with pytest.raises(HTTPException):
         guard(ctx.staff, "/api/v1/materials/sales")
     assert guard(ctx.admin, "/api/v1/materials/report") is None
+
+
+# ------------------------------------------------------------------ Import hàng loạt ID TKQC (Tab 4) + TKQC đi kèm VIA (Tab 3)
+def _assign(ctx, act):
+    ctx.db.expire_all()
+    return ctx.db.scalar(select(MaterialAdAccountAssignment).where(MaterialAdAccountAssignment.ad_account_id == act))
+
+
+def test_import_assignments_formats_defaults_and_errors(ctx):
+    ctx.db.add(MaterialVia(fb_uid="61500000001", status="LIVE"))
+    ctx.db.commit()
+    text = "\n".join([
+        "2169582450650033",                                  # chỉ ID
+        "act_2169582450650034|Tên TK A",                       # act_ + tên
+        "2169582450650035|Tên TK B|61500000001",              # ID|TÊN|VIA có trong kho
+        "2169582450650036|61500000002",                       # ID|VIA chưa có trong kho
+        "2169582450650037|Tên TK C|61500000001|DIE",          # kèm trạng thái cuối
+        "", "# ghi chú",
+        "12345", "2169582450650033", "2169582450650038|a|b|c|d", "2169582450650039|Tên|abc1",
+    ])
+    res = call(ctx, "post", "/assignments/import", json={"raw_text": text, "default_date": "2026-12-01", "customer_id": ctx.mine.id})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert (out["created"], out["updated"], out["skipped"]) == (5, 0, 0) and out["via_unmatched"] == 1
+    assert [e["line"] for e in out["errors"]] == [8, 9, 10, 11]
+    a = _assign(ctx, "2169582450650034")
+    assert a.account_name == "Tên TK A" and a.status == "LIVE" and a.customer_id == ctx.mine.id and str(a.assigned_date) == "2026-12-01"
+    via = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61500000001"))
+    b = _assign(ctx, "2169582450650035")
+    assert b.via_fb_uid == "61500000001" and b.via_id == via.id
+    c = _assign(ctx, "2169582450650036")
+    assert c.via_fb_uid == "61500000002" and c.via_id is None
+    assert _assign(ctx, "2169582450650037").status == "DIE"
+    log = ctx.db.scalar(select(AuditLog).where(AuditLog.action == "MATERIAL_ASSIGNMENT_IMPORT"))
+    assert log.actor == "mat-admin" and log.detail["stats"]["created"] == 5
+
+
+def test_import_assignments_upsert_fills_blanks_without_overwriting_party(ctx):
+    ctx.db.add(MaterialAdAccountAssignment(ad_account_id="2169582450650040", customer_id=ctx.other.id, status="LIVE"))
+    ctx.db.add(MaterialAdAccountAssignment(ad_account_id="2169582450650041", account_name="Giữ tên", via_fb_uid="999991", customer_id=ctx.other.id, status="LIVE"))
+    ctx.db.commit()
+    text = "2169582450650040|Tên mới|61500000001\n2169582450650041|Tên khác|61500000002\n2169582450650042"
+    out = call(ctx, "post", "/assignments/import", json={"raw_text": text, "customer_id": ctx.mine.id, "default_status": "DIE"}).json()
+    assert (out["created"], out["updated"], out["skipped"]) == (1, 1, 1)
+    first, second = _assign(ctx, "2169582450650040"), _assign(ctx, "2169582450650041")
+    assert first.account_name == "Tên mới" and first.via_fb_uid == "61500000001" and first.customer_id == ctx.other.id  # khách cũ giữ nguyên
+    assert second.account_name == "Giữ tên" and second.via_fb_uid == "999991" and second.customer_id == ctx.other.id and second.status == "LIVE"
+    assert _assign(ctx, "2169582450650042").status == "DIE" and _assign(ctx, "2169582450650042").customer_id == ctx.mine.id
+    again = call(ctx, "post", "/assignments/import", json={"raw_text": "2169582450650042"}).json()
+    assert (again["created"], again["updated"], again["skipped"]) == (0, 0, 1)  # idempotent
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialAdAccountAssignment)) == 3
+
+
+def test_import_assignments_unassigned_by_default_and_validation(ctx):
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": "2169582450650050"}).status_code == 200
+    row = _assign(ctx, "2169582450650050")
+    assert row.customer_id is None and row.buyer_id is None and row.status == "LIVE" and row.assigned_date is not None
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": "x", "default_status": "OK"}).status_code == 422
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": "x", "customer_id": 999999}).status_code == 404
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": "x", "customer_id": ctx.mine.id, "buyer_id": 1}).status_code == 422
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": "\n".join(f"{2169582450660000 + i}" for i in range(501))}).status_code == 422
+    assert call(ctx, "post", "/assignments/import", json={"raw_text": ""}).status_code == 422
+
+
+def test_import_assignments_permissions(ctx):
+    body = {"raw_text": "2169582450650060"}
+    assert call(ctx, "post", "/assignments/import", user=ctx.staff, json=body).status_code == 200
+    assert call(ctx, "post", "/assignments/import", user=ctx.outsider, json={"raw_text": "2169582450650061"}).status_code == 403
+    assert _assign(ctx, "2169582450650061") is None
+    audit = ctx.db.scalar(select(AuditLog).where(AuditLog.action == "MATERIAL_ASSIGNMENT_IMPORT"))
+    assert audit.actor == "mat-staff"
+
+
+def test_import_via_with_trailing_ad_accounts_creates_assignments(ctx):
+    cust = ctx.mine.id
+    text = "\n".join([
+        "61500000001|Pw1|JBSWY3DPEHPK3PXP|a1@hotmail.com|MailPw1|bk1@x.com|c_user=1; xs=SECRETXS|EAAGTOKENTOKENTOKEN12345|2169582450650101",  # 9 cột + TKQC
+        "61500000002|Pw2|JBSWY3DPEHPK3PXP|act_2169582450650102,2169582450650103",                                                           # nhiều ID
+        "61500000003|Pw3|JBSWY3DPEHPK3PXP",                                                                                                  # định dạng cũ, không TKQC
+    ])
+    out = call(ctx, "post", "/vias/import-text", json={"text": text}).json()
+    assert (out["created"], out["assignments_created"], out["assignments_updated"], out["errors"]) == (3, 3, 0, [])
+    v1 = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61500000001"))
+    a1 = _assign(ctx, "2169582450650101")
+    assert a1.via_fb_uid == "61500000001" and a1.via_id == v1.id and a1.status == "LIVE" and a1.customer_id is None
+    assert svc.decrypt_secret(v1.token_enc) == "EAAGTOKENTOKENTOKEN12345" and v1.email == "a1@hotmail.com"  # TKQC không làm lệch cột VIA
+    v2 = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61500000002"))
+    assert v2.two_fa_enc and v2.email is None  # email trong dòng không bị lẫn với ID TKQC
+    assert {_assign(ctx, i).via_id for i in ("2169582450650102", "2169582450650103")} == {v2.id}
+    assert ctx.db.scalar(select(func.count()).select_from(MaterialAdAccountAssignment)) == 3
+    # VIA đã gắn khách + DIE → TKQC thừa hưởng; chạy lại thì idempotent
+    v2.customer_id, v2.status = cust, "DIE"
+    ctx.db.commit()
+    out2 = call(ctx, "post", "/vias/import-text", json={"text": "61500000002|Pw2|JBSWY3DPEHPK3PXP|2169582450650104,2169582450650102"}).json()
+    assert (out2["assignments_created"], out2["assignments_updated"]) == (1, 1)  # 102 đã có, chỉ bổ sung khách còn trống
+    assert _assign(ctx, "2169582450650102").customer_id == cust
+    a4 = _assign(ctx, "2169582450650104")
+    assert a4.customer_id == cust and a4.status == "DIE" and a4.via_id == v2.id
+    log = " ".join(str(a.detail) for a in ctx.db.scalars(select(AuditLog).where(AuditLog.action == "MATERIAL_VIA_TEXT_IMPORTED")))
+    assert "assignments_created" in log and all(p not in log for p in ("Pw1", "MailPw1", "SECRETXS", "EAAGTOKEN"))
+
+
+def test_import_via_with_side_ad_accounts_box_and_existing_assignment(ctx):
+    ctx.db.add(MaterialAdAccountAssignment(ad_account_id="2169582450650201", customer_id=ctx.other.id, status="LIVE"))
+    ctx.db.commit()
+    text = "61500000011|Pw1\n\n61500000013|Pw3|JBSWY3DPEHPK3PXP"
+    side = "2169582450650201, 2169582450650202\n\nact_2169582450650203\n2169582450650204\n"
+    out = call(ctx, "post", "/vias/import-text", json={"text": text, "ad_accounts_text": side}).json()
+    assert (out["created"], out["assignments_created"], out["assignments_updated"]) == (2, 2, 1)
+    assert [e["line"] for e in out["errors"]] == [4] and "không có dòng VIA" in out["errors"][0]["reason"]
+    v1 = ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61500000011"))
+    existing = _assign(ctx, "2169582450650201")
+    assert existing.via_id == v1.id and existing.customer_id == ctx.other.id  # bổ sung VIA, không đổi khách
+    bad = call(ctx, "post", "/vias/import-text", json={"text": "61500000014|Pw", "ad_accounts_text": "123, abc"}).json()
+    assert bad["assignments_created"] == 0 and "không hợp lệ" in bad["errors"][0]["reason"]
+
+
+def test_import_via_ad_accounts_rolls_back_on_failure(ctx, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("fail")
+    monkeypatch.setattr(svc, "upsert_assignment", boom)
+    with pytest.raises(RuntimeError):
+        svc.import_via_text(ctx.db, "61500000021|Pw|JBSWY3DPEHPK3PXP|2169582450650301", actor="x")
+    ctx.db.rollback()
+    assert ctx.db.scalar(select(MaterialVia).where(MaterialVia.fb_uid == "61500000021")) is None

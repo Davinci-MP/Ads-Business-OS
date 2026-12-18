@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, exportFileName, visibleTabIds, auditActionLabel, auditTone, auditSummary, formatVnTime, sellPreview, countViaLines, PAYMENT_OPTIONS } from "../lib/materials.mjs";
+import { buildSaleBody, currentMonthKey, filterByBuyerKind, formatUsd, formatVndAmount, badgeTone, pageLabel, paginate, sumDecimals, normalizeQuantity, normalizeUnitPrice, paymentLabel, salePreview, saleTotal, buildSellBody, exportFileName, visibleTabIds, auditActionLabel, auditTone, auditSummary, formatVnTime, sellPreview, countViaLines, buildAssignmentImportBody, assignmentImportSummary, PAYMENT_OPTIONS } from "../lib/materials.mjs";
 
 test("định dạng USD và VNĐ kiểu Việt Nam", () => {
   assert.equal(formatUsd("403.85"), "$403,85");
@@ -147,4 +147,14 @@ test("nhật ký: nhãn, tông màu, tóm tắt tiếng Việt và giờ VN", ()
   assert.equal(auditSummary({ action: "MATERIAL_STAFF_ACCESS_CHANGED", entity_id: "2", detail: { username: "nv1", after: false } }), "nv1: tắt quyền Kho & Bán nguyên liệu");
   assert.equal(formatVnTime("2026-12-10T05:00:00+00:00"), "10/12/2026 12:00");
   assert.equal(formatVnTime("2026-12-10T20:30:00Z"), "11/12/2026 03:30");
+});
+
+test("buildAssignmentImportBody: mặc định LIVE, không khách; có khách thì đổi sang số", () => {
+  assert.deepEqual(buildAssignmentImportBody({ rawText: "1", date: "", status: "", customerId: "" }), { raw_text: "1", default_status: "LIVE" });
+  assert.deepEqual(buildAssignmentImportBody({ rawText: "1", date: "2026-12-01", status: "DIE", customerId: "7" }), { raw_text: "1", default_status: "DIE", default_date: "2026-12-01", customer_id: 7 });
+});
+
+test("assignmentImportSummary hiển thị Mới/Cập nhật/Bỏ qua/Lỗi", () => {
+  assert.equal(assignmentImportSummary({ created: 3, updated: 1, skipped: 2, errors: [{ line: 4 }] }), "Mới 3 · Cập nhật 1 · Bỏ qua 2 · Lỗi 1");
+  assert.equal(assignmentImportSummary(null), "Mới 0 · Cập nhật 0 · Bỏ qua 0 · Lỗi 0");
 });
