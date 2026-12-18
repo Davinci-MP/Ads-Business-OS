@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-22 — Báo cáo ngân sách hằng ngày: lọc khách tạm ngưng + cổng độ mới + gửi bù (D-120)
+
+- `daily_customer_report.py`: `should_send_report` (Decimal), `_process_customer` (đã gửi/đã lọc/WAITING/gửi), lượt chính `run_daily_customer_report_job` và lượt bù `run_daily_report_retry_job` (11:50–17:00, cron `daily_customer_report_retry` phút 20/50). Trạng thái trong ngày lưu bằng AuditLog (không migration). Tin gom Admin 1 lần/ngày. `GET /telegram/daily-report/config` thêm `waiting_sheet_update`.
+- `Gửi ngay` thủ công vẫn gửi thẳng, nay ghi khóa chống gửi đúp. Test cũ về lỗi quyền Sheet đổi theo thiết kế mới (khách chờ, Admin nhận tin).
+- Kiểm thử: `tests/test_daily_report_freshness.py` (10 test: bỏ qua/gửi theo số dư-ngưỡng, hoãn + 1 tin gom, gửi bù đúng 1 lần, hết 17:00, khóa gửi tay, force), `test_scheduler.py` cập nhật; backend toàn bộ đạt. Không đổi web.
+- **VXNQR đã duyệt:** giữ nguyên (a) khách tạm ngưng thiếu dòng hôm qua vẫn nằm trong tin gom Admin và (c) ngưỡng chỉ áp cho VND; thêm cảnh báo Admin riêng (1 tin/ngày) khi không đọc được số dư và hôm qua = 0 (khách không nhận tin).
+
 ## Cập nhật 2026-12-21 — Tài chính `/inbox` từ Sheet khách xem + nút `+ Tạo khách mới` ở `/telegram` (D-119)
 
 - `/inbox`: `conversation_detail` thêm `finance.monthly_spend`, `budget_balance`, `sheet_status`, `meta_mode` từ `customer_sheet_month` (chỉ `public_sheet_url`, cache sẵn có). Cột phải hiện `Chi tiêu tháng (Sheet khách)` + `Số dư ngân sách (Sheet khách)`; `Chi tiêu Meta` mờ + `Nguồn Meta (cũ)` khi Meta không live. `TOMMY #4` từng hiện `—` vì đọc `client_balances` thay vì Sheet.

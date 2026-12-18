@@ -90,7 +90,7 @@ def test_active_source_customer_mapping_is_a_sheet_link_without_exposing_interna
     assert reports.eligible_customers(w.db) == []
 
 
-def test_existing_sheet_read_error_is_still_reported_for_linked_customer(ctx, monkeypatch, caplog):
+def test_sheet_read_error_defers_customer_and_is_reported_once_to_admin(ctx, monkeypatch, caplog):
     w = ctx
     linked = customer(w.db, public_sheet_url=URL)
     customer(w.db)  # no link: must not be rendered/sent or warned about
@@ -99,12 +99,13 @@ def test_existing_sheet_read_error_is_still_reported_for_linked_customer(ctx, mo
         raise SheetsAuthError("Fixture access denied")
 
     monkeypatch.setattr(customer_sheets, "read_customer_direct_sheet_tab", denied)
-    tg = TelegramBotConnector(use_mock=True)
+    tg = TelegramBotConnector(use_mock=True, admin_chat_id="1000")
     with caplog.at_level("WARNING"):
         result = reports.run_daily_customer_report_job(w.db, notifier=tg, now=datetime.now(timezone.utc))
-    assert result["eligible"] == result["sent"] == 1
-    assert len(tg.sent_messages) == 1
-    assert "Lỗi quyền Service Account" in tg.sent_messages[0]["text"]
+    # D-120: không có số liệu hôm qua → hoãn, khách không nhận số cũ/lỗi; Admin nhận 1 tin gom
+    assert result["eligible"] == 1 and result["sent"] == 0 and result["waiting"] == 1
+    assert [m["chat_id"] for m in tg.sent_messages] == ["1000"]
+    assert linked.name in tg.sent_messages[0]["text"]
     assert len(caplog.records) == 1 and f"{linked.id}" in caplog.records[0].message
 
 

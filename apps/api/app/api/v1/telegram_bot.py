@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from asyncio import Lock
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from urllib.parse import urlsplit
 import hmac
@@ -48,6 +49,8 @@ from app.services.app_settings import (
 )
 from app.services.automation_rules import ensure_default_rules, evaluate_automation_rules
 from app.services.daily_customer_report import (
+    DAILY_REPORT_AUDIT_ACTION,
+    _already_queued_today,
     build_customer_daily_report,
     eligible_customers,
     report_sheet_url,
@@ -642,8 +645,13 @@ class DailyReportTestRequest(BaseModel):
 def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
     cfg = get_telegram_daily_report_config(db)
     elig = eligible_customers(db)
+    from app.models.customer import Customer as _Customer
+    from app.services.daily_customer_report import _waiting_customer_ids
+    today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+    waiting = [{"id": cid, "name": c.name} for cid in _waiting_customer_ids(db, today) if (c := db.get(_Customer, cid))]
     return {
         **cfg,
+        "waiting_sheet_update": waiting,  # D-120: WAITING_SHEET_UPDATE hôm nay (chưa gửi/chưa lọc)
         "eligible_customers": [
             {
                 "id": c.id,
@@ -735,6 +743,12 @@ def send_test_daily_report(body: DailyReportTestRequest, db: Session = Depends(g
         res = connector.send_message(chat_id, html_msg, parse_mode="HTML")
     except (TelegramAPIError, TelegramDeliveryPaused) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    # D-120: gửi tay cũng khóa "1 tin/khách/ngày" để lượt gửi tự động/gửi bù không gửi đúp.
+    today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+    if not _already_queued_today(db, today, cust.id, chat_id):
+        db.add(AuditLog(actor="web_manual_send", action=DAILY_REPORT_AUDIT_ACTION, entity_type="customer",
+                        entity_id=f"{today}:{cust.id}:{chat_id}", detail={"manual": True, "chat_id": chat_id}))
+        db.commit()
     return {"success": True, "customer_id": cust.id, "chat_id": chat_id, "result": res, "html": html_msg}
 
 
