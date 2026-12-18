@@ -1,3 +1,4 @@
+import { sheetAmounts, sheetStatusHint, metaIsStale } from "../lib/inbox.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -121,4 +122,15 @@ test("safeExternalUrl chỉ nhận http(s)", () => {
   assert.equal(ctxLib.safeExternalUrl("https://docs.google.com/spreadsheets/d/1"), "https://docs.google.com/spreadsheets/d/1");
   assert.equal(ctxLib.safeExternalUrl("javascript:alert(1)"), null);
   assert.equal(ctxLib.safeExternalUrl(""), null);
+});
+
+test("D-119: số liệu Sheet khách xem không bịa 0 và Meta cũ bị làm mờ", () => {
+  assert.equal(sheetAmounts(null), "—");
+  assert.equal(sheetAmounts({}), "—");
+  assert.match(sheetAmounts({ VND: "1234567" }), /1\.234\.567/);
+  assert.equal(sheetStatusHint("NO_SHEET"), "Khách chưa có link Sheet khách xem");
+  assert.equal(sheetStatusHint("OK"), null);
+  assert.equal(metaIsStale({ meta_mode: "mock" }), true);
+  assert.equal(metaIsStale({ meta_mode: "LIVE" }), false);
+  assert.equal(metaIsStale(undefined), true);
 });

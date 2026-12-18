@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-21 — Tài chính `/inbox` từ Sheet khách xem + nút `+ Tạo khách mới` ở `/telegram` (D-119)
+
+- `/inbox`: `conversation_detail` thêm `finance.monthly_spend`, `budget_balance`, `sheet_status`, `meta_mode` từ `customer_sheet_month` (chỉ `public_sheet_url`, cache sẵn có). Cột phải hiện `Chi tiêu tháng (Sheet khách)` + `Số dư ngân sách (Sheet khách)`; `Chi tiêu Meta` mờ + `Nguồn Meta (cũ)` khi Meta không live. `TOMMY #4` từng hiện `—` vì đọc `client_balances` thay vì Sheet.
+- `/telegram`: modal `+ Tạo khách mới` (admin) → `POST /telegram/bindings/create-customer` (1 transaction, rollback khi lỗi, AuditLog đủ, Staff 403, dòng biến mất khỏi hàng đợi).
+- Kiểm thử: `tests/test_inbox_sheet_and_create_customer.py` (7 test), `node --test` 104 đạt, `npm run build` đạt, Playwright smoke (cột phải `/inbox`, modal tạo khách điền sẵn tên/ID/@username, hàng biến mất sau khi tạo).
+- **NEEDS_CONFIRMATION:** `Loại tiền tệ` trong modal chưa có cột lưu trên `Customer` (chỉ ghi AuditLog). Số liệu Sheet thật chưa được thử với Google Sheets production (chỉ test giả lập).
+
 ## Cập nhật 2026-12-20 — `/analytics` đọc 3 nguồn thật (D-118)
 
 - Backend: `app/services/analytics.py` + `app/api/v1/analytics.py` (`GET /analytics/overview`, chỉ OWNER/ADMIN). Chi tiêu/phí theo ngày và theo khách từ Sheets đối soát; cơ cấu BM và đếm LIVE/WARNING/DIE + lý do khóa từ `synced_ad_accounts`; P&L nguyên liệu (doanh thu/đã thu/còn nợ USD, nhập hàng/lãi dự kiến VNĐ, tỷ suất %) cộng theo các tháng của cửa sổ. Meta chỉ được ưu tiên khi live và có số; không dùng dữ liệu mock.

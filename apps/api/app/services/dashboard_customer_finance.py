@@ -343,3 +343,28 @@ def customer_finance(db: Session, start: date, end: date, *, allowed_customer_id
             "top_debt": top(budgets, "debt"), "top_surplus": top(budgets, "surplus"),
             "top_discrepancy": top(deltas, "delta"), "coverage": coverage,
             "generated_at": datetime.now(VN_TZ).isoformat()}
+
+
+def customer_sheet_month(db: Session, customer: Customer, period: str) -> dict:
+    """Chi tiêu tháng + số dư ngân sách đọc CHỈ từ `public_sheet_url` (Sheet khách xem), dùng chung cache 5 phút.
+
+    Không bịa 0, không rơi sang Sheet nội bộ/`sheet_url`. status: OK | NO_SHEET | NO_MONTH_TAB.
+    """
+    url = (customer.public_sheet_url or "").strip()
+    empty = {"period": period, "monthly_spend": None, "budget_balance": None, "source": "Sheet khách xem"}
+    if not url:
+        return {**empty, "status": "NO_SHEET"}
+    target = SimpleNamespace(id=customer.id, name=customer.name, public_sheet_url=url, sheet_url=None,
+                             sheet_tab_name=customer.sheet_tab_name)
+    tab = _tabs(db, [target], [period]).get((customer.id, period))
+    if tab is None:
+        return {**empty, "status": "NO_MONTH_TAB"}
+    first = date.fromisoformat(f"{period}-01")
+    last = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+    spend = _sheet_spend(tab, period, first, last)
+    balance = _field(tab, "current_balance")
+    return {
+        **empty, "status": "OK",
+        "monthly_spend": {cur: _money(v, cur) for cur, v in spend.items()} if spend else None,
+        "budget_balance": {cur: _money(v, cur) for cur, v in balance.items()} if balance else None,
+    }

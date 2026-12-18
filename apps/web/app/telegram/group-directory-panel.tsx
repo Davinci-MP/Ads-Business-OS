@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson, patchJson, postJson } from "../../lib/api";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 
 type Mode = "dedicated" | "shared" | "internal" | "team" | "unconfigured";
 type Group = {
@@ -18,6 +19,7 @@ type Member = {
 };
 type Directory = { groups: Group[]; bindable_customers: Array<{ id: number; name: string }> };
 type Result = { message?: string; note?: string | null; card_synced?: boolean | null };
+type NewCustomerForm = { name: string; team_id: string; fee_percent: string; currency: "VND" | "USD"; public_sheet_url: string; internal_sheet_url: string };
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Không thực hiện được.";
 
 export default function GroupDirectoryPanel() {
@@ -30,6 +32,12 @@ export default function GroupDirectoryPanel() {
   const inFlight = useRef(new Set<string>());
   const sequence = useRef(0);
   const [loading, setLoading] = useState(true);
+  const [teams, setTeams] = useState<Array<{ id: number; name: string }>>([]);
+  const [creating, setCreating] = useState<Member | null>(null);
+  const [form, setForm] = useState<NewCustomerForm>({ name: "", team_id: "", fee_percent: "5", currency: "VND", public_sheet_url: "", internal_sheet_url: "" });
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => setIsAdmin(isAdminUser(readStoredAuthUser())), []);
+  useEffect(() => { void fetchJson<{ items: Array<{ id: number; name: string }> }>("/teams").then(r => setTeams(r.items)).catch(() => setTeams([])); }, []);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -82,7 +90,38 @@ export default function GroupDirectoryPanel() {
     }), "Đã xử lý yêu cầu.");
   };
 
+  const openCreate = (member: Member) => {
+    setForm({ name: member.full_name, team_id: "", fee_percent: "5", currency: "VND", public_sheet_url: "", internal_sheet_url: "" });
+    setCreating(member);
+  };
+  const submitCreate = () => {
+    const member = creating;
+    if (!member || !form.name.trim()) return;
+    setCreating(null);
+    void run(`member:${member.tg_user_id}`, () => postJson<Result>("/telegram/bindings/create-customer", {
+      tg_user_id: member.tg_user_id, name: form.name.trim(), team_id: form.team_id ? Number(form.team_id) : null,
+      fee_percent: form.fee_percent, currency: form.currency,
+      public_sheet_url: form.public_sheet_url.trim() || null, internal_sheet_url: form.internal_sheet_url.trim() || null,
+    }), "Đã tạo khách mới và gắn Telegram.");
+  };
+
   return <div className="space-y-5 text-slate-900 tabular-nums">
+    {creating && <div role="dialog" aria-modal="true" aria-label="Tạo khách mới" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setCreating(null)}>
+      <div className="w-full max-w-lg space-y-3 rounded-xl bg-white p-5 shadow-xl" onClick={event => event.stopPropagation()}>
+        <h3 className="text-base font-bold">+ Tạo khách mới từ Telegram</h3>
+        <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Telegram ID: <span className="mono font-semibold">{creating.tg_user_id}</span> · {creating.tg_username ? `@${creating.tg_username}` : "Chưa có username"} <span className="text-slate-400">(lấy từ hàng đợi, không sửa được)</span></div>
+        <label className="block text-xs font-medium">Tên khách<input className="mt-1 w-full" aria-label="Tên khách" value={form.name} maxLength={255} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="block text-xs font-medium">Team<select className="mt-1 w-full" aria-label="Team" value={form.team_id} onChange={e => setForm({ ...form, team_id: e.target.value })}><option value="">Không có team</option>{teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          <label className="block text-xs font-medium">Phí dịch vụ (%)<input className="mt-1 w-full" aria-label="Phí dịch vụ (%)" inputMode="decimal" value={form.fee_percent} onChange={e => setForm({ ...form, fee_percent: e.target.value })} /></label>
+          <label className="block text-xs font-medium">Loại tiền tệ<select className="mt-1 w-full" aria-label="Loại tiền tệ" value={form.currency} onChange={e => setForm({ ...form, currency: e.target.value as "VND" | "USD" })}><option>VND</option><option>USD</option></select></label>
+        </div>
+        <label className="block text-xs font-medium">Link Sheet khách xem (tuỳ chọn)<input className="mt-1 w-full" aria-label="Link Sheet khách xem" value={form.public_sheet_url} onChange={e => setForm({ ...form, public_sheet_url: e.target.value })} /></label>
+        <label className="block text-xs font-medium">Link Sheet nội bộ (tuỳ chọn)<input className="mt-1 w-full" aria-label="Link Sheet nội bộ" value={form.internal_sheet_url} onChange={e => setForm({ ...form, internal_sheet_url: e.target.value })} /></label>
+        <div className="flex justify-end gap-2"><button type="button" className="btn" onClick={() => setCreating(null)}>Huỷ</button>
+          <button type="button" className="btn primary" disabled={!form.name.trim()} onClick={submitCreate}>Tạo khách &amp; gắn Telegram</button></div>
+      </div>
+    </div>}
     {feedback && <p role={feedback.ok ? "status" : "alert"} className={`rounded-xl border p-3 text-sm whitespace-pre-line ${feedback.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>{feedback.text}</p>}
     <section className="rounded-xl border border-slate-200 bg-white p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -148,6 +187,7 @@ export default function GroupDirectoryPanel() {
             </select>{member.suggested_customer_name && <div className="mt-1 text-xs text-slate-500">Gợi ý: {member.suggested_customer_name}</div>}</td>
             <td><div className="flex flex-wrap gap-2">
               <button type="button" className="btn primary" disabled={disabled || !customer} onClick={() => resolve(member, secondary ? "bind_secondary" : "bind_primary")}>{disabled ? "Đang xử lý…" : secondary ? "+ Gắn liên hệ phụ" : "Gắn khách"}</button>
+              {isAdmin && <button type="button" className="btn" disabled={disabled} onClick={() => openCreate(member)}>+ Tạo khách mới</button>}
               <button type="button" className="btn" disabled={disabled} onClick={() => resolve(member, "ignore")}>Bỏ qua</button>
             </div></td>
           </tr>;

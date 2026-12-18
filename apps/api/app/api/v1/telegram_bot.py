@@ -982,6 +982,73 @@ def resolve_telegram_binding(
     return {"ok": True, "message": group_admin._plain(text), "card_synced": synced}
 
 
+class BindingCreateCustomer(BaseModel):
+    """D-119: tạo khách mới ngay từ một dòng /unsynced (chỉ OWNER/ADMIN)."""
+    tg_user_id: str = Field(pattern=r"^[1-9]\d{0,19}$")
+    name: str = Field(min_length=1, max_length=255)
+    team_id: Optional[int] = Field(default=None, ge=1)
+    fee_percent: Decimal = Field(default=Decimal("5"), ge=0, le=100, max_digits=7, decimal_places=2)
+    currency: Literal["VND", "USD"] = "VND"
+    public_sheet_url: Optional[str] = Field(default=None, max_length=1024)
+    internal_sheet_url: Optional[str] = Field(default=None, max_length=1024)
+
+    @field_validator("tg_user_id", mode="before")
+    @classmethod
+    def normalize_user_id(cls, value: Any) -> Any:
+        return str(value) if type(value) is int else value
+
+    @field_validator("public_sheet_url", "internal_sheet_url")
+    @classmethod
+    def validate_sheet(cls, value: Optional[str]) -> Optional[str]:
+        clean = (value or "").strip()
+        if not clean:
+            return None
+        from app.connectors.sheets import parse_spreadsheet_url
+        parse_spreadsheet_url(clean)
+        return clean
+
+
+@router.post("/bindings/create-customer")
+def create_customer_from_unsynced(
+    body: BindingCreateCustomer, actor: str = Depends(telegram_admin_actor), db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """1 transaction: tạo Customer + gắn Telegram ID/username + (bind_customer ghi AuditLog 'đã gắn' → hết khỏi hàng đợi)."""
+    from app.models.team import Team
+    from app.services import accounts as account_service
+
+    connector = get_configured_telegram_connector(db)
+    # ID/username lấy từ hàng đợi phía server, không tin giá trị client gửi.
+    item = next((i for i in telegram_sync.list_unsynced(db, connector)["items"] if i["tg_user_id"] == body.tg_user_id), None)
+    if item is None:
+        raise HTTPException(status_code=409, detail="Thành viên không còn trong danh sách chờ. Hãy tải lại.")
+    if body.team_id is not None and db.get(Team, body.team_id) is None:
+        raise HTTPException(status_code=422, detail="Team không tồn tại.")
+    try:
+        customer = account_service.create_customer(
+            db, body.name, telegram_chat_id=None, actor=actor,
+            fee_rate=(body.fee_percent / Decimal(100)).quantize(Decimal("0.0001")),
+        )
+    except account_service.AccountError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    customer.team_id = body.team_id
+    customer.public_sheet_url = body.public_sheet_url
+    if body.public_sheet_url:
+        customer.public_sheet_url_source = "MANUAL"
+    customer.internal_sheet_url = body.internal_sheet_url
+    db.add(AuditLog(actor=actor, action="customer_created_from_unsynced", entity_type="customer", entity_id=str(customer.id),
+                    detail={"telegram_user_id": body.tg_user_id, "team_id": body.team_id,
+                            "fee_percent": str(body.fee_percent), "default_currency": body.currency}))
+    ok, text = telegram_binding.bind_customer(
+        db, connector, user_id=body.tg_user_id, customer_id=customer.id, actor=actor, slot="primary", allow_observed=True)
+    if not ok:
+        db.rollback()  # chưa commit → không để lại khách mồ côi
+        raise HTTPException(status_code=400, detail=group_admin._plain(text))
+    synced = telegram_binding.sync_approval_cards(db, connector, body.tg_user_id, text)
+    return {"ok": True, "customer_id": customer.id, "message": f"Đã tạo khách “{customer.name}” và gắn Telegram.",
+            "card_synced": synced}
+
+
 class TopupReviewRequest(BaseModel):
     approve: bool = True
     # D-099: chỉ dùng cho bill AI_GROUP. Admin có thể sửa số/tiền tệ/khách trước khi duyệt.

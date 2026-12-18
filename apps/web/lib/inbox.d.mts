@@ -31,3 +31,6 @@ export function botBadges(c: { allow_bot_inbox: boolean; bot_started: boolean | 
 export function channelChips<T extends { chat_id: string; type: string; label: string }>(channels: T[], selected: string | null): Array<T & { active: boolean; text: string }>;
 export function copyText(text: string, env?: unknown): Promise<boolean>;
 export function safeExternalUrl(url: string | null | undefined): string | null;
+export function sheetAmounts(map: Record<string, string> | null | undefined): string;
+export function sheetStatusHint(status: string | null | undefined): string | null;
+export function metaIsStale(finance: { meta_mode?: string } | null | undefined): boolean;

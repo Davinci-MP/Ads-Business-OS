@@ -397,6 +397,8 @@ def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[s
     from app.services.app_settings import get_customer_fee_for_month
     from app.services.customer_campaign_spend import refresh_shared_meta_cache, split_customer_ids
     from app.services.spend_reconciliation import get_spend_recon_cache
+    from app.services.dashboard_customer_finance import customer_sheet_month
+    from app.services.reports import meta_connector_mode
 
     chat_id = require_chat(db, access, chat_id)
     if chat_id.startswith("-"):
@@ -419,6 +421,11 @@ def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[s
         if customer.id in shared:
             cache = refresh_shared_meta_cache(db, customer, month, cache)
         fee = get_customer_fee_for_month(db, customer.id, month, customer.fee_rate)
+        try:
+            sheet_month = customer_sheet_month(db, customer, month)
+        except Exception:  # một Sheet lỗi không được làm hỏng cột phải
+            sheet_month = {"period": month, "monthly_spend": None, "budget_balance": None,
+                           "source": "Sheet khách xem", "status": "READ_ERROR"}
         customers.append({
             "id": customer.id, "name": customer.name, "telegram_username": customer.telegram_username,
             "team_id": customer.team_id, "team_name": teams.get(customer.team_id),
@@ -429,7 +436,10 @@ def conversation_detail(db: Session, access: ChatAccess, chat_id: str) -> dict[s
             "finance": {"month": month, "balances": balances, "fee_percent": str((Decimal(str(fee)) * 100).normalize()),
                         "meta_spend": cache.get("meta_spend_vnd") or cache.get("meta_spend"),
                         "report_spend": cache.get("sheet_spend_vnd") or cache.get("sheet_spend"),
-                        "meta_error": cache.get("meta_error"), "report_error": cache.get("sheet_error"), "currency": "VND"},
+                        "meta_error": cache.get("meta_error"), "report_error": cache.get("sheet_error"), "currency": "VND",
+                        "monthly_spend": sheet_month["monthly_spend"], "budget_balance": sheet_month["budget_balance"],
+                        "sheet_status": sheet_month["status"], "sheet_source": sheet_month["source"],
+                        "meta_mode": meta_connector_mode(db)},
             "customer_sheet_url": customer.public_sheet_url,
             "internal_sheet_url": customer.internal_sheet_url,
             "recent_bills": _bills(db, customer.id),
