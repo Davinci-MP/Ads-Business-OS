@@ -21,7 +21,7 @@ test("D-117: không tab nghiệp vụ nào ẩn nút bằng isAdmin; chỉ page.
 test("Nút Import VIA / Import TKQC / Xoá / Hiện không nằm sau điều kiện quyền", () => {
   const vias = readFileSync(new URL("vias-tab.tsx", dir), "utf8");
   const sales = readFileSync(new URL("sales-tab.tsx", dir), "utf8");
-  assert.ok(/<button[^>]*>\+ Import VIA<\/button>/.test(vias) && !/&& <button[^>]*>\+ Import VIA/.test(vias));
-  assert.ok(!/&& <button[^>]*>Hiện</.test(vias));
-  assert.ok(!/&& <button[^>]*>Xoá</.test(sales));
+  assert.ok(/<button[^\n]*?>\+ Import VIA<\/button>/.test(vias) && !/&& <button[^\n]*?>\+ Import VIA/.test(vias));
+  assert.ok(!/&& <button[^\n]*?>Hiện</.test(vias));
+  assert.ok(!/&& <button[^\n]*?>Xoá</.test(sales));
 });
