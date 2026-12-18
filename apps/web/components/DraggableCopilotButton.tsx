@@ -107,7 +107,7 @@ export function DraggableCopilotButton({ onOpen }: { onOpen: () => void }) {
         zIndex: 9000,
         touchAction: "none",
       }}
-      className="flex h-12 w-12 cursor-grab items-center justify-center rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-lg ring-2 ring-white/20 transition-shadow hover:shadow-xl active:cursor-grabbing"
+      className="flex h-12 w-12 cursor-grab items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg ring-2 ring-white/20 transition-shadow hover:shadow-xl active:cursor-grabbing"
     >
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
         <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
