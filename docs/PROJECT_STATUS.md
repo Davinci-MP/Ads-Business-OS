@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-18 — Audit UI toàn `apps/web` + đề xuất DESIGN.md (chờ duyệt, chưa sửa mã)
+
+- Thêm `docs/UI_AUDIT.md` (audit CSS toàn cục, component dùng chung, danh sách style đè Tailwind, lộ trình 4 PR) và `docs/DESIGN.md` (token màu/chữ/khoảng cách, chuẩn header–lọc–bảng–badge tiếng Việt). Không đổi mã, API, backend hay migration.
+- Phát hiện chính (đo bằng Playwright trên `/materials`): CSS toàn cục không nằm trong `@layer` nên đè utility Tailwind v4 (`td px-2 py-1.5` → thực tế 18/12px; `h1 text-lg` → 28px); `vibrant.css` tạo gradient tím; 284 selector `[class*=…]` vá màu Tailwind tối.
+- Chờ VXNQR duyệt 5 điểm ở `DESIGN.md` §9 (màu nhấn, dark mode, mật độ, cỡ chữ, bỏ pill) trước khi làm PR1. Quyết định chính thức sẽ ghi `docs/DECISIONS.md` sau khi duyệt.
+
 ## Cập nhật 2026-12-18 — `/materials`: bỏ điều kiện `isAdmin` ở các tab nghiệp vụ
 
 - `sales-tab.tsx`, `vias-tab.tsx`, `page.tsx`: gỡ prop `isAdmin` (thực tế `page.tsx` đã truyền `manager`, nên nút vẫn hiện với Staff có `can_manage_materials`; tên prop gây hiểu nhầm). `+ Import VIA`, `Hiện`, đổi LIVE/DIE, `Xoá` đơn bán luôn hiển thị cho người đã qua cổng quyền của trang. Chỉ còn 2 mục Admin-only: nút `Phân quyền nhân viên` và tab `6. Nhật ký` (backend vẫn chặn `staff-access`, `audit-logs`).
