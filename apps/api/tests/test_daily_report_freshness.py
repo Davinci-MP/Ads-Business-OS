@@ -199,3 +199,15 @@ def test_config_endpoint_lists_waiting_customers(env, monkeypatch):
     monkeypatch.setattr(api, "datetime", FakeNow)
     out = api.get_daily_report_config(db)
     assert [w["name"] for w in out["waiting_sheet_update"]] == ["WAIT_UI"]
+
+
+def test_unknown_balance_with_zero_spend_alerts_admin_once_not_customer(env):
+    db, _, tg, _ = env
+    add_customer(env, "NO_BALANCE", "7014", spend="0", balance="")  # ô số dư trống
+    res = run_daily_customer_report_job(db, notifier=tg, now=at(11, 20))
+    assert (res["sent"], res["skipped_filtered"], res["balance_notified"]) == (0, 1, True)
+    assert customer_msgs(tg) == [] and len(admin_msgs(tg)) == 1
+    assert "NO_BALANCE" in admin_msgs(tg)[0]["text"] and "SỐ DƯ" in admin_msgs(tg)[0]["text"]
+    run_daily_customer_report_job(db, notifier=tg, now=at(11, 21))
+    run_daily_report_retry_job(db, notifier=tg, now=at(12, 20), sync_sheet=False)
+    assert len(admin_msgs(tg)) == 1  # tối đa 1 cảnh báo/ngày

@@ -33,6 +33,7 @@ DAILY_REPORT_AUDIT_ACTION = "telegram_daily_customer_report"
 DAILY_REPORT_WAITING_ACTION = "telegram_daily_report_waiting"      # WAITING_SHEET_UPDATE
 DAILY_REPORT_SKIPPED_ACTION = "telegram_daily_report_skipped"      # lọc: không cần báo
 DAILY_REPORT_ADMIN_NOTICE_ACTION = "telegram_daily_report_admin_notice"  # khóa `{ngày VN}`
+DAILY_REPORT_BALANCE_NOTICE_ACTION = "telegram_daily_report_balance_notice"  # khóa `{ngày VN}`
 RETRY_START, RETRY_END = "11:50", "17:00"  # khung gửi bù (giờ VN)
 
 
@@ -480,6 +481,34 @@ def _notify_admin_waiting(db: Session, tg: TelegramBotConnector, report_date: st
     return True
 
 
+def _notify_admin_balance_unknown(db: Session, tg: TelegramBotConnector, report_date: str) -> bool:
+    """1 tin/ngày cho Admin: khách không đọc được số dư và hôm qua chi tiêu 0 (không gửi khách, tránh sót khách nợ)."""
+    if _has_marker(db, DAILY_REPORT_BALANCE_NOTICE_ACTION, [report_date]):
+        return False
+    names: list[str] = []
+    for row in db.scalars(select(AuditLog).where(
+            AuditLog.action == DAILY_REPORT_SKIPPED_ACTION, AuditLog.entity_type == "customer",
+            AuditLog.entity_id.like(report_date + ":%")).order_by(AuditLog.id)):
+        if (row.detail or {}).get("reason") != "BALANCE_UNKNOWN_NO_SPEND":
+            continue
+        cust = db.get(Customer, int(row.entity_id.split(":")[1]))
+        if cust is not None and cust.name not in names:
+            names.append(cust.name)
+    admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
+    if not names or not admin:
+        return False
+    text = ("⚠️ <b>KHÔNG ĐỌC ĐƯỢC SỐ DƯ NGÂN SÁCH</b>\n"
+            "Các khách sau có chi tiêu hôm qua = 0 nhưng Sheet không có số dư đọc được, nên báo cáo không gửi cho khách. "
+            "Hãy kiểm tra ô số dư trên Sheet:\n" + "\n".join(f"• {html.escape(n)}" for n in names))
+    _mark(db, DAILY_REPORT_BALANCE_NOTICE_ACTION, "customer", report_date, {"customers": names})
+    db.flush()
+    try:
+        tg.send_message(admin, text, parse_mode="HTML")
+    except (TelegramAPIError, TelegramDeliveryPaused):
+        db.add(TelegramOutbox(chat_id=admin, message=text, last_error="admin balance notice"))
+    return True
+
+
 def _new_stats() -> dict[str, Any]:
     return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0}
 
@@ -536,6 +565,7 @@ def run_daily_customer_report_job(
 
         db.flush()
         admin_notified = False if force else _notify_admin_waiting(db, tg, report_date)
+        balance_notified = False if force else _notify_admin_balance_unknown(db, tg, report_date)
         sent_count = _deliver(db, tg, queued_rows)
         db.commit()
         return {
@@ -545,6 +575,7 @@ def run_daily_customer_report_job(
             "queued": len(queued_rows),
             "sent": sent_count,
             "admin_notified": admin_notified,
+            "balance_notified": balance_notified,
             **stats,
         }
     finally:
@@ -601,6 +632,7 @@ def run_daily_report_retry_job(
             if cust is not None:
                 _process_customer(db, cust, current, report_date, stats, queued_rows)
         sent = _deliver(db, tg, queued_rows)
+        _notify_admin_balance_unknown(db, tg, report_date)
         db.commit()
         return {"status": "completed", "report_date": report_date, "checked": len(ids), "queued": len(queued_rows),
                 "sent": sent, "still_waiting": len(_waiting_customer_ids(db, report_date)), **stats}
