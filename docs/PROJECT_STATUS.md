@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-23 — Gọn giao diện `/sheets` (D-121)
+
+- `apps/web/app/sheets/page.tsx`, `saved-sources.tsx`, `lib/sheets-ui.mjs`: Header 3 nút + menu `Tác vụ nâng cao ▾` (đóng khi click ngoài/Esc), thanh kỳ dạng pill có ★, công tắc `Tự sync 15p`, KPI `Cảnh báo nguồn` đồng tông, badge trạng thái tiếng Việt, chip lọc nhanh, dòng `TỔNG`, giảm padding hàng (`py-2.5`). Logic API/nghiệp vụ giữ nguyên (cùng các handler `handleSyncNow`, `handleToggleAutoSync`, `handleSetDefault`, backup dry-run).
+- Kiểm thử: `tests/sheets-ui.test.mjs` (4 test), `node --test` 108 đạt, `npm run build` đạt, Playwright 1440×900 trước/sau (không tràn ngang, menu mở/đóng, chip lọc, dòng TỔNG khớp: 6.000.000 / 7.000.000 / 280.000 / 850.000 đ với dữ liệu giả). Không đổi backend.
+- Ghi chú: dòng `TỔNG` cộng theo các dòng đang hiển thị (sau tìm kiếm/chip lọc), chưa đối chiếu với dòng tổng trên Google Sheet thật; trạng thái cột `Trạng thái` giữ thứ tự cũ (`completeness_status` rồi `profile_status`).
+
 ## Cập nhật 2026-12-22 — Báo cáo ngân sách hằng ngày: lọc khách tạm ngưng + cổng độ mới + gửi bù (D-120)
 
 - `daily_customer_report.py`: `should_send_report` (Decimal), `_process_customer` (đã gửi/đã lọc/WAITING/gửi), lượt chính `run_daily_customer_report_job` và lượt bù `run_daily_report_retry_job` (11:50–17:00, cron `daily_customer_report_retry` phút 20/50). Trạng thái trong ngày lưu bằng AuditLog (không migration). Tin gom Admin 1 lần/ngày. `GET /telegram/daily-report/config` thêm `waiting_sheet_update`.
