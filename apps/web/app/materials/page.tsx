@@ -53,8 +53,8 @@ export default function MaterialsPage() {
     </nav>
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       {tab === "report" && <ReportTab />}
-      {tab === "sales" && <SalesTab isAdmin={manager} />}
-      {tab === "vias" && <ViasTab isAdmin={manager} />}
+      {tab === "sales" && <SalesTab />}
+      {tab === "vias" && <ViasTab />}
       {tab === "assignments" && <AssignmentsTab />}
       {tab === "stock" && <StockTab />}
       {tab === "audit" && admin && <AuditTab />}

@@ -25,7 +25,7 @@ function saveTextFile(text: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
+export default function ViasTab() {
   const [rows, setRows] = useState<Via[]>([]);
   const [status, setStatus] = useState("");
   const [kind, setKind] = useState("ALL");
@@ -91,7 +91,7 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
       <label>UID<input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} /></label>
       <div className="ml-auto flex gap-2">
         {selected.size === 0 && <button type="button" className="btn" disabled={checking} onClick={() => void checkLive()}>{checking ? "Đang check…" : "Check Live"}</button>}
-        {isAdmin && <button type="button" className="btn primary" onClick={() => setShowImport(true)}>+ Import VIA</button>}
+        <button type="button" className="btn primary" onClick={() => setShowImport(true)}>+ Import VIA</button>
       </div>
     </div>
     {selected.size > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
@@ -101,7 +101,7 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
       <button type="button" className="btn" onClick={() => void exportTxt()}>Xuất file .txt ({selected.size})</button>
       <button type="button" className="btn" onClick={() => setSelected(new Set())}>Bỏ chọn</button>
     </div>}
-    <p className="text-slate-500">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{isAdmin ? ` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.` : " Chỉ OWNER/ADMIN được xem."}</p>
+    <p className="text-slate-500">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.`}</p>
     <Notice {...msg} />
     {revealed && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
       <div className="mb-2 flex items-center justify-between"><b>Thông tin nhạy cảm VIA #{revealed.id}</b><button type="button" className="btn" onClick={hide}>Ẩn</button></div>
@@ -112,11 +112,11 @@ export default function ViasTab({ isAdmin }: { isAdmin: boolean }) {
       <tbody>{pager.rows.map((v) => <tr key={v.id} className={`border-t border-slate-100 hover:bg-slate-50 ${selected.has(v.id) ? "bg-blue-50" : ""}`}>
         <td className={tdCls}><input type="checkbox" aria-label={`Chọn VIA ${v.fb_uid}`} checked={selected.has(v.id)} onChange={() => toggleOne(v.id)} /></td>
         <td className={`${tdCls} font-mono`}>{v.fb_uid} <CopyButton value={v.fb_uid} /></td>
-        <td className={tdCls}><Badge as="button" tone={v.status} disabled={!isAdmin} title={isAdmin ? "Bấm để đổi LIVE/DIE" : undefined} onClick={() => void toggle(v)}>{v.status}</Badge></td>
+        <td className={tdCls}><Badge as="button" tone={v.status} title="Bấm để đổi LIVE/DIE" onClick={() => void toggle(v)}>{v.status}</Badge></td>
         <td className={tdCls}>{v.buyer_label ?? <span className="text-slate-400">—</span>}</td>
         <td className={tdCls}>{v.email ?? <span className="text-slate-400">—</span>}</td>
         <td className={tdCls}>{[["MK", v.has_fb_password], ["2FA", v.has_two_fa], ["Mail", v.has_email_password], ["Cookie", v.has_cookie], ["Token", v.has_token]].filter(([, on]) => on).map(([l]) => <span key={String(l)} className="mr-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{l} ••••</span>)}</td>
-        <td className={`${tdCls} text-right`}>{isAdmin && <button type="button" className="btn" onClick={() => void reveal(v)}>Hiện</button>}</td></tr>)}
+        <td className={`${tdCls} text-right`}><button type="button" className="btn" onClick={() => void reveal(v)}>Hiện</button></td></tr>)}
         {rows.length === 0 && <tr><td colSpan={7} className="py-3 text-center text-slate-500">Chưa có VIA.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showImport && <ImportViasModal onClose={() => setShowImport(false)} onDone={() => void load()} />}

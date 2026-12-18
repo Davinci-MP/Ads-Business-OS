@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-18 — `/materials`: bỏ điều kiện `isAdmin` ở các tab nghiệp vụ
+
+- `sales-tab.tsx`, `vias-tab.tsx`, `page.tsx`: gỡ prop `isAdmin` (thực tế `page.tsx` đã truyền `manager`, nên nút vẫn hiện với Staff có `can_manage_materials`; tên prop gây hiểu nhầm). `+ Import VIA`, `Hiện`, đổi LIVE/DIE, `Xoá` đơn bán luôn hiển thị cho người đã qua cổng quyền của trang. Chỉ còn 2 mục Admin-only: nút `Phân quyền nhân viên` và tab `6. Nhật ký` (backend vẫn chặn `staff-access`, `audit-logs`).
+- Kiểm thử: `tests/materials-access.test.mjs` (2 test, quét mã nguồn), `node --test` đạt, `npm run build` đạt; Playwright (API giả) 3 vai trò: Admin thấy đủ; Staff có cờ thấy Import VIA/TKQC/Sheet, Hiện, Xoá nhưng không thấy Phân quyền/Nhật ký; Staff không cờ không thấy gì. Không đổi backend.
+
 ## Cập nhật 2026-12-18 — Import hàng loạt ID TKQC cho `/materials` (D-122)
 
 - Backend: `app/services/materials.py` (`parse_assignment_import_text`, `import_assignment_text`, `upsert_assignment`, `split_trailing_ad_accounts`, mở rộng `import_via_text`), `app/api/v1/materials.py` (`POST /materials/assignments/import`, `ViaImportBody.ad_accounts_text`). Không migration.

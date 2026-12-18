@@ -10,7 +10,7 @@ type Sale = {
   kind: "CRM" | "RETAIL"; item_type: string; quantity: number; unit_price_usd: string; total_usd: string; payment_status: "PAID" | "UNPAID"; note: string | null;
 };
 
-export default function SalesTab({ isAdmin }: { isAdmin: boolean }) {
+export default function SalesTab() {
   const { customers, buyers, reloadBuyers } = useParties();
   const [rows, setRows] = useState<Sale[]>([]);
   const [month, setMonth] = useState(currentMonthKey());
@@ -70,7 +70,7 @@ export default function SalesTab({ isAdmin }: { isAdmin: boolean }) {
         <td className={tdCls}>{s.sale_date}</td><td className={tdCls}>{s.buyer_label ?? "—"}</td><td className={tdCls}>{s.item_type}</td><td className={`${tdMoney}`}>{s.quantity}</td>
         <td className={tdMoney}>{formatUsd(s.unit_price_usd)}</td><td className={`${tdMoney} font-semibold`}>{formatUsd(s.total_usd)}</td>
         <td className={tdCls}><StatusSelect label={`Thanh toán đơn #${s.id}`} value={s.payment_status} options={PAYMENT_OPTIONS} onChange={(next) => void setPay_(s, next)} /></td>
-        <td className={`${tdCls} text-right`}>{isAdmin && <button type="button" className="text-[11px] text-slate-400 hover:text-rose-600" onClick={() => void remove(s)}>Xoá</button>}</td></tr>)}
+        <td className={`${tdCls} text-right`}><button type="button" className="text-[11px] text-slate-400 hover:text-rose-600" onClick={() => void remove(s)}>Xoá</button></td></tr>)}
         {rows.length === 0 && <tr><td colSpan={8} className="py-3 text-center text-slate-500">Chưa có đơn bán.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showForm && <FormModal title="Thêm đơn bán" onClose={() => setShowForm(false)}>
