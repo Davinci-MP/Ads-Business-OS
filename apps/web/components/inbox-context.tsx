@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { patchJson } from "../lib/api";
 import {
-  accountCounts, accountDot, billStatusLabel, botBadges, channelChips, copyText, filterAccounts, formatAmount, pendingBillCount,
+  accountCounts, accountDot, billStatusLabel, botBadges, channelChips, copyText, filterAccounts, formatAmount, metaIsStale, pendingBillCount, sheetAmounts, sheetStatusHint,
   safeExternalUrl, spendCapText, type CtxAccount,
 } from "../lib/inbox.mjs";
 
@@ -14,7 +14,8 @@ export type CtxCustomer = {
   allow_bot_inbox: boolean; bot_started: boolean | null;
   channels: Array<{ chat_id: string; label: string; type: "private" | "group" }>;
   finance: { month: string; balances: Record<string, string>; fee_percent: string; meta_spend: string | null; report_spend: string | null;
-    meta_error: string | null; report_error: string | null };
+    meta_error: string | null; report_error: string | null;
+    monthly_spend: Record<string, string> | null; budget_balance: Record<string, string> | null; sheet_status: string; sheet_source: string; meta_mode: string };
   customer_sheet_url: string | null; internal_sheet_url: string | null;
   recent_bills: CtxBill[]; internal_note: string; ad_accounts: CtxAccount[]; live_accounts: number; die_accounts: number;
 };
@@ -87,7 +88,6 @@ function CustomerBlocks({ c, selected, onOpen, isAdmin }: { c: CtxCustomer; sele
   const customerSheet = safeExternalUrl(c.customer_sheet_url);
   const internalSheet = safeExternalUrl(c.internal_sheet_url);
   const pending = pendingBillCount(c.recent_bills);
-  const balances = Object.entries(c.finance.balances);
   const cell = (label: string, value: string, hint?: string | null) => (
     <div style={{ border, borderRadius: 8, padding: "6px 8px" }}>
       <div className="text-xs" style={{ opacity: 0.7 }}>{label}</div>
@@ -115,9 +115,12 @@ function CustomerBlocks({ c, selected, onOpen, isAdmin }: { c: CtxCustomer; sele
 
       <Section id="finance" title={`Tài chính · ${c.finance.month}`}>
         <div className="grid grid-cols-2 gap-2">
-          {cell("Số dư ngân sách", balances.length ? balances.map(([cur, amt]) => formatAmount(amt, cur)).join(" · ") : "—")}
+          {cell("Chi tiêu tháng (Sheet khách)", sheetAmounts(c.finance.monthly_spend), sheetStatusHint(c.finance.sheet_status))}
+          {cell("Số dư ngân sách (Sheet khách)", sheetAmounts(c.finance.budget_balance), c.finance.sheet_status === "OK" && !c.finance.budget_balance ? "Sheet chưa có số dư" : null)}
           {cell("Phí dịch vụ", `${c.finance.fee_percent}%`)}
-          {cell("Chi tiêu Meta", formatAmount(c.finance.meta_spend, "VND"), c.finance.meta_error)}
+          <div style={{ opacity: metaIsStale(c.finance) ? 0.55 : 1 }}>
+            {cell(metaIsStale(c.finance) ? "Chi tiêu Meta · Nguồn Meta (cũ)" : "Chi tiêu Meta", formatAmount(c.finance.meta_spend, "VND"), c.finance.meta_error)}
+          </div>
           {cell("Chi tiêu báo cáo", formatAmount(c.finance.report_spend, "VND"), c.finance.report_error)}
         </div>
         {(customerSheet || internalSheet) && (

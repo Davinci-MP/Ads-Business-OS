@@ -191,3 +191,17 @@ export async function copyText(text, env = globalThis) {
 export function safeExternalUrl(url) {
   try { const u = new URL(String(url || "")); return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null; } catch { return null; }
 }
+
+const SHEET_STATUS_TEXT = {
+  NO_SHEET: "Khách chưa có link Sheet khách xem",
+  NO_MONTH_TAB: "Không thấy tab tháng trong Sheet khách xem",
+  READ_ERROR: "Không đọc được Sheet khách xem",
+};
+/** Chi tiêu tháng + số dư từ Sheet khách xem (D-119): map tiền tệ → chuỗi; null khi thiếu (không hiện 0 giả). */
+export function sheetAmounts(map) {
+  const entries = Object.entries(map || {});
+  return entries.length ? entries.map(([cur, amt]) => formatAmount(amt, cur)).join(" · ") : "—";
+}
+export function sheetStatusHint(status) { return SHEET_STATUS_TEXT[status] || null; }
+/** Meta không kết nối trực tiếp → số Meta chỉ là tham khảo (làm mờ, ghi chú "Nguồn Meta (cũ)"). */
+export function metaIsStale(finance) { return String(finance?.meta_mode || "").toLowerCase() !== "live"; }
