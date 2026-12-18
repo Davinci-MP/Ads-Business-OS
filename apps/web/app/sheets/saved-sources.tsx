@@ -1,5 +1,6 @@
 "use client";
 
+import { statusBadge } from "../../lib/sheets-ui.mjs";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   fetchJson,
@@ -542,6 +543,7 @@ export default function SavedSources() {
                         </span>
                         <span>·</span>
                         <span
+                          title={item.status}
                           className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                             item.status === "SUCCESS"
                               ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
@@ -550,7 +552,7 @@ export default function SavedSources() {
                                 : "bg-rose-500/10 text-rose-400 border border-rose-500/30"
                           }`}
                         >
-                          {item.status}
+                          {statusBadge(item.status).label}
                         </span>
                         {item.snapshot_id && <span className="text-slate-400">· bản #{item.snapshot_id}</span>}
                         {item.error && <span className="text-rose-400">· {item.error}</span>}
