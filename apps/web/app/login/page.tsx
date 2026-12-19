@@ -77,7 +77,7 @@ export default function LoginPage() {
         justifyContent: "center",
         padding: "20px",
         background:
-          "radial-gradient(900px 500px at 15% 10%, #6c5ce722, transparent 60%), radial-gradient(800px 500px at 90% 90%, #4f7df922, transparent 60%), var(--page)",
+          "var(--page)",
         color: "var(--ink)",
         fontFamily: "var(--font-be-vietnam-pro), -apple-system, system-ui, sans-serif",
       }}
@@ -228,12 +228,11 @@ export default function LoginPage() {
             style={{
               width: "100%",
               padding: "11px",
-              background: "linear-gradient(135deg,#6c5ce7 0%,#4f7df9 100%)",
+              background: "var(--accent)",
               color: "#fff",
               border: "none",
               borderRadius: "11px",
-              boxShadow: "0 8px 20px -8px rgba(108,92,231,0.6)",
-              fontSize: "0.9rem",
+                            fontSize: "0.9rem",
               fontWeight: 600,
               cursor: "pointer",
               transition: "opacity 0.2s",

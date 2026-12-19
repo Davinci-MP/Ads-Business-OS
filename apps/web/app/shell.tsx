@@ -181,15 +181,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             <div
               role="group"
               aria-label="Chọn đơn vị tiền tệ hiển thị"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                borderRadius: "8px",
-                border: "1px solid var(--line)",
-                background: "var(--surface)",
-                padding: "2px",
-                gap: "2px",
-              }}
+              className="inline-flex items-center gap-[2px] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-[2px]"
             >
               {(["VND", "USD"] as const).map((curr) => {
                 const active = displayCurrency === curr;
@@ -198,16 +190,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                     key={curr}
                     type="button"
                     onClick={() => setDisplayCurrency(curr)}
-                    style={{
-                      padding: "4px 9px",
-                      borderRadius: "6px",
-                      fontSize: "11px",
-                      fontWeight: 700,
-                      border: "none",
-                      cursor: "pointer",
-                      background: active ? "#2563eb" : "#f1f5f9",
-                      color: active ? "#ffffff" : "#334155",
-                    }}
+                    className={`cursor-pointer rounded-md border-0 px-[9px] py-1 text-xs font-bold ${active ? "bg-indigo-600 text-white" : "bg-[var(--surface-3)] text-[var(--text)]"}`}
                   >
                     {curr}
                   </button>
@@ -215,17 +198,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               })}
             </div>
             <button
-              className="btn"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "6px 12px",
-                fontSize: "11px",
-                fontWeight: 600,
-                background: copilotOpen ? "var(--surface-3)" : "var(--surface-2)",
-                border: "1px solid var(--line)",
-              }}
+              className={`btn inline-flex items-center gap-[6px] border border-[var(--border)] px-3 py-[6px] text-xs font-semibold ${copilotOpen ? "bg-[var(--surface-3)]" : "bg-[var(--surface-2)]"}`}
               onClick={() => setCopilotOpen((prev) => !prev)}
               aria-label="Mở AI Copilot"
             >
@@ -233,7 +206,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
               </svg>
               <span>Copilot</span>
-              <kbd style={{ fontSize: "8px", padding: "1px 4px" }}>Ctrl+K</kbd>
+              <kbd>Ctrl+K</kbd>
             </button>
             <button className="btn icon-btn" onClick={toggleTheme} aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}>
               <MonoIcon name={dark ? "sun" : "moon"} width={18} height={18} />
@@ -267,10 +240,10 @@ function InboxNotifyControls() {
       <button type="button" className="btn icon-btn" onClick={() => setSoundOn(!soundOn)}
         aria-pressed={soundOn} aria-label={soundOn ? "Tắt âm báo tin nhắn" : "Bật âm báo tin nhắn"}
         title={soundOn ? "Âm báo: Bật" : "Âm báo: Tắt"}>
-        <MonoIcon name="bell" width={18} height={18} style={{ opacity: soundOn ? 1 : 0.4 }} />
+        <MonoIcon name="bell" width={18} height={18} className={soundOn ? "" : "opacity-40"} />
       </button>
       {notifyPermission === "default" && (
-        <button type="button" className="btn" style={{ fontSize: "11px", fontWeight: 600 }} onClick={requestNotifications}>
+        <button type="button" className="btn text-xs font-semibold" onClick={requestNotifications}>
           Bật thông báo màn hình
         </button>
       )}

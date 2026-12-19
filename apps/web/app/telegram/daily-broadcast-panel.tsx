@@ -98,28 +98,22 @@ export function DailyBroadcastPanel() {
 
   return (
     <div
-      className="min-w-0"
-      style={{
-        background: "#ffffff",
-        border: "1px solid rgba(0,0,0,0.08)",
-        borderRadius: 12,
-        padding: 20,
-        marginBottom: 28,
-      }}
+      className="min-w-0 bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px] mb-[28px]"
+
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
+          <h2 className="text-[16px] font-bold m-[0px]" >
             Gửi tin nhắn tự động hàng ngày (Nhắc nhở / Khuyến mãi / Chúc mừng)
           </h2>
-          <div style={{ fontSize: 12, color: "#666666", marginTop: 2 }}>
+          <div className="text-[12px] text-[var(--text-muted)] mt-[2px]" >
             Tự động gửi theo giờ VN (Asia/Ho_Chi_Minh), hỗ trợ biến <code>{"{customer_name}"}</code> và chống gửi trùng trong ngày.
           </div>
         </div>
       </div>
 
       {loading ? (
-        <p style={{ fontSize: 12, color: "#666666" }}>Đang tải cấu hình…</p>
+        <p className="text-[12px] text-[var(--text-muted)]" >Đang tải cấu hình…</p>
       ) : (
         <form onSubmit={(e) => void saveConfig(e)} className="grid gap-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -187,8 +181,8 @@ export function DailyBroadcastPanel() {
             )}
           </div>
 
-          {err && <p style={{ color: "crimson", fontSize: 12, margin: 0 }}>{err}</p>}
-          {msg && <p style={{ color: "#15803d", fontSize: 12, margin: 0 }}>{msg}</p>}
+          {err && <p className="text-[var(--danger)] text-[12px] m-[0]" >{err}</p>}
+          {msg && <p className="text-[var(--success)] text-[12px] m-[0px]" >{msg}</p>}
 
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="btn primary" disabled={saving}>

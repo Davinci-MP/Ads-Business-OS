@@ -1,5 +1,17 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — UI PR4 (chặng cuối): Hộp thư / Telegram / Phân tích + dọn hệ thống (D-123)
+
+- Chỉ giao diện: không đổi API, SSE, Web Push, nghiệp vụ, backend, migration.
+- `/inbox` (+ `inbox-context`, `push-controls`): bỏ toàn bộ `style={{}}`/hex, chip lọc và "+ Nhắn mới" dùng `.btn`/`.btn.primary`, bong bóng/hàng danh sách bằng token. SSE, sidebar 5 khối, Contacts và responsive mobile giữ nguyên.
+- `/telegram` (9 file): 173 inline style → class token; modal "Thêm Quy tắc" và "Tạo khách mới" chuyển sang `Modal` chuẩn; chữ <12px → 12px; sửa lỗi chữ trắng trên nền trắng của tên quy tắc đang bật. Giữ "Gửi ngay", "+ Tạo khách mới", tab 6 USDT/AI Vision.
+- `/analytics`: `PageHeader`, KPI P&L bằng `KpiCard`, màu biểu đồ/palette bằng token (`var(--accent|info|success|warning|danger)`), trục + tooltip 12px.
+- Hệ thống: topbar (toggle VND/USD, `F`, Copilot, `Ctrl+K`) và toàn `admin.css` ≥12px; thêm token `--on-solid`; bỏ gradient ở tasks, inventory, portal, login, vias/maxcare; đổi tên `components/ui.tsx` → `components/api-hooks.tsx` (hết che `components/ui/`, 5 import cập nhật).
+- Ngoại lệ có chủ đích: (1) `inbox-client.tsx` còn 1 `fixed inset-0` — panel ngữ cảnh responsive trên mobile/PWA, không phải modal; (2) `ads/create/adcreate.css` `.amc-story-bottom` giữ `linear-gradient(transparent, rgba(0,0,0,.7))` — lớp phủ giúp đọc chữ trên ảnh, không phải trang trí.
+- `legacy-remap.css`: rà lại, 114 selector còn đều đang được dùng bởi trang phụ (tasks, inventory, staff, config, reports, accounts, bms, vcc-risk, reviews, clients, portal, login, các modal trong `components/`); không còn selector chết. Trang phụ này chưa chuẩn hoá — để dành khi migrate từng trang.
+- Kiểm: `node --test` 134 pass (thêm `ui-pr4.test.mjs`); `npm run build` đạt; Playwright 1440×900 (/inbox, /telegram, /analytics) + 390×844 (/inbox): không tràn ngang, 0 gradient, 0 chữ <12px, 0 lỗi console. Riêng `/inbox?chat_id=` có `TypeError … 'length'` ở cả bản trước và sau PR — do dữ liệu mock thiếu trường, chưa kiểm với backend thật. Ảnh: `docs/ui-pr4/{before,after}/`.
+- Còn lại: trang phụ còn hex/chữ 9–11px/modal tự dựng/tông tím (tasks, inventory, portal, staff, clients, vcc-risk, accounts, reports, treasury, unified-overview; một số modal trong `components/`); dark mode chưa thiết kế lại; chưa chụp modal Telegram với dữ liệu thật.
+
 ## Cập nhật 2026-12-19 — UI PR3: Kho nguyên liệu + ADS Check (D-123)
 
 - `/materials` (6 tab + modal): `PageHeader`, tab gạch chân (`.tabs/.tab`), KPI tab 1 bằng `KpiCard`, `Badge`/`PartyBadge` theo token (khách lẻ hết tím), `FormModal`/`ImportModal`/`StaffAccessModal` chạy trên `Modal` chuẩn, bảng dùng base style (hàng ≥36px), cột tiền `num` (căn phải + tabular-nums). Dropdown trạng thái đổi inline style → class `.select-tone` (token): xanh = LIVE/Đã thanh toán, đỏ = DIE/Chưa thanh toán, vàng = chờ. Phân quyền không đổi (Admin-only: nút Phân quyền nhân viên + tab 6. Nhật ký; `materials-access.test.mjs` pass). Nút nghiệp vụ giữ `<button className="btn">` để test quyền hiện có còn khớp.

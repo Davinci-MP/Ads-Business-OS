@@ -178,8 +178,8 @@ export default function CommandMenuPanel() {
                 />
                 <button
                   type="button"
-                  className="btn danger"
-                  style={{ padding: "3px 8px", fontSize: 11 }}
+                  className="btn danger py-[3px] px-[8px] text-[12px]"
+
                   onClick={() => removeItem(idx)}
                 >
                   Xóa
@@ -216,7 +216,7 @@ export default function CommandMenuPanel() {
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {Object.entries(verifiedScopes).map(([sc, cmds]) => (
               <div key={sc} className="rounded border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-                <strong className="uppercase text-[11px]">{sc}:</strong>{" "}
+                <strong className="uppercase text-xs">{sc}:</strong>{" "}
                 {cmds.length === 0
                   ? "(Trống)"
                   : cmds.map((c) => `/${c.command}`).join(", ")}

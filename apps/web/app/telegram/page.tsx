@@ -1,5 +1,6 @@
 "use client";
 
+import { Modal } from "../../components/ui/index";
 import Link from "next/link";
 import { CompactMultiSelectList } from "../../components/CompactMultiSelectList";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -518,38 +519,17 @@ function TelegramManagementPage() {
 
   return (
     <div
-      className="w-full space-y-6"
-      style={{
-        color: "#171717",
-        fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-      }}
+      className="w-full space-y-6 text-[var(--text)]"
     >
       {/* Toast Notification */}
       {toast && (
         <div
-          style={{
-            position: "fixed",
-            bottom: 24,
-            right: 24,
-            zIndex: 9999,
-            background: toast.ok ? "#ffffff" : "#261318",
-            color: toast.ok ? "#0070f3" : "#e5484d",
-            border: `1px solid ${toast.ok ? "rgba(126,232,192,0.35)" : "rgba(255,125,140,0.35)"}`,
-            padding: "12px 20px",
-            borderRadius: 8,
-            boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
-            fontSize: 13,
-            fontWeight: 600,
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-          }}
+          className={`fixed bottom-6 right-6 z-[9999] flex items-center gap-[10px] rounded-[8px] border px-5 py-3 text-[13px] font-semibold shadow-lg ${toast.ok ? "border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]" : "border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]"}`}
         >
           <span>{toast.ok ? "" : ""}</span>
           <span>{toast.text}</span>
-          <button
+          <button className="bg-transparent border-0 text-inherit cursor-pointer ml-[8px]"
             onClick={() => setToast(null)}
-            style={{ background: "none", border: 0, color: "inherit", cursor: "pointer", marginLeft: 8 }}
           >
             
           </button>
@@ -557,30 +537,22 @@ function TelegramManagementPage() {
       )}
 
       {/* Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+      <div className="flex justify-between items-start mb-[24px]">
         <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, letterSpacing: "-0.02em" }}>
+          <div className="flex items-center gap-[10px]">
+            <h1 className="m-[0] text-[24px] font-bold tracking-[-0.02em]">
                Trung tâm Điều khiển Telegram Bot &amp; Quy tắc Tự động hóa
             </h1>
             <span
-              style={{
-                background: status?.connection_ok ? "rgba(126,232,192,0.15)" : "rgba(255,178,107,0.15)",
-                color: status?.connection_ok ? "#0070f3" : "#f5a623",
-                border: `1px solid ${status?.connection_ok ? "rgba(126,232,192,0.3)" : "rgba(255,178,107,0.3)"}`,
-                borderRadius: 999,
-                padding: "2px 10px",
-                fontSize: 11,
-                fontWeight: 700,
-              }}
+              className={`rounded-full border px-[10px] py-[2px] text-xs font-bold ${status?.connection_ok ? "border-[var(--success)] bg-[var(--success-soft)] text-[var(--success)]" : "border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning)]"}`}
             >
               {status?.connection_ok ? "Đang kết nối (Live)" : "Chế độ Mock (Kiểm thử)"}
             </span>
           </div>
-          <p style={{ margin: "6px 0 0", color: "#666666", fontSize: 13 }}>
+          <p className="m-[6px_0_0] text-[var(--text-muted)] text-[13px]">
             Cấu hình Bot Telegram, bảo mật phân quyền Chat Whitelist và thiết lập các quy tắc cảnh báo, tự động tạm dừng campaign.
           </p>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <div className="flex items-center gap-[8px] flex-wrap mt-[12px]">
             <button type="button" className={deliveryPaused ? "btn" : "btn danger"} disabled={updatingDelivery} onClick={() => void handleToggleDelivery()}>
               {updatingDelivery ? "Đang cập nhật…" : deliveryPaused ? "Bật lại gửi Telegram" : "Tạm ngưng gửi Telegram"}
             </button>
@@ -589,20 +561,11 @@ function TelegramManagementPage() {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <div className="flex gap-[10px] flex-wrap">
           <button
             type="button"
             onClick={() => setPrivacyReveal((v) => !v)}
-            style={{
-              background: privacyReveal ? "#fef3c7" : "#f1f5f9",
-              color: privacyReveal ? "#92400e" : "#334155",
-              border: "1px solid rgba(0,0,0,0.12)",
-              padding: "8px 14px",
-              borderRadius: 6,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
+            className={`cursor-pointer rounded-[6px] border border-[var(--border)] px-[14px] py-2 text-[13px] font-semibold ${privacyReveal ? "bg-[var(--warning-soft)] text-[var(--warning)]" : "bg-[var(--surface-2)] text-[var(--text-2)]"}`}
           >
             {privacyReveal ? "🙈 Ẩn thông tin nhạy cảm" : "👁 Hiện thông tin nhạy cảm"}
           </button>
@@ -610,35 +573,14 @@ function TelegramManagementPage() {
           <button
             onClick={handleTestConnection}
             disabled={testingConnection}
-            style={{
-              background: "rgba(183,164,255,0.12)",
-              color: "#0070f3",
-              border: "1px solid rgba(183,164,255,0.3)",
-              padding: "8px 16px",
-              borderRadius: 6,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
+            className="flex cursor-pointer items-center gap-[6px] rounded-[6px] border border-[var(--accent)] bg-[var(--accent-soft)] px-4 py-2 text-[13px] font-semibold text-[var(--accent)]"
           >
             <span>{testingConnection ? "Đang thử…" : ""}</span>
             <span>Kiểm tra kết nối Bot</span>
           </button>
 
-          <button
+          <button className="bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)] py-[8px] px-[14px] rounded-[6px] text-[13px] cursor-pointer"
             onClick={() => void loadData(true)}
-            style={{
-              background: "#fafafa",
-              color: "#171717",
-              border: "1px solid rgba(0,0,0,0.12)",
-              padding: "8px 14px",
-              borderRadius: 6,
-              fontSize: 13,
-              cursor: "pointer",
-            }}
           >
             Làm mới
           </button>
@@ -675,165 +617,114 @@ function TelegramManagementPage() {
       {activeTab === "connection" && (
         <>
           {/* KPI Cards Bar */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 14, marginBottom: 24 }}>
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
-          <div style={{ fontSize: 12, color: "#666666" }}>Tên định danh Bot</div>
-          <div style={{ fontSize: 18, fontWeight: 700, color: "#171717", marginTop: 4 }}>
+          <div className="grid grid-cols-[repeat(auto-fit,_minmax(min(100%,_220px),_1fr))] gap-[14px] mb-[24px]">
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] p-[16px]">
+          <div className="text-[12px] text-[var(--text-muted)]">Tên định danh Bot</div>
+          <div className="text-[18px] font-bold text-[var(--text)] mt-[4px]">
             {status?.bot_info?.username ? `@${status.bot_info.username}` : "Chưa liên kết"}
           </div>
-          <div style={{ fontSize: 11, color: "#0070f3", marginTop: 2 }}>{status?.bot_info?.first_name || "Bot Mock"}</div>
+          <div className="text-[12px] text-[var(--accent)] mt-[2px]">{status?.bot_info?.first_name || "Bot Mock"}</div>
         </div>
 
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
-          <div style={{ fontSize: 12, color: "#666666" }}>Quy tắc tự động đang bật</div>
-          <div style={{ fontSize: 24, fontWeight: 700, color: "#0070f3", marginTop: 4, fontFamily: "monospace" }}>
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] p-[16px]">
+          <div className="text-[12px] text-[var(--text-muted)]">Quy tắc tự động đang bật</div>
+          <div className="text-[24px] font-bold text-[var(--accent)] mt-[4px] font-mono">
             {rules.filter((r) => r.is_enabled).length} / {rules.length}
           </div>
-          <div style={{ fontSize: 11, color: "#666666", marginTop: 2 }}>Đang bảo vệ thời gian thực</div>
+          <div className="text-[12px] text-[var(--text-muted)] mt-[2px]">Đang bảo vệ thời gian thực</div>
         </div>
 
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
-          <div style={{ fontSize: 12, color: "#666666" }}>Chat ID được phân quyền (Whitelist)</div>
-          <div style={{ fontSize: 24, fontWeight: 700, color: "#0070f3", marginTop: 4, fontFamily: "monospace" }}>
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] p-[16px]">
+          <div className="text-[12px] text-[var(--text-muted)]">Chat ID được phân quyền (Whitelist)</div>
+          <div className="text-[24px] font-bold text-[var(--accent)] mt-[4px] font-mono">
             {status?.allowed_chat_ids_count ?? 0}
           </div>
-          <div style={{ fontSize: 11, color: "#666666", marginTop: 2 }}>
+          <div className="text-[12px] text-[var(--text-muted)] mt-[2px]">
             Admin Chat: {privacyReveal ? (status?.admin_chat_id || "Chưa gán") : "•••••• (Đang che)"}
           </div>
         </div>
 
-        <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 10, padding: 16 }}>
-          <div style={{ fontSize: 12, color: "#666666" }}>Trạng thái Webhook</div>
-          <div style={{ fontSize: 15, fontWeight: 700, color: "#171717", marginTop: 6 }}>
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[10px] p-[16px]">
+          <div className="text-[12px] text-[var(--text-muted)]">Trạng thái Webhook</div>
+          <div className="text-[15px] font-bold text-[var(--text)] mt-[6px]">
             {status?.webhook_info?.url ? "Đã bật Webhook" : "Chế độ Polling"}
           </div>
-          <div style={{ fontSize: 11, color: "#666666", marginTop: 2, fontFamily: "monospace" }}>
+          <div className="text-[12px] text-[var(--text-muted)] mt-[2px] font-mono">
             Pending updates: {status?.webhook_info?.pending_update_count ?? 0}
           </div>
         </div>
       </div>
 
       {/* Form Cấu hình kết nối Bot (Tab 1) */}
-      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Cấu hình &amp; Bảo mật Telegram Bot</h2>
-          <p style={{ margin: "0 0 16px", color: "#666666", fontSize: 12 }}>
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px] mb-[24px]">
+          <h2 className="text-[16px] font-bold m-[0_0_4px]"> Cấu hình &amp; Bảo mật Telegram Bot</h2>
+          <p className="m-[0_0_16px] text-[var(--text-muted)] text-[12px]">
             Token được mã hóa Fernet server-side an toàn. Các trường nhạy cảm mặc định được che; bấm <b>👁 Hiện thông tin nhạy cảm</b> ở trên để xem/chỉnh trực tiếp.
           </p>
 
-          <form onSubmit={handleSaveConfig} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <form className="flex flex-col gap-[14px]" onSubmit={handleSaveConfig} >
             <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+              <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                 Telegram Bot Token
               </label>
-              <input
+              <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px] font-mono"
                 type={privacyReveal ? "text" : "password"}
                 placeholder={config?.has_token ? "•••••••••••••••• (Đã lưu token an toàn)" : "Nhập bot token từ @BotFather..."}
                 value={botTokenInput}
                 onChange={(e) => setBotTokenInput(e.target.value)}
-                style={{
-                  width: "100%",
-                  background: "#fafafa",
-                  border: "1px solid rgba(0,0,0,0.12)",
-                  borderRadius: 6,
-                  padding: "8px 12px",
-                  color: "#171717",
-                  fontSize: 13,
-                  fontFamily: "monospace",
-                }}
               />
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
-                  Admin Chat ID <span style={{ color: "#0070f3" }}>(Toàn quyền hệ thống)</span>
+                <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
+                  Admin Chat ID <span className="text-[var(--accent)]">(Toàn quyền hệ thống)</span>
                 </label>
-                <input
+                <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px] font-mono"
                   type={privacyReveal ? "text" : "password"}
                   placeholder="Ví dụ: 123456789"
                   value={adminChatIdInput}
                   onChange={(e) => setAdminChatIdInput(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                    fontFamily: "monospace",
-                  }}
                 />
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                   Chat ID Nhân viên (Chỉ xem khách hàng được chỉ định)
                 </label>
-                <input
+                <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px] font-mono"
                   type={privacyReveal ? "text" : "password"}
                   placeholder="123456789, -100987654321"
                   value={allowedChatsInput}
                   onChange={(e) => setAllowedChatsInput(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                    fontFamily: "monospace",
-                  }}
                 />
               </div>
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+              <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                 Webhook URL (Tùy chọn)
               </label>
               {privacyReveal && config?.suggested_webhook_url && webhookUrlInput !== config.suggested_webhook_url && (
-                <button
+                <button className="bg-transparent border-0 p-[0px] mb-[6px] text-[var(--accent)] text-[12px] cursor-pointer text-left"
                   type="button"
                   onClick={() => setWebhookUrlInput(config.suggested_webhook_url || "")}
-                  style={{ background: "none", border: 0, padding: 0, marginBottom: 6, color: "#0070f3", fontSize: 11, cursor: "pointer", textAlign: "left" }}
                 >
                   Dùng URL của máy chủ này: {config.suggested_webhook_url}
                 </button>
               )}
-              <input
+              <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px] font-mono"
                 type={privacyReveal ? "text" : "password"}
                 placeholder="https://your-domain.com/api/v1/telegram/webhook"
                 value={webhookUrlInput}
                 onChange={(e) => setWebhookUrlInput(e.target.value)}
-                style={{
-                  width: "100%",
-                  background: "#fafafa",
-                  border: "1px solid rgba(0,0,0,0.12)",
-                  borderRadius: 6,
-                  padding: "8px 12px",
-                  color: "#171717",
-                  fontSize: 13,
-                  fontFamily: "monospace",
-                }}
               />
             </div>
 
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
-              <button
+            <div className="flex justify-end mt-[4px]">
+              <button className="bg-[var(--accent)] text-[var(--on-solid)] border-0 rounded-[6px] py-[8px] px-[18px] text-[13px] font-semibold cursor-pointer"
                 type="submit"
                 disabled={savingConfig}
-                style={{
-                  background: "#0070f3",
-                  color: "#fff",
-                  border: 0,
-                  borderRadius: 6,
-                  padding: "8px 18px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
               >
                 {savingConfig ? "Đang lưu…" : "Lưu cấu hình an toàn"}
               </button>
@@ -841,9 +732,9 @@ function TelegramManagementPage() {
           </form>
 
           {/* Quick Guide */}
-          <div style={{ marginTop: 18, background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "#f5a623", marginBottom: 6 }}> Hướng dẫn lấy Chat ID Telegram:</div>
-            <ol style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: "#666666", lineHeight: 1.6 }}>
+          <div className="mt-[18px] bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
+            <div className="text-[12px] font-bold text-[var(--warning)] mb-[6px]"> Hướng dẫn lấy Chat ID Telegram:</div>
+            <ol className="m-[0px] pl-[18px] text-[12px] text-[var(--text-muted)] leading-[1.6]">
               <li>Chat với bot <code>@userinfobot</code> hoặc <code>@getidsbot</code> trên Telegram để xem ID cá nhân.</li>
               <li>Nếu muốn bot gửi vào nhóm, thêm bot vào nhóm và lấy Chat ID dạng âm (ví dụ: <code>-100...</code>).</li>
               <li>Nhập Chat ID của <b>nhân viên</b> vào ô phía trên để cấp toàn quyền điều khiển.</li>
@@ -860,35 +751,35 @@ function TelegramManagementPage() {
         <div className="space-y-6">
           <PermissionsMatrixPanel />
 
-          <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px] flex flex-col gap-[16px]">
             {/* Phân quyền Nhân viên ↔ Khách hàng (rút gọn, đồng bộ từ CRM Nhân viên) */}
-            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+            <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
+              <div className="flex justify-between items-center flex-wrap gap-[8px] mb-[10px]">
                 <div>
-                  <strong style={{ fontSize: 13, color: "#171717" }}>Phân quyền Nhân viên ↔ Khách hàng (CRM)</strong>
-                  <div style={{ fontSize: 11, color: "#666666" }}>
+                  <strong className="text-[13px] text-[var(--text)]">Phân quyền Nhân viên ↔ Khách hàng (CRM)</strong>
+                  <div className="text-[12px] text-[var(--text-muted)]">
                     Admin (<code>{privacyReveal ? (adminChatIdInput || "chưa đặt") : "••••••"}</code>): <b>Toàn quyền</b> · Nhân viên được đồng bộ tự động từ{" "}
-                    <Link href="/staff" style={{ color: "#0070f3", fontWeight: 600 }}>
+                    <Link className="text-[var(--accent)] font-semibold" href="/staff">
                       CRM Nhân viên
                     </Link>{" "}
                     &amp;{" "}
-                    <Link href="/teams" style={{ color: "#0070f3", fontWeight: 600 }}>
+                    <Link className="text-[var(--accent)] font-semibold" href="/teams">
                       Team
                     </Link>
                     .
                   </div>
                 </div>
-                <Link href="/staff" className="btn" style={{ fontSize: 11, padding: "4px 10px" }}>
+                <Link href="/staff" className="btn text-[12px] py-[4px] px-[10px]">
                   Mở CRM Nhân viên →
                 </Link>
               </div>
 
               {crmStaff.length === 0 ? (
-                <div style={{ fontSize: 12, color: "#666666" }}>
+                <div className="text-[12px] text-[var(--text-muted)]">
                   Chưa có nhân viên nào trong CRM Nhân viên.
                 </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="flex flex-col gap-[8px]">
                   {crmStaff.map((s) => {
                     const teamsList = s.full_team_names || [];
                     const scopeLabel =
@@ -898,41 +789,27 @@ function TelegramManagementPage() {
                         ? `Đang quản lý ${s.customers_count} khách`
                         : "Chưa gán khách (Bị khóa tra cứu)";
                     return (
-                      <div
+                      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[6px] py-[8px] px-[10px] flex justify-between items-center flex-wrap gap-[8px] text-[12px]"
                         key={s.id}
-                        style={{
-                          background: "#fff",
-                          border: "1px solid rgba(0,0,0,0.08)",
-                          borderRadius: 6,
-                          padding: "8px 10px",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 8,
-                          fontSize: 12,
-                        }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <div className="flex items-center gap-[8px] flex-wrap">
                           <strong>{s.name}</strong>
                           {teamsList.length > 0 && (
-                            <span className="pill good" style={{ fontSize: 11 }}>
+                            <span className="pill good text-[12px]">
                               Team {teamsList.join(", ")}
                             </span>
                           )}
-                          <code style={{ fontSize: 11, color: "#475569" }}>
+                          <code className="text-[12px] text-[var(--text-muted)]">
                             {s.telegram_chat_id ? (privacyReveal ? `Chat ID: ${s.telegram_chat_id}` : "Chat ID: ••••••") : "Chưa gắn Chat ID"}
                           </code>
                           <span
-                            className={`pill ${s.customers_count > 0 ? "good" : "warn"}`}
-                            style={{ fontSize: 11 }}
+                            className={`pill ${s.customers_count > 0 ? "good" : "warn"} text-[12px]`}
                           >
                             {scopeLabel}
                           </span>
                         </div>
-                        <Link
+                        <Link className="text-[12px] font-semibold text-[var(--accent)] whitespace-nowrap"
                           href={`/staff/${s.id}`}
-                          style={{ fontSize: 11, fontWeight: 600, color: "#0070f3", whiteSpace: "nowrap" }}
                         >
                           Quản lý tại CRM Nhân viên →
                         </Link>
@@ -944,20 +821,20 @@ function TelegramManagementPage() {
             </div>
 
             {/* Chỉ định Khách hàng được phép nhắn giao việc trực tiếp qua Bot (mặc định thu gọn để bảo mật) */}
-            <div style={{ background: "#f8fafc", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 8, padding: 12 }}>
+            <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <strong style={{ fontSize: 13, color: "#171717" }}>
+                  <strong className="text-[13px] text-[var(--text)]">
                     Khách hàng được chỉ định nhắn giao việc lên Dashboard
                   </strong>
-                  <div style={{ fontSize: 11, color: "#666666" }}>
+                  <div className="text-[12px] text-[var(--text-muted)]">
                     Đang bật {customers.filter((c) => Boolean(c.allow_bot_inbox)).length} / {customers.length} khách (mặc định thu gọn để tránh lộ danh sách khách).
                   </div>
                 </div>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ fontSize: 12, padding: "5px 12px" }}
+                  className="btn text-[12px] py-[5px] px-[12px]"
+
                   onClick={() => setInboxExpanded((v) => !v)}
                 >
                   {inboxExpanded ? "Thu gọn danh sách ▲" : "Mở chỉnh sửa danh sách ▼"}
@@ -985,8 +862,8 @@ function TelegramManagementPage() {
                           <button
                             key={tab.key}
                             type="button"
-                            className={`btn ${botInboxFilter === tab.key ? "primary" : ""}`}
-                            style={{ padding: "3px 8px", fontSize: 11 }}
+                            className={`btn ${botInboxFilter === tab.key ? "primary" : ""} py-[3px] px-[8px] text-[12px]`}
+
                             onClick={() => setBotInboxFilter(tab.key)}
                           >
                             {tab.label}
@@ -999,8 +876,8 @@ function TelegramManagementPage() {
 
                       <button
                         type="button"
-                        className="btn primary"
-                        style={{ padding: "4px 12px", fontSize: 12 }}
+                        className="btn primary py-[4px] px-[12px] text-[12px]"
+
                         disabled={savingBotInbox}
                         onClick={async () => {
                           setSavingBotInbox(true);
@@ -1048,18 +925,18 @@ function TelegramManagementPage() {
       {activeTab === "automation" && (
         <div className="space-y-6">
       {/* Tự động gửi báo cáo chi tiêu hàng ngày cho Khách hàng */}
-      <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20, marginBottom: 24 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px] mb-[24px]">
+        <div className="flex justify-between items-center flex-wrap gap-[12px] mb-[14px]">
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}>
+            <h2 className="text-[16px] font-bold m-[0_0_4px]">
               Tự động gửi báo cáo chi tiêu hàng ngày cho Khách hàng
             </h2>
-            <p style={{ margin: 0, color: "#666666", fontSize: 12 }}>
+            <p className="m-[0px] text-[var(--text-muted)] text-[12px]">
               Tự động đọc số liệu từ Google Sheet và gửi mỗi ngày 1 lần cho khách đã có đủ Telegram Chat ID &amp; @username.
             </p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+          <div className="flex items-center gap-[10px] flex-wrap">
+            <label className="inline-flex items-center gap-[6px] text-[13px] font-semibold cursor-pointer">
               <input
                 type="checkbox"
                 checked={dailyEnabled}
@@ -1067,19 +944,17 @@ function TelegramManagementPage() {
               />
               <span>{dailyEnabled ? `Đang BẬT (gửi lúc ${dailyTime} hàng ngày)` : "Đang TẮT"}</span>
             </label>
-            <input
+            <input className="border border-[var(--border)] rounded-[6px] py-[6px] px-[10px] text-[13px] font-mono"
               type="time"
               step="60"
               aria-label="Giờ gửi báo cáo hàng ngày"
               value={dailyTime}
               onChange={(e) => setDailyTime(e.target.value)}
-              style={{ border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 13, fontFamily: "monospace" }}
             />
-            <button
+            <button className="bg-[var(--accent)] text-[var(--on-solid)] border-0 rounded-[6px] py-[7px] px-[14px] text-[12px] font-semibold cursor-pointer"
               type="button"
               disabled={savingDaily}
               onClick={() => void handleSaveDailyConfig()}
-              style={{ background: "#0070f3", color: "#fff", border: 0, borderRadius: 6, padding: "7px 14px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
             >
               {savingDaily ? "Đang lưu…" : "Lưu lịch gửi"}
             </button>
@@ -1087,35 +962,24 @@ function TelegramManagementPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+          <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
+            <div className="text-[12px] font-bold mb-[8px]">
               Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
             </div>
             {eligibleCustomers.length === 0 ? (
-              <div style={{ fontSize: 12, color: "#666666" }}>
+              <div className="text-[12px] text-[var(--text-muted)]">
                 Chưa có khách hàng nào có đủ Telegram hợp lệ và liên kết Google Sheet.
               </div>
             ) : (
-              <div style={{ maxHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+              <div className="max-h-[160px] overflow-y-auto flex flex-col gap-[6px]">
                 {eligibleCustomers.map((c) => (
-                  <div
+                  <div className="flex justify-between flex-wrap gap-[6px] text-[12px] bg-[var(--surface)] py-[6px] px-[8px] rounded-[6px] border border-[var(--border)]"
                     key={c.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: 6,
-                      fontSize: 12,
-                      background: "#fff",
-                      padding: "6px 8px",
-                      borderRadius: 6,
-                      border: "1px solid rgba(0,0,0,0.06)",
-                    }}
                   >
                     <strong>
                       #{c.id} {c.name}{" "}
                     </strong>
-                    <span style={{ fontFamily: "monospace", color: "#555" }}>
+                    <span className="font-mono text-[var(--text-muted)]">
                       @{c.telegram_username} · {c.telegram_chat_id}
                     </span>
                   </div>
@@ -1124,15 +988,14 @@ function TelegramManagementPage() {
             )}
           </div>
 
-          <div style={{ background: "#fafafa", border: "1px solid rgba(0,0,0,0.06)", borderRadius: 8, padding: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+          <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
+            <div className="text-[12px] font-bold mb-[8px]">
               Xem trước &amp; Gửi test ngay
             </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-              <select
+            <div className="flex gap-[8px] flex-wrap mb-[10px]">
+              <select className="flex-1 min-w-[160px] bg-[var(--surface)] border border-[var(--border)] rounded-[6px] py-[6px] px-[8px] text-[12px]"
                 value={selectedTestCustomerId}
                 onChange={(e) => setSelectedTestCustomerId(Number(e.target.value))}
-                style={{ flex: 1, minWidth: 160, background: "#fff", border: "1px solid rgba(0,0,0,0.12)", borderRadius: 6, padding: "6px 8px", fontSize: 12 }}
               >
                 <option value={0}>-- Chọn khách hàng --</option>
                 {eligibleCustomers.map((c) => (
@@ -1141,26 +1004,24 @@ function TelegramManagementPage() {
                   </option>
                 ))}
               </select>
-              <button
+              <button className="bg-[var(--surface)] border border-[var(--border)] rounded-[6px] py-[6px] px-[10px] text-[12px] font-semibold cursor-pointer"
                 type="button"
                 disabled={testingDaily || !selectedTestCustomerId}
                 onClick={() => void handlePreviewDailyReport()}
-                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.15)", borderRadius: 6, padding: "6px 10px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
               >
                 Xem trước (Preview)
               </button>
-              <button
+              <button className="bg-[var(--success)] text-[var(--on-solid)] border-0 rounded-[6px] py-[6px] px-[12px] text-[12px] font-semibold cursor-pointer"
                 type="button"
                 disabled={testingDaily || !selectedTestCustomerId}
                 onClick={() => void handleSendTestDailyReport()}
-                style={{ background: "#10b981", color: "#fff", border: 0, borderRadius: 6, padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
               >
                 Gửi test cho 1 khách
               </button>
             </div>
             {dailyPreviewHtml && (
-              <div
-                style={{ background: "#fff", border: "1px solid rgba(0,0,0,0.1)", borderRadius: 6, padding: 10, fontSize: 12, whiteSpace: "pre-wrap", lineHeight: 1.5 }}
+              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[6px] p-[10px] text-[12px] whitespace-pre-wrap leading-[1.5]"
+
                 dangerouslySetInnerHTML={{ __html: dailyPreviewHtml }}
               />
             )}
@@ -1172,61 +1033,42 @@ function TelegramManagementPage() {
       <DailyBroadcastPanel />
 
           {/* PHẦN 1: BẢNG QUY TẮC TỰ ĐỘNG HÓA (Automation Rules Builder) */}
-          <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 16 }}>
+          <div className="min-w-0 bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-[16px]">
             <div>
-              <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Quy tắc Tự động hóa (Automation Rules)</h2>
-              <div style={{ fontSize: 12, color: "#666666", marginTop: 2 }}>
+              <h2 className="text-[16px] font-bold m-[0px]"> Quy tắc Tự động hóa (Automation Rules)</h2>
+              <div className="text-[12px] text-[var(--text-muted)] mt-[2px]">
                 Tự động kiểm tra chi tiêu, tạm dừng chiến dịch và gửi thông báo khẩn cấp tới Telegram.
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: 8 }}>
+            <div className="flex gap-[8px]">
               <button
                 onClick={handleRunEvaluation}
                 disabled={evaluatingRules}
-                style={{
-                  background: "rgba(126,232,192,0.12)",
-                  color: "#0070f3",
-                  border: "1px solid rgba(126,232,192,0.3)",
-                  padding: "6px 12px",
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
+                className="cursor-pointer rounded-[6px] border border-[var(--success)] bg-[var(--success-soft)] px-3 py-[6px] text-xs font-semibold text-[var(--success)]"
               >
                 {evaluatingRules ? "Đang quét…" : " Quét quy tắc ngay"}
               </button>
 
-              <button
+              <button className="bg-[var(--accent)] text-[var(--on-solid)] border-0 py-[6px] px-[12px] rounded-[6px] text-[12px] font-bold cursor-pointer"
                 onClick={() => setShowAddRuleModal(true)}
-                style={{
-                  background: "#0070f3",
-                  color: "#fff",
-                  border: 0,
-                  padding: "6px 12px",
-                  borderRadius: 6,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
               >
                 + Thêm quy tắc
               </button>
             </div>
           </div>
 
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, background: "transparent" }}>
+          <div className="overflow-x-auto">
+            <table className="w-[100%] border-collapse text-[13px] bg-transparent">
               <thead>
-                <tr style={{ borderBottom: "1px solid rgba(0,0,0,0.08)", color: "#666666", textAlign: "left" }}>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>Tên quy tắc</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>Ngưỡng kích hoạt</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>Hành động</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600 }}>Lần chạy gần nhất</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600, textAlign: "center" }}>Trạng thái</th>
-                  <th style={{ padding: "8px 10px", fontWeight: 600, textAlign: "right" }}>Xoá</th>
+                <tr className="border-b border-[var(--border)] text-[var(--text-muted)] text-left">
+                  <th className="py-[8px] px-[10px] font-semibold">Tên quy tắc</th>
+                  <th className="py-[8px] px-[10px] font-semibold">Ngưỡng kích hoạt</th>
+                  <th className="py-[8px] px-[10px] font-semibold">Hành động</th>
+                  <th className="py-[8px] px-[10px] font-semibold">Lần chạy gần nhất</th>
+                  <th className="py-[8px] px-[10px] font-semibold text-center">Trạng thái</th>
+                  <th className="py-[8px] px-[10px] font-semibold text-right">Xoá</th>
                 </tr>
               </thead>
               <tbody>
@@ -1236,95 +1078,55 @@ function TelegramManagementPage() {
                   return (
                     <tr
                       key={rule.id}
-                      style={{
-                        borderBottom: "1px solid rgba(0,0,0,0.04)",
-                        transition: "background 0.15s",
-                      }}
+                      className="border-b border-[var(--border)] transition-colors"
                     >
-                      <td style={{ padding: "12px 10px" }}>
-                        <div style={{ fontWeight: 600, color: rule.is_enabled ? "#fff" : "#666666" }}>
+                      <td className="py-[12px] px-[10px]">
+                        <div className={`font-semibold ${rule.is_enabled ? "text-[var(--text)]" : "text-[var(--text-muted)]"}`}>
                           {rule.name}
                         </div>
-                        <div style={{ fontSize: 11, color: "#666666", marginTop: 2 }}>
-                          Mã: <code style={{ fontFamily: "monospace" }}>{rule.rule_type}</code>
+                        <div className="text-[12px] text-[var(--text-muted)] mt-[2px]">
+                          Mã: <code className="font-mono">{rule.rule_type}</code>
                         </div>
                       </td>
 
-                      <td style={{ padding: "12px 10px", fontFamily: "monospace", fontSize: 13, fontWeight: 600, color: "#f5a623" }}>
+                      <td className="py-[12px] px-[10px] font-mono text-[13px] font-semibold text-[var(--warning)]">
                         {rule.threshold > 0 ? `${fmtVnd(rule.threshold)} ${rule.currency}` : "Định kỳ"}
                       </td>
 
-                      <td style={{ padding: "12px 10px" }}>
+                      <td className="py-[12px] px-[10px]">
                         <span
-                          style={{
-                            display: "inline-block",
-                            padding: "2px 8px",
-                            borderRadius: 4,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            background: isAutoPause ? "rgba(255,125,140,0.15)" : "rgba(183,164,255,0.15)",
-                            color: isAutoPause ? "#e5484d" : "#0070f3",
-                            border: `1px solid ${isAutoPause ? "rgba(255,125,140,0.3)" : "rgba(183,164,255,0.3)"}`,
-                          }}
+                          className={`inline-block rounded-[4px] border px-2 py-[2px] text-xs font-bold ${isAutoPause ? "border-[var(--danger)] bg-[var(--danger-soft)] text-[var(--danger)]" : "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"}`}
                         >
                           {isAutoPause ? " Tự động dừng" : " Báo Telegram"}
                         </span>
                       </td>
 
-                      <td style={{ padding: "12px 10px", fontSize: 11, color: "#666666" }}>
+                      <td className="py-[12px] px-[10px] text-[12px] text-[var(--text-muted)]">
                         {rule.last_triggered_at ? fmtTime(rule.last_triggered_at) : "Chưa kích hoạt"}
-                        <div style={{ fontFamily: "monospace", color: "#666666", marginTop: 1 }}>
+                        <div className="font-mono text-[var(--text-muted)] mt-[1px]">
                           Trigger: {rule.trigger_count} lần
                         </div>
                       </td>
 
-                      <td style={{ padding: "12px 10px", textAlign: "center" }}>
+                      <td className="py-[12px] px-[10px] text-center">
                         {/* Lucian-UXUI Stretchy Switch Toggle Inspired */}
                         <button
                           type="button"
                           role="switch"
                           aria-checked={rule.is_enabled}
                           onClick={() => void handleToggleRule(rule.id, rule.is_enabled)}
-                          style={{
-                            width: 44,
-                            height: 24,
-                            borderRadius: 999,
-                            background: rule.is_enabled ? "#0070f3" : "#252632",
-                            border: "1px solid rgba(0,0,0,0.15)",
-                            padding: 2,
-                            position: "relative",
-                            cursor: "pointer",
-                            transition: "background 0.25s ease",
-                            display: "inline-block",
-                          }}
+                          className={`relative inline-block h-6 w-11 cursor-pointer rounded-full border border-[var(--border-strong)] p-[2px] transition-colors ${rule.is_enabled ? "bg-[var(--accent)]" : "bg-[var(--neutral)]"}`}
                         >
                           <span
-                            style={{
-                              display: "block",
-                              width: 18,
-                              height: 18,
-                              borderRadius: 999,
-                              background: "#fff",
-                              position: "absolute",
-                              top: 2,
-                              left: rule.is_enabled ? 22 : 2,
-                              transition: "left 0.25s cubic-bezier(0.34, 1.45, 0.64, 1)",
-                              boxShadow: "0 2px 4px rgba(0,0,0,0.3)",
-                            }}
+                            className={`absolute top-[2px] block h-[18px] w-[18px] rounded-full bg-[var(--on-solid)] shadow transition-[left] duration-200 ${rule.is_enabled ? "left-[22px]" : "left-[2px]"}`}
                           />
                         </button>
                       </td>
 
-                      <td style={{ padding: "12px 10px", textAlign: "right" }}>
+                      <td className="py-[12px] px-[10px] text-right">
                         <button
                           onClick={() => void handleDeleteRule(rule.id, rule.name)}
-                          style={{
-                            background: "none",
-                            border: 0,
-                            color: "rgba(255,125,140,0.7)",
-                            cursor: "pointer",
-                            fontSize: 14,
-                          }}
+                          className="cursor-pointer border-0 bg-transparent text-sm text-[var(--danger)]"
                           title="Xoá quy tắc"
                         >
                           
@@ -1343,7 +1145,7 @@ function TelegramManagementPage() {
       {/* TAB 4: MENU LỆNH & NHẬT KÝ */}
       {activeTab === "commands" && (
         <div className="space-y-6">
-          <div style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[16px] flex items-center gap-[10px] flex-wrap">
             <button type="button" className="btn" onClick={() => void handleUpdateCommands()} disabled={updatingCommands || !config?.has_token}>
               {updatingCommands ? "Đang cập nhật…" : "Cập nhật menu lệnh Telegram"}
             </button>
@@ -1354,88 +1156,45 @@ function TelegramManagementPage() {
       {/* Grid: Console Runner & Live Activity Logs */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Console Trực tiếp */}
-        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <h2 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 4px" }}> Bảng điều khiển thử nghiệm (Web Console)</h2>
-          <p style={{ margin: "0 0 14px", color: "#666666", fontSize: 12 }}>
+        <div className="min-w-0 bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px]">
+          <h2 className="text-[16px] font-bold m-[0_0_4px]"> Bảng điều khiển thử nghiệm (Web Console)</h2>
+          <p className="m-[0_0_14px] text-[var(--text-muted)] text-[12px]">
             Mô phỏng gửi lệnh bot như trên Telegram để kiểm tra phản hồi tức thì.
           </p>
 
-          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            <input
+          <div className="flex gap-[8px] mb-[12px]">
+            <input className="flex-1 bg-[var(--surface)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--accent)] text-[13px] font-mono"
               type="text"
               value={consoleCmd}
               onChange={(e) => setConsoleCmd(e.target.value)}
               placeholder="Nhập lệnh: /tk, /baocao today, /status, /batcamp cmp_1001..."
-              style={{
-                flex: 1,
-                background: "#ffffff",
-                border: "1px solid rgba(0,0,0,0.15)",
-                borderRadius: 6,
-                padding: "8px 12px",
-                color: "#0070f3",
-                fontSize: 13,
-                fontFamily: "monospace",
-              }}
             />
-            <button
+            <button className="bg-[var(--accent)] text-[var(--on-solid)] border-0 rounded-[6px] py-[8px] px-[16px] text-[13px] font-bold cursor-pointer"
               onClick={handleRunConsoleCommand}
               disabled={runningCmd}
-              style={{
-                background: "#0070f3",
-                color: "#fff",
-                border: 0,
-                borderRadius: 6,
-                padding: "8px 16px",
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
             >
               {runningCmd ? "Đang chạy…" : "Gửi lệnh"}
             </button>
           </div>
 
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+          <div className="flex gap-[6px] flex-wrap mb-[14px]">
             {["/tk", "/baocao today", "/status", "/help"].map((cmd) => (
               <button
                 key={cmd}
                 onClick={() => setConsoleCmd(cmd)}
-                style={{
-                  background: "#fafafa",
-                  color: "#0070f3",
-                  border: "1px solid rgba(183,164,255,0.2)",
-                  borderRadius: 4,
-                  padding: "3px 8px",
-                  fontSize: 11,
-                  fontFamily: "monospace",
-                  cursor: "pointer",
-                }}
+                className="cursor-pointer rounded-[4px] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-[3px] font-mono text-xs text-[var(--accent)]"
               >
                 {cmd}
               </button>
             ))}
           </div>
 
-          <div
-            style={{
-              background: "#ffffff",
-              border: "1px solid rgba(0,0,0,0.06)",
-              borderRadius: 8,
-              padding: 14,
-              minHeight: 180,
-              maxHeight: 280,
-              overflowY: "auto",
-              fontFamily: "monospace",
-              fontSize: 12,
-              lineHeight: 1.6,
-              color: "#171717",
-              whiteSpace: "pre-wrap",
-            }}
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[8px] p-[14px] min-h-[180px] max-h-[280px] overflow-y-auto font-mono text-[12px] leading-[1.6] text-[var(--text)] whitespace-pre-wrap"
           >
             {consoleOutput ? (
               <div dangerouslySetInnerHTML={{ __html: consoleOutput }} />
             ) : (
-              <span style={{ color: "#666666" }}>
+              <span className="text-[var(--text-muted)]">
                 Nhấn [Gửi lệnh] để kiểm tra kết quả phản hồi của Bot Agent tại đây…
               </span>
             )}
@@ -1443,21 +1202,21 @@ function TelegramManagementPage() {
         </div>
 
         {/* Nhật ký tương tác (Activity Logs) */}
-        <div className="min-w-0" style={{ background: "#ffffff", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 12, padding: 20 }}>
-          <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 12 }}>
-            <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}> Nhật ký hoạt động Bot gần đây</h2>
-            <span style={{ fontSize: 12, color: "#666666" }}>{logs.length} sự kiện · Tự cập nhật mỗi 3 giây</span>
+        <div className="min-w-0 bg-[var(--surface)] border border-[var(--border)] rounded-[12px] p-[20px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-[12px]">
+            <h2 className="text-[16px] font-bold m-[0px]"> Nhật ký hoạt động Bot gần đây</h2>
+            <span className="text-[12px] text-[var(--text-muted)]">{logs.length} sự kiện · Tự cập nhật mỗi 3 giây</span>
           </div>
-          {logsError && <p role="status" style={{ fontSize: 12 }}>Chưa tải được nhật ký mới. Hệ thống sẽ tự thử lại.</p>}
+          {logsError && <p className="text-[12px]" role="status">Chưa tải được nhật ký mới. Hệ thống sẽ tự thử lại.</p>}
 
-          <div className="w-full overflow-x-auto" style={{ maxHeight: 310, overflowY: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, background: "transparent" }}>
+          <div className="w-full overflow-x-auto max-h-[310px] overflow-y-auto">
+            <table className="w-[100%] border-collapse text-[12px] bg-transparent">
               <thead>
-                <tr style={{ borderBottom: "1px solid rgba(0,0,0,0.08)", color: "#666666", textAlign: "left" }}>
-                  <th style={{ padding: "6px 8px" }}>Thời gian</th>
-                  <th style={{ padding: "6px 8px" }}>Người gửi</th>
-                  <th style={{ padding: "6px 8px" }}>Lệnh</th>
-                  <th style={{ padding: "6px 8px" }}>Kết quả</th>
+                <tr className="border-b border-[var(--border)] text-[var(--text-muted)] text-left">
+                  <th className="py-[6px] px-[8px]">Thời gian</th>
+                  <th className="py-[6px] px-[8px]">Người gửi</th>
+                  <th className="py-[6px] px-[8px]">Lệnh</th>
+                  <th className="py-[6px] px-[8px]">Kết quả</th>
                 </tr>
               </thead>
               <tbody>
@@ -1468,27 +1227,20 @@ function TelegramManagementPage() {
                   const isPaused = log.status === "PAUSED";
 
                   return (
-                    <tr key={log.id} style={{ borderBottom: "1px solid rgba(0,0,0,0.04)" }}>
-                      <td style={{ padding: "8px 8px", color: "#666666", fontSize: 11, fontFamily: "monospace" }}>
+                    <tr className="border-b border-[var(--border)]" key={log.id} >
+                      <td className="py-[8px] px-[8px] text-[var(--text-muted)] text-[12px] font-mono">
                         {log.created_at ? fmtTime(log.created_at) : "—"}
                       </td>
-                      <td style={{ padding: "8px 8px" }}>
+                      <td className="py-[8px] px-[8px]">
                         <b>{log.username}</b>
-                        <div style={{ fontSize: 10, color: "#666666", fontFamily: "monospace" }}>
+                        <div className="text-[12px] text-[var(--text-muted)] font-mono">
                           ID: {log.chat_id}
                         </div>
                       </td>
-                      <td style={{ padding: "8px 8px", fontFamily: "monospace", color: "#0070f3" }}>{log.command}</td>
-                      <td style={{ padding: "8px 8px" }}>
+                      <td className="py-[8px] px-[8px] font-mono text-[var(--accent)]">{log.command}</td>
+                      <td className="py-[8px] px-[8px]">
                         <span
-                          style={{
-                            padding: "2px 6px",
-                            borderRadius: 4,
-                            fontSize: 10,
-                            fontWeight: 700,
-                            background: isOk ? "rgba(126,232,192,0.15)" : isReject || isProcessing || isPaused ? "rgba(255,178,107,0.15)" : "rgba(255,125,140,0.15)",
-                            color: isOk ? "#0070f3" : isReject || isProcessing || isPaused ? "#f5a623" : "#e5484d",
-                          }}
+                          className={`rounded-[4px] px-[6px] py-[2px] text-xs font-bold ${isOk ? "bg-[var(--success-soft)] text-[var(--success)]" : isReject || isProcessing || isPaused ? "bg-[var(--warning-soft)] text-[var(--warning)]" : "bg-[var(--danger-soft)] text-[var(--danger)]"}`}
                         >
                           {isOk ? "Thành công" : isReject ? "Từ chối" : isProcessing ? "Đang gửi" : isPaused ? "Tạm ngưng" : "Lỗi"}
                         </span>
@@ -1498,7 +1250,7 @@ function TelegramManagementPage() {
                 })}
                 {logs.length === 0 && (
                   <tr>
-                    <td colSpan={4} style={{ padding: "20px 8px", textAlign: "center", color: "#666666" }}>
+                    <td className="py-[20px] px-[8px] text-center text-[var(--text-muted)]" colSpan={4} >
                       Chưa có nhật ký hoạt động nào.
                     </td>
                   </tr>
@@ -1513,69 +1265,27 @@ function TelegramManagementPage() {
 
       {/* MODAL: Thêm quy tắc tự động hóa */}
       {showAddRuleModal && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.75)",
-            backdropFilter: "blur(4px)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 9999,
-            padding: 16,
-          }}
-        >
-          <div
-            style={{
-              background: "#ffffff",
-              border: "1px solid rgba(0,0,0,0.15)",
-              borderRadius: 12,
-              padding: 24,
-              maxWidth: 500,
-              width: "100%",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.8)",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#171717" }}>
-                 Thêm Quy tắc Tự động hóa mới
-              </h3>
-              <button
-                onClick={() => setShowAddRuleModal(false)}
-                style={{ background: "none", border: 0, color: "#666666", fontSize: 18, cursor: "pointer" }}
-              >
-                
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRule} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <Modal title="Thêm Quy tắc Tự động hóa mới" size="md" onClose={() => setShowAddRuleModal(false)}>
+          <div className="p-4">
+            <form className="flex flex-col gap-[14px]" onSubmit={handleCreateRule} >
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                   Tên quy tắc *
                 </label>
-                <input
+                <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px]"
                   type="text"
                   required
                   placeholder="Ví dụ: Tự động dừng camp khi chi tiêu vượt 8 triệu..."
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                  }}
                 />
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                   Loại quy tắc
                 </label>
-                <select
+                <select className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px]"
                   value={ruleType}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -1590,15 +1300,6 @@ function TelegramManagementPage() {
                       setRuleAction("AUTO_PAUSE");
                     }
                   }}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                  }}
                 >
                   <option value="AUTO_PAUSE_SPEND_LIMIT">Tự động tạm dừng chiến dịch khi chi tiêu vượt hạn mức</option>
                   <option value="ALERT_LOW_VCC_BALANCE">Cảnh báo số dư thẻ ảo VCC PingPong thấp</option>
@@ -1609,43 +1310,24 @@ function TelegramManagementPage() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                  <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                     Ngưỡng kích hoạt
                   </label>
-                  <input
+                  <input className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px] font-mono"
                     type="text"
                     required
                     value={ruleThreshold}
                     onChange={(e) => setRuleThreshold(e.target.value)}
-                    style={{
-                      width: "100%",
-                      background: "#fafafa",
-                      border: "1px solid rgba(0,0,0,0.12)",
-                      borderRadius: 6,
-                      padding: "8px 12px",
-                      color: "#171717",
-                      fontSize: 13,
-                      fontFamily: "monospace",
-                    }}
                   />
                 </div>
 
                 <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                  <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                     Đơn vị tiền tệ
                   </label>
-                  <select
+                  <select className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px]"
                     value={ruleCurrency}
                     onChange={(e) => setRuleCurrency(e.target.value)}
-                    style={{
-                      width: "100%",
-                      background: "#fafafa",
-                      border: "1px solid rgba(0,0,0,0.12)",
-                      borderRadius: 6,
-                      padding: "8px 12px",
-                      color: "#171717",
-                      fontSize: 13,
-                    }}
                   >
                     <option value="VND">VND (Việt Nam Đồng)</option>
                     <option value="USD">USD (Đô la Mỹ)</option>
@@ -1654,21 +1336,12 @@ function TelegramManagementPage() {
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#666666", marginBottom: 4 }}>
+                <label className="block text-[12px] font-semibold text-[var(--text-muted)] mb-[4px]">
                   Hành động thực thi
                 </label>
-                <select
+                <select className="w-[100%] bg-[var(--surface-2)] border border-[var(--border)] rounded-[6px] py-[8px] px-[12px] text-[var(--text)] text-[13px]"
                   value={ruleAction}
                   onChange={(e) => setRuleAction(e.target.value)}
-                  style={{
-                    width: "100%",
-                    background: "#fafafa",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 12px",
-                    color: "#171717",
-                    fontSize: 13,
-                  }}
                 >
                   <option value="AUTO_PAUSE">Tự động chuyển chiến dịch sang PAUSED và báo Telegram</option>
                   <option value="TELEGRAM_ALERT">Chỉ gửi tin nhắn cảnh báo tới Telegram Admin</option>
@@ -1676,42 +1349,23 @@ function TelegramManagementPage() {
                 </select>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 8 }}>
-                <button
+              <div className="flex justify-end gap-[10px] mt-[8px]">
+                <button className="bg-[var(--surface-2)] text-[var(--text-muted)] border border-[var(--border)] rounded-[6px] py-[8px] px-[16px] text-[13px] cursor-pointer"
                   type="button"
                   onClick={() => setShowAddRuleModal(false)}
-                  style={{
-                    background: "#fafafa",
-                    color: "#666666",
-                    border: "1px solid rgba(0,0,0,0.12)",
-                    borderRadius: 6,
-                    padding: "8px 16px",
-                    fontSize: 13,
-                    cursor: "pointer",
-                  }}
                 >
                   Hủy
                 </button>
-                <button
+                <button className="bg-[var(--accent)] text-[var(--on-solid)] border-0 rounded-[6px] py-[8px] px-[18px] text-[13px] font-bold cursor-pointer"
                   type="submit"
                   disabled={creatingRule}
-                  style={{
-                    background: "#0070f3",
-                    color: "#fff",
-                    border: 0,
-                    borderRadius: 6,
-                    padding: "8px 18px",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
                 >
                   {creatingRule ? "Đang tạo…" : "Tạo quy tắc ngay"}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

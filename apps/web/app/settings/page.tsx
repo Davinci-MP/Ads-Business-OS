@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { ErrorNotice, PageHeading, useToast } from "../../components/admin-ui";
-import { useApi } from "../../components/ui";
+import { useApi } from "../../components/api-hooks";
 import IntegrationsPanel from "./integrations";
 import type { TelegramConfigInfo } from "../../lib/api";
 export default function SettingsPage(){

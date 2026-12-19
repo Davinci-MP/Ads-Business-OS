@@ -11,7 +11,7 @@
   /* chữ */
   --text:#0F172A; --text-2:#475569; --text-muted:#5B6678; --text-on-accent:#FFFFFF;
   /* một màu nhấn (xanh VEX). --accent-bright chỉ cho logo / vòng focus / trang trí lớn */
-  --accent:#0B6BCB; --accent-hover:#0959AB; --accent-soft:#EAF3FD; --accent-bright:#0185ED;
+  --accent:#0B6BCB; --accent-hover:#0959AB; --accent-soft:#EAF3FD; --on-solid:#FFFFFF; --accent-bright:#0185ED;
   /* ngữ nghĩa */
   --success:#15803D; --success-soft:#ECFDF3;
   --warning:#B45309; --warning-soft:#FFF7E6;

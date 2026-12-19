@@ -1,6 +1,6 @@
 "use client";
 
-import { useApi } from "../../components/ui";
+import { useApi } from "../../components/api-hooks";
 import { fmtTime, fmtVnd, type SystemInfo } from "../../lib/api";
 
 export default function SystemPage() {

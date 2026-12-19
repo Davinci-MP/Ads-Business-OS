@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useApi } from "../components/ui";
+import { useApi } from "../components/api-hooks";
 import { type Overview } from "../lib/api";
 import CustomersTotal from "./customers-total";
 import OperationsOverview from "./operations-overview";

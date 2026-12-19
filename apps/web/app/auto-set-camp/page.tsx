@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { useApi } from "../../components/ui";
+import { useApi } from "../../components/api-hooks";
 import { Empty, ErrorNotice, Modal, PageHeading, useToast } from "../../components/admin-ui";
 import { postJson } from "../../lib/api";
 import type { CampaignDraft, RemoteCommand } from "../../types/admin";
