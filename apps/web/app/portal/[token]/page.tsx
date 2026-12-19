@@ -45,7 +45,7 @@ export default function ClientPortalPage({
   if (loading) {
     return (
       <div className="min-h-screen bg-[#0B0F19] text-gray-100 flex flex-col items-center justify-center p-6">
-        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#6A57F2] to-[#1FB89A] animate-pulse flex items-center justify-center shadow-lg shadow-purple-500/20 mb-4">
+        <div className="w-12 h-12 rounded-2xl bg-indigo-600 animate-pulse flex items-center justify-center shadow-lg shadow-purple-500/20 mb-4">
           <span className="font-bold text-white text-lg">OS</span>
         </div>
         <p className="text-sm text-gray-400 font-mono">Đang tải dữ liệu cổng thông tin khách hàng...</p>
@@ -79,7 +79,7 @@ export default function ClientPortalPage({
       {/* Brand & Greeting Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#111827] p-6 rounded-3xl border border-[#1F2937] shadow-xl">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#6A57F2] via-[#7B61FF] to-[#1FB89A] flex items-center justify-center shadow-lg shadow-purple-500/25 flex-none">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-purple-500/25 flex-none">
             <span className="font-extrabold text-white text-xl">OS</span>
           </div>
           <div>

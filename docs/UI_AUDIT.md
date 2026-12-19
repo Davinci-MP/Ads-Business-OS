@@ -159,3 +159,14 @@ Khung: `shell.tsx` 281 dòng + `sidebar.tsx` 187 dòng + `admin.css` (sidebar/he
 - Commit cuối: xoá `@layer legacy` (284 vá `[class*=]`), `vibrant.css`, `wallets.module.css` màu cứng; thêm test quét mã (không `violet|purple|fuchsia`, không `bg-gradient`, không `text-[9-11px]` ngoài badge).
 
 Quy trình mỗi PR: nhánh riêng từ `main` → `node --test` → `npm run build` → Playwright trước/sau 1440×900 → ghi `docs/PROJECT_STATUS.md` → mở PR, **không tự merge**.
+
+## Tổng kết 4 PR (2026-12-19)
+
+| PR | Phạm vi | Trạng thái |
+|---|---|---|
+| #101 (PR1) | Nền CSS: token, `@layer`, `components/ui/*`, `/ui-preview` | Đã merge |
+| #102 (PR2) | /dashboard, /customers, /sheets | Đã merge |
+| #103 (PR3) | /materials, /adscheck, workspace, 3 modal | Đã merge |
+| PR4 | /inbox, /telegram, /analytics, topbar ≥12px, bỏ gradient, đổi tên `ui.tsx` → `api-hooks.tsx` | Mở, chờ duyệt |
+
+Việc còn lại sau PR4: chuẩn hoá các trang phụ (tasks, inventory, portal, staff, clients, vcc-risk, accounts, reports…) rồi gỡ nốt `legacy-remap.css` (114 selector đang còn dùng); thiết kế lại dark mode.

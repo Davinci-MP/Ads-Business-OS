@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson, patchJson, postJson } from "../../lib/api";
 import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
+import { Modal } from "../../components/ui/index";
 
 type Mode = "dedicated" | "shared" | "internal" | "team" | "unconfigured";
 type Group = {
@@ -106,9 +107,8 @@ export default function GroupDirectoryPanel() {
   };
 
   return <div className="space-y-5 text-slate-900 tabular-nums">
-    {creating && <div role="dialog" aria-modal="true" aria-label="Tạo khách mới" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setCreating(null)}>
-      <div className="w-full max-w-lg space-y-3 rounded-xl bg-white p-5 shadow-xl" onClick={event => event.stopPropagation()}>
-        <h3 className="text-base font-bold">+ Tạo khách mới từ Telegram</h3>
+    {creating && <Modal title="Tạo khách mới từ Telegram" size="md" onClose={() => setCreating(null)}>
+      <div className="space-y-3 p-4">
         <div className="rounded-lg bg-slate-50 p-2 text-xs text-slate-600">Telegram ID: <span className="mono font-semibold">{creating.tg_user_id}</span> · {creating.tg_username ? `@${creating.tg_username}` : "Chưa có username"} <span className="text-slate-400">(lấy từ hàng đợi, không sửa được)</span></div>
         <label className="block text-xs font-medium">Tên khách<input className="mt-1 w-full" aria-label="Tên khách" value={form.name} maxLength={255} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
         <div className="grid grid-cols-3 gap-2">
@@ -121,7 +121,7 @@ export default function GroupDirectoryPanel() {
         <div className="flex justify-end gap-2"><button type="button" className="btn" onClick={() => setCreating(null)}>Huỷ</button>
           <button type="button" className="btn primary" disabled={!form.name.trim()} onClick={submitCreate}>Tạo khách &amp; gắn Telegram</button></div>
       </div>
-    </div>}
+    </Modal>}
     {feedback && <p role={feedback.ok ? "status" : "alert"} className={`rounded-xl border p-3 text-sm whitespace-pre-line ${feedback.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>{feedback.text}</p>}
     <section className="rounded-xl border border-slate-200 bg-white p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">

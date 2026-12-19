@@ -133,7 +133,7 @@ export default function PermissionsMatrixPanel() {
                 {ROLE_COLUMNS.map((col) => (
                   <th key={col.key} className="p-2.5 text-center font-semibold">
                     <div>{col.label}</div>
-                    <div className="text-[10px] font-normal text-slate-500">{col.sub}</div>
+                    <div className="text-xs font-normal text-slate-500">{col.sub}</div>
                   </th>
                 ))}
               </tr>
@@ -142,7 +142,7 @@ export default function PermissionsMatrixPanel() {
               {data.definitions.map((def) => (
                 <tr key={def.key} className="border-b border-slate-100 dark:border-slate-800">
                   <td className="p-2.5">
-                    <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       {def.category}
                     </span>
                     <span className="font-medium">{def.label}</span>
@@ -159,7 +159,7 @@ export default function PermissionsMatrixPanel() {
                             disabled={locked}
                             onChange={() => togglePerm(col.key, def.key)}
                           />
-                          {locked && <span title="Khóa cứng theo chính sách bảo mật" className="text-[10px] text-slate-400">🔒</span>}
+                          {locked && <span title="Khóa cứng theo chính sách bảo mật" className="text-xs text-slate-400">🔒</span>}
                         </label>
                       </td>
                     );

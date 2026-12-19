@@ -41,7 +41,7 @@ function ChatImage({ id }: { id: number }) {
   if (failed) return <span className="text-xs opacity-70">[Không tải được ảnh]</span>;
   if (!url) return <span className="text-xs opacity-70">Đang tải ảnh…</span>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={url} alt="Ảnh trong hội thoại" style={{ maxWidth: 260, maxHeight: 260, borderRadius: 8, display: "block" }} />;
+  return <img className="max-w-[260px] max-h-[260px] rounded-[8px] block" src={url} alt="Ảnh trong hội thoại"  />;
 }
 
 const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
@@ -203,23 +203,20 @@ export function InboxClient() {
   const current = items.find((c) => c.chat_id === selected);
   const contactForSelected = contacts.find((c) => c.chat_id === selected);
   const open = (chat: string) => router.push(inboxLink(chat));
-  const border = "1px solid var(--line)";
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-hidden" style={{ border, borderRadius: 12, background: "var(--surface)" }}>
+    <div className="min-h-0 min-w-0 flex-1 overflow-hidden border border-[var(--border)] rounded-[12px] bg-[var(--surface)]" >
       <div className="grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
         {/* Cột trái: danh sách hội thoại */}
-        <section className={`${selected ? "hidden lg:flex" : "flex"} h-full min-h-0 flex-col overflow-hidden`} style={{ borderRight: border }} aria-label="Danh sách hội thoại">
-          <div className="shrink-0 p-3 flex flex-col gap-2" style={{ borderBottom: border }}>
+        <section className={`${selected ? "hidden lg:flex" : "flex"} h-full min-h-0 flex-col overflow-hidden border-r border-[var(--border)]`}  aria-label="Danh sách hội thoại">
+          <div className="shrink-0 p-3 flex flex-col gap-2 border-b border-[var(--border)]" >
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm khách, nhóm, nội dung…" aria-label="Tìm hội thoại"
-              className="w-full" style={{ padding: "8px 10px", border, borderRadius: 8, background: "var(--surface-2)" }} />
+              className="w-full py-[8px] px-[10px] border border-[var(--border)] rounded-[8px] bg-[var(--surface-2)]"  />
             <div role="group" aria-label="Bộ lọc" className="flex flex-wrap gap-2">
               {([["all", "Tất cả"], ["unread", "Chưa đọc"]] as const).map(([key, label]) => (
-                <button key={key} type="button" className="btn" aria-pressed={tab === "chats" && filter === key} onClick={() => { setFilter(key); setTab("chats"); }}
-                  style={{ fontSize: 12, fontWeight: 600, background: tab === "chats" && filter === key ? "#2563eb" : undefined, color: tab === "chats" && filter === key ? "#fff" : undefined }}>{label}</button>
+                <button key={key} type="button" className={`btn text-xs font-semibold ${tab === "chats" && filter === key ? "primary" : ""}`} aria-pressed={tab === "chats" && filter === key} onClick={() => { setFilter(key); setTab("chats"); }}>{label}</button>
               ))}
-              <button type="button" className="btn" aria-pressed={tab === "contacts"} onClick={() => setTab("contacts")}
-                style={{ fontSize: 12, fontWeight: 600, background: tab === "contacts" ? "#2563eb" : undefined, color: tab === "contacts" ? "#fff" : undefined }}>+ Nhắn mới</button>
+              <button type="button" className={`btn text-xs font-semibold ${tab === "contacts" ? "primary" : ""}`} aria-pressed={tab === "contacts"} onClick={() => setTab("contacts")}>+ Nhắn mới</button>
             </div>
             <PushControls />
           </div>
@@ -230,12 +227,11 @@ export function InboxClient() {
                 {contactsError && <p className="p-3 text-sm" role="alert">{contactsError}</p>}
                 {!contactsError && contacts.length === 0 && <p className="p-4 text-sm opacity-70">Không có khách/nhóm phù hợp.</p>}
                 {contacts.map((c) => (
-                  <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className="w-full text-left"
-                    aria-current={c.chat_id === selected ? "true" : undefined}
-                    style={{ padding: "10px 12px", borderBottom: border, background: c.chat_id === selected ? "var(--surface-3)" : "transparent", display: "block" }}>
+                  <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className={`block w-full border-b border-[var(--border)] px-3 py-[10px] text-left ${c.chat_id === selected ? "bg-[var(--surface-3)]" : "bg-transparent"}`}
+                    aria-current={c.chat_id === selected ? "true" : undefined}>
                     <div className="flex items-center gap-2">
                       <strong className="truncate flex-1 text-sm">{c.chat_type === "group" ? "👥 " : "👤 "}{contactTitle(c)}</strong>
-                      <span className="text-xs shrink-0" style={{ padding: "1px 6px", borderRadius: 6, border }}>{contactKindLabel(c)}</span>
+                      <span className="text-xs shrink-0 py-[1px] px-[6px] rounded-[6px] border border-[var(--border)]" >{contactKindLabel(c)}</span>
                     </div>
                     <div className="text-xs mt-1 opacity-80 truncate">
                       {contactMeta(c)}{c.has_messages ? "" : " · Chưa có tin nhắn"}
@@ -247,9 +243,8 @@ export function InboxClient() {
             {tab === "chats" && listError && <p className="p-3 text-sm" role="alert">{listError}</p>}
             {tab === "chats" && !listError && items.length === 0 && <p className="p-4 text-sm opacity-70">Chưa có hội thoại nào.</p>}
             {tab === "chats" && items.map((c) => (
-              <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className="w-full text-left"
-                aria-current={c.chat_id === selected ? "true" : undefined}
-                style={{ padding: "10px 12px", borderBottom: border, background: c.chat_id === selected ? "var(--surface-3)" : "transparent", display: "block" }}>
+              <button key={c.chat_id} type="button" onClick={() => open(c.chat_id)} className={`block w-full border-b border-[var(--border)] px-3 py-[10px] text-left ${c.chat_id === selected ? "bg-[var(--surface-3)]" : "bg-transparent"}`}
+                aria-current={c.chat_id === selected ? "true" : undefined}>
                 <div className="flex items-center gap-2">
                   <strong className="truncate flex-1 text-sm">{c.kind === "group" ? "👥 " : ""}{c.title}</strong>
                   <span className="text-xs opacity-60 shrink-0">{fmtTime(c.last_message.sent_at)}</span>
@@ -259,12 +254,12 @@ export function InboxClient() {
                     {c.last_message.direction === "OUTBOUND" ? "Bạn/Nhân viên: " : `${c.last_message.sender_name}: `}{c.last_message.text}
                   </span>
                   {c.unread_count > 0 && (
-                    <span style={{ background: "#dc2626", color: "#fff", borderRadius: 10, minWidth: 20, height: 20, padding: "0 6px", fontSize: 11, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    <span className="bg-[var(--danger)] text-[var(--on-solid)] rounded-[10px] min-w-[20px] h-[20px] py-[0px] px-[6px] text-[12px] font-bold inline-flex items-center justify-center" >
                       {formatBadge(c.unread_count)}
                     </span>
                   )}
                 </div>
-                <div className="text-xs mt-1" style={{ color: c.status === "AWAITING_REPLY" ? "#b45309" : "#047857" }}>
+                <div className={`text-xs mt-1 ${c.status === "AWAITING_REPLY" ? "text-[var(--warning)]" : "text-[var(--success)]"}`}>
                   {c.status === "AWAITING_REPLY" ? "Chờ trả lời" : "Đã trả lời"}{c.customer_name ? ` · ${c.customer_name}` : ""}
                 </div>
               </button>
@@ -278,10 +273,10 @@ export function InboxClient() {
             <div className="m-auto text-sm opacity-70 p-6">Chọn một hội thoại để bắt đầu.</div>
           ) : (
             <>
-              <div className="shrink-0 flex items-center gap-2 p-3" style={{ borderBottom: border }}>
+              <div className="shrink-0 flex items-center gap-2 p-3 border-b border-[var(--border)]" >
                 <button type="button" className="btn lg:!hidden" onClick={() => router.push("/inbox")} aria-label="Quay lại danh sách">←</button>
                 <strong className="truncate flex-1">{current?.title ?? (contactForSelected ? contactTitle(contactForSelected) : selected)}</strong>
-                <button type="button" className="btn xl:!hidden shrink-0" onClick={() => setCtxOpen(true)} aria-label="Mở thông tin khách" style={{ fontSize: 12, fontWeight: 600 }}>ℹ Thông tin khách</button>
+                <button type="button" className="btn xl:!hidden shrink-0 text-[12px] font-semibold" onClick={() => setCtxOpen(true)} aria-label="Mở thông tin khách" >ℹ Thông tin khách</button>
               </div>
               <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 flex flex-col gap-2" aria-live="polite">
                 {hasMore && <p className="text-xs text-center opacity-60">Hiển thị 50 tin gần nhất</p>}
@@ -289,32 +284,32 @@ export function InboxClient() {
                   const mine = m.direction === "OUTBOUND";
                   return (
                     <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                      <div style={{ maxWidth: "78%", padding: "8px 10px", borderRadius: 10, background: mine ? "#dbeafe" : "var(--surface-2)", color: mine ? "#0f172a" : undefined, border: m.status === "FAILED" ? "1px solid #dc2626" : undefined }}>
-                        <div className="text-xs font-semibold mb-1" style={{ opacity: 0.75 }}>
+                      <div className={`max-w-[78%] rounded-[10px] px-[10px] py-2 ${mine ? "bg-[var(--accent-soft)] text-[var(--text)]" : "bg-[var(--surface-2)]"} ${m.status === "FAILED" ? "border border-[var(--danger)]" : ""}`}>
+                        <div className="text-xs font-semibold mb-1 opacity-[0.75]" >
                           {mine ? `Nhân viên · ${m.sender_name}` : `Khách · ${m.sender_name}`} · {fmtTime(m.sent_at)}
                         </div>
                         {m.reply_to && (
-                          <div className="text-xs mb-1" style={{ borderLeft: "3px solid #2563eb", paddingLeft: 6, opacity: 0.8 }}>
+                          <div className="text-xs mb-1 border-l-[3px] border-[var(--accent)] pl-[6px] opacity-[0.8]" >
                             {m.reply_to.sender_name ? <b>{m.reply_to.sender_name}: </b> : null}{m.reply_to.text.slice(0, 140)}
                           </div>
                         )}
                         {m.has_image && <ChatImage id={m.id} />}
-                        {m.text && <div className="text-sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.text}</div>}
+                        {m.text && <div className="text-sm whitespace-pre-wrap wrap-anywhere" >{m.text}</div>}
                         {m.bill && (
                           <Link href="/telegram" className="text-xs underline block mt-1">
                             Bill AI #{m.bill.id} · {m.bill.status}{m.bill.amount ? ` · ${m.bill.amount} ${m.bill.currency ?? ""}` : ""}
                           </Link>
                         )}
-                        {m.status === "FAILED" && <div className="text-xs mt-1" style={{ color: "#b91c1c" }} role="alert">Gửi lỗi: {m.send_error}</div>}
+                        {m.status === "FAILED" && <div className="text-xs mt-1 text-[var(--danger)]"  role="alert">Gửi lỗi: {m.send_error}</div>}
                         <button type="button" className="text-xs underline mt-1 opacity-70" onClick={() => setReplyTo(m)}>Trả lời</button>
                       </div>
                     </div>
                   );
                 })}
               </div>
-              <div className="shrink-0 p-3" style={{ borderTop: border }}>
+              <div className="shrink-0 p-3 border-t border-[var(--border)]" >
                 {replyTo && (
-                  <div className="flex items-center gap-2 text-xs mb-2" style={{ borderLeft: "3px solid #2563eb", paddingLeft: 6 }}>
+                  <div className="flex items-center gap-2 text-xs mb-2 border-l-[3px] border-[var(--accent)] pl-[6px]" >
                     <span className="truncate flex-1">Trả lời {replyTo.sender_name}: {replyTo.text || "[Ảnh]"}</span>
                     <button type="button" className="btn" onClick={() => setReplyTo(null)} aria-label="Huỷ trả lời">✕</button>
                   </div>
@@ -322,11 +317,11 @@ export function InboxClient() {
                 {image && (
                   <div className="flex items-center gap-2 mb-2">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={image.preview} alt="Ảnh sắp gửi" style={{ height: 64, borderRadius: 6 }} />
+                    <img className="h-[64px] rounded-[6px]" src={image.preview} alt="Ảnh sắp gửi"  />
                     <button type="button" className="btn" onClick={() => setImage(null)}>Bỏ ảnh</button>
                   </div>
                 )}
-                {error && <p className="text-xs mb-2" role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
+                {error && <p className="text-xs mb-2 text-[var(--danger)]" role="alert" >{error}</p>}
                 <div className="flex items-end gap-2">
                   <label className="btn cursor-pointer" title="Chọn ảnh" aria-label="Chọn ảnh để gửi">
                     📎<input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { pickImage(e.target.files?.[0]); e.target.value = ""; }} />
@@ -335,9 +330,9 @@ export function InboxClient() {
                     onChange={(e) => setText(e.target.value)} maxLength={4000}
                     onKeyDown={(e) => { if (isSendKey(e.nativeEvent)) { e.preventDefault(); void send(); } }}
                     onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); pickImage(f); } }}
-                    className="flex-1" style={{ padding: "8px 10px", border, borderRadius: 8, background: "var(--surface-2)", resize: "none" }} />
-                  <button type="button" className="btn" disabled={sending || (!text.trim() && !image)} onClick={() => void send()}
-                    style={{ background: "#2563eb", color: "#fff", fontWeight: 600 }}>{sending ? "Đang gửi…" : "Gửi"}</button>
+                    className="flex-1 py-[8px] px-[10px] border border-[var(--border)] rounded-[8px] bg-[var(--surface-2)] resize-none"  />
+                  <button type="button" className="btn bg-[var(--accent)] text-[var(--on-solid)] font-semibold" disabled={sending || (!text.trim() && !image)} onClick={() => void send()}
+                    >{sending ? "Đang gửi…" : "Gửi"}</button>
                 </div>
               </div>
             </>
@@ -345,8 +340,8 @@ export function InboxClient() {
         </section>
 
         {/* Cột phải: thông tin khách. Desktop xl: cột cố định; nhỏ hơn: panel toàn màn hình mở bằng nút "Thông tin khách". */}
-        <aside className={`${ctxOpen ? "fixed inset-0 z-40 flex" : "hidden xl:flex"} xl:static xl:z-auto h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-3 gap-3`}
-          style={{ borderLeft: border, background: "var(--surface)" }} aria-label="Thông tin khách hàng" data-testid="inbox-context-panel">
+        <aside className={`${ctxOpen ? "fixed inset-0 z-40 flex" : "hidden xl:flex"} xl:static xl:z-auto h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-3 gap-3 border-l border-[var(--border)] bg-[var(--surface)]`}
+           aria-label="Thông tin khách hàng" data-testid="inbox-context-panel">
           <button type="button" className="btn xl:!hidden self-end shrink-0" onClick={() => setCtxOpen(false)} aria-label="Đóng thông tin khách">✕ Đóng</button>
           <InboxContext detail={detail} selected={selected} onOpen={open} isAdmin={isAdmin} />
         </aside>

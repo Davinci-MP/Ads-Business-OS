@@ -587,9 +587,9 @@ export default function MaxcareDashboardPage() {
             onClick={() => setShowWritebackModal(true)}
             style={{
               ...btnStyle,
-              background: "linear-gradient(135deg, #4f46e5 0%, #0070f3 100%)",
-              color: "#171717",
-              borderColor: "#6366f1",
+              background: "var(--accent-soft)",
+              color: "var(--text)",
+              borderColor: "var(--accent)",
               fontWeight: 600,
             }}
           >

@@ -38,7 +38,6 @@ export function PushControls() {
   };
 
   if (!state || state === "unsupported") return state ? <p className="text-xs opacity-70">Trình duyệt này không hỗ trợ thông báo đẩy.</p> : null;
-  const small = { fontSize: 11, fontWeight: 600 } as const;
   return (
     <div className="flex flex-col gap-1" aria-label="Thông báo đẩy">
       {state === "ios-install" && <p className="text-xs" role="note">{IOS_INSTALL_HINT}</p>}
@@ -46,14 +45,14 @@ export function PushControls() {
       {state === "server-off" && <p className="text-xs opacity-70">Máy chủ chưa bật thông báo đẩy (thiếu khóa VAPID).</p>}
       <div className="flex flex-wrap items-center gap-2">
         {state === "off" && publicKey && (
-          <button type="button" className="btn" style={small} disabled={busy} onClick={() => run(() => subscribeThisDevice(publicKey))}>Bật thông báo</button>
+          <button type="button" className="btn text-xs font-semibold" disabled={busy} onClick={() => run(() => subscribeThisDevice(publicKey))}>Bật thông báo</button>
         )}
         {state === "on" && (
           <>
-            <span className="text-xs" style={{ color: "#047857" }}>✓ Đã bật thông báo</span>
-            <button type="button" className="btn" style={small} disabled={busy}
+            <span className="text-xs text-[var(--success)]" >✓ Đã bật thông báo</span>
+            <button type="button" className="btn text-xs font-semibold" disabled={busy}
               onClick={() => run(async () => { const r = await sendTestPush(); setNote(r.sent ? "Đã gửi thông báo thử." : "Không gửi được tới thiết bị nào."); })}>Gửi thử</button>
-            <button type="button" className="btn" style={small} disabled={busy} onClick={() => run(unsubscribeThisDevice)}>Tắt</button>
+            <button type="button" className="btn text-xs font-semibold" disabled={busy} onClick={() => run(unsubscribeThisDevice)}>Tắt</button>
           </>
         )}
       </div>
