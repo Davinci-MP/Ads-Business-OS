@@ -75,7 +75,7 @@ export default function LinkReview() {
   return (
     <section
       id="link-review"
-      className="rounded-2xl border border-slate-800/80 bg-[#111827]/95 p-5 shadow-xl backdrop-blur-md space-y-4 text-slate-100"
+      className="rounded-2xl border border-slate-800/80 bg-[var(--surface)]/95 p-5 shadow-xl backdrop-blur-md space-y-4 text-slate-100"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
@@ -137,18 +137,18 @@ export default function LinkReview() {
                     {source.period} — {source.name}
                   </span>
                   {source.closed && (
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400">
                       Đã chốt kỳ
                     </span>
                   )}
                   {source.snapshot_id == null && (
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-400">
                       Chưa có bản lưu
                     </span>
                   )}
                 </div>
                 {source.snapshot_read_at && (
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-xs text-slate-500">
                     Snapshot #{source.snapshot_id} ·{" "}
                     {new Date(source.snapshot_read_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}
                   </span>
@@ -177,12 +177,12 @@ export default function LinkReview() {
                           <tr key={tab.sheet_id} className="hover:bg-slate-800/40 transition-colors">
                             <td className="p-3">
                               <div className="font-semibold text-slate-200">{tab.tab}</div>
-                              <div className="text-[11px] text-slate-500 font-mono">
+                              <div className="text-xs text-slate-500 font-mono">
                                 sheetId {tab.sheet_id} {tab.profile_status ? `· ${tab.profile_status}` : ""}
                               </div>
                             </td>
                             <td className="p-3">
-                              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${badge.cls}`}>
+                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.cls}`}>
                                 {badge.label}
                               </span>
                             </td>
@@ -201,7 +201,7 @@ export default function LinkReview() {
                                   {tab.flags.map((f) => (
                                     <span
                                       key={f}
-                                      className="rounded bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium text-rose-300"
+                                      className="rounded bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 text-xs font-medium text-rose-300"
                                     >
                                       {FLAG_LABEL[f] ?? f}
                                     </span>
@@ -209,7 +209,7 @@ export default function LinkReview() {
                                 </div>
                               )}
                               {tab.proposals.length > 0 && (
-                                <ul className="text-amber-400 space-y-0.5 text-[11px] list-disc list-inside">
+                                <ul className="text-amber-400 space-y-0.5 text-xs list-disc list-inside">
                                   {tab.proposals.map((p, idx) => (
                                     <li key={idx}>{p}</li>
                                   ))}
@@ -218,7 +218,7 @@ export default function LinkReview() {
                               {tab.flags.length === 0 && tab.proposals.length === 0 && (
                                 <span className="text-slate-600">—</span>
                               )}
-                              {tab.note && <div className="mt-1 text-[11px] text-slate-500 italic">{tab.note}</div>}
+                              {tab.note && <div className="mt-1 text-xs text-slate-500 italic">{tab.note}</div>}
                             </td>
                           </tr>
                         );

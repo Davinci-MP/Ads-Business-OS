@@ -43,7 +43,7 @@ const BTN =
 const BTN_ALT =
   "rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 transition";
 const INPUT =
-  "rounded-xl border border-slate-700 bg-[#1E293B] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-indigo-500 focus:outline-none";
+  "rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-indigo-500 focus:outline-none";
 const HISTORY_PREVIEW = 5;
 
 function apiMessage(err: unknown) {
@@ -238,7 +238,7 @@ export default function SavedSources() {
   return (
     <section
       id="saved-sources"
-      className="my-6 rounded-2xl border border-slate-800/80 bg-[#111827]/95 p-5 shadow-xl backdrop-blur-md text-slate-100 space-y-4"
+      className="my-6 rounded-2xl border border-slate-800/80 bg-[var(--surface)]/95 p-5 shadow-xl backdrop-blur-md text-slate-100 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div>
@@ -292,7 +292,7 @@ export default function SavedSources() {
                 </option>
               ))}
             </select>
-            {formErrors.month && <span className="mt-1 block text-[11px] text-rose-400">{formErrors.month}</span>}
+            {formErrors.month && <span className="mt-1 block text-xs text-rose-400">{formErrors.month}</span>}
           </label>
           <label className="text-xs font-medium text-slate-300">
             Năm
@@ -308,7 +308,7 @@ export default function SavedSources() {
               className={`${INPUT} mt-1 w-full`}
               aria-invalid={!!formErrors.year}
             />
-            {formErrors.year && <span className="mt-1 block text-[11px] text-rose-400">{formErrors.year}</span>}
+            {formErrors.year && <span className="mt-1 block text-xs text-rose-400">{formErrors.year}</span>}
           </label>
           <label className="sm:col-span-2 text-xs font-medium text-slate-300">
             Link Google Sheets
@@ -319,7 +319,7 @@ export default function SavedSources() {
               className={`${INPUT} mt-1 w-full`}
               aria-invalid={!!formErrors.workbook}
             />
-            {formErrors.workbook && <span className="mt-1 block text-[11px] text-rose-400">{formErrors.workbook}</span>}
+            {formErrors.workbook && <span className="mt-1 block text-xs text-rose-400">{formErrors.workbook}</span>}
           </label>
         </div>
         <label className="block text-xs font-medium text-slate-300">
@@ -333,7 +333,7 @@ export default function SavedSources() {
             className={`${INPUT} mt-1 w-full max-w-md`}
             aria-invalid={!!formErrors.name}
           />
-          {formErrors.name && <span className="mt-1 block text-[11px] text-rose-400">{formErrors.name}</span>}
+          {formErrors.name && <span className="mt-1 block text-xs text-rose-400">{formErrors.name}</span>}
         </label>
         <div className="flex flex-wrap gap-4 text-xs text-slate-300">
           <label className="flex items-center gap-2 cursor-pointer">
@@ -538,13 +538,13 @@ export default function SavedSources() {
                       >
                         <span className="font-mono text-slate-400">{timeText(item.started_at)}</span>
                         <span>·</span>
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300">
                           {item.trigger}
                         </span>
                         <span>·</span>
                         <span
                           title={item.status}
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          className={`px-1.5 py-0.5 rounded text-xs font-semibold ${
                             item.status === "SUCCESS"
                               ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                               : item.status === "PARTIAL"
@@ -598,7 +598,7 @@ export default function SavedSources() {
                 <div className="space-y-3 rounded-xl bg-slate-900/90 border border-slate-800 p-3 text-xs">
                   <div className="flex flex-wrap items-center gap-3">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                         snapshot.quality === "READY"
                           ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                           : "bg-amber-500/10 text-amber-400 border border-amber-500/30"

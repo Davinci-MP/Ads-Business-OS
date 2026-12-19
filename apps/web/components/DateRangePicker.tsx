@@ -372,7 +372,7 @@ export function DateRangePicker({
       >
         <span aria-hidden="true">📅</span>
         <span className="tabular-nums">{buttonLabel}</span>
-        <span className="text-[10px] opacity-70">▾</span>
+        <span className="text-xs opacity-70">▾</span>
       </button>
 
       {open && mounted && createPortal(

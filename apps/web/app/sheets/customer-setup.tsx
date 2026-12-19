@@ -159,7 +159,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
   return (
     <section
       id="customer-setup"
-      className="rounded-2xl border border-slate-800/80 bg-[#111827]/95 p-5 shadow-xl backdrop-blur-md space-y-4 text-slate-100"
+      className="rounded-2xl border border-slate-800/80 bg-[var(--surface)]/95 p-5 shadow-xl backdrop-blur-md space-y-4 text-slate-100"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
@@ -175,7 +175,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
           <select
             value={sourceId ?? ""}
             onChange={(e) => setSourceId(Number(e.target.value) || null)}
-            className="rounded-xl border border-slate-700 bg-[#1E293B] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+            className="rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
           >
             <option value="">Chọn nguồn</option>
             {sources
@@ -242,7 +242,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                 type="button"
                 disabled={!selected.size}
                 onClick={() => bulk("create")}
-                className="rounded-xl border border-indigo-700/60 bg-[#eef4ff] px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-[#eef4ff] disabled:opacity-40 transition"
+                className="rounded-xl border border-indigo-700/60 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-50 disabled:opacity-40 transition"
               >
                 Tạo hồ sơ theo tên đề xuất
               </button>
@@ -326,10 +326,10 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                       <td className="p-3 font-medium text-slate-100">
                         <div className="font-semibold">{row.source_sheet}</div>
                         <div className="flex items-center gap-1.5 mt-1">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.cls}`}>
+                          <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${badge.cls}`}>
                             {badge.label}
                           </span>
-                          <span className="text-slate-500 font-mono text-[10px]">ID: {row.sheet_id}</span>
+                          <span className="text-slate-500 font-mono text-xs">ID: {row.sheet_id}</span>
                         </div>
                       </td>
                       <td className="p-3">
@@ -338,7 +338,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                             value={c.name}
                             onChange={(e) => patch(row, { name: e.target.value })}
                             aria-label="Tên hồ sơ mới"
-                            className="rounded-lg border border-slate-700 bg-[#1E293B] px-2.5 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none w-full max-w-xs"
+                            className="rounded-lg border border-slate-700 bg-[var(--surface-2)] px-2.5 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none w-full max-w-xs"
                           />
                         ) : (
                           <span className="text-slate-300">{row.suggested_name}</span>
@@ -352,7 +352,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                             value={c.customerId}
                             onChange={(e) => patch(row, { customerId: e.target.value })}
                             aria-label="Hồ sơ nội bộ"
-                            className="rounded-lg border border-slate-700 bg-[#1E293B] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                            className="rounded-lg border border-slate-700 bg-[var(--surface-2)] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                           >
                             <option value="">Chọn hồ sơ...</option>
                             {data.customers
@@ -372,7 +372,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                           <select
                             value={c.action}
                             onChange={(e) => patch(row, { action: e.target.value as Choice["action"] })}
-                            className="rounded-lg border border-slate-700 bg-[#1E293B] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                            className="rounded-lg border border-slate-700 bg-[var(--surface-2)] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                           >
                             <option value="">Giữ nguyên bỏ qua</option>
                             <option value="restore">Khôi phục là tab khách</option>
@@ -381,7 +381,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                           <select
                             value={c.action}
                             onChange={(e) => patch(row, { action: e.target.value as Choice["action"] })}
-                            className="rounded-lg border border-slate-700 bg-[#1E293B] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                            className="rounded-lg border border-slate-700 bg-[var(--surface-2)] px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                           >
                             <option value="">Chưa chọn hành động</option>
                             <option value="link">Liên kết hồ sơ đã có</option>
@@ -394,7 +394,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
                       </td>
                       <td className="p-3">
                         {row.warnings.length ? (
-                          <ul className="text-amber-400 space-y-0.5 list-disc list-inside text-[11px]">
+                          <ul className="text-amber-400 space-y-0.5 list-disc list-inside text-xs">
                             {row.warnings.map((w, idx) => (
                               <li key={idx}>{w}</li>
                             ))}
@@ -425,7 +425,7 @@ export default function CustomerSetup({ activeSourceId }: CustomerSetupProps) {
 
           {reviewing && (
             <div
-              className="rounded-xl border border-indigo-800/60 bg-[#eef4ff] p-4 text-xs text-indigo-200 space-y-3"
+              className="rounded-xl border border-indigo-800/60 bg-indigo-50 p-4 text-xs text-indigo-200 space-y-3"
               role="region"
               aria-label="Xác nhận thiết lập"
             >

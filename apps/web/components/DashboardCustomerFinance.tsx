@@ -21,7 +21,7 @@ export function CustomerFinanceTiles({ data, loading, error, onRetry, month }: {
   const ranks = (items: CustomerFinanceRank[] | undefined, empty: string, known: number | undefined, signed = false) => (
     <ul className="m-0 list-none space-y-2 p-0 text-xs font-semibold">
       {items?.length ? items.slice(0, 3).map((item) => <li key={item.customer_id} className="flex min-w-0 items-center justify-between gap-2 leading-4">
-        <span className="min-w-0 truncate text-slate-700 dark:text-slate-200" title={`#${item.customer_id} ${item.customer_name}`}>#{item.customer_id} {item.customer_name}</span>
+        <span className="min-w-0 truncate text-[var(--text-2)]" title={`#${item.customer_id} ${item.customer_name}`}>#{item.customer_id} {item.customer_name}</span>
         <span className="max-w-[65%] shrink-0 truncate text-right tabular-nums" title={amount(item.amount, signed)}>{amount(item.amount, signed)}</span>
       </li>) : <li className="font-normal text-slate-500">{loading && !data ? "Đang tải…" : known ? empty : coverage?.customers === 0 ? "Chưa có khách hàng." : "Chưa có dữ liệu."}</li>}
     </ul>
@@ -34,7 +34,7 @@ export function CustomerFinanceTiles({ data, loading, error, onRetry, month }: {
       </select></label>}
     </div>
     {error && <p role="alert" className="mb-2 text-xs text-amber-700">{error} {data && "Đang giữ số liệu lần đọc trước, chưa xác minh lại. "}<button type="button" className="underline" onClick={onRetry}>Thử lại</button></p>}
-    <div className="grid auto-rows-[208px] grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-5">
+    <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-5">
       <DashboardKpiCard label="Số Dư Ngân Sách" value={amount(data?.budget_by_currency[selected])} note={<>Tháng {data?.budget_month || month} · {count("budget")}</>} />
       <DashboardKpiCard label="Chi tiêu theo bảng đối soát" value={amount(data?.sheet_spend_by_currency[selected])} note={count("spend")} />
       <DashboardKpiCard label="3 Khách hàng nợ nhiều nhất" value={ranks(data?.top_debt[selected], "Chưa có khách nợ ngân sách.", coverage?.budget)} note={count("budget")} tone="rose" />

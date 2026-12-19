@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Button, KpiCard, PageHeader } from "../../components/ui/index";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AdminDataProvider, useAdminData } from "../../components/admin-data";
-import { Empty, ErrorNotice, Metric, Modal, PageHeading, Pagination, ToastProvider, useToast } from "../../components/admin-ui";
+import { Empty, ErrorNotice, Modal, Pagination, ToastProvider, useToast } from "../../components/admin-ui";
 import { usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import { ApiError, FieldErrors, deleteJson, fetchJson, patchJson, postJson, putJson } from "../../lib/api";
 import { convertAmount, formatMoney, plainAccountId } from "../../lib/currency";
@@ -20,6 +22,7 @@ function CustomersContent() {
   const { data, customersLoading, errors, reload, reloadCustomers, accountsLoading, accountsError, reloadAccounts } = useAdminData();
   const { prefs, displayCurrency, fxRates, updatePreferences, customersCacheByMonth, setCustomersCacheForMonth } = useUiPreferences();
   const toast = useToast();
+  const router = useRouter();
   const [search, setSearch] = usePersistentState("adsos.customers.search", "");
   const [view, setView] = usePersistentState("adsos.customers.view", "table");
   const [page, setPage] = useState(1);
@@ -364,21 +367,14 @@ function CustomersContent() {
   };
 
   return <>
-    <PageHeading
-      eyebrow="QUẢN LÝ KHÁCH THUÊ"
+    <PageHeader
       title="Khách hàng & đối soát"
       description="Quản lý hồ sơ, TKQC và lịch Google Sheets riêng cho từng khách hàng."
-      actions={
-        canManage ? (
-          <>
-            <button type="button" className="btn" disabled={syncingInternal} onClick={() => void syncInternalLinks()}>
-              {syncingInternal ? "Đang đồng bộ…" : "↻ Tự đồng bộ Link Sheet Nội bộ"}
-            </button>
-            <Link href="/customers/finance" className="btn">Tổng tài chính ↗</Link>
-            <button className="btn primary" onClick={() => open("new")}>+ Thêm khách hàng</button>
-          </>
-        ) : undefined
-      }
+      menu={canManage ? [
+        { label: syncingInternal ? "Đang đồng bộ…" : "↻ Tự đồng bộ Link Sheet Nội bộ", disabled: syncingInternal, onClick: () => void syncInternalLinks() },
+        { label: "Tổng tài chính ↗", onClick: () => router.push("/customers/finance") },
+      ] : undefined}
+      primary={canManage ? <Button variant="primary" onClick={() => open("new")}>+ Thêm khách hàng</Button> : undefined}
     />
     <ErrorNotice message={visibleErrors.join(" · ") || null}/>
     {canManage && reconcileProblems.length > 0 && (
@@ -394,7 +390,7 @@ function CustomersContent() {
         </ul>
       </div>
     )}
-    <div className="metric-grid"><Metric label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành" icon=""/><Metric label="TKQC đã gán" value={totalAssignedAccounts} note="Theo phân công hiện hành" tone="emerald"/><Metric label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><Metric label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="rose"/></div>
+    <div className="cards mb-4"><KpiCard label="Khách hàng hoạt động" value={customersLoading && !data.customers.length ? "—" : data.customers.filter(customer => customer.is_active).length} note="Hồ sơ đang được vận hành"/><KpiCard label="TKQC đã gán" value={totalAssignedAccounts} note="Theo phân công hiện hành"/><KpiCard label="Có lịch Sheets" value={data.customers.filter(customer => customer.sync_time).length} note="Lịch chạy theo giờ Việt Nam"/><KpiCard label="Chờ phê duyệt" value={data.customers.filter(customer => customer.sheet_sync_approval_status === "PENDING").length} note="Chưa được phép ghi bảng thật" tone="warning"/></div>
     <section className="panel"><div className="filter-bar"><input aria-label="Tìm khách hàng" placeholder="Tìm tên, Telegram hoặc Chat ID…" value={search} onChange={event => setSearch(event.target.value)}/><div className="segmented"><button className={`btn ${view === "table" ? "active" : ""}`} onClick={() => setView("table")}>Dạng bảng</button><button className={`btn ${view === "grid" ? "active" : ""}`} onClick={() => setView("grid")}>Dạng thẻ</button></div><input type="month" aria-label="Tháng đối soát" value={selectedMonth} onChange={event => { if (event.target.value) { setSelectedMonth(event.target.value); void updatePreferences({ customers_month: event.target.value }); } }} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold" />{canManage && <button type="button" className="btn" disabled={reconcilingMonth} onClick={() => void reconcileSelectedMonth()}>{reconcilingMonth ? "Đang đối soát…" : "↻ Đối soát tháng đang chọn"}</button>}<button type="button" className={`btn ${mismatchOnly ? "primary" : ""}`} onClick={() => setMismatchOnly(v => !v)}>⚠️ Lệch chi tiêu</button><div className="segmented" role="group" aria-label="Lọc trạng thái liên kết Telegram"><button type="button" className={`btn ${telegramFilter === "all" ? "active" : ""}`} onClick={() => setTelegramFilter("all")}>Tất cả ({telegramCounts.all})</button><button type="button" className={`btn ${telegramFilter === "unlinked" ? "active" : ""}`} onClick={() => setTelegramFilter("unlinked")}>Chưa liên kết TG ({telegramCounts.unlinked})</button><button type="button" className={`btn ${telegramFilter === "linked" ? "active" : ""}`} onClick={() => setTelegramFilter("linked")}>Đã liên kết TG ({telegramCounts.linked})</button></div>{canManage && <Link href="/clients" className="btn">Định tuyến BM</Link>}</div>
       {canManage && selectedCustomerIds.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs dark:border-sky-800 dark:bg-sky-950/40">
@@ -427,14 +423,14 @@ function CustomersContent() {
           </button>
         </div>
       )}
-      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr>{canManage && <th className="w-8"><input type="checkbox" aria-label="Chọn tất cả khách đang lọc" checked={allVisibleSelected} onChange={toggleSelectAllVisible}/></th>}<th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th>Chi tiêu Meta ({monthShortLabel})</th><th>Chi tiêu báo cáo ({monthShortLabel})</th><th>Chi tiêu bảng nội bộ ({monthShortLabel})</th><th>{monthHeaderLabel}</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th>{canManage && <th>Thao tác</th>}</tr></thead><tbody>{pagedRows.map(customer => {
+      {!rows.length ? <Empty description={customersLoading ? "Đang đọc danh sách khách…" : "Không tìm thấy khách hàng phù hợp."}/> : view === "table" ? <div className="table-scroll"><table><thead><tr>{canManage && <th className="w-8"><input type="checkbox" aria-label="Chọn tất cả khách đang lọc" checked={allVisibleSelected} onChange={toggleSelectAllVisible}/></th>}<th>Khách hàng</th><th>Telegram</th><th>TKQC</th><th className="num">Chi tiêu Meta ({monthShortLabel})</th><th className="num">Chi tiêu báo cáo ({monthShortLabel})</th><th className="num">Chi tiêu bảng nội bộ ({monthShortLabel})</th><th className="num">{monthHeaderLabel}</th><th>Phí</th><th>Google Sheets</th><th>Trạng thái</th>{canManage && <th>Thao tác</th>}</tr></thead><tbody>{pagedRows.map(customer => {
         const metaVnd = customer.meta_spend_vnd ?? customer.meta_spend ?? null;
         const sheetVnd = customer.sheet_spend_vnd ?? customer.sheet_spend;
         const diffVnd = Number(customer.net_discrepancy_vnd ?? customer.spend_discrepancy ?? 0);
         const absDiffVnd = Number(customer.abs_discrepancy_vnd ?? customer.abs_discrepancy ?? Math.abs(diffVnd));
         const diffSign = diffVnd > 0 ? "+" : diffVnd < 0 ? "-" : "";
         const detailHref = `/customers/${customer.id}?month=${encodeURIComponent(selectedMonth)}`;
-        return <tr key={customer.id}>{canManage && <td><input type="checkbox" aria-label={`Chọn ${customer.name}`} checked={selectedCustomerIds.includes(customer.id)} onChange={() => toggleSelectCustomer(customer.id)}/></td>}<td>{canManage ? <Link href={detailHref}><strong>{customer.name}</strong></Link> : <strong>{customer.name}</strong>}<small className="table-muted">Mã khách #{customer.id}</small></td><td>{!isTelegramLinked(customer) && (canManage ? <button type="button" className="pill warn no-underline" disabled={!customer.is_active} onClick={() => open(customer)} title="Bấm để Sửa và gán Chat ID Telegram">⚠ Chưa liên kết</button> : <span className="pill warn">⚠ Chưa liên kết</span>)}{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || ""}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted block">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountCountFor(customer.id)}</td><td className="mono tabular-nums">{formatVndInDisplay(metaVnd)}{customer.meta_error && <small className="table-muted block text-amber-700">{customer.meta_error}</small>}</td><td className="mono tabular-nums">{formatVndInDisplay(sheetVnd)}{customer.sheet_error && <small className="table-muted block text-amber-700">{customer.sheet_error}</small>}</td><td className="mono tabular-nums">{formatVndInDisplay(customer.internal_sheet_spend_vnd)}<small className="table-muted block">{customer.internal_sheet_error || (customer.internal_sheet_status === "MISSING" ? "Chưa gắn Sheet nội bộ" : customer.internal_sheet_status !== "OK" ? "Chưa đối soát nguồn nội bộ" : "Sheet nội bộ")}</small></td><td className="whitespace-nowrap">{(() => {
+        return <tr key={customer.id}>{canManage && <td><input type="checkbox" aria-label={`Chọn ${customer.name}`} checked={selectedCustomerIds.includes(customer.id)} onChange={() => toggleSelectCustomer(customer.id)}/></td>}<td>{canManage ? <Link href={detailHref}><strong>{customer.name}</strong></Link> : <strong>{customer.name}</strong>}<small className="table-muted">Mã khách #{customer.id}</small></td><td>{!isTelegramLinked(customer) && (canManage ? <button type="button" className="pill warn no-underline" disabled={!customer.is_active} onClick={() => open(customer)} title="Bấm để Sửa và gán Chat ID Telegram">⚠ Chưa liên kết</button> : <span className="pill warn">⚠ Chưa liên kết</span>)}{customer.telegram_username ? `@${customer.telegram_username}` : customer.telegram_chat_id || ""}{customer.telegram_username && customer.telegram_chat_id && <small className="table-muted block">Chat ID: {customer.telegram_chat_id}</small>}{(customer.extra_telegram_contacts || []).map((ex, idx) => <small key={idx} className="table-muted block">+ {ex.username ? `@${ex.username}` : ""}{ex.chat_id ? ` (${ex.chat_id})` : ""}</small>)}</td><td>{accountCountFor(customer.id)}</td><td className="num mono tabular-nums">{formatVndInDisplay(metaVnd)}{customer.meta_error && <small className="table-muted block text-amber-700">{customer.meta_error}</small>}</td><td className="num mono tabular-nums">{formatVndInDisplay(sheetVnd)}{customer.sheet_error && <small className="table-muted block text-amber-700">{customer.sheet_error}</small>}</td><td className="num mono tabular-nums">{formatVndInDisplay(customer.internal_sheet_spend_vnd)}<small className="table-muted block">{customer.internal_sheet_error || (customer.internal_sheet_status === "MISSING" ? "Chưa gắn Sheet nội bộ" : customer.internal_sheet_status !== "OK" ? "Chưa đối soát nguồn nội bộ" : "Sheet nội bộ")}</small></td><td className="whitespace-nowrap">{(() => {
           const label = customer.discrepancy_status === "MATCHED" ? "✅ Khớp"
             : customer.discrepancy_status === "MISMATCH" ? `⚠ Lệch ${diffSign}${formatMoney(convertAmount(absDiffVnd, "VND", displayCurrency, fxRates), displayCurrency)}`
             : "— Chưa có số";
