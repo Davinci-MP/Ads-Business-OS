@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — Sửa Service Worker bị redirect /login (PWA/Web Push)
+
+- Nguyên nhân (đã xác nhận bằng curl trên production): `GET /sw.js` trả `307 → /login?next=%2Fsw.js` vì `middleware.ts` chỉ miễn guard cho `/_next`, `/api`, `/favicon.ico`, `/login`, `/portal`; trình duyệt tải `sw.js`/manifest không kèm phiên nên SW không đăng ký/cập nhật được.
+- Sửa (`apps/web/middleware.ts`): `PWA_STATIC` công khai trong hàm middleware (cả host `app.vextech.vn`) và loại khỏi `matcher`: `/sw.js`, `/manifest.webmanifest`, `/manifest.json`, `/favicon.ico`, `/icon.png`, `/apple-touch-icon*.png`, `/icons/*`, `/vextech-*.png`. Giữ nguyên header `/sw.js` (`Cache-Control: no-cache, no-store, must-revalidate`, `Service-Worker-Allowed: /`, JS content-type) trong `next.config.mjs`. Đã chạy `next start` kiểm: `/sw.js` 200 + header đúng, `/manifest.webmanifest` 200, `/inbox` vẫn 307 → /login.
+- Rà quyền Web Push: không có rule web nào trả 403 cho `/inbox/push/*` (đi qua `/api/`, đã công khai ở middleware). 403 chỉ đến từ backend `inbox_user` (`app/api/v1/inbox.py`): Admin hoặc Staff có `can_send_telegram` — cùng điều kiện với trang `/inbox` (`canAccessPath`), và `PushControls` chỉ render trong `/inbox`, nên Staff không có quyền không gọi `vapid-public-key`/`subscribe`. Giữ nguyên (đúng thiết kế D-106), không đổi backend.
+- Kiểm: `node --test` 139 pass (thêm `tests/pwa-static-public.test.mjs`: middleware không redirect /sw.js, /manifest.webmanifest… khi không cookie; trang thường vẫn redirect; matcher; header sw.js); `npm run build` đạt.
+- Còn lại: cần deploy rồi `curl -I https://crm.vextech.vn/sw.js` xác nhận 200; chưa thử đăng ký Web Push trên thiết bị thật.
+
 ## Cập nhật 2026-12-19 — Sửa báo cáo ngân sách hằng ngày: chỉ đọc Sheet khách xem (D-124)
 
 - Sự cố 11:21: tin gom "CHƯA CẬP NHẬT" liệt kê 21 khách dù nhân viên đã nhập. Khảo sát code: lỗi đọc Sheet (429/quyền/ID) bị nuốt thành "chưa có dòng hôm qua"; job đọc lẻ từng khách (không `sheets_read_batch`); khách không có `public_sheet_url` bị lấy số từ snapshot đối soát nội bộ; chọn tab có thể rơi về tab theo `gid` (tháng cũ); ô ngày không năm lấy năm hiện tại. Chưa có log production nên nguyên nhân trực tiếp của 21 khách vẫn là suy luận (nhiều khả năng lỗi đọc/quota hoặc snapshot cũ) — nên đối chiếu log 11:20 ngày 19/12 và `detail` AuditLog `telegram_daily_report_waiting`.
