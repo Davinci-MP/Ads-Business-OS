@@ -2,10 +2,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import { canAccessPath, type AuthUser } from "./lib/rbac";
 import { loginUrlFor } from "./lib/push.mjs";
 
+// File PWA tĩnh: trình duyệt tải KHÔNG kèm phiên đăng nhập (SW update check, manifest, icon) → không bao giờ redirect /login hay 403.
+const PWA_STATIC = /^\/(sw\.js|manifest\.webmanifest|manifest\.json|favicon\.ico|icon\.png|apple-touch-icon[^/]*\.png|icons\/.+|vextech-[a-z0-9-]+\.png)$/;
+
 export async function middleware(request: NextRequest) {
   const host = (request.headers.get("host") || "").split(":")[0].toLowerCase();
   const { pathname } = request.nextUrl;
-  const publicPath = pathname.startsWith("/_next/") || pathname.startsWith("/api/") ||
+  const publicPath = PWA_STATIC.test(pathname) || pathname.startsWith("/_next/") || pathname.startsWith("/api/") ||
     pathname === "/favicon.ico" || pathname === "/login" || pathname.startsWith("/portal/");
 
   if (host === "app.vextech.vn") {
@@ -47,5 +50,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   // Logo/favicon VEX TECH phải tải được cả khi chưa đăng nhập (màn /login, màn chờ phiên) → không qua middleware.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon\\.png$|vextech-[a-z0-9-]+\\.png$).*)"],
+  // + File PWA tĩnh (sw.js, manifest, icon): trình duyệt tải không kèm cookie → không được qua guard đăng nhập.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon\\.png$|sw\\.js$|manifest\\.webmanifest$|manifest\\.json$|apple-touch-icon[^/]*\\.png$|icons/|vextech-[a-z0-9-]+\\.png$).*)"],
 };
