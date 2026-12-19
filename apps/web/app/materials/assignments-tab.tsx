@@ -66,13 +66,13 @@ export default function AssignmentsTab() {
       <button type="button" className="btn primary" onClick={() => setShowForm(true)}>+ Ghi cấp phát</button>
     </div>
     <Notice {...msg} />
-    <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày cấp</th><th className={thCls}>ID VIA</th><th className={thCls}>ID TKQC</th><th className={thCls}>Tên TK</th><th className={thCls}>Khách</th><th className={thCls}>Trạng thái</th></tr></thead>
-      <tbody>{pager.rows.map((a) => <tr key={a.id} className="border-t border-slate-100 hover:bg-slate-50">
+    <div className="overflow-x-auto"><table className={tableCls}><thead><tr><th className={thCls}>Ngày cấp</th><th className={thCls}>ID VIA</th><th className={thCls}>ID TKQC</th><th className={thCls}>Tên TK</th><th className={thCls}>Khách</th><th className={thCls}>Trạng thái</th></tr></thead>
+      <tbody>{pager.rows.map((a) => <tr key={a.id}>
         <td className={tdCls}>{a.assigned_date ?? "—"}</td><td className={`${tdCls} font-mono`}>{a.via_fb_uid ?? "—"}</td>
         <td className={`${tdCls} font-mono`}>{a.ad_account_id} <CopyButton value={a.ad_account_id} /></td><td className={tdCls}>{a.account_name ?? "—"}</td>
-        <td className={tdCls}>{a.buyer_label ?? <span className="text-slate-400">—</span>}</td>
-        <td className={tdCls}><StatusSelect label={`Trạng thái TKQC ${a.ad_account_id}`} value={a.status} options={STATUS_OPTIONS} onChange={(next) => void setStatusOf(a, next)} />{a.flag_note ? <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{a.flag_note}</span> : null}</td></tr>)}
-        {rows.length === 0 && <tr><td colSpan={6} className="py-3 text-center text-slate-500">Chưa có TKQC được cấp.</td></tr>}</tbody></table></div>
+        <td className={tdCls}>{a.buyer_label ?? <span className="text-[var(--text-muted)]">—</span>}</td>
+        <td className={tdCls}><StatusSelect label={`Trạng thái TKQC ${a.ad_account_id}`} value={a.status} options={STATUS_OPTIONS} onChange={(next) => void setStatusOf(a, next)} />{a.flag_note ? <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-xs text-[var(--text-2)]">{a.flag_note}</span> : null}</td></tr>)}
+        {rows.length === 0 && <tr><td colSpan={6} className="py-3 text-center text-[var(--text-muted)]">Chưa có TKQC được cấp.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showImport && <ImportAssignmentsModal customers={customers} onClose={() => setShowImport(false)} onDone={() => void load()} />}
     {showForm && <FormModal title="Ghi cấp phát TKQC" onClose={() => setShowForm(false)}>
@@ -112,7 +112,7 @@ function ImportAssignmentsModal({ customers, onClose, onDone }: { customers: Arr
     } catch (e) { setMsg({ text: errText(e), error: true }); } finally { setBusy(false); }
   };
   return <FormModal title="Import TKQC (mua riêng, không kèm VIA)" onClose={onClose}>
-    <p className="text-slate-500">Mỗi dòng 1 TKQC: <code>2169582450650033</code> hoặc <code>2169582450650033|Tên TK|ID VIA</code> (có thể thêm <code>LIVE</code>/<code>DIE</code> ở cuối; bỏ <code>act_</code> tự động). TKQC đã có chỉ được bổ sung tên/VIA/khách còn trống, không ghi đè khách đã gán.</p>
+    <p className="text-[var(--text-muted)]">Mỗi dòng 1 TKQC: <code>2169582450650033</code> hoặc <code>2169582450650033|Tên TK|ID VIA</code> (có thể thêm <code>LIVE</code>/<code>DIE</code> ở cuối; bỏ <code>act_</code> tự động). TKQC đã có chỉ được bổ sung tên/VIA/khách còn trống, không ghi đè khách đã gán.</p>
     <textarea className={`${inputCls} h-40 font-mono`} spellCheck={false} aria-label="Danh sách TKQC" placeholder={"2169582450650033\n2169582450650034|Tên TK|61500000001"} value={text} onChange={(e) => setText(e.target.value)} />
     <div className="grid gap-2 sm:grid-cols-3">
       <label>Ngày cấp mặc định<input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></label>
@@ -121,7 +121,7 @@ function ImportAssignmentsModal({ customers, onClose, onDone }: { customers: Arr
     </div>
     <div className="flex items-center gap-3"><button type="button" className="btn primary" disabled={busy || lines === 0} onClick={() => void run()}>{busy ? "Đang import…" : `Import ${lines} dòng`}</button>
       <Notice {...msg} /></div>
-    {result && result.via_unmatched > 0 && <p className="text-amber-700">{result.via_unmatched} dòng có ID VIA chưa có trong Kho VIA (đã lưu UID, chưa nối).</p>}
-    {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-rose-700">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}
+    {result && result.via_unmatched > 0 && <p className="text-[var(--warning)]">{result.via_unmatched} dòng có ID VIA chưa có trong Kho VIA (đã lưu UID, chưa nối).</p>}
+    {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-[var(--danger)]">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}
   </FormModal>;
 }

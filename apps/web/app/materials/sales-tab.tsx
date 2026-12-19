@@ -65,13 +65,13 @@ export default function SalesTab() {
       <button type="button" className="btn primary ml-auto" onClick={() => setShowForm(true)}>+ Thêm đơn bán</button>
     </div>
     <Notice {...msg} />
-    <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={thCls}>Ngày</th><th className={thCls}>Khách</th><th className={thCls}>Hàng</th><th className={`${thCls} text-right`}>SL</th><th className={`${thCls} text-right`}>Đơn giá</th><th className={`${thCls} text-right`}>Thành tiền</th><th className={thCls}>Thanh toán</th><th className={thCls} /></tr></thead>
-      <tbody>{pager.rows.map((s) => <tr key={s.id} className="border-t border-slate-100 hover:bg-slate-50">
+    <div className="overflow-x-auto"><table className={tableCls}><thead><tr><th className={thCls}>Ngày</th><th className={thCls}>Khách</th><th className={thCls}>Hàng</th><th className={`${thCls} text-right`}>SL</th><th className={`${thCls} text-right`}>Đơn giá</th><th className={`${thCls} text-right`}>Thành tiền</th><th className={thCls}>Thanh toán</th><th className={thCls} /></tr></thead>
+      <tbody>{pager.rows.map((s) => <tr key={s.id}>
         <td className={tdCls}>{s.sale_date}</td><td className={tdCls}>{s.buyer_label ?? "—"}</td><td className={tdCls}>{s.item_type}</td><td className={`${tdMoney}`}>{s.quantity}</td>
         <td className={tdMoney}>{formatUsd(s.unit_price_usd)}</td><td className={`${tdMoney} font-semibold`}>{formatUsd(s.total_usd)}</td>
         <td className={tdCls}><StatusSelect label={`Thanh toán đơn #${s.id}`} value={s.payment_status} options={PAYMENT_OPTIONS} onChange={(next) => void setPay_(s, next)} /></td>
-        <td className={`${tdCls} text-right`}><button type="button" className="text-[11px] text-slate-400 hover:text-rose-600" onClick={() => void remove(s)}>Xoá</button></td></tr>)}
-        {rows.length === 0 && <tr><td colSpan={8} className="py-3 text-center text-slate-500">Chưa có đơn bán.</td></tr>}</tbody></table></div>
+        <td className={`${tdCls} text-right`}><button type="button" className="link-action" onClick={() => void remove(s)}>Xoá</button></td></tr>)}
+        {rows.length === 0 && <tr><td colSpan={8} className="py-3 text-center text-[var(--text-muted)]">Chưa có đơn bán.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showForm && <FormModal title="Thêm đơn bán" onClose={() => setShowForm(false)}>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -91,7 +91,7 @@ export default function SalesTab() {
       <Notice {...msg} />
       <div className="flex items-center gap-3">
         <button type="button" className="btn primary" onClick={() => void submit()}>Thêm đơn bán</button>
-        <span className="font-medium text-emerald-700">{preview ? `THÀNH TIỀN: ${preview}` : "Nhập số lượng và đơn giá để xem thành tiền"}</span>
+        <span className="font-medium text-[var(--success)]">{preview ? `THÀNH TIỀN: ${preview}` : "Nhập số lượng và đơn giá để xem thành tiền"}</span>
       </div>
     </FormModal>}
   </div>;

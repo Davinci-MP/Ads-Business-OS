@@ -12,7 +12,7 @@ export type WorkspaceApp = {
 };
 
 export const workspaceApps: WorkspaceApp[] = [
-  { id: "accounts", label: "Quản lý TKQC", description: "Theo dõi trạng thái và thao tác theo từng tài khoản quảng cáo.", area: "ADS", view: "accounts", icon: "account", tone: "purple" },
+  { id: "accounts", label: "Quản lý TKQC", description: "Theo dõi trạng thái và thao tác theo từng tài khoản quảng cáo.", area: "ADS", view: "accounts", icon: "account", tone: "indigo" },
   { id: "pixels", label: "Quản lý Pixel", description: "Xem Pixel Meta và các tài khoản quảng cáo được cấp quyền.", area: "ADS", view: "pixels", icon: "analytics", tone: "blue" },
   { id: "campaigns", label: "Quản lý Camp", description: "Quản lý chiến dịch, nhóm quảng cáo và quảng cáo theo TKQC.", area: "ADS", view: "campaigns", icon: "campaign", tone: "rose" },
   { id: "bm", label: "Quản lý BM", description: "Quản lý Business Manager và tài nguyên trong một giao diện.", area: "BM", view: "bm", icon: "business", tone: "emerald" },

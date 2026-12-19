@@ -24,7 +24,7 @@
 :root[data-theme="dark"] .app-content :is(
   [class*="border-emerald"],[class*="border-amber"],[class*="border-rose"],[class*="border-red"],[class*="border-indigo"],[class*="border-blue"],[class*="border-sky"],[class*="border-purple"]
 ) { border-color:#3a3a42!important; }
-.app-content :is([class*="bg-[#1E293B]"],[class*="bg-[#1e293b]"],[class*="bg-[#1F2937]"],[class*="bg-[#2A3449]"]) { background-color:var(--surface-2); }
+.app-content :is([class*="bg-[#1E293B]"],[class*="bg-[#1F2937]"],[class*="bg-[#2A3449]"]) { background-color:var(--surface-2); }
 .app-content div[class*="rounded-[8px]"][class*="border"] { border-radius:12px; }
 /* Theme sáng: chuyển nhãn/nút màu sẫm (thiết kế cho nền tối) sang tông nhạt dễ đọc. */
 :root[data-theme="light"] .app-content :is([class*="bg-emerald-950"]) { background-color:color-mix(in srgb, #16a34a 10%, var(--surface)); }

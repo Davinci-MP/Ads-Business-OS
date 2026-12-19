@@ -136,3 +136,18 @@ dialog::backdrop { background:var(--overlay); }
 .admin-modal.modal-sm { width:min(420px, calc(100vw - 32px)); }
 .admin-modal.modal-md { width:min(560px, calc(100vw - 32px)); }
 .admin-modal.modal-lg { width:min(720px, calc(100vw - 32px)); }
+
+/* ---------- PR3: tab trang con (gạch chân), dropdown trạng thái theo sắc thái, nút chữ ---------- */
+.tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--border); }
+.tab { appearance:none; background:none; border:0; border-bottom:2px solid transparent; margin-bottom:-1px; padding:8px 12px; font-size:13px; font-weight:500; color:var(--text-2); cursor:pointer; border-radius:0; }
+.tab:hover { color:var(--text); }
+.tab[aria-selected="true"], .tab.active { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; }
+.select-tone { min-height:28px; padding:2px 22px 2px 8px; font-size:12px; font-weight:600; border-radius:var(--r-control); border:1px solid var(--border); }
+.select-tone.ok { background-color:var(--success-soft); border-color:var(--success); color:var(--success); }
+.select-tone.bad { background-color:var(--danger-soft); border-color:var(--danger); color:var(--danger); }
+.select-tone.warn { background-color:var(--warning-soft); border-color:var(--warning); color:var(--warning); }
+.select-tone.muted { background-color:var(--neutral-soft); border-color:var(--border-strong); color:var(--neutral); }
+.select-tone option { background:var(--surface); color:var(--text); font-weight:400; }
+.link-action { appearance:none; background:none; border:0; padding:0; font-size:12px; color:var(--text-muted); cursor:pointer; }
+.link-action:hover { color:var(--danger); }
+.link-action.accent { color:var(--accent); } .link-action.accent:hover { color:var(--accent-hover); text-decoration:underline; }

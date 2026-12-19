@@ -43,7 +43,7 @@ body:has(.staff-form-modal[open]) .admin-sidebar nav { overflow:hidden; }
  .collapsed .sidebar-health { justify-content:center; }
 .admin-workspace { margin-left:var(--sidebar-width); min-height:100vh; display:flex; flex-direction:column; flex:1 1 0%; min-width:0; width:auto; max-width:100%; overflow-x:hidden; border:0; box-shadow:none; transition:margin-left .22s; }
  .admin-header { height:72px; display:flex; align-items:center; gap:24px; padding:0 30px; border-bottom:1px solid var(--line); background:var(--surface); position:sticky; top:0; z-index:30; }
- .header-breadcrumb { font-size:11px; color:var(--muted); display:flex; gap:10px; align-items:center; white-space:nowrap; }
+ .header-breadcrumb { font-size:12px; color:var(--muted); display:flex; gap:10px; align-items:center; white-space:nowrap; }
  .header-breadcrumb strong { color:var(--ink); font-weight:550; }
  .global-search { display:flex; align-items:center; gap:8px; position:relative; margin-left:auto; width:min(320px,32vw); }
  .global-search>span { font-size:23px; color:var(--muted); }

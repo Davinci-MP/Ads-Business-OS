@@ -1,5 +1,6 @@
 "use client";
 
+import { Modal } from "./ui/index";
 import React, { useEffect, useState } from "react";
 import { MonoIcon } from "./mono-icon";
 import {
@@ -174,30 +175,9 @@ export default function AutoSetCampModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-3xl rounded-2xl border border-slate-800 bg-[#0f172a] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* HEADER */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 px-6 py-4 bg-[#111827]/90">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-xl text-emerald-400 border border-emerald-500/20">
-              
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-white tracking-tight">
-                Tự Động Set Camp & Điều Khiển Từ Xa (Remote Engine)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Lên chiến dịch Meta tự động bằng phiên Chrome thật của VIA qua Chrome Extension
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            <MonoIcon name="close" className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal title="Tự Động Set Camp & Điều Khiển Từ Xa (Remote Engine)" size="lg" onClose={onClose}>
+      <div className="flex min-h-0 flex-col">
+        <p className="px-4 pt-3 text-xs text-[var(--text-muted)]">Lên chiến dịch Meta tự động bằng phiên Chrome thật của VIA qua Chrome Extension</p>
 
         {/* TABS */}
         <div className="flex border-b border-slate-800 bg-slate-950/60 px-6 pt-2 gap-2">
@@ -215,7 +195,7 @@ export default function AutoSetCampModal({
             onClick={() => setActiveTab("templates")}
             className={`px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors border-b-2 ${
               activeTab === "templates"
-                ? "border-indigo-500 text-indigo-400 bg-[#eef4ff]"
+                ? "border-indigo-500 text-indigo-400 bg-indigo-50"
                 : "border-transparent text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -369,7 +349,7 @@ export default function AutoSetCampModal({
                 <button
                   type="submit"
                   disabled={dispatching}
-                  className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3 text-xs font-bold text-white shadow-lg shadow-emerald-950/50 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 transition-all"
+                  className="w-full rounded-xl bg-emerald-600 py-3 text-xs font-bold text-white  hover:brightness-95 disabled:opacity-50 transition-all"
                 >
                   {dispatching ? " Đang Bắn Lệnh..." : " Bắn Lệnh Set Camp Xuống Extension Ngay"}
                 </button>
@@ -387,7 +367,7 @@ export default function AutoSetCampModal({
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Tên Mẫu:</label>
+                    <label className="block text-xs text-slate-400 mb-1">Tên Mẫu:</label>
                     <input
                       type="text"
                       placeholder="VD: Mẫu Mess Thời Trang Nữ"
@@ -397,7 +377,7 @@ export default function AutoSetCampModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Mục Tiêu:</label>
+                    <label className="block text-xs text-slate-400 mb-1">Mục Tiêu:</label>
                     <select
                       value={newObjective}
                       onChange={(e) => setNewObjective(e.target.value)}
@@ -410,7 +390,7 @@ export default function AutoSetCampModal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">Ngân Sách Ngày (VND):</label>
+                    <label className="block text-xs text-slate-400 mb-1">Ngân Sách Ngày (VND):</label>
                     <input
                       type="number"
                       value={newBudget}
@@ -422,7 +402,7 @@ export default function AutoSetCampModal({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">ID Fanpage (tùy chọn):</label>
+                    <label className="block text-xs text-slate-400 mb-1">ID Fanpage (tùy chọn):</label>
                     <input
                       type="text"
                       placeholder="VD: 100234567890123"
@@ -432,7 +412,7 @@ export default function AutoSetCampModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">ID Bài Viết / Creative (tùy chọn):</label>
+                    <label className="block text-xs text-slate-400 mb-1">ID Bài Viết / Creative (tùy chọn):</label>
                     <input
                       type="text"
                       placeholder="VD: 100234567890123_987654321"
@@ -484,14 +464,14 @@ export default function AutoSetCampModal({
                         <tr key={t.id} className="hover:bg-slate-800/30 transition-colors">
                           <td className="p-3 font-semibold text-white">{t.name}</td>
                           <td className="p-3">
-                            <span className="bg-slate-800 px-2 py-0.5 rounded text-[11px] text-sky-300 font-mono">
+                            <span className="bg-slate-800 px-2 py-0.5 rounded text-xs text-sky-300 font-mono">
                               {t.objective}
                             </span>
                           </td>
                           <td className="p-3 font-mono text-emerald-400">
                             {parseInt(t.daily_budget).toLocaleString("vi-VN")} ₫
                           </td>
-                          <td className="p-3 text-slate-400 font-mono text-[11px]">
+                          <td className="p-3 text-slate-400 font-mono text-xs">
                             {t.page_id || t.post_id_or_creative_json ? (
                               <span>
                                 {t.page_id ? `Page: ${t.page_id}` : ""} {t.post_id_or_creative_json ? `Post: ${t.post_id_or_creative_json}` : ""}
@@ -503,7 +483,7 @@ export default function AutoSetCampModal({
                           <td className="p-3 text-right">
                             <button
                               onClick={() => handleDeleteTemplate(t.id)}
-                              className="rounded-lg border border-rose-500/20 bg-rose-950/20 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-900/40 transition-colors"
+                              className="rounded-lg border border-rose-500/20 bg-rose-950/20 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-900/40 transition-colors"
                             >
                               Xóa
                             </button>
@@ -568,7 +548,7 @@ export default function AutoSetCampModal({
                           <tr key={t.id} className="hover:bg-slate-800/30 transition-colors">
                             <td className="p-3 font-mono text-slate-400">#{t.id}</td>
                             <td className="p-3 font-semibold text-white">
-                              <span className="bg-[#eef4ff] border border-indigo-500/30 px-2 py-0.5 rounded text-[11px] text-indigo-300">
+                              <span className="bg-indigo-50 border border-indigo-500/30 px-2 py-0.5 rounded text-xs text-indigo-300">
                                 {t.task_type}
                               </span>
                             </td>
@@ -578,7 +558,7 @@ export default function AutoSetCampModal({
                             <td className="p-3 font-mono text-slate-400">{t.fb_uid}</td>
                             <td className="p-3">
                               <span
-                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-bold border ${
                                   isDone
                                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
                                     : isRunning
@@ -606,7 +586,7 @@ export default function AutoSetCampModal({
         </div>
 
         {/* FOOTER */}
-        <div className="border-t border-slate-800/80 px-6 py-3 bg-[#111827]/80 flex justify-end">
+        <div className="border-t border-slate-800/80 px-6 py-3 bg-[var(--surface)] flex justify-end">
           <button
             onClick={onClose}
             className="rounded-xl border border-slate-700 bg-slate-800 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-700 transition-colors"
@@ -615,6 +595,6 @@ export default function AutoSetCampModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

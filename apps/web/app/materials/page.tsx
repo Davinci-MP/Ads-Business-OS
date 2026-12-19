@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PageHeader } from "../../components/ui/index";
 import { hasUserPermission, isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import { visibleTabIds } from "../../lib/materials.mjs";
 import AuditTab from "./audit-tab";
@@ -39,19 +40,14 @@ export default function MaterialsPage() {
   const tabs = ALL_TABS.filter((t) => allowed.includes(t.id));
   if (!manager) return <div className="p-6 text-sm">Bạn chưa được cấp quyền dùng Kho & Bán nguyên liệu. Liên hệ OWNER/ADMIN.</div>;
 
-  return <main className="space-y-4 p-4 text-slate-900">
-    <div className="flex items-start justify-between gap-3">
-      <div>
-        <h1 className="text-lg font-bold">Kho & Bán nguyên liệu</h1>
-        <p className="text-xs text-slate-500">Bán VIA / TKQC / Page, theo dõi nhập hàng và vốn quỹ. Khách lẻ nằm trong danh bạ riêng, không lẫn vào danh sách khách CRM.</p>
-      </div>
-      {admin && <button type="button" className="btn" onClick={() => setShowAccess(true)}>Phân quyền nhân viên</button>}
-    </div>
+  return <main className="space-y-4">
+    <PageHeader title="Kho & Bán nguyên liệu" description="Bán VIA / TKQC / Page, theo dõi nhập hàng và vốn quỹ. Khách lẻ nằm trong danh bạ riêng, không lẫn vào danh sách khách CRM."
+      actions={admin && <button type="button" className="btn" onClick={() => setShowAccess(true)}>Phân quyền nhân viên</button>} />
     {showAccess && <StaffAccessModal onClose={() => setShowAccess(false)} />}
-    <nav className="flex flex-wrap gap-2" aria-label="Kho nguyên liệu">
-      {tabs.map((t) => <button key={t.id} type="button" className={`btn ${tab === t.id ? "primary" : ""}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
+    <nav className="tabs" role="tablist" aria-label="Kho nguyên liệu">
+      {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="tab" onClick={() => setTab(t.id)}>{t.label}</button>)}
     </nav>
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
+    <section className="card">
       {tab === "report" && <ReportTab />}
       {tab === "sales" && <SalesTab />}
       {tab === "vias" && <ViasTab />}

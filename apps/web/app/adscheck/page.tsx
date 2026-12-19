@@ -1088,7 +1088,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
     return <>
       <div className="ws-toolbar rounded-xl">
         <div className="ws-toolbar-group ws-toolbar-filters">
-          <button type="button" className="ws-button ws-primary bg-[#0754C3] text-white font-bold rounded-xl"
+          <button type="button" className="ws-button ws-primary bg-indigo-600 text-white font-bold rounded-xl"
             disabled={scanning} onClick={() => void runScan()}>
             <span aria-hidden="true">▶</span> {scanning ? "Đang quét…" : engineMode === "token" ? "Quét TOKEN" : "Quét API"}
           </button>
@@ -1097,7 +1097,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               <button
                 type="button"
                 onClick={() => switchEngineMode("api")}
-                className={`rounded-md px-2.5 py-1 transition ${engineMode === "api" ? "bg-[#0754C3] text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                className={`rounded-md px-2.5 py-1 transition ${engineMode === "api" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
                 title="Đọc và thao tác qua Meta Marketing API Chính thức"
               >
                 API (Meta Chính thức)
@@ -1105,7 +1105,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               <button
                 type="button"
                 onClick={() => switchEngineMode("token")}
-                className={`rounded-md px-2.5 py-1 transition ${engineMode === "token" ? "bg-[#0754C3] text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                className={`rounded-md px-2.5 py-1 transition ${engineMode === "token" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
                 title="Dùng Cookie, Token EAAG, Token EAAB (ưu tiên Extension Bridge nếu có)"
               >
                 TOKEN (Cookie · EAAG · EAAB)
@@ -1113,7 +1113,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             </div>
           )}
           {engineMode === "token" && (
-            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${hasBridge ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${hasBridge ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
               {hasBridge ? "Extension (Cookie trình duyệt)" : "Token VIA / Nhập tay"}
             </span>
           )}
@@ -1224,7 +1224,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
           <button
             type="submit"
             disabled={verifyingKey || !extKeyInput.trim()}
-            className="w-full rounded-xl bg-[#0754C3] py-2.5 text-sm font-bold text-white hover:bg-[#0645a3] disabled:opacity-50"
+            className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             {verifyingKey ? "Đang xác thực Key…" : "Kích hoạt Extension Workspace"}
           </button>
@@ -1255,14 +1255,14 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         <header className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
           <div className="min-w-0">
             <div className="truncate font-bold text-slate-900">{popupViaLabel}</div>
-            <div className="text-[11px] text-slate-500">{popupOrdered.length} / {accounts.length} TKQC</div>
+            <div className="text-xs text-slate-500">{popupOrdered.length} / {accounts.length} TKQC</div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               disabled={scanning}
               onClick={() => void runScan()}
-              className="rounded-lg bg-[#0754C3] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0645a3] disabled:opacity-50"
+              className="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               {scanning ? "Đang quét…" : "↻ Quét"}
             </button>
@@ -1270,7 +1270,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               type="button"
               disabled={syncingCrm}
               onClick={() => void syncExtToCrm()}
-              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               {syncingCrm ? (syncProgress || "Đang đồng bộ…") : "Đồng bộ CRM"}
             </button>
@@ -1278,7 +1278,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               href="/adscheck?ext=1"
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               title="Mở rộng toàn màn hình"
             >
               ↗ Mở rộng
@@ -1306,7 +1306,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
         </div>
 
         {(visibleNotice || bridgeUpdateVersion) && (
-          <div className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${visibleNotice && !visibleNotice.success ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-800"}`}>
+          <div className={`mt-2 rounded-lg px-2.5 py-1.5 text-xs font-medium ${visibleNotice && !visibleNotice.success ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-800"}`}>
             {bridgeUpdateVersion ? `Có bản Extension mới v${bridgeUpdateVersion} (/ext trên Bot Telegram).` : visibleNotice?.message}
           </div>
         )}
@@ -1319,18 +1319,18 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
             return (
               <div
                 key={acc.act_id}
-                className={`rounded-xl border bg-white p-2.5 shadow-sm ${isFocus ? "border-[#0754C3] ring-1 ring-[#0754C3]" : "border-slate-200"}`}
+                className={`rounded-xl border bg-white p-2.5 shadow-sm ${isFocus ? "border-indigo-600 ring-1 ring-indigo-600" : "border-slate-200"}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="truncate font-bold text-slate-900">{acc.name || acc.act_id}</div>
-                    <div className="font-mono text-[11px] text-slate-500">{String(acc.act_id || "").replace(/^act_/, "")} · {ccy}</div>
+                    <div className="font-mono text-xs text-slate-500">{String(acc.act_id || "").replace(/^act_/, "")} · {ccy}</div>
                   </div>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${st.tone === "live" ? "bg-emerald-50 text-emerald-700" : st.tone === "die" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${st.tone === "live" ? "bg-emerald-50 text-emerald-700" : st.tone === "die" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>
                     {st.label}
                   </span>
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600 tabular-nums">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 text-xs text-slate-600 tabular-nums">
                   <span>Quỹ: <strong>{Number(acc.balance || 0).toLocaleString("vi-VN")}</strong></span>
                   <span>Tiêu: <strong>{Number(acc.amount_spent ?? acc.total_spend ?? 0).toLocaleString("vi-VN")}</strong></span>
                   <span>Ngưỡng: <strong>{Number(acc.threshold_amount ?? acc.threshold ?? 0).toLocaleString("vi-VN")}</strong></span>
@@ -1339,7 +1339,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   <button
                     type="button"
                     onClick={() => openSpendCapModal(acc)}
-                    className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-[#0754C3] hover:bg-sky-50"
+                    className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-indigo-600 hover:bg-sky-50"
                   >
                     + Limit
                   </button>
@@ -1424,7 +1424,7 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
               <button
                 type="button"
                 onClick={() => switchEngineMode("token")}
-                className="rounded-lg bg-[#0754C3] px-3 py-1 text-xs font-bold text-white hover:bg-[#0645a3]"
+                className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-bold text-white hover:bg-indigo-700"
               >
                 Chuyển sang luồng TOKEN →
               </button>
@@ -1538,12 +1538,12 @@ function StandardWorkspace({ onReview }: { onReview?: () => void }) {
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="inline-flex items-center gap-1.5"><input type="checkbox" role="switch" checked={idExclude} onChange={(e) => setIdExclude(e.target.checked)} /> Loại trừ</label>
                     <label className="inline-flex items-center gap-1.5"><input type="checkbox" role="switch" checked={idAutoSelect} onChange={(e) => setIdAutoSelect(e.target.checked)} /> Tự động tích chọn</label>
-                    <button type="button" onClick={applyIdListFilter} className="rounded-lg bg-[#0754C3] px-3 py-1.5 font-bold text-white">Lọc</button>
+                    <button type="button" onClick={applyIdListFilter} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white">Lọc</button>
                     <button type="button" onClick={clearIdListFilter} disabled={!idListText && !idListApplied.length}
                       className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold disabled:opacity-40">Bỏ lọc</button>
                   </div>
                   {idListApplied.length > 0 && (
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-xs text-slate-500">
                       {idExclude ? "Loại trừ" : "Chỉ giữ"} {idListApplied.length} ID{missingListIds.length ? ` · ${missingListIds.length} ID không có trong dữ liệu đã tải` : ""}
                     </span>
                   )}

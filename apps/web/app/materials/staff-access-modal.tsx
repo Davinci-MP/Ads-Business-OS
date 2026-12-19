@@ -19,14 +19,14 @@ export default function StaffAccessModal({ onClose }: { onClose: () => void }) {
     } catch (e) { setMsg({ text: errText(e), error: true }); }
   };
   return <FormModal title="Phân quyền nhân viên — Kho & Bán nguyên liệu" onClose={onClose}>
-    <p className="text-slate-500">Nhân viên được bật dùng đầy đủ 5 tab Kho & Bán nguyên liệu (báo cáo, bán hàng, kho VIA gồm xem bí mật/import/xuất file, cấp phát TKQC, nhập hàng, vốn quỹ, import Google Sheet) và thấy toàn bộ dữ liệu của module. Chỉ OWNER/ADMIN xem Nhật ký và đổi phân quyền.</p>
+    <p className="text-[var(--text-muted)]">Nhân viên được bật dùng đầy đủ 5 tab Kho & Bán nguyên liệu (báo cáo, bán hàng, kho VIA gồm xem bí mật/import/xuất file, cấp phát TKQC, nhập hàng, vốn quỹ, import Google Sheet) và thấy toàn bộ dữ liệu của module. Chỉ OWNER/ADMIN xem Nhật ký và đổi phân quyền.</p>
     <Notice {...msg} />
-    <ul className="divide-y divide-slate-100">
+    <ul className="divide-y divide-[var(--border)]">
       {rows.map((r) => <li key={r.id} className="flex items-center justify-between py-2">
-        <span><b>{r.full_name || r.username}</b> <span className="text-slate-500">@{r.username} · {r.role}</span></span>
+        <span><b>{r.full_name || r.username}</b> <span className="text-[var(--text-muted)]">@{r.username} · {r.role}</span></span>
         <label className="flex items-center gap-2"><input type="checkbox" role="switch" checked={r.enabled} onChange={() => void toggle(r)} aria-label={`Cho phép ${r.username} dùng Kho & Bán nguyên liệu`} />
           {r.enabled ? "Đang bật" : "Đang tắt"}</label></li>)}
-      {rows.length === 0 && !msg.error && <li className="py-3 text-slate-500">Chưa có nhân viên nào.</li>}
+      {rows.length === 0 && !msg.error && <li className="py-3 text-[var(--text-muted)]">Chưa có nhân viên nào.</li>}
     </ul>
   </FormModal>;
 }
