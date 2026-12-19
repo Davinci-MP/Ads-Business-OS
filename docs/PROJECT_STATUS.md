@@ -1,5 +1,16 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — UI PR2: Tổng quan / Khách hàng / Google Sheets (D-123)
+
+- Sửa lỗi PR1: `legacy-remap.css` chỉ ép 6px cho nút `rounded-full` nền đặc (CTA); chip lọc/tab pill giữ nguyên.
+- `/dashboard`: `PageHeader` (nút chính Làm mới + menu Tác vụ nâng cao), `DashboardKpiCard` vẽ bằng `KpiCard` chuẩn (vạch trái theo sắc thái, 10 thẻ cao đều, bỏ `auto-rows-[208px]`), bỏ viền amber/rose cả thẻ.
+- `/customers`: `PageHeader` + `KpiCard`, cột tiền căn phải/tabular-nums; `/customers-total`, `/balances`: bỏ gradient, 3 modal tự dựng của `/balances` → `Modal` chuẩn.
+- `/sheets`: tiêu đề `PageHeader` 1 dòng ở 1440×900 (menu Tác vụ nâng cao dùng chung, bỏ state menu riêng), badge theo `StatusBadge`/`Badge` (`status-labels.mjs`), 2 modal tự dựng → `Modal` chuẩn.
+- Trong 3 cụm: bỏ toàn bộ `bg-gradient-*`, `fixed inset-0`, hex cứng trong class, chữ 9–11px (→ 12px); chỉ còn `style` cho chiều rộng thanh động. Cỡ chữ 10–11px của các class dữ liệu dùng chung trong `admin.css` (`.table-muted`, `.mono`, `.pagination`, `.btn.sm`, `.status`…) nâng lên 12px theo D-123 (ảnh hưởng nhẹ trang khác).
+- `legacy-remap.css`: xoá 143 selector không còn class nào trong mã nguồn dùng tới (258 → 115); phần còn lại vẫn cần cho trang PR3/PR4.
+- Không đổi API/backend/migration. Kiểm: `node --test` 123 pass (thêm `ui-pr2.test.mjs`, cập nhật `dashboard-finance.test.mjs`); `npm run build` đạt; Playwright 1440×900: không tràn ngang, 0 lỗi console/page, hàng bảng ≥36px, cột tiền căn phải + tabular-nums, chip pill giữ nguyên. Ảnh: `docs/ui-pr2/`.
+- Còn lại: tiêu đề phụ viết hoa/`font-mono` rải rác ở `/sheets`, glyph `▾` icon; `/adscheck` (PR3), `/inbox`, `/telegram`, `/analytics` (PR4).
+
 
 ## Cập nhật 2026-12-18 — UI PR1: nền tảng giao diện (D-123)
 

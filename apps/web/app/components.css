@@ -114,11 +114,11 @@ dialog::backdrop { background:var(--overlay); }
 .badge.info    { background:var(--info-soft);    color:var(--info); }
 .card-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .card-head h3 { margin:0; }
-.kpi { background:var(--surface); border:1px solid var(--border); border-left:3px solid var(--border-strong); border-radius:var(--r-card); padding:16px; box-shadow:var(--shadow-card); }
+.kpi { height:100%; background:var(--surface); border:1px solid var(--border); border-left:3px solid var(--border-strong); border-radius:var(--r-card); padding:16px; box-shadow:var(--shadow-card); }
 .kpi.success { border-left-color:var(--success); } .kpi.warning { border-left-color:var(--warning); }
 .kpi.danger { border-left-color:var(--danger); } .kpi.info { border-left-color:var(--accent); }
 .kpi-label { color:var(--text-2); font-size:12px; font-weight:500; }
-.kpi-value { margin-top:4px; color:var(--text); font-size:24px; font-weight:600; line-height:32px; font-variant-numeric:tabular-nums; }
+.kpi-value { margin-top:4px; color:var(--text); font-size:22px; font-weight:600; line-height:30px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 .kpi-note { margin-top:2px; color:var(--text-muted); font-size:12px; }
 .table-wrap { overflow-x:auto; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-card); }
 .table-wrap > table { border:0; }

@@ -16,7 +16,7 @@ function load(path, imports = {}) {
   new Function("require", "module", "exports", outputText)((name) => imports[name] || require(name), module, module.exports);
   return module.exports;
 }
-const card = load("../components/DashboardKpiCard.tsx");
+const card = load("../components/DashboardKpiCard.tsx", { "./ui/index": load("../components/ui/Card.tsx") });
 const { CustomerFinanceTiles } = load("../components/DashboardCustomerFinance.tsx", {
   "./DashboardKpiCard": card, "../lib/admin-utils.mjs": money,
   "../lib/api": { fetchJson() { throw new Error("Must not fetch in render test"); } },
@@ -30,10 +30,10 @@ const data = {
 };
 const render = (props = {}) => renderToStaticMarkup(createElement(CustomerFinanceTiles, { data, loading: false, month: "2026-11", ...props }));
 
-test("finance tiles share five-column fixed rows and show exact amounts, signed deltas and IDs", () => {
+test("finance tiles share five-column grid (KpiCard chuẩn) and show exact amounts, signed deltas and IDs", () => {
   const html = render();
-  assert.equal((html.match(/<article /g) || []).length, 5);
-  for (const cls of ["auto-rows-[208px]", "sm:grid-cols-2", "lg:grid-cols-5", "h-full", "truncate", "text-right", "tabular-nums"]) assert.ok(html.includes(cls), cls);
+  assert.equal((html.match(/class="kpi[ "]/g) || []).length, 5);
+  for (const cls of ["sm:grid-cols-2", "lg:grid-cols-5", "h-full", "truncate", "text-right", "tabular-nums"]) assert.ok(html.includes(cls), cls);
   for (const text of ["9.007.199.254.740.993 đ", "+300 đ", "-200 đ", "#2", "Tháng 2026-11", "3/5 khách có dữ liệu", "Chưa đủ"]) assert.ok(html.includes(text), text);
   assert.ok(html.indexOf("#2") < html.indexOf("#3"));
   assert.ok(html.includes('<option value="USD">USD</option>') || html.includes('<option>USD</option>'));
@@ -56,6 +56,6 @@ test("unknown values, empty rankings, loading and errors stay distinct", () => {
 test("dashboard mounts finance tiles immediately before Action Queue and aligns upper KPI wrappers", () => {
   const source = readFileSync(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8");
   assert.match(source, /<DashboardCustomerFinance[^>]+\/>\s*\{\/\* Tầng 3:/);
-  assert.match(source, /grid auto-rows-\[208px\].*lg:grid-cols-5/);
+  assert.match(source, /mb-5 grid grid-cols-1 items-stretch.*lg:grid-cols-5/);
   assert.equal((source.match(/h-full min-w-0 cursor-pointer/g) || []).length, 3);
 });

@@ -2,10 +2,12 @@
 import { MetaBillingLink } from "../../components/MetaBillingLink";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DashboardKpiCard as KpiCard } from "../../components/DashboardKpiCard";
 import DashboardCustomerFinance from "../../components/DashboardCustomerFinance";
-import { Empty, ErrorNotice, Modal, PageHeading } from "../../components/admin-ui";
+import { Empty, ErrorNotice, Modal } from "../../components/admin-ui";
+import { Badge, Button, PageHeader } from "../../components/ui/index";
 import { DateRangePicker, todayInHCM } from "../../components/DateRangePicker";
 import { SpendChart } from "../../components/spend-chart";
 import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
@@ -100,6 +102,7 @@ function twoDecimals(value: string, currency: string) {
 export default function DashboardPage() {
   const [authUser] = useState(readStoredAuthUser);
   const isAdmin = isAdminUser(authUser);
+  const router = useRouter();
   const { prefs, displayCurrency, fxRates, updatePreferences, getPageCache, setPageCache } = useUiPreferences();
   const [dateFrom, setDateFrom] = useState<string>(() => prefs.dashboard_date_from || prefs.dashboard_date || todayInHCM());
   const [dateTo, setDateTo] = useState<string>(() => prefs.dashboard_date_to || prefs.dashboard_date || todayInHCM());
@@ -288,12 +291,11 @@ export default function DashboardPage() {
   return (
     <>
       {/* Tầng 1: Thanh tiêu đề + Trạng thái đồng bộ + Nút đi nhanh */}
-      <PageHeading
-        eyebrow="TỔNG QUAN VẬN HÀNH"
-        title="Dashboard Ads Business OS"
+      <PageHeader
+        title="Tổng quan vận hành"
         description="Số liệu DB-first theo TKQC đang gán cho khách hàng; giữ riêng từng tiền tệ."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             <DateRangePicker
               dateFrom={dateFrom}
               dateTo={dateTo}
@@ -307,48 +309,35 @@ export default function DashboardPage() {
                 });
               }}
             />
-            {lastUpdatedAt && (
-              <span className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                Cập nhật: {lastUpdatedAt}
-              </span>
-            )}
-            {refreshing && (
-              <span
-                className="rounded-full border border-blue-300 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                role="status"
-              >
-                Đang cập nhật…
-              </span>
-            )}
-            {isAdmin && <><Link className="btn" href="/adscheck">
-              ADS CHECK ↗
-            </Link>
-            <Link className="btn" href="/sheets">
-              Google Sheets ↗
-            </Link>
-            <Link className="btn" href="/customers/finance">
-              Tổng tài chính ↗
-            </Link></>}
-            <button
-              className="btn primary"
-              disabled={loading}
-              onClick={() => {
-                if (!isAdmin) { reload(true); return; }
-                void postJson("/dashboard/refresh-live-spend", {})
-                  .catch(() => null)
-                  .finally(() => { reload(true); });
-              }}
-            >
-              {refreshing ? "↻ Đang cập nhật…" : "↻ Làm mới"}
-            </button>
-          </div>
+            {lastUpdatedAt && <Badge tone="neutral">Cập nhật: {lastUpdatedAt}</Badge>}
+            {refreshing && <span role="status"><Badge tone="info">Đang cập nhật…</Badge></span>}
+          </>
+        }
+        menu={isAdmin ? [
+          { label: "ADS CHECK ↗", onClick: () => router.push("/adscheck") },
+          { label: "Google Sheets ↗", onClick: () => router.push("/sheets") },
+          { label: "Tổng tài chính ↗", onClick: () => router.push("/customers/finance") },
+        ] : undefined}
+        primary={
+          <Button
+            variant="primary"
+            disabled={loading}
+            onClick={() => {
+              if (!isAdmin) { reload(true); return; }
+              void postJson("/dashboard/refresh-live-spend", {})
+                .catch(() => null)
+                .finally(() => { reload(true); });
+            }}
+          >
+            {refreshing ? "↻ Đang cập nhật…" : "↻ Làm mới"}
+          </Button>
         }
       />
 
       <ErrorNotice message={error} retry={() => reload()} />
 
       {/* Tầng 2: Hàng KPI lõi (5 thẻ gọn, tabular-nums) */}
-      <div className="mb-5 grid auto-rows-[208px] grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div
           role="button"
           tabIndex={0}
@@ -471,17 +460,17 @@ export default function DashboardPage() {
       <DashboardCustomerFinance dateFrom={dateFrom} dateTo={dateTo} refreshVersion={financeRefresh} />
 
       {/* Tầng 3: Khối "Cần xử lý ngay" (Action Queue) */}
-      <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      <section className="mb-5 card">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
+            <h2 className="m-0 text-base font-semibold">
               Cần xử lý ngay (Action Queue)
             </h2>
             <p className="m-0 text-xs font-medium text-slate-600 dark:text-slate-300">
               Tổng hợp cảnh báo TKQC, lệnh Auto Set Camp đang chờ và trạng thái nguồn dữ liệu.
             </p>
           </div>
-          <Link href="/operations" className="text-xs font-bold text-[#0070f3] hover:underline">
+          <Link href="/operations" className="text-xs font-bold text-indigo-600 hover:underline">
             Xem đối soát Sheets & công nợ →
           </Link>
         </div>
@@ -551,14 +540,14 @@ export default function DashboardPage() {
         <section className="mb-5 rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm dark:border-amber-800 dark:bg-amber-950/30">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
+              <h2 className="m-0 text-base font-semibold">
                 Bill chuyển khoản chờ duyệt
               </h2>
               <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-xs font-bold text-white tabular-nums">
                 {pendingBills.length} chờ duyệt
               </span>
             </div>
-            <Link href="/teams" className="text-xs font-bold text-[#0070f3] hover:underline">
+            <Link href="/teams" className="text-xs font-bold text-indigo-600 hover:underline">
               Cấu hình Leader Team →
             </Link>
           </div>
@@ -576,7 +565,7 @@ export default function DashboardPage() {
                     {bill.sender_username && <span className="text-slate-500">Leader: @{bill.sender_username}</span>}
                   </div>
                   {bill.caption && <div className="text-slate-700 dark:text-slate-300">{bill.caption}</div>}
-                  {bill.txid && <div className="font-mono text-[11px] text-slate-500 break-all">TXID: {bill.txid}</div>}
+                  {bill.txid && <div className="font-mono text-xs text-slate-500 break-all">TXID: {bill.txid}</div>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -619,10 +608,10 @@ export default function DashboardPage() {
       )}
 
       {/* Hộp thư Task từ Khách hàng được chỉ định (Telegram) */}
-      <section className="mb-5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      <section className="mb-5 card">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="m-0 text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-slate-50">
+            <h2 className="m-0 text-base font-semibold">
               Task từ Khách hàng (Telegram)
             </h2>
             {(data?.recent_telegram_messages?.unread_count ?? 0) > 0 && (
@@ -650,7 +639,7 @@ export default function DashboardPage() {
                 {markingRead ? "Đang xử lý…" : "✓ Đã xong tất cả"}
               </button>
             )}
-            {isAdmin && <Link href="/telegram" className="text-xs font-bold text-[#0070f3] hover:underline">
+            {isAdmin && <Link href="/telegram" className="text-xs font-bold text-indigo-600 hover:underline">
               Quản lý Khách giao việc →
             </Link>}
           </div>
@@ -683,7 +672,7 @@ export default function DashboardPage() {
                       </span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                      <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
                         {msg.created_at
                           ? (() => {
                               const d = new Date(msg.created_at);
@@ -704,15 +693,14 @@ export default function DashboardPage() {
                           : "—"}
                       </span>
                       {unreadForCust > 0 && (
-                        <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-xs font-bold text-white tabular-nums">
                           {unreadForCust} mới
                         </span>
                       )}
                       {unreadForCust > 0 && msg.customer_id != null && (
                         <button
                           type="button"
-                          className="btn"
-                          style={{ padding: "2px 8px", fontSize: 11 }}
+                          className="btn sm"
                           disabled={!isAdmin || replyBusyId === msg.id}
                           onClick={async () => {
                             setReplyBusyId(msg.id);
@@ -729,8 +717,7 @@ export default function DashboardPage() {
                       )}
                       <button
                         type="button"
-                        className="btn"
-                        style={{ padding: "2px 8px", fontSize: 11 }}
+                        className="btn sm"
                         onClick={() => setOpenReplyKey(isOpen ? null : draftKey)}
                         disabled={!isAdmin}
                       >
@@ -786,17 +773,17 @@ export default function DashboardPage() {
       <section className="panel">
         <div className="panel-heading">
           <div>
-            <h2 className="text-xl font-extrabold">Biểu đồ chi tiêu Meta & Phí dịch vụ</h2>
+            <h2 className="text-base font-semibold">Biểu đồ chi tiêu Meta & Phí dịch vụ</h2>
             <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Bộ lọc: {filterLabel} · khoảng trống không được xem là 0
             </p>
             <div className="chart-legend">
               <span>
-                <i className="legend-dot" style={{ background: "#0070f3" }} />
+                <i className="legend-dot bg-indigo-600" />
                 Chi tiêu Meta
               </span>
               <span>
-                <i className="legend-dot" style={{ background: "#f59e0b" }} />
+                <i className="legend-dot bg-amber-500" />
                 Phí dịch vụ
               </span>
             </div>
@@ -853,7 +840,7 @@ export default function DashboardPage() {
           placeholder="Tìm nhanh theo tên khách, ID TKQC hoặc lệnh..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full max-w-md rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm focus:border-[#0070f3] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          className="w-full max-w-md rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-sm focus:border-indigo-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
         {searchQuery && (
           <button type="button" className="btn" onClick={() => setSearchQuery("")}>
@@ -866,7 +853,7 @@ export default function DashboardPage() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <h2 className="text-xl font-extrabold">TKQC chi tiêu hôm nay</h2>
+              <h2 className="text-base font-semibold">TKQC chi tiêu hôm nay</h2>
               <p className="text-xs">Chỉ tài khoản đang gán · lọc nhanh theo tiền tệ hoặc chi tiêu</p>
             </div>
             <Link className="btn" href="/accounts">
@@ -887,7 +874,7 @@ export default function DashboardPage() {
                 onClick={() => setAccountTab(tab.key)}
                 className={`rounded-full px-3 py-1 text-xs font-bold transition ${
                   accountTab === tab.key
-                    ? "bg-[#0070f3] text-white"
+                    ? "bg-indigo-600 text-white"
                     : "border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 }`}
               >
@@ -914,10 +901,10 @@ export default function DashboardPage() {
                         <strong>{account.account_name}</strong>
                       </td>
                       <td>{account.customer_name}</td>
-                      <td className="mono text-right text-base font-extrabold text-[#0070f3] tabular-nums">
+                      <td className="mono text-right font-semibold text-indigo-600 tabular-nums">
                         {formatMoney(convertAmount(account.spend, account.currency, displayCurrency, fxRates), displayCurrency)}
                         {account.currency && account.currency.toUpperCase() !== displayCurrency ? (
-                          <div className="text-[11px] font-medium text-slate-400">
+                          <div className="text-xs font-medium text-slate-400">
                             ({moneyText(account.spend, account.currency)})
                           </div>
                         ) : null}
@@ -941,7 +928,7 @@ export default function DashboardPage() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <h2 className="text-xl font-extrabold">Hàng đợi chiến dịch</h2>
+              <h2 className="text-base font-semibold">Hàng đợi chiến dịch</h2>
               <p className="text-xs">Lệnh Auto Set Camp gần nhất</p>
             </div>
             <Link className="btn" href="/auto-set-camp">
@@ -962,7 +949,7 @@ export default function DashboardPage() {
                 onClick={() => setCommandTab(tab.key)}
                 className={`rounded-full px-3 py-1 text-xs font-bold transition ${
                   commandTab === tab.key
-                    ? "bg-[#0070f3] text-white"
+                    ? "bg-indigo-600 text-white"
                     : "border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 }`}
               >
@@ -1072,7 +1059,7 @@ export default function DashboardPage() {
                           </td>
                           <td>
                             <div className="mono font-bold">{plainAccountId(item.meta_ad_account_id)}</div>
-                            <div className="text-[11px] text-slate-500 truncate max-w-[180px]">{item.name}</div>
+                            <div className="text-xs text-slate-500 truncate max-w-[180px]">{item.name}</div>
                             <MetaBillingLink accountId={item.meta_ad_account_id} />
                           </td>
                           <td className="mono text-right tabular-nums font-bold">{formatMoney(balDisp, displayCurrency)}</td>
@@ -1081,7 +1068,7 @@ export default function DashboardPage() {
                             {thrDisp <= 0 && balDisp > 0 ? (
                               <div>
                                 <span>—</span>
-                                <div className="text-[10px] font-normal text-slate-400">
+                                <div className="text-xs font-normal text-slate-400">
                                   {item.is_prepay_account ? "Trả trước" : "Chưa lấy được ngưỡng"}
                                 </div>
                               </div>
@@ -1113,7 +1100,7 @@ export default function DashboardPage() {
                   onClick={() => setSpendGroupMode("customer")}
                   className={`rounded-md px-3 py-1 text-xs font-bold ${
                     spendGroupMode === "customer"
-                      ? "bg-[#2563eb] text-white"
+                      ? "bg-indigo-600 text-white"
                       : "text-slate-700 dark:text-slate-200"
                   }`}
                 >
@@ -1124,7 +1111,7 @@ export default function DashboardPage() {
                   onClick={() => setSpendGroupMode("account")}
                   className={`rounded-md px-3 py-1 text-xs font-bold ${
                     spendGroupMode === "account"
-                      ? "bg-[#2563eb] text-white"
+                      ? "bg-indigo-600 text-white"
                       : "text-slate-700 dark:text-slate-200"
                   }`}
                 >
@@ -1212,7 +1199,7 @@ export default function DashboardPage() {
                               <Link href={`/customers/${row.customer_id}`} className="font-semibold text-sky-600 hover:underline">
                                 {row.customer_name}
                               </Link>
-                              <div className="text-[11px] text-slate-500">{row.account_count} TKQC</div>
+                              <div className="text-xs text-slate-500">{row.account_count} TKQC</div>
                             </td>
                             <td className="mono text-right tabular-nums font-bold">{formatMoney(spendDisp, displayCurrency)}</td>
                             <td className="mono text-right tabular-nums">{formatMoney(feeDisp, displayCurrency)}</td>
@@ -1268,7 +1255,7 @@ export default function DashboardPage() {
                           </td>
                           <td>
                             <div className="mono font-bold">{plainAccountId(item.meta_ad_account_id)}</div>
-                            <div className="text-[11px] text-slate-500 truncate max-w-[180px]">{item.account_name}</div>
+                            <div className="text-xs text-slate-500 truncate max-w-[180px]">{item.account_name}</div>
                           </td>
                           <td className="mono text-right tabular-nums font-bold">{formatMoney(spendDisp, displayCurrency)}</td>
                           <td className="mono text-right tabular-nums">{formatMoney(feeDisp, displayCurrency)}</td>

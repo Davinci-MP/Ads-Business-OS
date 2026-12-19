@@ -1,4 +1,5 @@
 "use client";
+import { Modal } from "../../components/ui/index";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -215,7 +216,7 @@ export default function BalancesPage() {
   return (
     <div className="w-full space-y-6">
       {/* Header & Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#111827] p-6 rounded-2xl border border-[#1F2937]">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[var(--surface)] p-6 rounded-2xl border border-[var(--border)]">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-gray-100 tracking-tight m-0">
@@ -234,7 +235,7 @@ export default function BalancesPage() {
           <button
             onClick={() => void loadData()}
             disabled={loading || busy}
-            className="px-3.5 py-2 rounded-xl text-xs font-medium text-gray-300 hover:text-white bg-[#1F2937] hover:bg-[#2A3449] border border-[#374151] transition flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl text-xs font-medium text-gray-300 hover:text-white bg-[var(--surface-2)] hover:bg-[var(--surface-2)] border border-[var(--border)] transition flex items-center gap-1.5"
             type="button"
           >
             <svg className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -245,7 +246,7 @@ export default function BalancesPage() {
           <button
             onClick={() => setShowThresholdModal(true)}
             disabled={busy}
-            className="px-3.5 py-2 rounded-xl text-xs font-medium text-gray-300 hover:text-white bg-[#1F2937] hover:bg-[#2A3449] border border-[#374151] transition flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl text-xs font-medium text-gray-300 hover:text-white bg-[var(--surface-2)] hover:bg-[var(--surface-2)] border border-[var(--border)] transition flex items-center gap-1.5"
             type="button"
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -256,7 +257,7 @@ export default function BalancesPage() {
           <button
             onClick={() => setShowDepositModal(true)}
             disabled={busy}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 shadow-md shadow-purple-600/20 transition flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition flex items-center gap-1.5"
             type="button"
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -290,55 +291,55 @@ export default function BalancesPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#111827] p-5 rounded-2xl border border-[#1F2937]">
+        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border)]">
           <span className="text-xs font-medium text-gray-400">Tổng Số Dư Trả Trước (VND)</span>
           <div className="text-2xl font-bold font-mono tabular-nums text-white mt-1">
             {totalBalancesVnd.toLocaleString("vi-VN")} ₫
           </div>
-          <div className="text-[11px] text-gray-500 mt-2 flex items-center gap-1">
+          <div className="text-xs text-gray-500 mt-2 flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             Khách nạp tiền khả dụng
           </div>
         </div>
 
-        <div className="bg-[#111827] p-5 rounded-2xl border border-[#1F2937]">
+        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border)]">
           <span className="text-xs font-medium text-gray-400">Tổng Số Dư Trả Trước (USD)</span>
           <div className="text-2xl font-bold font-mono tabular-nums text-white mt-1">
             ${totalBalancesUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}
           </div>
-          <div className="text-[11px] text-gray-500 mt-2 flex items-center gap-1">
+          <div className="text-xs text-gray-500 mt-2 flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
             Tài khoản ngoại tệ
           </div>
         </div>
 
-        <div className="bg-[#111827] p-5 rounded-2xl border border-[#1F2937]">
+        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border)]">
           <span className="text-xs font-medium text-gray-400">Cảnh Báo Số Dư Thấp</span>
           <div className={`text-2xl font-bold font-mono tabular-nums mt-1 ${lowAlertCount > 0 ? "text-rose-400" : "text-emerald-400"}`}>
             {lowAlertCount} Khách hàng
           </div>
-          <div className="text-[11px] text-gray-500 mt-2">
+          <div className="text-xs text-gray-500 mt-2">
             {lowAlertCount > 0 ? " Cần nhắc khách nạp thêm ngân sách" : "Tất cả trên mức an toàn"}
           </div>
         </div>
 
-        <div className="bg-[#111827] p-5 rounded-2xl border border-[#1F2937]">
+        <div className="bg-[var(--surface)] p-5 rounded-2xl border border-[var(--border)]">
           <span className="text-xs font-medium text-gray-400">Giao Dịch Đang Chờ Duyệt</span>
           <div className={`text-2xl font-bold font-mono tabular-nums mt-1 ${pendingTxCount > 0 ? "text-amber-300" : "text-gray-400"}`}>
             {pendingTxCount} Khoản
           </div>
-          <div className="text-[11px] text-gray-500 mt-2 flex items-center justify-between">
+          <div className="text-xs text-gray-500 mt-2 flex items-center justify-between">
             <span>Cần kế toán xác nhận</span>
             {pendingTxCount > 0 && (
-              <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">Action</span>
+              <span className="text-xs bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">Action</span>
             )}
           </div>
         </div>
       </div>
 
       {/* Client Balances Table */}
-      <div className="bg-[#111827] rounded-2xl border border-[#1F2937] overflow-hidden">
-        <div className="p-4 border-b border-[#1F2937] flex items-center justify-between">
+      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] overflow-hidden">
+        <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
           <h3 className="text-sm font-semibold text-gray-200 tracking-tight">
             Số Dư Ngân Sách Từng Khách Hàng
           </h3>
@@ -350,7 +351,7 @@ export default function BalancesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-[#0B0F19]/60 text-gray-400 border-b border-[#1F2937]">
+              <tr className="bg-[var(--surface)]/60 text-gray-400 border-b border-[var(--border)]">
                 <th className="py-3 px-4 font-semibold">Khách Hàng</th>
                 <th className="py-3 px-4 font-semibold">Tiền Tệ</th>
                 <th className="py-3 px-4 font-semibold text-right">Số Dư Hiện Tại</th>
@@ -359,10 +360,10 @@ export default function BalancesPage() {
                 <th className="py-3 px-4 font-semibold text-right">Cổng Khách Hàng (Portal)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1F2937]/50">
+            <tbody className="divide-y divide-[var(--border)]/50">
               {data?.balances && data.balances.length > 0 ? (
                 data.balances.map((b) => (
-                  <tr key={b.id} className="hover:bg-[#1A2234]/50 transition">
+                  <tr key={b.id} className="hover:bg-[var(--surface-2)]/50 transition">
                     <td className="py-3 px-4 font-medium text-gray-200">
                       {b.customer_name || `Khách hàng #${b.customer_id}`}
                     </td>
@@ -380,11 +381,11 @@ export default function BalancesPage() {
                     </td>
                     <td className="py-3 px-4">
                       {b.low ? (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
                            Số dư thấp
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                            Bình thường
                         </span>
                       )}
@@ -392,7 +393,7 @@ export default function BalancesPage() {
                     <td className="py-3 px-4 text-right">
                       <button
                         onClick={() => handleGeneratePortal(b.customer_id, b.customer_name || `Khách #${b.customer_id}`)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-purple-500/15 text-purple-300 hover:bg-purple-500/25 border border-purple-500/30 transition inline-flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-purple-500/15 text-purple-300 hover:bg-purple-500/25 border border-purple-500/30 transition inline-flex items-center gap-1"
                         type="button"
                       >
                         <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -417,8 +418,8 @@ export default function BalancesPage() {
       </div>
 
       {/* Ledger Transactions Table */}
-      <div className="bg-[#111827] rounded-2xl border border-[#1F2937] overflow-hidden">
-        <div className="p-4 border-b border-[#1F2937] flex items-center justify-between flex-wrap gap-3">
+      <div className="bg-[var(--surface)] rounded-2xl border border-[var(--border)] overflow-hidden">
+        <div className="p-4 border-b border-[var(--border)] flex items-center justify-between flex-wrap gap-3">
           <div>
             <h3 className="text-sm font-semibold text-gray-200 tracking-tight">
               Sổ Cái Giao Dịch &amp; Đề Nghị Ghi Sổ
@@ -444,7 +445,7 @@ export default function BalancesPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-[#0B0F19]/60 text-gray-400 border-b border-[#1F2937]">
+              <tr className="bg-[var(--surface)]/60 text-gray-400 border-b border-[var(--border)]">
                 <th className="py-3 px-4 font-semibold">Mã GD</th>
                 <th className="py-3 px-4 font-semibold">Khách Hàng</th>
                 <th className="py-3 px-4 font-semibold">Khoản Ghi</th>
@@ -455,7 +456,7 @@ export default function BalancesPage() {
                 <th className="py-3 px-4 font-semibold text-right">Hành Động</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1F2937]/50">
+            <tbody className="divide-y divide-[var(--border)]/50">
               {data?.transactions && data.transactions.length > 0 ? (
                 data.transactions.map((tx) => {
                   const cfg = statusConfig[tx.status] || {
@@ -463,7 +464,7 @@ export default function BalancesPage() {
                     badge: "bg-gray-800 text-gray-400",
                   };
                   return (
-                    <tr key={tx.id} className="hover:bg-[#1A2234]/50 transition">
+                    <tr key={tx.id} className="hover:bg-[var(--surface-2)]/50 transition">
                       <td className="py-3 px-4 font-mono text-gray-500">#{tx.id}</td>
                       <td className="py-3 px-4 font-medium text-gray-200">
                         {customers.find((c) => c.id === tx.customer_id)?.name || `ID ${tx.customer_id}`}
@@ -479,21 +480,21 @@ export default function BalancesPage() {
                         {tx.currency}
                       </td>
                       <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${cfg.badge}`}>
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${cfg.badge}`}>
                           {cfg.label}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-gray-300 max-w-xs truncate" title={tx.evidence}>
                         {tx.evidence}
                       </td>
-                      <td className="py-3 px-4 text-gray-400 font-mono text-[11px]">{tx.requested_by}</td>
+                      <td className="py-3 px-4 text-gray-400 font-mono text-xs">{tx.requested_by}</td>
                       <td className="py-3 px-4 text-right">
                         {tx.status === "CREATED" && (
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => void handleApprove(tx.id)}
                               disabled={busy}
-                              className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 transition"
+                              className="px-2 py-1 rounded-md text-xs font-semibold bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 transition"
                               type="button"
                             >
                               Duyệt
@@ -501,7 +502,7 @@ export default function BalancesPage() {
                             <button
                               onClick={() => void handleReject(tx.id)}
                               disabled={busy}
-                              className="px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30 transition"
+                              className="px-2 py-1 rounded-md text-xs font-semibold bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30 transition"
                               type="button"
                             >
                               Từ chối
@@ -509,10 +510,10 @@ export default function BalancesPage() {
                           </div>
                         )}
                         {tx.status === "APPROVED" && (
-                          <span className="text-[11px] text-blue-400 font-medium">Chờ ghi sổ</span>
+                          <span className="text-xs text-blue-400 font-medium">Chờ ghi sổ</span>
                         )}
                         {tx.status === "EXECUTED" && (
-                          <span className="text-[11px] text-emerald-400 font-mono"> Hoàn tất</span>
+                          <span className="text-xs text-emerald-400 font-mono"> Hoàn tất</span>
                         )}
                       </td>
                     </tr>
@@ -532,20 +533,8 @@ export default function BalancesPage() {
 
       {/* MODAL 1: Create Deposit / Deduction Request */}
       {showDepositModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#111827] border border-[#1F2937] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#1F2937] pb-3">
-              <h3 className="text-base font-bold text-white tracking-tight">
-                Tạo Đề Nghị Ghi Sổ Ngân Sách
-              </h3>
-              <button
-                onClick={() => setShowDepositModal(false)}
-                className="text-gray-400 hover:text-white"
-                type="button"
-              >
-                
-              </button>
-            </div>
+        <Modal title="Tạo Đề Nghị Ghi Sổ Ngân Sách" size="md" onClose={() => setShowDepositModal(false)}>
+          <div className="space-y-4 p-4">
 
             <form onSubmit={handleCreateDeposit} className="space-y-4 text-xs">
               <div>
@@ -554,7 +543,7 @@ export default function BalancesPage() {
                   required
                   value={depCustomer}
                   onChange={(e) => setDepCustomer(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 >
                   <option value="">-- Chọn khách hàng --</option>
                   {customers.map((c) => (
@@ -571,7 +560,7 @@ export default function BalancesPage() {
                   <select
                     value={depKind}
                     onChange={(e) => setDepKind(e.target.value)}
-                    className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                    className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                   >
                     {Object.entries(kindLabels).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -585,7 +574,7 @@ export default function BalancesPage() {
                   <select
                     value={depCurrency}
                     onChange={(e) => setDepCurrency(e.target.value)}
-                    className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-mono"
+                    className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-mono"
                   >
                     <option value="VND">VND (Đồng)</option>
                     <option value="USD">USD (Đô la)</option>
@@ -603,7 +592,7 @@ export default function BalancesPage() {
                   placeholder="Ví dụ: 10000000"
                   value={depAmount}
                   onChange={(e) => setDepAmount(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-purple-500"
                 />
               </div>
 
@@ -616,7 +605,7 @@ export default function BalancesPage() {
                     placeholder="Mã ID khoản trong LedgerEntry"
                     value={depSource}
                     onChange={(e) => setDepSource(e.target.value)}
-                    className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-purple-500"
+                    className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-purple-500"
                   />
                 </div>
               )}
@@ -631,7 +620,7 @@ export default function BalancesPage() {
                   placeholder="Mã giao dịch ngân hàng Vietcombank, hình ảnh UNC hoặc link đối soát..."
                   value={depEvidence}
                   onChange={(e) => setDepEvidence(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 />
               </div>
 
@@ -642,11 +631,11 @@ export default function BalancesPage() {
                   required
                   value={depActor}
                   onChange={(e) => setDepActor(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-mono"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-mono"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1F2937]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border)]">
                 <button
                   type="button"
                   onClick={() => setShowDepositModal(false)}
@@ -664,25 +653,13 @@ export default function BalancesPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL 2: Set Threshold & Bank Info */}
       {showThresholdModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#111827] border border-[#1F2937] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#1F2937] pb-3">
-              <h3 className="text-base font-bold text-white tracking-tight">
-                Cấu Hình Ngưỡng Cảnh Báo &amp; Nạp Tiền
-              </h3>
-              <button
-                onClick={() => setShowThresholdModal(false)}
-                className="text-gray-400 hover:text-white"
-                type="button"
-              >
-                
-              </button>
-            </div>
+        <Modal title="Cấu Hình Ngưỡng Cảnh Báo & Nạp Tiền" size="md" onClose={() => setShowThresholdModal(false)}>
+          <div className="space-y-4 p-4">
 
             <form onSubmit={handleSetThreshold} className="space-y-4 text-xs">
               <div>
@@ -691,7 +668,7 @@ export default function BalancesPage() {
                   required
                   value={threshCustomer}
                   onChange={(e) => setThreshCustomer(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 >
                   <option value="">-- Chọn khách hàng --</option>
                   {customers.map((c) => (
@@ -707,7 +684,7 @@ export default function BalancesPage() {
                 <select
                   value={threshCurrency}
                   onChange={(e) => setThreshCurrency(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white font-mono"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white font-mono"
                 >
                   <option value="VND">VND</option>
                   <option value="USD">USD</option>
@@ -725,7 +702,7 @@ export default function BalancesPage() {
                   placeholder="Ví dụ: 3000000"
                   value={threshValue}
                   onChange={(e) => setThreshValue(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-purple-500"
                 />
               </div>
 
@@ -738,11 +715,11 @@ export default function BalancesPage() {
                   placeholder="STK: 1903... Techcombank - Tên: NGUYEN VAN A. Nội dung: [TENKH] NAP ADS"
                   value={threshDepositInfo}
                   onChange={(e) => setThreshDepositInfo(e.target.value)}
-                  className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1F2937]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border)]">
                 <button
                   type="button"
                   onClick={() => setShowThresholdModal(false)}
@@ -760,25 +737,13 @@ export default function BalancesPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL 3: Portal Link Generated */}
       {showPortalModal && portalInfo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#111827] border border-[#1F2937] rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#1F2937] pb-3">
-              <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-                <span className="text-emerald-400"></span> Link Cổng Khách Hàng (Client Portal)
-              </h3>
-              <button
-                onClick={() => setShowPortalModal(false)}
-                className="text-gray-400 hover:text-white"
-                type="button"
-              >
-                
-              </button>
-            </div>
+        <Modal title="Link Cổng Khách Hàng (Client Portal)" size="md" onClose={() => setShowPortalModal(false)}>
+          <div className="space-y-4 p-4">
 
             <div className="space-y-3 text-xs">
               <p className="text-gray-300">
@@ -792,7 +757,7 @@ export default function BalancesPage() {
                     type="text"
                     readOnly
                     value={portalInfo.url}
-                    className="w-full bg-[#1A2234] border border-[#374151] rounded-xl px-3 py-2 text-gray-200 font-mono text-xs select-all"
+                    className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-xl px-3 py-2 text-gray-200 font-mono text-xs select-all"
                   />
                   <button
                     onClick={() => {
@@ -807,7 +772,7 @@ export default function BalancesPage() {
                 </div>
               </div>
 
-              <div className="bg-[#1A2234] p-3 rounded-xl border border-[#374151] text-[11px] text-gray-400">
+              <div className="bg-[var(--surface-2)] p-3 rounded-xl border border-[var(--border)] text-xs text-gray-400">
                  <strong>Bảo mật:</strong> Token được mã hóa 64 ký tự hex ngẫu nhiên. Nếu nghi ngờ lộ link, quản trị viên có thể bấm tạo mới để vô hiệu hóa link cũ.
               </div>
             </div>
@@ -822,7 +787,7 @@ export default function BalancesPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

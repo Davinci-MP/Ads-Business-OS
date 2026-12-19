@@ -1,4 +1,5 @@
 "use client";
+import { Badge, Button, Modal, PageHeader, StatusBadge } from "../../components/ui/index";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -27,6 +28,7 @@ import { sumDecimals as sumDecimalStrings } from "../../lib/materials.mjs";
 import { QUICK_FILTERS, TONE_CLASS, matchesQuickFilter, sameName, statusBadge, totalsRow } from "../../lib/sheets-ui.mjs";
 import CustomerSetup from "./customer-setup";
 import LinkReview from "./link-review";
+const TONE_FROM_LEGACY = { good: "success", warn: "warning", bad: "danger", muted: "neutral" } as const;
 
 const SHEETS_ANALYZE_STATE_KEY = "adsos.sheets.analyze";
 const HISTORY_PREVIEW_COUNT = 5;
@@ -218,11 +220,11 @@ function SheetValue({
       <span className={missingInput ? "font-semibold text-amber-400" : "font-medium text-slate-100"}>
         {missingInput ? "Thiếu đầu vào" : String(cell.value)}
       </span>
-      <span className="text-[11px] text-slate-400">
+      <span className="text-xs text-slate-400">
         {cell.formatted_value && cell.formatted_value !== String(cell.value)
           ? `Sheet: ${cell.formatted_value} · `
           : ""}
-        <code className="text-slate-300 bg-slate-800/80 px-1 py-0.5 rounded text-[10px]">{cell.address}</code>
+        <code className="text-slate-300 bg-slate-800/80 px-1 py-0.5 rounded text-xs">{cell.address}</code>
         {cell.formula ? ` · ${cell.formula}` : ""}
         {missingInput ? " · công thức chưa xác nhận" : ""}
       </span>
@@ -290,18 +292,6 @@ export default function SheetsPage() {
 
   // Modals & Feedback
   const [showWritebackModal, setShowWritebackModal] = useState(false);
-  const [showAdvancedMenu, setShowAdvancedMenu] = useState(false);
-  const advancedMenuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!showAdvancedMenu) return;
-    const onDown = (event: MouseEvent) => {
-      if (advancedMenuRef.current && !advancedMenuRef.current.contains(event.target as Node)) setShowAdvancedMenu(false);
-    };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setShowAdvancedMenu(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
-  }, [showAdvancedMenu]);
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
   const [backupPreview, setBackupPreview] = useState<{
     dry_run: boolean;
@@ -802,163 +792,102 @@ export default function SheetsPage() {
       {/* ------------------------------------------------------------- */}
       {/* ZONE 1: TOP ACTION HEADER & ACTIVE SOURCE STATUS STRIP        */}
       {/* ------------------------------------------------------------- */}
-      <section className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-2xl backdrop-blur-md space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#282828]/80 pb-5">
-          <div className="space-y-1">
-            <div className="flex items-center gap-3">
-              <span className="text-3xl"></span>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                Trung Tâm Quản Lý &amp; Đồng Bộ Google Sheets
-              </h1>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-400">
-              Tự động đồng bộ 15 phút một lần từ Google Sheets (chế độ chỉ đọc), đối chiếu hai chiều và hỗ trợ kẻ &amp; ghi ngược báo cáo VIA.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
+      <section className="space-y-4">
+        <PageHeader
+          title="Google Sheets"
+          description="Đồng bộ chỉ đọc mỗi 15 phút · đối chiếu hai chiều · ghi ngược báo cáo VIA."
+          primary={
+            <Button
+              variant="primary"
               disabled={!selected || !selected.active || actionLoading === "sync"}
               onClick={() => void handleSyncNow()}
-              className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm transition disabled:opacity-40 flex items-center gap-2"
             >
               <span className={actionLoading === "sync" ? "animate-spin inline-block" : "inline-block"}>↻</span>
-              <span>{actionLoading === "sync" ? "Đang đồng bộ…" : "Đồng bộ ngay"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAddSourceForm((v) => !v)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition"
-            >
-              {showAddSourceForm ? "Đóng form" : "+ Thêm kỳ mới"}
-            </button>
-            {selected?.spreadsheet_id && (
-              <button
-                type="button"
-                onClick={() => {
-                  const url = selected.spreadsheet_id.startsWith("http")
-                    ? selected.spreadsheet_id
-                    : `https://docs.google.com/spreadsheets/d/${selected.spreadsheet_id}`;
-                  window.open(url, "_blank", "noopener,noreferrer");
-                }}
-                className="rounded-xl border border-[#333333] bg-slate-800/80 hover:bg-slate-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-300 transition"
-              >
-                Mở Sheet gốc ↗
-              </button>
-            )}
-            <div className="relative" ref={advancedMenuRef}>
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={showAdvancedMenu}
-                onClick={() => setShowAdvancedMenu((v) => !v)}
-                className="rounded-xl border border-[#333333] bg-slate-800/80 hover:bg-slate-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 transition"
-              >
-                Tác vụ nâng cao ▾
-              </button>
-              {showAdvancedMenu && (
-                <div role="menu" className="absolute right-0 z-30 mt-2 w-80 rounded-xl border border-[#333333] bg-[#181818] p-1.5 shadow-2xl">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => { setShowAdvancedMenu(false); setShowWritebackModal(true); }}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs sm:text-sm text-slate-200 hover:bg-slate-800 transition"
-                  >
-                    Kẻ &amp; Ghi báo cáo từ VIA lên Sheet
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={actionLoading === "backup-dry"}
-                    onClick={async () => {
-                      setShowAdvancedMenu(false);
-                      setActionLoading("backup-dry");
-                    setError(null);
-                    try {
-                      const res = await postJson<{
-                        dry_run: boolean;
-                        total_customers: number;
-                        written_count: number;
-                        skipped_unchanged: number;
-                        skipped_no_internal: number;
-                        mismatch_count: number;
-                      }>("/sheets/sources/reconcile-and-backup", { dry_run: true });
-                      setBackupPreview(res);
-                      setNotice(
-                        `Xem trước Đối soát & Backup: ${res.total_customers} khách · ${res.mismatch_count} khách lệch · ${res.skipped_no_internal} chưa có Sheet Nội bộ.`
-                      );
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : "Không thể chạy đối soát & backup.");
-                    } finally {
-                      setActionLoading(null);
-                    }
-                    }}
-                    className="w-full rounded-lg px-3 py-2 text-left text-xs sm:text-sm text-slate-200 hover:bg-slate-800 transition disabled:opacity-40"
-                  >
-                    {actionLoading === "backup-dry" ? "Đang quét…" : "Đối soát & Backup lên Sheet nội bộ"}
-                  </button>
-                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-xs sm:text-sm text-slate-200 hover:bg-slate-800 transition">
-                    <input
-                type="checkbox"
-                checked={autoBackupEnabled}
-                onChange={async (e) => {
-                  const next = e.target.checked;
-                  setAutoBackupEnabled(next);
-                  try {
-                    await putJson("/sheets/sources/auto-backup-settings", { enabled: next });
-                    setNotice(next ? "Đã bật tự động backup chi tiêu lên Sheet Nội bộ cuối ngày (23:50)." : "Đã tắt tự động backup cuối ngày.");
-                  } catch {
-                    setAutoBackupEnabled(!next);
-                  }
-                }}
-              />
-                    <span>Tự backup 23:50</span>
-                  </label>
-                </div>
+              {actionLoading === "sync" ? "Đang đồng bộ…" : "Đồng bộ ngay"}
+            </Button>
+          }
+          actions={
+            <>
+              <Button onClick={() => setShowAddSourceForm((v) => !v)}>{showAddSourceForm ? "Đóng form" : "+ Thêm kỳ mới"}</Button>
+              {selected?.spreadsheet_id && (
+                <Button
+                  onClick={() => {
+                    const url = selected.spreadsheet_id.startsWith("http")
+                      ? selected.spreadsheet_id
+                      : `https://docs.google.com/spreadsheets/d/${selected.spreadsheet_id}`;
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  Mở Sheet gốc ↗
+                </Button>
               )}
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          menu={[
+            { label: "Kẻ & Ghi báo cáo từ VIA lên Sheet", onClick: () => setShowWritebackModal(true) },
+            {
+              label: actionLoading === "backup-dry" ? "Đang quét…" : "Đối soát & Backup lên Sheet nội bộ",
+              disabled: actionLoading === "backup-dry",
+              onClick: async () => {
+                setActionLoading("backup-dry");
+                  setActionLoading("backup-dry");
+                setError(null);
+                try {
+                  const res = await postJson<{
+                    dry_run: boolean;
+                    total_customers: number;
+                    written_count: number;
+                    skipped_unchanged: number;
+                    skipped_no_internal: number;
+                    mismatch_count: number;
+                  }>("/sheets/sources/reconcile-and-backup", { dry_run: true });
+                  setBackupPreview(res);
+                  setNotice(
+                    `Xem trước Đối soát & Backup: ${res.total_customers} khách · ${res.mismatch_count} khách lệch · ${res.skipped_no_internal} chưa có Sheet Nội bộ.`
+                  );
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : "Không thể chạy đối soát & backup.");
+                } finally {
+                  setActionLoading(null);
+                }
+                },
+            },
+            {
+              label: `Tự backup 23:50: ${autoBackupEnabled ? "BẬT" : "TẮT"}`,
+              onClick: async () => {
+                const next = !autoBackupEnabled;
+                setAutoBackupEnabled(next);
+                try {
+                  await putJson("/sheets/sources/auto-backup-settings", { enabled: next });
+                  setNotice(next ? "Đã bật tự động backup chi tiêu lên Sheet Nội bộ cuối ngày (23:50)." : "Đã tắt tự động backup cuối ngày.");
+                } catch {
+                  setAutoBackupEnabled(!next);
+                }
+              },
+            },
+          ]}
+        />
 
         {/* Quick KPI Strip for Currently Selected Sheet Source */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* KPI 1: Active Period */}
-          <div className="rounded-xl border border-[#282828] bg-slate-900/90 p-4 space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+          <div className="rounded-xl border border-[var(--border)] bg-slate-900/90 p-4 space-y-1.5">
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Kỳ Báo Cáo Đang Chọn
             </div>
             <div className="text-base sm:text-lg font-bold text-white truncate">
               {selected ? `${selected.period} · ${selected.name}` : "Chưa chọn nguồn"}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              {selected?.is_default && (
-                <span className="rounded-full bg-[#0070f3]/10 border border-[#0070f3]/30 px-2 py-0.5 text-[10px] font-semibold text-[#0070f3]">
-                  ⭐ Mặc định
-                </span>
-              )}
-              {selected && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    selected.sync_enabled
-                      ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
-                      : "bg-slate-800 border border-[#333333] text-slate-400"
-                  }`}
-                >
-                  {selected.sync_enabled ? " Auto-sync: BẬT" : "Auto-sync: TẮT"}
-                </span>
-              )}
-              {selected?.closure && (
-                <span className="rounded-full bg-sky-500/10 border border-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
-                   Đã chốt kỳ
-                </span>
-              )}
+              {selected?.is_default && <Badge tone="info">⭐ Mặc định</Badge>}
+              {selected && <Badge tone={selected.sync_enabled ? "success" : "neutral"}>{selected.sync_enabled ? "Auto-sync: BẬT" : "Auto-sync: TẮT"}</Badge>}
+              {selected?.closure && <Badge tone="info">Đã chốt kỳ</Badge>}
             </div>
           </div>
 
           {/* KPI 2: Customer Tabs Count */}
-          <div className="rounded-xl border border-[#282828] bg-slate-900/90 p-4 space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+          <div className="rounded-xl border border-[var(--border)] bg-slate-900/90 p-4 space-y-1.5">
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Số Tab Khách Hàng
             </div>
             <div className="text-2xl font-black text-sky-400 font-mono">
@@ -971,28 +900,15 @@ export default function SheetsPage() {
           </div>
 
           {/* KPI 3: Latest Snapshot */}
-          <div className="rounded-xl border border-[#282828] bg-slate-900/90 p-4 space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+          <div className="rounded-xl border border-[var(--border)] bg-slate-900/90 p-4 space-y-1.5">
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
               Bản Lưu Mới Nhất
             </div>
             <div className="flex items-center gap-2">
               <span className="text-lg font-bold text-slate-100 font-mono">
                 #{snapshot?.id ?? selected?.latest_snapshot?.id ?? "—"}
               </span>
-              <span
-                title={snapshot?.quality ?? selected?.latest_snapshot?.quality ?? undefined}
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                  (snapshot?.quality ?? selected?.latest_snapshot?.quality) === "READY"
-                    ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
-                    : (snapshot?.quality ?? selected?.latest_snapshot?.quality) === "PARTIAL"
-                      ? "bg-amber-500/10 border border-amber-500/30 text-amber-400"
-                      : "bg-rose-500/10 border border-rose-500/30 text-rose-400"
-                }`}
-              >
-                {statusBadge(snapshot?.quality ?? selected?.latest_snapshot?.quality ?? "").label === "Chưa rõ"
-                  ? "Chưa đọc"
-                  : statusBadge(snapshot?.quality ?? selected?.latest_snapshot?.quality).label}
-              </span>
+              <StatusBadge code={snapshot?.quality ?? selected?.latest_snapshot?.quality} label={statusBadge(snapshot?.quality ?? selected?.latest_snapshot?.quality ?? "").label === "Chưa rõ" ? "Chưa đọc" : undefined} />
             </div>
             <div className="text-xs text-slate-500 truncate">
               {snapshot?.read_at ? timeText(snapshot.read_at) : "Chưa có bản đọc"}
@@ -1005,13 +921,13 @@ export default function SheetsPage() {
             tabIndex={0}
             onClick={() => setActiveTab("warnings")}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setActiveTab("warnings"); } }}
-            className={`rounded-xl border border-[#282828] border-l-4 bg-slate-900/90 p-4 space-y-1.5 text-left hover:bg-slate-800/80 transition group cursor-pointer ${
+            className={`rounded-xl border border-[var(--border)] border-l-4 bg-slate-900/90 p-4 space-y-1.5 text-left hover:bg-slate-800/80 transition group cursor-pointer ${
               totalWarnings === 0 ? "border-l-emerald-500" : totalWarnings > 5 ? "border-l-rose-500" : "border-l-amber-500"
             }`}
           >
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
               <span>Cảnh Báo Nguồn</span>
-              <span className={`text-[10px] font-bold group-hover:underline ${totalWarnings === 0 ? "text-emerald-400" : totalWarnings > 5 ? "text-rose-400" : "text-amber-400"}`}>
+              <span className={`text-xs font-bold group-hover:underline ${totalWarnings === 0 ? "text-emerald-400" : totalWarnings > 5 ? "text-rose-400" : "text-amber-400"}`}>
                 {totalWarnings === 0 ? "✓" : "Chi tiết →"}
               </span>
             </div>
@@ -1050,7 +966,7 @@ export default function SheetsPage() {
         {/* Thanh chọn kỳ ngang full-width */}
         <div
           id="saved-sources"
-          className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-4 shadow-xl backdrop-blur-md space-y-3"
+          className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-4 shadow-xl backdrop-blur-md space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -1067,11 +983,11 @@ export default function SheetsPage() {
                     title={source.is_default ? "Kỳ mặc định" : source.name}
                     className={`rounded-full px-3 py-1.5 text-xs font-bold transition flex items-center gap-1.5 ${
                       isCurrent
-                        ? "bg-[#2563eb] text-white shadow"
-                        : "border border-[#333333] bg-slate-900/80 text-slate-300 hover:bg-slate-800"
+                        ? "bg-indigo-600 text-white shadow"
+                        : "border border-[var(--border)] bg-slate-900/80 text-slate-300 hover:bg-slate-800"
                     }`}
                   >
-                    {source.is_default && <span aria-label="Kỳ mặc định" className="text-[11px] leading-none">★</span>}
+                    {source.is_default && <span aria-label="Kỳ mặc định" className="text-xs leading-none">★</span>}
                     <span className="font-mono">{source.period}</span>
                   </button>
                 );
@@ -1087,7 +1003,7 @@ export default function SheetsPage() {
                     aria-checked={selected.sync_enabled}
                     disabled={!selected.active || actionLoading === `sync-toggle-${selected.id}`}
                     onClick={() => void handleToggleAutoSync(selected)}
-                    className="inline-flex items-center gap-2 rounded-full border border-[#333333] bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition disabled:opacity-40"
+                    className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition disabled:opacity-40"
                   >
                     <span className={`relative h-4 w-7 rounded-full transition ${selected.sync_enabled ? "bg-emerald-500" : "bg-slate-600"}`}>
                       <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${selected.sync_enabled ? "left-3.5" : "left-0.5"}`} />
@@ -1110,7 +1026,7 @@ export default function SheetsPage() {
           </div>
 
           {showAddSourceForm && (
-            <div className="border-t border-[#282828] pt-4">
+            <div className="border-t border-[var(--border)] pt-4">
               <form onSubmit={(e) => void handleCreateSource(e)} noValidate className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
                 <label className="text-xs font-medium text-slate-300">
                   Tháng (1..12)
@@ -1121,7 +1037,7 @@ export default function SheetsPage() {
                       setConflict(false);
                       setReplace(false);
                     }}
-                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   >
                     <option value="">Chọn…</option>
                     {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => (
@@ -1130,7 +1046,7 @@ export default function SheetsPage() {
                       </option>
                     ))}
                   </select>
-                  {formErrors.month && <span className="text-[11px] text-rose-400">{formErrors.month}</span>}
+                  {formErrors.month && <span className="text-xs text-rose-400">{formErrors.month}</span>}
                 </label>
 
                 <label className="text-xs font-medium text-slate-300">
@@ -1144,9 +1060,9 @@ export default function SheetsPage() {
                       setConflict(false);
                       setReplace(false);
                     }}
-                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-2 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   />
-                  {formErrors.year && <span className="text-[11px] text-rose-400">{formErrors.year}</span>}
+                  {formErrors.year && <span className="text-xs text-rose-400">{formErrors.year}</span>}
                 </label>
 
                 <label className="text-xs font-medium text-slate-300">
@@ -1155,9 +1071,9 @@ export default function SheetsPage() {
                     value={workbook}
                     onChange={(e) => setWorkbook(e.target.value)}
                     placeholder="https://docs.google.com/spreadsheets/d/… hoặc ID"
-                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-[#0070f3] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-600 focus:outline-none"
                   />
-                  {formErrors.workbook && <span className="text-[11px] text-rose-400">{formErrors.workbook}</span>}
+                  {formErrors.workbook && <span className="text-xs text-rose-400">{formErrors.workbook}</span>}
                 </label>
 
                 <label className="text-xs font-medium text-slate-300">
@@ -1169,9 +1085,9 @@ export default function SheetsPage() {
                       setNameEdited(true);
                     }}
                     placeholder="Báo cáo tháng 12/2026"
-                    className="mt-1 w-full rounded-xl border border-[#333333] bg-[#1f1f1f] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-[#0070f3] focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-600 focus:outline-none"
                   />
-                  {formErrors.name && <span className="text-[11px] text-rose-400">{formErrors.name}</span>}
+                  {formErrors.name && <span className="text-xs text-rose-400">{formErrors.name}</span>}
                 </label>
 
                 <div className="md:col-span-3 flex flex-wrap items-center gap-4 text-xs text-slate-300">
@@ -1195,7 +1111,7 @@ export default function SheetsPage() {
                 <button
                   type="submit"
                   disabled={savingSource}
-                  className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50"
+                  className="rounded-xl bg-indigo-600 hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-50"
                 >
                   {savingSource ? "Đang lưu…" : "Kiểm Tra & Lưu Báo Cáo"}
                 </button>
@@ -1208,13 +1124,13 @@ export default function SheetsPage() {
         {/* FULL-WIDTH TABBED WORKSPACE (4 Tab 1 tầng)                  */}
         {/* =========================================================== */}
         <section className="space-y-5">
-          <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 shadow-lg backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 shadow-lg backdrop-blur-md">
             <button
               type="button"
               onClick={() => setActiveTab("overview")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
                 activeTab === "overview"
-                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  ? "bg-indigo-600 text-white font-bold shadow"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
@@ -1226,13 +1142,13 @@ export default function SheetsPage() {
               onClick={() => setActiveTab("warnings")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
                 activeTab === "warnings"
-                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  ? "bg-indigo-600 text-white font-bold shadow"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
               <span>Cảnh báo &amp; Thiếu dữ liệu</span>
               {totalWarnings > 0 && (
-                <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold">
+                <span className="rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 text-xs font-bold">
                   {totalWarnings}
                 </span>
               )}
@@ -1243,7 +1159,7 @@ export default function SheetsPage() {
               onClick={() => setActiveTab("setup")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
                 activeTab === "setup"
-                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  ? "bg-indigo-600 text-white font-bold shadow"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
@@ -1255,7 +1171,7 @@ export default function SheetsPage() {
               onClick={() => setActiveTab("snapshots")}
               className={`rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-2 ${
                 activeTab === "snapshots"
-                  ? "bg-[#2563eb] text-white font-bold shadow"
+                  ? "bg-indigo-600 text-white font-bold shadow"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
@@ -1267,7 +1183,7 @@ export default function SheetsPage() {
           {activeTab === "overview" && (
             <div className="space-y-5">
               {true && (
-                <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 shadow-xl backdrop-blur-md space-y-4">
+                <div className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-5 shadow-xl backdrop-blur-md space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -1286,7 +1202,7 @@ export default function SheetsPage() {
                         onChange={(e) => setCustomerFilter(e.target.value)}
                         placeholder="Tìm tên tab khách hàng…"
                         aria-label="Tìm tên tab khách hàng"
-                        className="w-full sm:w-64 rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:border-[#0070f3] focus:outline-none"
+                        className="w-full sm:w-64 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:border-indigo-600 focus:outline-none"
                       />
                       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc nhanh">
                         {QUICK_FILTERS.map(([key, label]) => (
@@ -1295,10 +1211,10 @@ export default function SheetsPage() {
                             type="button"
                             aria-pressed={quickFilter === key}
                             onClick={() => setQuickFilter(key)}
-                            className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                            className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                               quickFilter === key
-                                ? "bg-[#2563eb] text-white"
-                                : "border border-[#333333] bg-slate-900/80 text-slate-300 hover:bg-slate-800"
+                                ? "bg-indigo-600 text-white"
+                                : "border border-[var(--border)] bg-slate-900/80 text-slate-300 hover:bg-slate-800"
                             }`}
                           >
                             {label}
@@ -1314,11 +1230,11 @@ export default function SheetsPage() {
                   </div>
 
                   {visibleTabRows.length === 0 ? (
-                    <div className="rounded-xl border border-[#282828] bg-slate-900/60 p-6 text-center text-xs text-slate-400">
+                    <div className="rounded-xl border border-[var(--border)] bg-slate-900/60 p-6 text-center text-xs text-slate-400">
                       {customerFilter || quickFilter !== "all" ? "Không có tab khách khớp bộ lọc." : "Chưa có tab khách nào trong snapshot."}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
+                    <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                           <tr>
@@ -1359,11 +1275,11 @@ export default function SheetsPage() {
 
                                 <td className="px-3 py-2.5">
                                   {!row.customerName ? (
-                                    <span className="rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30 px-2 py-0.5 text-[10px] font-bold">
+                                    <span className="rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30 px-2 py-0.5 text-xs font-bold">
                                       Chưa gắn
                                     </span>
                                   ) : matched ? (
-                                    <span className="text-[11px] font-medium text-emerald-400" title={row.customerName}>✓ Đã gắn</span>
+                                    <span className="text-xs font-medium text-emerald-400" title={row.customerName}>✓ Đã gắn</span>
                                   ) : (
                                     <span className="font-medium text-amber-300" title="Tên hồ sơ khác tên tab">{row.customerName}</span>
                                   )}
@@ -1376,7 +1292,7 @@ export default function SheetsPage() {
 
                                 <td className="px-3 py-2.5">
                                   {c.usdt_receipts_state === "HAS_RECORDS" ? (
-                                    <span className="rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
+                                    <span className="rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 text-xs font-semibold">
                                       Có nạp USDT
                                     </span>
                                   ) : (
@@ -1402,16 +1318,9 @@ export default function SheetsPage() {
 
                                 <td className="px-3 py-2.5">
                                   <div className="flex flex-wrap gap-1 items-center">
-                                    <span
-                                      title={badge.code || undefined}
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${TONE_CLASS[badge.tone]}`}
-                                    >
-                                      {badge.label}
-                                    </span>
+                                    <Badge tone={TONE_FROM_LEGACY[badge.tone as keyof typeof TONE_FROM_LEGACY]} title={badge.code || undefined}>{badge.label}</Badge>
                                     {c.issues && c.issues.length > 0 && (
-                                      <span className="rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
-                                        {c.issues.length} cảnh báo
-                                      </span>
+                                      <Badge tone="danger">{c.issues.length} cảnh báo</Badge>
                                     )}
                                   </div>
                                 </td>
@@ -1420,7 +1329,7 @@ export default function SheetsPage() {
                                   <button
                                     type="button"
                                     onClick={() => setInspectedCustomer(c)}
-                                    className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-[#0070f3] transition"
+                                    className="rounded-lg border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-xs font-medium text-indigo-600 transition"
                                   >
                                     Chi tiết tab
                                   </button>
@@ -1440,13 +1349,13 @@ export default function SheetsPage() {
           {/* TAB 3: THIẾT LẬP & CẤU TRÚC */}
           {activeTab === "setup" && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center gap-2 border-b border-[#282828] pb-3">
+              <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-3">
                 <button
                   type="button"
                   onClick={() => setSetupSection("setup")}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     setupSection === "setup"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      ? "bg-slate-800 text-white border border-[var(--border)] shadow"
                       : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
                   }`}
                 >
@@ -1457,7 +1366,7 @@ export default function SheetsPage() {
                   onClick={() => setSetupSection("analyzer")}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     setupSection === "analyzer"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      ? "bg-slate-800 text-white border border-[var(--border)] shadow"
                       : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
                   }`}
                 >
@@ -1468,7 +1377,7 @@ export default function SheetsPage() {
                   onClick={() => setSetupSection("review")}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     setupSection === "review"
-                      ? "bg-slate-800 text-white border border-[#333333] shadow"
+                      ? "bg-slate-800 text-white border border-[var(--border)] shadow"
                       : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
                   }`}
                 >
@@ -1481,7 +1390,7 @@ export default function SheetsPage() {
               )}
               {setupSection === "review" && <LinkReview />}
               {setupSection === "analyzer" && (
-                <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 shadow-xl backdrop-blur-md space-y-5">
+                <div className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-5 shadow-xl backdrop-blur-md space-y-5">
                   <div>
                     <h3 className="text-base font-bold text-white flex items-center gap-2">
                       <span></span> Đọc &amp; Phân Tích Cấu Trúc Trực Tiếp
@@ -1493,7 +1402,7 @@ export default function SheetsPage() {
 
                   <div className="flex flex-wrap items-center gap-2">
                     <input
-                      className="grow rounded-xl border border-[#333333] bg-[#1f1f1f] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-[#0070f3] focus:outline-none"
+                      className="grow rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2 text-xs text-slate-100 placeholder-slate-400 focus:border-indigo-600 focus:outline-none"
                       placeholder="https://docs.google.com/spreadsheets/d/… hoặc ID"
                       value={spreadsheetInput}
                       onChange={(e) => setSpreadsheetInput(e.target.value)}
@@ -1502,7 +1411,7 @@ export default function SheetsPage() {
                       <button
                         type="button"
                         onClick={() => setSpreadsheetInput(selected.spreadsheet_id)}
-                        className="rounded-xl border border-[#333333] bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700"
+                        className="rounded-xl border border-[var(--border)] bg-slate-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700"
                       >
                         Lấy ID nguồn đang chọn
                       </button>
@@ -1511,7 +1420,7 @@ export default function SheetsPage() {
                       type="button"
                       disabled={analyzeBusy || previewBusy || !spreadsheetInput.trim()}
                       onClick={() => void runAnalyze()}
-                      className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+                      className="rounded-xl bg-indigo-600 hover:bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
                     >
                       {analyzeBusy || previewBusy ? "Đang đọc Sheets…" : "Đọc báo cáo preview"}
                     </button>
@@ -1525,12 +1434,12 @@ export default function SheetsPage() {
 
                   {/* Summary Joker Preview */}
                   {summaryPreview && (
-                    <div className="space-y-3 pt-3 border-t border-[#282828]">
+                    <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                       <h4 className="font-bold text-xs uppercase tracking-wider text-slate-300">
                         Tab Tổng Hợp — {summaryPreview.source.title}
                       </h4>
                       {summaryJokerRow ? (
-                        <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
+                        <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60">
                           <table className="min-w-[760px] w-full text-left text-xs">
                             <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                               <tr>
@@ -1544,9 +1453,9 @@ export default function SheetsPage() {
                             <tbody>
                               <tr>
                                 {summaryColumns.map((col) => (
-                                  <td key={col} className="border-t border-[#282828]/80 p-3 align-top">
+                                  <td key={col} className="border-t border-[var(--border)]/80 p-3 align-top">
                                     {col === "C" && jokerOpeningBalanceCell && (
-                                      <span className="mb-1 block text-[10px] font-semibold text-sky-400">
+                                      <span className="mb-1 block text-xs font-semibold text-sky-400">
                                         Ngân sách từ kỳ trước (VND)
                                       </span>
                                     )}
@@ -1565,7 +1474,7 @@ export default function SheetsPage() {
 
                   {/* Customer Preview with Date Groups */}
                   {customerPreview && (
-                    <div className="space-y-3 pt-3 border-t border-[#282828]">
+                    <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="font-bold text-xs uppercase tracking-wider text-slate-300">
                           Chi Tiết Khách — {customerPreview.source.title}
@@ -1575,7 +1484,7 @@ export default function SheetsPage() {
                           <select
                             value={selectedDate}
                             onChange={(e) => setSelectedDate(e.target.value)}
-                            className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-2.5 py-1 text-xs text-slate-100"
+                            className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 text-xs text-slate-100"
                           >
                             <option value="">Tất cả ngày đọc được</option>
                             {availableDates.map((d) => (
@@ -1594,19 +1503,19 @@ export default function SheetsPage() {
                           {visibleDayGroups.map((group) => (
                             <div
                               key={`${group.date}-${group.startRow}`}
-                              className="rounded-xl border border-[#282828] bg-slate-900/50 overflow-hidden"
+                              className="rounded-xl border border-[var(--border)] bg-slate-900/50 overflow-hidden"
                             >
-                              <div className="flex items-center justify-between bg-slate-900 px-4 py-2.5 border-b border-[#282828]">
+                              <div className="flex items-center justify-between bg-slate-900 px-4 py-2.5 border-b border-[var(--border)]">
                                 <span className="font-bold text-xs text-white">
                                   {group.date} · phạm vi {group.dateRange}
                                 </span>
-                                <span className="text-[11px] text-slate-400 font-mono">
+                                <span className="text-xs text-slate-400 font-mono">
                                   {group.accounts.length} dòng TKQC
                                 </span>
                               </div>
                               <div className="w-full min-w-0 overflow-x-auto">
                                 <table className="min-w-[900px] w-full text-left text-xs">
-                                  <thead className="bg-slate-900/60 text-slate-400 text-[11px]">
+                                  <thead className="bg-slate-900/60 text-slate-400 text-xs">
                                     <tr>
                                       <th className="p-2.5">Tiền tệ (B)</th>
                                       <th className="p-2.5">ID TKQC (C)</th>
@@ -1655,7 +1564,7 @@ export default function SheetsPage() {
 
                   {/* Structural Column Proposals & Mappings */}
                   {result?.structure?.sheets?.map((sheet) => (
-                    <div key={sheet.title} className="space-y-3 pt-3 border-t border-[#282828]">
+                    <div key={sheet.title} className="space-y-3 pt-3 border-t border-[var(--border)]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs font-bold text-white">
                           Sheet &ldquo;{sheet.title}&rdquo; — {sheet.row_count} dòng · header ở dòng{" "}
@@ -1666,7 +1575,7 @@ export default function SheetsPage() {
                             type="button"
                             disabled={actionLoading === "proposal"}
                             onClick={() => void saveProposal()}
-                            className="rounded-xl border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
+                            className="rounded-xl border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
                           >
                             Lưu đề xuất mapping
                           </button>
@@ -1674,14 +1583,14 @@ export default function SheetsPage() {
                             type="button"
                             disabled={actionLoading === `confirm-${sheet.title}`}
                             onClick={() => void confirmSheet(sheet.title)}
-                            className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-xl bg-indigo-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white"
                           >
                             Xác nhận mapping sheet này
                           </button>
                         </div>
                       </div>
 
-                      <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
+                      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60">
                         <table className="w-full text-left text-xs">
                           <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                             <tr>
@@ -1702,7 +1611,7 @@ export default function SheetsPage() {
                                 <tr key={col.column_letter} className="hover:bg-slate-800/40">
                                   <td className="p-2.5 font-bold font-mono text-white">{col.column_letter}</td>
                                   <td className="p-2.5 text-slate-200">{col.header}</td>
-                                  <td className="p-2.5 font-medium text-[#0070f3]">{proposal?.role ?? "—"}</td>
+                                  <td className="p-2.5 font-medium text-indigo-600">{proposal?.role ?? "—"}</td>
                                   <td className="p-2.5 text-slate-400">
                                     {proposal?.target ? `${proposal.target.area} · ${proposal.target.field}` : "—"}
                                   </td>
@@ -1711,7 +1620,7 @@ export default function SheetsPage() {
                                   </td>
                                   <td className="p-2.5">
                                     <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
                                         col.needs_confirmation
                                           ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
                                           : proposal?.role
@@ -1737,11 +1646,11 @@ export default function SheetsPage() {
 
                   {/* Saved mappings */}
                   {mappings.length > 0 && (
-                    <div className="space-y-3 pt-3 border-t border-[#282828]">
+                    <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                       <h4 className="font-bold text-xs uppercase tracking-wider text-slate-300">
                         Mapping Đã Lưu ({mappings.length})
                       </h4>
-                      <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60 max-h-60 overflow-y-auto">
+                      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60 max-h-60 overflow-y-auto">
                         <table className="w-full text-left text-xs">
                           <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                             <tr>
@@ -1756,12 +1665,12 @@ export default function SheetsPage() {
                             {mappings.map((m) => (
                               <tr key={m.id} className="hover:bg-slate-800/40">
                                 <td className="p-2.5 font-medium text-white">{m.sheet_name}</td>
-                                <td className="p-2.5 font-mono text-[#0070f3]">{m.column_letter}</td>
+                                <td className="p-2.5 font-mono text-indigo-600">{m.column_letter}</td>
                                 <td className="p-2.5 text-slate-300">{m.header}</td>
                                 <td className="p-2.5 text-slate-300">{m.role ?? "—"}</td>
                                 <td className="p-2.5">
                                   <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
                                       m.status === "CONFIRMED"
                                         ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                                         : "bg-amber-500/10 text-amber-400 border border-amber-500/30"
@@ -1786,8 +1695,8 @@ export default function SheetsPage() {
           {/* TAB 2: CẢNH BÁO & PHẦN THIẾU (WARNINGS & DIAGNOSTICS)      */}
           {/* --------------------------------------------------------- */}
           {activeTab === "warnings" && (
-            <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-6">
-              <div className="border-b border-[#282828] pb-3">
+            <div className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-6">
+              <div className="border-b border-[var(--border)] pb-3">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <span></span> Trung Tâm Cảnh Báo &amp; Phần Thiếu Dữ Liệu
                 </h3>
@@ -1821,14 +1730,14 @@ export default function SheetsPage() {
                             className="rounded-xl border border-amber-800/50 bg-amber-950/20 p-4 space-y-1 text-xs"
                           >
                             <div className="flex items-center gap-2 font-semibold text-amber-300">
-                              <span className="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 text-[10px]">
+                              <span className="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 text-xs">
                                 {issue.severity ?? "WARNING"}
                               </span>
                               <span>{issue.source}</span>
                             </div>
                             <p className="text-slate-300 leading-relaxed">{issue.message}</p>
                             {issue.references && issue.references.length > 0 && (
-                              <div className="text-[11px] text-slate-400 pt-1 font-mono">
+                              <div className="text-xs text-slate-400 pt-1 font-mono">
                                 Tham chiếu ô: {issue.references.join(", ")}
                               </div>
                             )}
@@ -1846,7 +1755,7 @@ export default function SheetsPage() {
                       c.profile_status === "SOURCE_ERROR" ||
                       c.profile_status === "STRUCTURE_ERROR",
                   ).length > 0 && (
-                    <div className="space-y-3 pt-3 border-t border-[#282828]">
+                    <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-rose-400">
                         Tab Khách Hàng Cần Rà Soát (
                         {
@@ -1880,7 +1789,7 @@ export default function SheetsPage() {
                                 </span>
                                 <span
                                   title={`${c.profile_status} · ${c.completeness_status ?? ""}`}
-                                  className="rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 px-2 py-0.5 text-[10px] font-bold"
+                                  className="rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 px-2 py-0.5 text-xs font-bold"
                                 >
                                   {statusBadge(c.profile_status).label} · {c.completeness_status ? statusBadge(c.completeness_status).label : "chưa hoàn chỉnh"}
                                 </span>
@@ -1901,7 +1810,7 @@ export default function SheetsPage() {
                                     setActiveTab("setup");
                                     setSetupSection("setup");
                                   }}
-                                  className="rounded-lg border border-[#333333] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-300"
+                                  className="rounded-lg border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-xs font-medium text-slate-300"
                                 >
                                   Đi tới thiết lập hồ sơ tab này →
                                 </button>
@@ -1920,8 +1829,8 @@ export default function SheetsPage() {
           {/* TAB 3: BẢN LƯU VÀ CHỐT KỲ (SNAPSHOTS & FINALIZE)           */}
           {/* --------------------------------------------------------- */}
           {activeTab === "snapshots" && (
-            <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#282828] pb-4">
+            <div className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
                     <span></span> Bản Lưu Snapshot &amp; Chốt Kỳ Báo Cáo
@@ -1939,7 +1848,7 @@ export default function SheetsPage() {
                       setSnapshotId(e.target.value);
                       setAcknowledge(false);
                     }}
-                    className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-1.5 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   >
                     {snapshots.map((item) => (
                       <option value={item.id} key={item.id}>
@@ -1952,13 +1861,13 @@ export default function SheetsPage() {
               </div>
 
               {snapshot && (
-                <div className="rounded-xl border border-[#282828] bg-slate-900/90 p-5 space-y-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#282828]/80 pb-3">
+                <div className="rounded-xl border border-[var(--border)] bg-slate-900/90 p-5 space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]/80 pb-3">
                     <div className="space-y-1">
                       <div className="text-sm font-bold text-white flex items-center gap-2">
                         <span>Bản Snapshot #{snapshot.id}</span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                             snapshot.quality === "READY"
                               ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                               : "bg-amber-500/10 text-amber-400 border border-amber-500/30"
@@ -1978,7 +1887,7 @@ export default function SheetsPage() {
                          KỲ ĐÃ CHỐT VỚI BẢN #{selected.closure.snapshot_id}
                       </span>
                     ) : (
-                      <span className="rounded-full bg-slate-800 border border-[#333333] px-3 py-1 text-xs font-medium text-slate-400">
+                      <span className="rounded-full bg-slate-800 border border-[var(--border)] px-3 py-1 text-xs font-medium text-slate-400">
                          KỲ CHƯA ĐƯỢC CHỐT
                       </span>
                     )}
@@ -2014,7 +1923,7 @@ export default function SheetsPage() {
                           (snapshot.quality !== "READY" && !acknowledge)
                         }
                         onClick={() => void handleFinalizeClosure()}
-                        className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-5 py-2.5 text-xs font-bold text-white transition shadow-sm disabled:opacity-40"
+                        className="rounded-xl bg-indigo-600 hover:bg-blue-700 px-5 py-2.5 text-xs font-bold text-white transition shadow-sm disabled:opacity-40"
                       >
                         {actionLoading === "closure" ? "Đang ghi chốt kỳ..." : ` Chốt Kỳ Với Bản #${snapshot.id}`}
                       </button>
@@ -2024,7 +1933,7 @@ export default function SheetsPage() {
               )}
 
               {/* Customer Link Identity Pairing Section */}
-              <div className="space-y-3 pt-3 border-t border-[#282828]">
+              <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                 <h4 className="font-bold text-xs uppercase tracking-wider text-slate-300">
                   Liên Kết Định Danh Khách Cho Chuyển Kỳ (Rollover)
                 </h4>
@@ -2037,7 +1946,7 @@ export default function SheetsPage() {
                     {links.map((link) => (
                       <div
                         key={link.sheet_id}
-                        className="rounded-lg bg-slate-900 border border-[#282828] px-2.5 py-1 text-xs text-slate-300"
+                        className="rounded-lg bg-slate-900 border border-[var(--border)] px-2.5 py-1 text-xs text-slate-300"
                       >
                         <span className="font-semibold text-white">{link.source_title}</span> →{" "}
                         <span className="text-emerald-400">
@@ -2052,7 +1961,7 @@ export default function SheetsPage() {
                   <select
                     value={sheetId}
                     onChange={(e) => setSheetId(e.target.value)}
-                    className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-1.5 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   >
                     <option value="">Chọn tab khách…</option>
                     {(snapshot?.report?.customers ?? [])
@@ -2067,7 +1976,7 @@ export default function SheetsPage() {
                   <select
                     value={customerId}
                     onChange={(e) => setCustomerId(e.target.value)}
-                    className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-1.5 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   >
                     <option value="">Chọn khách nội bộ…</option>
                     {customers.map((c) => (
@@ -2103,7 +2012,7 @@ export default function SheetsPage() {
                         setNotice("Đã xác nhận liên kết khách.");
                       })()
                     }
-                    className="rounded-xl bg-[#2563eb] hover:bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition"
+                    className="rounded-xl bg-indigo-600 hover:bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition"
                   >
                     Xác nhận liên kết
                   </button>
@@ -2111,7 +2020,7 @@ export default function SheetsPage() {
               </div>
 
               {/* Rollover Comparison Section */}
-              <div className="space-y-3 pt-3 border-t border-[#282828]">
+              <div className="space-y-3 pt-3 border-t border-[var(--border)]">
                 <h4 className="font-bold text-xs uppercase tracking-wider text-slate-300">
                   Đối Chiếu Số Dư Chuyển Kỳ
                 </h4>
@@ -2122,7 +2031,7 @@ export default function SheetsPage() {
                       setPreviousId(e.target.value);
                       setRollover(null);
                     }}
-                    className="rounded-xl border border-[#333333] bg-[#1f1f1f] px-3 py-1.5 text-xs text-slate-100 focus:border-[#0070f3] focus:outline-none"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-600 focus:outline-none"
                   >
                     <option value="">Chọn nguồn kỳ trước đã chốt…</option>
                     {sources
@@ -2147,14 +2056,14 @@ export default function SheetsPage() {
                         );
                       })()
                     }
-                    className="rounded-xl border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-200 disabled:opacity-40"
+                    className="rounded-xl border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 text-xs font-medium text-slate-200 disabled:opacity-40"
                   >
                     Xem đối chiếu
                   </button>
                 </div>
 
                 {rollover && (
-                  <div className="rounded-xl bg-slate-900/90 border border-[#282828] p-4 text-xs space-y-2">
+                  <div className="rounded-xl bg-slate-900/90 border border-[var(--border)] p-4 text-xs space-y-2">
                     {!rollover.previous_closed && (
                       <p className="text-amber-400 font-semibold">
                         Kỳ trước chưa chốt — Đây là đối chiếu tạm tính giữa snapshot mới nhất.
@@ -2163,7 +2072,7 @@ export default function SheetsPage() {
                     {rollover.customers.map((row) => (
                       <div
                         key={row.customer_id}
-                        className="flex flex-wrap justify-between gap-2 border-b border-[#282828]/80 pb-2 pt-1"
+                        className="flex flex-wrap justify-between gap-2 border-b border-[var(--border)]/80 pb-2 pt-1"
                       >
                         <span>
                           <strong className="text-white">
@@ -2183,8 +2092,8 @@ export default function SheetsPage() {
                 )}
               </div>
 
-              <div className="rounded-[8px] border border-[#282828]/80 bg-[#181818]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#282828] pb-3">
+              <div className="rounded-[8px] border border-[var(--border)]/80 bg-[var(--surface)]/95 p-5 sm:p-6 shadow-xl backdrop-blur-md space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
                     <span></span> Lịch Sử Đồng Bộ &amp; Audit Log
@@ -2197,19 +2106,19 @@ export default function SheetsPage() {
                 <button
                   type="button"
                   onClick={() => void refreshDetail()}
-                  className="rounded-xl border border-[#333333] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
+                  className="rounded-xl border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
                 >
                    Làm mới lịch sử
                 </button>
               </div>
 
               {history.length === 0 ? (
-                <div className="rounded-xl border border-[#282828] bg-slate-900/60 p-6 text-center text-xs text-slate-400">
+                <div className="rounded-xl border border-[var(--border)] bg-slate-900/60 p-6 text-center text-xs text-slate-400">
                   Chưa có lượt đồng bộ nào cho nguồn này.
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60">
+                  <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                         <tr>
@@ -2226,7 +2135,7 @@ export default function SheetsPage() {
                             <td className="p-3 font-mono text-slate-300">{timeText(item.started_at)}</td>
                             <td className="p-3">
                               <span
-                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                className={`rounded px-2 py-0.5 text-xs font-bold ${
                                   item.trigger === "SCHEDULED"
                                     ? "bg-sky-500/10 text-sky-400 border border-sky-500/30"
                                     : "bg-purple-500/10 text-purple-400 border border-purple-500/30"
@@ -2238,7 +2147,7 @@ export default function SheetsPage() {
                             <td className="p-3">
                               <span
                                 title={item.status}
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                                   item.status === "SUCCESS"
                                     ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                                     : item.status === "PARTIAL"
@@ -2270,7 +2179,7 @@ export default function SheetsPage() {
                       <button
                         type="button"
                         onClick={() => setShowAllHistory((v) => !v)}
-                        className="rounded-xl border border-[#333333] bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-medium text-slate-300 transition"
+                        className="rounded-xl border border-[var(--border)] bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-medium text-slate-300 transition"
                       >
                         {showAllHistory ? "Thu gọn danh sách" : `Xem thêm (${history.length - HISTORY_PREVIEW_COUNT} lượt)`}
                       </button>
@@ -2288,36 +2197,16 @@ export default function SheetsPage() {
       {/* DRAWER / MODAL: CHI TIẾT TAB KHÁCH ĐƯỢC CHỌN (INSPECTOR)      */}
       {/* ------------------------------------------------------------- */}
       {inspectedCustomer && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-          onClick={() => setInspectedCustomer(null)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[85vh] overflow-y-auto rounded-[8px] border border-[#282828] bg-[#181818] p-6 shadow-2xl space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[#282828] pb-3">
-              <div>
-                <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                  <span></span> Tab Khách: {inspectedCustomer.source_sheet}
-                </h3>
-                <p className="text-xs text-slate-400">
+        <Modal title={`Tab Khách: ${inspectedCustomer.source_sheet}`} size="lg" onClose={() => setInspectedCustomer(null)}>
+          <div className="space-y-5 p-4">
+                <p className="text-xs text-[var(--text-muted)]">
                   sheetId: {inspectedCustomer.sheet_id ?? "—"} · Trạng thái: <span title={inspectedCustomer.profile_status}>{statusBadge(inspectedCustomer.profile_status).label}</span>
                 </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectedCustomer(null)}
-                className="text-slate-400 hover:text-white text-sm"
-              >
-                 Đóng
-              </button>
-            </div>
 
             {/* Balances overview */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl bg-slate-900 border border-[#282828] p-3">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Số Dư Đầu Kỳ</div>
+              <div className="rounded-xl bg-slate-900 border border-[var(--border)] p-3">
+                <div className="text-xs text-slate-400 uppercase font-semibold">Số Dư Đầu Kỳ</div>
                 <div className="text-base font-bold text-slate-100 mt-1 font-mono">
                   {inspectedCustomer.opening_balance?.formatted_value ??
                     (inspectedCustomer.opening_balance?.value
@@ -2326,8 +2215,8 @@ export default function SheetsPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-900 border border-[#282828] p-3">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Số Dư Cuối Kỳ</div>
+              <div className="rounded-xl bg-slate-900 border border-[var(--border)] p-3">
+                <div className="text-xs text-slate-400 uppercase font-semibold">Số Dư Cuối Kỳ</div>
                 <div className="text-base font-bold text-emerald-400 mt-1 font-mono">
                   {inspectedCustomer.linked_summary_rows?.[0]?.closing_balance_value != null
                     ? `${formatVnd(inspectedCustomer.linked_summary_rows[0].closing_balance_value)} đ`
@@ -2335,8 +2224,8 @@ export default function SheetsPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-900 border border-[#282828] p-3">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Phạm Vi Ngày Ghi Nhận</div>
+              <div className="rounded-xl bg-slate-900 border border-[var(--border)] p-3">
+                <div className="text-xs text-slate-400 uppercase font-semibold">Phạm Vi Ngày Ghi Nhận</div>
                 <div className="text-xs font-semibold text-slate-200 mt-1">
                   {inspectedCustomer.observed_date_from && inspectedCustomer.observed_date_to
                     ? `${inspectedCustomer.observed_date_from} → ${inspectedCustomer.observed_date_to}`
@@ -2351,7 +2240,7 @@ export default function SheetsPage() {
                 <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
                   Bảng Dữ Liệu Chi Tiêu Theo Ngày ({inspectedCustomer.daily.length} ngày)
                 </h4>
-                <div className="overflow-x-auto rounded-xl border border-[#282828] bg-slate-900/60 max-h-60 overflow-y-auto">
+                <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-slate-900/60 max-h-60 overflow-y-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-900 text-slate-400 uppercase font-semibold">
                       <tr>
@@ -2394,7 +2283,7 @@ export default function SheetsPage() {
               </div>
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* ------------------------------------------------------------- */}
@@ -2410,14 +2299,10 @@ export default function SheetsPage() {
       />
 
       {backupPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-lg rounded-2xl border border-[#333333] bg-[#181818] p-5 text-slate-100 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Đối soát &amp; Backup lên Sheet Nội bộ</h3>
-              <button type="button" onClick={() => setBackupPreview(null)} className="text-slate-400 hover:text-white">✕</button>
-            </div>
+        <Modal title="Đối soát & Backup lên Sheet Nội bộ" size="md" onClose={() => setBackupPreview(null)}>
+          <div className="space-y-4 p-4">
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+              <div className="rounded-lg border border-[var(--border)] bg-slate-900/70 p-3">
                 <div className="text-slate-400">Tổng khách kiểm tra</div>
                 <div className="mt-1 text-lg font-bold">{backupPreview.total_customers}</div>
               </div>
@@ -2425,17 +2310,17 @@ export default function SheetsPage() {
                 <div className="text-amber-300">Khách lệch chi tiêu</div>
                 <div className="mt-1 text-lg font-bold text-amber-200">{backupPreview.mismatch_count}</div>
               </div>
-              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+              <div className="rounded-lg border border-[var(--border)] bg-slate-900/70 p-3">
                 <div className="text-slate-400">Bỏ qua (không đổi)</div>
                 <div className="mt-1 text-lg font-bold">{backupPreview.skipped_unchanged}</div>
               </div>
-              <div className="rounded-lg border border-[#282828] bg-slate-900/70 p-3">
+              <div className="rounded-lg border border-[var(--border)] bg-slate-900/70 p-3">
                 <div className="text-slate-400">Chưa có Sheet Nội bộ</div>
                 <div className="mt-1 text-lg font-bold">{backupPreview.skipped_no_internal}</div>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setBackupPreview(null)} className="rounded-lg border border-[#333333] px-3.5 py-2 text-xs font-semibold">
+              <button type="button" onClick={() => setBackupPreview(null)} className="rounded-lg border border-[var(--border)] px-3.5 py-2 text-xs font-semibold">
                 Đóng
               </button>
               {backupPreview.dry_run && (
@@ -2463,14 +2348,14 @@ export default function SheetsPage() {
                       setActionLoading(null);
                     }
                   }}
-                  className="rounded-lg bg-[#2563eb] hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
+                  className="rounded-lg bg-indigo-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
                 >
                   {actionLoading === "backup-commit" ? "Đang ghi…" : "Ghi Backup thật"}
                 </button>
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

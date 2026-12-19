@@ -281,12 +281,12 @@ export default function CustomersTotal() {
   ) {
     let valueColor = "text-white";
     let borderAccent = "border-slate-800/80 hover:border-indigo-500/40";
-    let bgAccent = "bg-[#111827]/95";
+    let bgAccent = "bg-[var(--surface)]/95";
 
     if (theme === "emerald") {
       valueColor = "text-emerald-400";
       borderAccent = "border-emerald-500/40 bg-emerald-950/20 shadow-emerald-950/20";
-      bgAccent = "bg-[#0b1b16]/90";
+      bgAccent = "bg-[var(--surface)]/90";
     } else if (theme === "indigo") {
       valueColor = "text-indigo-300";
     } else if (theme === "sky") {
@@ -313,7 +313,7 @@ export default function CustomersTotal() {
             {label}
           </h3>
           {theme === "emerald" && (
-            <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-mono font-medium text-emerald-300 border border-emerald-500/30">
+            <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-mono font-medium text-emerald-300 border border-emerald-500/30">
               % Phí: {effectiveFeePct}%
             </span>
           )}
@@ -323,7 +323,7 @@ export default function CustomersTotal() {
         </p>
         <div className="mt-2 min-h-[20px]">
           {coverage && (
-            <span className="inline-flex items-center rounded-full bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+            <span className="inline-flex items-center rounded-full bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-300">
               {coverage}
             </span>
           )}
@@ -361,7 +361,7 @@ export default function CustomersTotal() {
           <button
             type="button"
             onClick={() => setShowWritebackModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-950/50 hover:from-indigo-500 hover:to-violet-500 transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white  hover:bg-indigo-700 transition-all cursor-pointer"
           >
             <span></span> Kẻ & Ghi Báo Cáo VIA Lên Sheet
           </button>
@@ -375,7 +375,7 @@ export default function CustomersTotal() {
       </div>
 
       {/* Filter Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-[#0f172a]/95 p-4 shadow-lg backdrop-blur-md">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-[var(--surface)]/95 p-4 shadow-lg backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs text-slate-300">
             <span className="text-slate-400 font-medium">Chế độ:</span>
@@ -383,7 +383,7 @@ export default function CustomersTotal() {
               aria-label="Chế độ dữ liệu tổng"
               value={basis}
               onChange={(e) => setBasis(e.target.value as "current" | "closed")}
-              className="rounded-xl border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+              className="rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
             >
               <option value="current">Dữ liệu mới nhất</option>
               <option value="closed">Bản chốt</option>
@@ -399,7 +399,7 @@ export default function CustomersTotal() {
               max="9999"
               value={year}
               onChange={(e) => setYear(e.target.value)}
-              className="w-20 rounded-xl border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+              className="w-20 rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
             />
           </label>
 
@@ -409,7 +409,7 @@ export default function CustomersTotal() {
               aria-label="Phạm vi tổng"
               value={mode}
               onChange={(e) => setMode(e.target.value as "month" | "year" | "day")}
-              className="rounded-xl border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+              className="rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
             >
               <option value="month">Một tháng</option>
               <option value="day">Theo ngày (Kiểm tra lãi ngày)</option>
@@ -424,7 +424,7 @@ export default function CustomersTotal() {
                 aria-label="Tháng báo cáo"
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                className="rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
               >
                 {Array.from({ length: 12 }, (_, i) => (
                   <option key={i} value={String(i + 1).padStart(2, "0")}>
@@ -449,7 +449,7 @@ export default function CustomersTotal() {
                     setMonth(p[1]);
                   }
                 }}
-                className="rounded-xl border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                className="rounded-xl border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
               />
               <button
                 type="button"
@@ -462,7 +462,7 @@ export default function CustomersTotal() {
               <button
                 type="button"
                 onClick={jumpToToday}
-                className="rounded-lg border border-indigo-500/40 bg-[#eef4ff] px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-[#eef4ff]"
+                className="rounded-lg border border-indigo-500/40 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-300 hover:bg-indigo-50"
               >
                 Hôm nay
               </button>
@@ -558,7 +558,7 @@ export default function CustomersTotal() {
           </div>
 
           {/* DAILY PROFIT INSPECTOR PANEL */}
-          <div className="mt-8 rounded-2xl border border-slate-800/80 bg-[#111827]/90 p-6 shadow-2xl backdrop-blur-md">
+          <div className="mt-8 rounded-2xl border border-slate-800/80 bg-[var(--surface)]/90 p-6 shadow-2xl backdrop-blur-md">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 font-bold text-base">
@@ -608,14 +608,14 @@ export default function CustomersTotal() {
                 <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-4 shadow-lg shadow-emerald-950/20">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-emerald-400 font-medium"> Phí dịch vụ ngày chọn</span>
-                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300 font-mono">
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-300 font-mono">
                       {data.daily_summary.selected_date}
                     </span>
                   </div>
                   <p className="mt-2 text-2xl font-bold font-mono text-emerald-300 tabular-nums">
                     {data.daily_summary.profit_selected_date == null ? "Chưa có dữ liệu" : money(data.daily_summary.profit_selected_date)}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-400 font-mono">
+                  <p className="mt-1 text-xs text-slate-400 font-mono">
                     Chi tiêu: {formatVnd(data.daily_summary.spend_selected_date)} đ
                   </p>
                 </div>
@@ -626,7 +626,7 @@ export default function CustomersTotal() {
                   <p className="mt-2 text-2xl font-bold font-mono text-sky-300 tabular-nums">
                     {money(data.daily_summary.avg_daily_profit)}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="mt-1 text-xs text-slate-400">
                     Tính trên {data.daily_summary.days_with_data} ngày có hoạt động chi tiêu
                   </p>
                 </div>
@@ -636,7 +636,7 @@ export default function CustomersTotal() {
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-amber-400 font-medium"> Ngày có phí cao nhất</span>
                     {data.daily_summary.peak_profit_date && (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 font-mono">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs text-amber-300 font-mono">
                         {data.daily_summary.peak_profit_date.date}
                       </span>
                     )}
@@ -646,7 +646,7 @@ export default function CustomersTotal() {
                       ? `+${formatVnd(data.daily_summary.peak_profit_date.fee)} đ`
                       : "—"}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-400 font-mono">
+                  <p className="mt-1 text-xs text-slate-400 font-mono">
                     {data.daily_summary.peak_profit_date
                       ? `Chi tiêu: ${formatVnd(data.daily_summary.peak_profit_date.spend_vnd)} đ`
                       : "Chưa có dữ liệu"}
@@ -659,7 +659,7 @@ export default function CustomersTotal() {
                   <p className="mt-2 text-2xl font-bold font-mono text-indigo-300 tabular-nums">
                     {data.daily_summary.effective_fee_rate_pct == null ? "—" : `${data.daily_summary.effective_fee_rate_pct}%`}
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-400 font-mono">
+                  <p className="mt-1 text-xs text-slate-400 font-mono">
                     Tổng phí có dữ liệu ngày: {money(data.daily_summary.total_month_fee)}
                   </p>
                 </div>
@@ -670,7 +670,7 @@ export default function CustomersTotal() {
             {dailyInspectorTab === "daily_table" && (
               <div className="mt-5 overflow-x-auto rounded-xl border border-slate-800">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+                  <thead className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-xs border-b border-slate-800">
                     <tr>
                       <th className="px-3 py-2.5 font-semibold">Ngày</th>
                       <th className="px-3 py-2.5 font-semibold text-right">Chi tiêu QC (VND)</th>
@@ -695,14 +695,14 @@ export default function CustomersTotal() {
                           onClick={() => setSelectedDate(dayItem.date)}
                           className={`cursor-pointer transition-colors ${
                             isSelected
-                              ? "bg-[#eef4ff] border-l-4 border-l-indigo-500 font-semibold"
+                              ? "bg-indigo-50 border-l-4 border-l-indigo-500 font-semibold"
                               : "hover:bg-slate-800/40"
                           }`}
                         >
                           <td className="px-3 py-2 text-slate-200">
                             <span className="font-mono">{dayItem.date}</span>
                             {isSelected && (
-                              <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.2 text-[10px] text-indigo-300 font-sans">
+                              <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.2 text-xs text-indigo-300 font-sans">
                                 Đang chọn
                               </span>
                             )}
@@ -717,7 +717,7 @@ export default function CustomersTotal() {
                               </span>
                               <div className="h-2 flex-1 rounded-full bg-slate-800 overflow-hidden">
                                 <div
-                                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400"
+                                  className="h-full rounded-full bg-emerald-500"
                                   style={{ width: `${barWidth}%` }}
                                 />
                               </div>
@@ -734,7 +734,7 @@ export default function CustomersTotal() {
                           </td>
                           <td className="px-3 py-2 font-sans">
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              className={`rounded px-1.5 py-0.5 text-xs font-medium ${
                                 dayItem.source_type === "DAILY_ROW"
                                   ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
                                   : dayItem.source_type === "NO_DATA"
@@ -753,7 +753,7 @@ export default function CustomersTotal() {
                                 setSelectedDate(dayItem.date);
                                 setDailyInspectorTab("client_rank");
                               }}
-                              className="rounded px-2 py-1 text-[11px] text-indigo-400 hover:bg-[#eef4ff] hover:text-indigo-300 transition-colors"
+                              className="rounded px-2 py-1 text-xs text-indigo-400 hover:bg-indigo-50 hover:text-indigo-300 transition-colors"
                             >
                               Xem khách →
                             </button>
@@ -781,7 +781,7 @@ export default function CustomersTotal() {
 
                 <div className="overflow-x-auto rounded-xl border border-slate-800">
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+                    <thead className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-xs border-b border-slate-800">
                       <tr>
                         <th className="px-3 py-2.5 font-semibold">Khách hàng</th>
                         <th className="px-3 py-2.5 font-semibold text-right">Chi tiêu QC (VND)</th>
@@ -822,7 +822,7 @@ export default function CustomersTotal() {
                               {Number(clientItem.usdt_net || 0) !== 0 ? clientItem.usdt_net : "—"}
                             </td>
                             <td className="px-3 py-2 font-sans">
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-300">
                                 {clientItem.source_type === "NO_DATA" ? "Chưa có dữ liệu" : "Dữ liệu Sheet"}
                               </span>
                             </td>
@@ -882,7 +882,7 @@ export default function CustomersTotal() {
             <h3 className="font-semibold text-sm text-white mb-3">Nguồn theo tháng — {year}</h3>
             <div className="overflow-x-auto rounded-xl border border-slate-800">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-900 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+                <thead className="bg-slate-900 text-slate-400 uppercase tracking-wider text-xs border-b border-slate-800">
                   <tr>
                     <th className="px-3 py-2.5 font-semibold">Tháng</th>
                     <th className="px-3 py-2.5 font-semibold">Nguồn</th>
@@ -910,7 +910,7 @@ export default function CustomersTotal() {
                       <td className="px-3 py-2 text-center">
                         {item.active_source_id ? (
                           <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                            className={`rounded px-2 py-0.5 text-xs font-medium ${
                               item.sync_enabled
                                 ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
                                 : "bg-slate-800 text-slate-400"
