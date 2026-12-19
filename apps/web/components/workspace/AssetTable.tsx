@@ -22,7 +22,7 @@ export type AssetRow = {
 type Column = { id: string; label: string; numeric?: boolean; currency?: boolean; billing?: boolean };
 type TableTotals = { count: number; live: number; die: number; spendByCurrency?: Record<string, number> };
 const countFormat = new Intl.NumberFormat("vi-VN");
-const avatarTones = ["orange", "blue", "purple", "emerald", "rose", "sky"];
+const avatarTones = ["orange", "blue", "indigo", "emerald", "rose", "sky"];
 
 type SavedColPrefs = { order: string[]; hidden: string[] };
 
@@ -153,14 +153,13 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
       {(columnOrderStorageKey || accountTable) && orderedAllowedColumns.length > 0 && <div className="ws-table-tools">
         <details className="ws-column-menu">
           <summary className="ws-button"><MonoIcon name="filter" /> Cột hiển thị ({visibleColumns.length}/{orderedAllowedColumns.length}) <MonoIcon name="chevron-down" /></summary>
-          <div style={{ minWidth: 260, maxHeight: 320, overflowY: "auto" }}>
+          <div className="max-h-80 min-w-[260px] overflow-y-auto">
             {columnOrderStorageKey && (
-              <div className="mb-1.5 flex items-center justify-between border-b border-slate-200 pb-1.5 text-[11px]">
+              <div className="mb-1.5 flex items-center justify-between border-b border-slate-200 pb-1.5 text-xs">
                 <span className="text-slate-500">Kéo tiêu đề cột hoặc bấm ◀ ▶</span>
                 <button
                   type="button"
                   className="ws-button"
-                  style={{ padding: "1px 6px", fontSize: 11 }}
                   onClick={() => savePrefs({ order: defaultOrder, hidden: [] })}
                 >
                   Đặt lại mặc định
@@ -187,8 +186,8 @@ export function AssetTable({ audience, rows, columns, settings, totals, selected
                   </label>
                   {columnOrderStorageKey && (
                     <span className="inline-flex gap-0.5">
-                      <button type="button" className="ws-icon" style={{ width: 20, height: 20 }} title="Sang trái" onClick={() => moveColumn(column.id, -1)}>◀</button>
-                      <button type="button" className="ws-icon" style={{ width: 20, height: 20 }} title="Sang phải" onClick={() => moveColumn(column.id, 1)}>▶</button>
+                      <button type="button" className="ws-icon h-5 w-5" title="Sang trái" onClick={() => moveColumn(column.id, -1)}>◀</button>
+                      <button type="button" className="ws-icon h-5 w-5" title="Sang phải" onClick={() => moveColumn(column.id, 1)}>▶</button>
                     </span>
                   )}
                 </div>

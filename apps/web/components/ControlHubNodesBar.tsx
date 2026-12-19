@@ -1,5 +1,6 @@
 "use client";
 
+import { Modal } from "./ui/index";
 import React, { useEffect, useState } from "react";
 import {
   BrowserNodeItem,
@@ -80,7 +81,7 @@ export default function ControlHubNodesBar({
 
   return (
     <>
-      <div className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#2A2A32] bg-[#16161A] px-4 py-2 text-xs shadow-md">
+      <div className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-xs shadow-md">
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <span className="relative flex h-2.5 w-2.5">
@@ -96,24 +97,24 @@ export default function ControlHubNodesBar({
               />
             </span>
             <span className="font-semibold text-white">Cloud Control Hub</span>
-            <span className="rounded-full bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-mono text-emerald-400">
+            <span className="rounded-full bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 text-xs font-mono text-emerald-400">
               {onlineNodes.length}/{nodes.length} Node Online
             </span>
             {loading && (
-              <span className="text-[10px] text-slate-500 animate-spin">⟳</span>
+              <span className="text-xs text-slate-500 animate-spin">⟳</span>
             )}
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
             {nodes.length === 0 ? (
-              <span className="text-[11px] text-slate-500 italic">
+              <span className="text-xs text-slate-500 italic">
                 Chưa có Chrome / Antidetect node kết nối. Cài đặt Extension để đồng bộ.
               </span>
             ) : (
               nodes.slice(0, 5).map((node) => (
                 <div
                   key={node.node_uid}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#2A2A32] bg-[#1E1E24] px-2.5 py-1 text-[11px] text-[#D1D5DB]"
+                  className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 text-xs text-[var(--text-2)]"
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
@@ -121,13 +122,13 @@ export default function ControlHubNodesBar({
                     }`}
                   />
                   <span className="font-medium text-white">{node.node_name}</span>
-                  <span className="text-[10px] font-mono text-[#9CA3AF]">[{node.browser_type}]</span>
+                  <span className="text-xs font-mono text-[var(--text-muted)]">[{node.browser_type}]</span>
                   {node.fb_uid && (
-                    <span className="text-[10px] font-mono text-cyan-400">UID: {node.fb_uid}</span>
+                    <span className="text-xs font-mono text-cyan-400">UID: {node.fb_uid}</span>
                   )}
                   <div className="flex items-center gap-1 ml-1">
                     <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                      className={`px-1 py-0.2 rounded text-xs font-bold ${
                         node.has_cookie
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "bg-slate-800 text-slate-500"
@@ -136,7 +137,7 @@ export default function ControlHubNodesBar({
                       Cookie
                     </span>
                     <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                      className={`px-1 py-0.2 rounded text-xs font-bold ${
                         node.has_eaag
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "bg-slate-800 text-slate-500"
@@ -145,7 +146,7 @@ export default function ControlHubNodesBar({
                       EAAG
                     </span>
                     <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                      className={`px-1 py-0.2 rounded text-xs font-bold ${
                         node.has_eaab
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "bg-slate-800 text-slate-500"
@@ -154,7 +155,7 @@ export default function ControlHubNodesBar({
                       EAAB
                     </span>
                     <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                      className={`px-1 py-0.2 rounded text-xs font-bold ${
                         node.has_fb_dtsg
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "bg-slate-800 text-slate-500"
@@ -176,7 +177,7 @@ export default function ControlHubNodesBar({
               void fetchNodes();
               setShowDispatchModal(true);
             }}
-            className="rounded-lg border border-[#3A3A42] bg-[#222228] px-3 py-1.5 text-xs font-semibold text-white hover:border-emerald-500 hover:bg-emerald-950/20 transition flex items-center gap-1.5 shadow-sm"
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs font-semibold text-white hover:border-emerald-500 hover:bg-emerald-950/20 transition flex items-center gap-1.5 shadow-sm"
           >
             <MonoIcon name="settings" className="h-4 w-4" />
             <span>Điều Khiển Từ Xa</span>
@@ -186,20 +187,8 @@ export default function ControlHubNodesBar({
 
       {/* DISPATCH REMOTE COMMAND MODAL */}
       {showDispatchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#111827] p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <MonoIcon name="settings" className="h-4 w-4" /> Phát lệnh điều khiển từ xa
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowDispatchModal(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <MonoIcon name="close" className="h-4 w-4" />
-              </button>
-            </div>
+        <Modal title="Phát lệnh điều khiển từ xa" size="md" onClose={() => setShowDispatchModal(false)}>
+          <div className="space-y-4 p-4">
 
             {feedback && (
               <div
@@ -266,14 +255,14 @@ export default function ControlHubNodesBar({
                 <button
                   type="submit"
                   disabled={dispatching}
-                  className="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 transition"
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white  hover:brightness-95 disabled:opacity-50 transition"
                 >
                   {dispatching ? "Đang phát lệnh..." : "Phát Lệnh Ngay"}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );

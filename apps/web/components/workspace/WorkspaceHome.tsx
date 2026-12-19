@@ -38,11 +38,11 @@ export function WorkspaceHome({ audience, user, accountSummary, bmCount, busy, h
 
   const stats = [
     { label: "Tài khoản quảng cáo", value: accountSummary ? `${number.format(accountSummary.total_accounts_count)} TKQC` : "—",
-      icon: "account", gradient: "from-emerald-600 to-teal-500", view: "accounts" },
-    { label: "Tổng đã tiêu", value: money("total_spend"), icon: "analytics", gradient: "from-orange-500 to-amber-500", view: "accounts" },
-    { label: "Số dư hiện có", value: money("balance"), icon: "account", gradient: "from-violet-600 to-purple-500", view: "accounts" },
+      icon: "account", tone: "bg-emerald-600", view: "accounts" },
+    { label: "Tổng đã tiêu", value: money("total_spend"), icon: "analytics", tone: "bg-amber-700", view: "accounts" },
+    { label: "Số dư hiện có", value: money("balance"), icon: "account", tone: "bg-sky-700", view: "accounts" },
     { label: "Business Manager & Hỗ trợ", value: bmCount === undefined ? "—" : `${number.format(bmCount)} BM theo VIA`,
-      icon: "business", gradient: "from-[#0754C3] to-[#1597EF]", view: "bm" },
+      icon: "business", tone: "bg-indigo-600", view: "bm" },
   ] as const;
 
   return (
@@ -60,7 +60,7 @@ export function WorkspaceHome({ audience, user, accountSummary, bmCount, busy, h
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {stats.map((stat) => (
-          <button key={stat.label} type="button" className={`ws-home-stat bg-gradient-to-r ${stat.gradient}`} onClick={() => onNavigate(stat.view)}>
+          <button key={stat.label} type="button" className={`ws-home-stat ${stat.tone}`} onClick={() => onNavigate(stat.view)}>
             <span className="ws-stat-icon"><MonoIcon name={stat.icon} /></span>
             <span className="ws-stat-copy"><span>{stat.label}</span><strong className="ws-numeric">
               {typeof stat.value === "string" ? stat.value : stat.value.map((amount, index) => <span key={index}>{amount}</span>)}
@@ -71,7 +71,7 @@ export function WorkspaceHome({ audience, user, accountSummary, bmCount, busy, h
         ))}
       </div>
 
-      <section className="ws-home-telegram rounded-2xl bg-gradient-to-r from-[#0754C3] via-[#0E7AD1] to-[#1597EF] p-5 text-white">
+      <section className="ws-home-telegram rounded-lg bg-indigo-600 p-5 text-white">
         <div className="ws-telegram-copy">
           <span className="ws-telegram-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="m3 11 18-7-6 17-4-7-8-3Zm8 3L21 4" /></svg></span>
           <div><h2>Kết nối Telegram Bot để xem báo cáo ngày và yêu cầu hỗ trợ nhanh</h2>

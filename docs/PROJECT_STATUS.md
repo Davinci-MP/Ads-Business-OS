@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — UI PR3: Kho nguyên liệu + ADS Check (D-123)
+
+- `/materials` (6 tab + modal): `PageHeader`, tab gạch chân (`.tabs/.tab`), KPI tab 1 bằng `KpiCard`, `Badge`/`PartyBadge` theo token (khách lẻ hết tím), `FormModal`/`ImportModal`/`StaffAccessModal` chạy trên `Modal` chuẩn, bảng dùng base style (hàng ≥36px), cột tiền `num` (căn phải + tabular-nums). Dropdown trạng thái đổi inline style → class `.select-tone` (token): xanh = LIVE/Đã thanh toán, đỏ = DIE/Chưa thanh toán, vàng = chờ. Phân quyền không đổi (Admin-only: nút Phân quyền nhân viên + tab 6. Nhật ký; `materials-access.test.mjs` pass). Nút nghiệp vụ giữ `<button className="btn">` để test quyền hiện có còn khớp.
+- `/adscheck` + `components/workspace/*`: `workspace.css` vào `@layer components`, biến `--ws-*` đọc token, bỏ 3 gradient (thanh trên, banner Telegram, avatar), tab pill → 6px, chữ ≥12px, tông tím/hồng → xanh/trung tính; `WorkspaceHome`/`WorkspaceShell` bỏ `bg-gradient-*`; `SettingsModal` → `Modal` chuẩn; `AssetTable` hết `style={{}}`. Nút tải extension SMIT CRM Bridge và luồng sync/filter/BM scan không đổi.
+- `ViaSheetWritebackModal`, `AutoSetCampModal`, `ControlHubNodesBar` (dùng ở /sheets, /vias, /vias/maxcare, /customers-total): modal tự dựng → `Modal` chuẩn, bỏ gradient/hex/chữ <12px.
+- `legacy-remap.css`: xoá thêm selector không còn dùng; `header-breadcrumb` 12px. Dark mode không thiết kế lại.
+- Kiểm: `node --test` 128 pass (thêm `ui-pr3.test.mjs`); `npm run build` đạt; Playwright 1440×900 (/materials tab 1–4, /adscheck): không tràn ngang, 0 lỗi console/page, 0 gradient, dropdown xanh/đỏ giữ nguyên trực quan. Ảnh: `docs/ui-pr3/`.
+- Còn lại: shell (thanh trên: toggle VND/USD, phím tắt `F`) còn chữ 9–11px; `/adscheck/page.tsx` còn nhiều class `slate-*`/`rounded-xl` (chạy được nhờ remap); tab 5/6 `/materials` chỉ rà bằng test, chưa chụp; `/inbox`, `/telegram`, `/analytics` (PR4).
+
 ## Cập nhật 2026-12-19 — UI PR2: Tổng quan / Khách hàng / Google Sheets (D-123)
 
 - Sửa lỗi PR1: `legacy-remap.css` chỉ ép 6px cho nút `rounded-full` nền đặc (CTA); chip lọc/tab pill giữ nguyên.

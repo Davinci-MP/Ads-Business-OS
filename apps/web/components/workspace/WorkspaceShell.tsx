@@ -93,23 +93,23 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
 
   return (
     <div className={`${workspaceFont.className} ws-root`} data-workspace-theme={theme} data-audience={audience}>
-      <header className="ws-top h-12 bg-gradient-to-r from-[#0754C3] via-[#0E7AD1] to-[#1597EF] text-white shadow-sm">
+      <header className="ws-top h-12 bg-indigo-600 text-white">
         <nav className="ws-top-tabs" aria-label="Khu vực Workspace">
           {tabs.map((area) => (
             <button key={area} type="button" aria-current={activeTab === area ? "page" : undefined}
-              className={activeTab === area ? "bg-white text-[#0754C3] font-bold rounded-full shadow-sm" : "rounded-full"}
+              className={activeTab === area ? "bg-white text-indigo-600 font-bold rounded-md shadow-sm" : "rounded-md"}
               onClick={() => navigate(topViews[area])}>{area}</button>
           ))}
         </nav>
         <div className="ws-top-actions">
           {effectiveExtensionMode && (
-            <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold">
+            <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold">
               Extension · {staff.name}
             </span>
           )}
           {!effectiveExtensionMode && onReview && <button type="button" className="ws-back" onClick={onReview}>{officialReview ? "Thoát Review" : "Meta App Review"}</button>}
           {!effectiveExtensionMode && audience === "staff" && <Link href="/dashboard" className="ws-back">← Về CRM</Link>}
-          <button type="button" className="ws-profile rounded-full" title={`${profile.name} · ${profile.detail}`}
+          <button type="button" className="ws-profile rounded-md" title={`${profile.name} · ${profile.detail}`}
             aria-label={`Hồ sơ VIA: ${profile.name}, ${profile.detail}`} onClick={() => navigate(officialReview ? "home" : "vias")}>
             <span className="ws-profile-avatar">{initials(profile.name)}</span>
             <span className="ws-profile-label"><strong>{profile.name}</strong><small>{profile.detail}</small></span>
@@ -159,7 +159,7 @@ export function WorkspaceShell({ audience, view, onNavigate, onSettings, drawer,
               <div className="ws-side-group">TÀI KHOẢN</div>
               <Link href="/reports" className="ws-side-link" title="Số dư & Báo cáo"><MonoIcon name="analytics" data-tone="emerald" /><span className="ws-sidebar-label">Số dư &amp; Báo cáo</span></Link>
               <Link href="/balances" className="ws-side-link" title="Lịch sử nạp tiền"><MonoIcon name="account" data-tone="amber" /><span className="ws-sidebar-label">Lịch sử nạp tiền</span></Link>
-              <button type="button" className="ws-side-link" title="Quản lý phiên & 2FA" onClick={() => navigate("vias")}><MonoIcon name="key" data-tone="violet" /><span className="ws-sidebar-label">Quản lý phiên &amp; 2FA</span></button>
+              <button type="button" className="ws-side-link" title="Quản lý phiên & 2FA" onClick={() => navigate("vias")}><MonoIcon name="key" data-tone="indigo" /><span className="ws-sidebar-label">Quản lý phiên &amp; 2FA</span></button>
             </div>}
             {!officialReview && <div>
               <div className="ws-side-group">KHÁC</div>

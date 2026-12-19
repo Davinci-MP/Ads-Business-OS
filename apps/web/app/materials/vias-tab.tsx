@@ -94,30 +94,30 @@ export default function ViasTab() {
         <button type="button" className="btn primary" onClick={() => setShowImport(true)}>+ Import VIA</button>
       </div>
     </div>
-    {selected.size > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2">
+    {selected.size > 0 && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--accent-soft)] px-3 py-2">
       <b>Đã chọn {selected.size} VIA</b>
       <button type="button" className="btn" disabled={checking} onClick={() => void checkLive()}>{checking ? "Đang check…" : `Check Live (${selected.size})`}</button>
       <button type="button" className="btn primary" onClick={() => setShowSell(true)}>Xuất hàng ({selected.size})</button>
       <button type="button" className="btn" onClick={() => void exportTxt()}>Xuất file .txt ({selected.size})</button>
       <button type="button" className="btn" onClick={() => setSelected(new Set())}>Bỏ chọn</button>
     </div>}
-    <p className="text-slate-500">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.`}</p>
+    <p className="text-[var(--text-muted)]">MK, 2FA, Hotmail Pass, Cookie và Token được mã hóa trong DB và mặc định ẩn.{` Bấm “Hiện” sẽ ghi nhật ký truy cập; dữ liệu tự ẩn sau ${REVEAL_SECONDS}s.`}</p>
     <Notice {...msg} />
-    {revealed && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+    {revealed && <div className="rounded-lg border border-[var(--warning)] bg-[var(--warning-soft)] p-3">
       <div className="mb-2 flex items-center justify-between"><b>Thông tin nhạy cảm VIA #{revealed.id}</b><button type="button" className="btn" onClick={hide}>Ẩn</button></div>
       {SECRET_LABELS.map(([key, label]) => <div key={key} className="flex items-center gap-2 py-0.5">
-        <span className="w-24 text-slate-600">{label}</span><code className="min-w-0 flex-1 truncate">{revealed[key] ?? "—"}</code>{revealed[key] && <CopyButton value={String(revealed[key])} />}</div>)}
+        <span className="w-24 text-[var(--text-2)]">{label}</span><code className="min-w-0 flex-1 truncate">{revealed[key] ?? "—"}</code>{revealed[key] && <CopyButton value={String(revealed[key])} />}</div>)}
     </div>}
-    <div className="overflow-x-auto"><table className={tableCls}><thead><tr className="bg-slate-50"><th className={`${thCls} w-8`}><input type="checkbox" aria-label="Chọn tất cả VIA trong trang" checked={allOnPage} onChange={togglePage} /></th><th className={thCls}>UID</th><th className={thCls}>Trạng thái</th><th className={thCls}>Khách</th><th className={thCls}>Email</th><th className={thCls}>Bí mật</th><th className={thCls} /></tr></thead>
-      <tbody>{pager.rows.map((v) => <tr key={v.id} className={`border-t border-slate-100 hover:bg-slate-50 ${selected.has(v.id) ? "bg-blue-50" : ""}`}>
+    <div className="overflow-x-auto"><table className={tableCls}><thead><tr><th className={`${thCls} w-8`}><input type="checkbox" aria-label="Chọn tất cả VIA trong trang" checked={allOnPage} onChange={togglePage} /></th><th className={thCls}>UID</th><th className={thCls}>Trạng thái</th><th className={thCls}>Khách</th><th className={thCls}>Email</th><th className={thCls}>Bí mật</th><th className={thCls} /></tr></thead>
+      <tbody>{pager.rows.map((v) => <tr key={v.id} className={`border-t border-[var(--border)] hover:bg-[var(--surface-2)] ${selected.has(v.id) ? "bg-[var(--accent-soft)]" : ""}`}>
         <td className={tdCls}><input type="checkbox" aria-label={`Chọn VIA ${v.fb_uid}`} checked={selected.has(v.id)} onChange={() => toggleOne(v.id)} /></td>
         <td className={`${tdCls} font-mono`}>{v.fb_uid} <CopyButton value={v.fb_uid} /></td>
         <td className={tdCls}><Badge as="button" tone={v.status} title="Bấm để đổi LIVE/DIE" onClick={() => void toggle(v)}>{v.status}</Badge></td>
-        <td className={tdCls}>{v.buyer_label ?? <span className="text-slate-400">—</span>}</td>
-        <td className={tdCls}>{v.email ?? <span className="text-slate-400">—</span>}</td>
-        <td className={tdCls}>{[["MK", v.has_fb_password], ["2FA", v.has_two_fa], ["Mail", v.has_email_password], ["Cookie", v.has_cookie], ["Token", v.has_token]].filter(([, on]) => on).map(([l]) => <span key={String(l)} className="mr-1 rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-600">{l} ••••</span>)}</td>
+        <td className={tdCls}>{v.buyer_label ?? <span className="text-[var(--text-muted)]">—</span>}</td>
+        <td className={tdCls}>{v.email ?? <span className="text-[var(--text-muted)]">—</span>}</td>
+        <td className={tdCls}>{[["MK", v.has_fb_password], ["2FA", v.has_two_fa], ["Mail", v.has_email_password], ["Cookie", v.has_cookie], ["Token", v.has_token]].filter(([, on]) => on).map(([l]) => <span key={String(l)} className="mr-1 rounded bg-slate-100 px-1 py-0.5 text-xs text-[var(--text-2)]">{l} ••••</span>)}</td>
         <td className={`${tdCls} text-right`}><button type="button" className="btn" onClick={() => void reveal(v)}>Hiện</button></td></tr>)}
-        {rows.length === 0 && <tr><td colSpan={7} className="py-3 text-center text-slate-500">Chưa có VIA.</td></tr>}</tbody></table></div>
+        {rows.length === 0 && <tr><td colSpan={7} className="py-3 text-center text-[var(--text-muted)]">Chưa có VIA.</td></tr>}</tbody></table></div>
     <Pager pager={pager} />
     {showImport && <ImportViasModal onClose={() => setShowImport(false)} onDone={() => void load()} />}
     {showSell && <SellModal ids={[...selected]} onClose={() => setShowSell(false)} onDone={(text) => { setShowSell(false); setSelected(new Set()); setMsg({ text, error: false }); void load(); }} />}
@@ -143,14 +143,14 @@ function ImportViasModal({ onClose, onDone }: { onClose: () => void; onDone: () 
     } catch (e) { setMsg({ text: errText(e), error: true }); } finally { setBusy(false); }
   };
   return <FormModal title="Import VIA (dán dàn, phân tách bằng |)" onClose={onClose}>
-    <p className="text-slate-500">Mỗi dòng 1 VIA: <code>UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN</code> (số cột linh hoạt, tối thiểu <code>UID|MK</code>). MK, 2FA, PASS_MAIL, cookie, token được mã hóa khi lưu; cột email chỉ nhận chuỗi có @. Trùng UID thì cập nhật, không tạo trùng. Muốn kèm TKQC: thêm ID cuối dòng <code>...|ID_TKQC</code> (nhiều ID: <code>ID1,ID2</code>) hoặc dùng ô bên dưới; TKQC tự được ghi sang Tab 4 kèm VIA.</p>
+    <p className="text-[var(--text-muted)]">Mỗi dòng 1 VIA: <code>UID|MK|2FA|HOTMAIL|PASS_MAIL|MAIL_BACKUP|COOKIE|TOKEN</code> (số cột linh hoạt, tối thiểu <code>UID|MK</code>). MK, 2FA, PASS_MAIL, cookie, token được mã hóa khi lưu; cột email chỉ nhận chuỗi có @. Trùng UID thì cập nhật, không tạo trùng. Muốn kèm TKQC: thêm ID cuối dòng <code>...|ID_TKQC</code> (nhiều ID: <code>ID1,ID2</code>) hoặc dùng ô bên dưới; TKQC tự được ghi sang Tab 4 kèm VIA.</p>
     <textarea className={`${inputCls} h-48 font-mono`} spellCheck={false} autoComplete="off" placeholder="61500000001|matkhau|JBSWY3DPEHPK3PXP|a@hotmail.com|passmail|backup@mail.com" value={text} onChange={(e) => setText(e.target.value)} />
     <label className="flex items-center gap-2"><input type="checkbox" checked={showAd} onChange={(e) => setShowAd(e.target.checked)} />TKQC đi kèm (tuỳ chọn)</label>
     {showAd && <label>ID TKQC theo từng dòng VIA (dòng n ứng với dòng n ở trên; nhiều ID cách nhau dấu phẩy)
       <textarea className={`${inputCls} h-24 font-mono`} spellCheck={false} autoComplete="off" aria-label="TKQC đi kèm" placeholder={"2169582450650033\n2169582450650034,2169582450650035"} value={adText} onChange={(e) => setAdText(e.target.value)} /></label>}
     <div className="flex items-center gap-3"><button type="button" className="btn primary" disabled={busy || lines === 0} onClick={() => void run()}>{busy ? "Đang import…" : `Import ${lines} dòng`}</button>
       <Notice {...msg} /></div>
-    {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-rose-700">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}
+    {result && result.errors.length > 0 && <ul className="max-h-32 overflow-auto text-[var(--danger)]">{result.errors.map((er) => <li key={er.line}>Dòng {er.line}: {er.reason}</li>)}</ul>}
   </FormModal>;
 }
 
@@ -184,7 +184,7 @@ function SellModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => voi
     } catch (e) { setMsg({ text: errText(e), error: true }); setBusy(false); }
   };
   if (exported) return <FormModal title="Đã xuất hàng" onClose={() => onDone(exported.summary)}>
-    <p className="font-medium text-emerald-700">{exported.summary}</p>
+    <p className="font-medium text-[var(--success)]">{exported.summary}</p>
     <p>Đã tải về <b>{exported.filename}</b>. Nội dung chứa mật khẩu/2FA/cookie/token — chỉ gửi cho đúng khách.</p>
     <div className="flex gap-2"><CopyButton value={exported.text} label="Copy nội dung" />
       <button type="button" className="btn" onClick={() => saveTextFile(exported.text, exported.filename)}>Tải lại file</button>
@@ -208,7 +208,7 @@ function SellModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => voi
     <Notice {...msg} />
     <div className="flex items-center gap-3">
       <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>{busy ? "Đang xuất…" : "Xác nhận xuất hàng"}</button>
-      <span className="font-medium text-emerald-700">{preview ? `THÀNH TIỀN: ${preview}` : "Nhập đơn giá để xem thành tiền"}</span>
+      <span className="font-medium text-[var(--success)]">{preview ? `THÀNH TIỀN: ${preview}` : "Nhập đơn giá để xem thành tiền"}</span>
     </div>
   </FormModal>;
 }

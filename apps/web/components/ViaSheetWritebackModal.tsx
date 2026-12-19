@@ -1,5 +1,6 @@
 "use client";
 
+import { Modal } from "./ui/index";
 import { useEffect, useState } from "react";
 import { MonoIcon } from "./mono-icon";
 import {
@@ -91,31 +92,11 @@ export default function ViaSheetWritebackModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-800 bg-[#0f172a] p-6 shadow-2xl text-slate-100">
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-800 pb-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-400 font-bold text-sm">
-                
-              </span>
-              <h2 className="text-xl font-bold tracking-tight text-white">
-                Kẻ & Ghi Báo Cáo VIA Lên Google Sheet
-              </h2>
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Tự động gom chi tiêu các TKQC gán cho từng khách hàng, tính phí dịch vụ và điền dòng báo cáo tương ứng trên Google Sheet đã liên kết.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            <MonoIcon name="close" className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal title="Kẻ & Ghi Báo Cáo VIA Lên Google Sheet" size="lg" onClose={onClose}>
+      <div className="flex min-h-0 flex-col p-4">
+        <p className="text-xs text-[var(--text-muted)]">
+          Tự động gom chi tiêu các TKQC gán cho từng khách hàng, tính phí dịch vụ và điền dòng báo cáo tương ứng trên Google Sheet đã liên kết.
+        </p>
 
         {/* Toolbar & Controls */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 p-4">
@@ -126,7 +107,7 @@ export default function ViaSheetWritebackModal({
                 type="date"
                 value={reportDate}
                 onChange={(e) => setReportDate(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-[#1e293b] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                className="rounded-lg border border-slate-700 bg-[var(--surface-2)] px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
               />
             </label>
 
@@ -146,7 +127,7 @@ export default function ViaSheetWritebackModal({
               type="button"
               disabled={previewLoading || commitLoading}
               onClick={handleDryRun}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-[#eef4ff] px-3.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-[#eef4ff] transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-50 px-3.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-50 transition-colors disabled:opacity-50"
             >
               {previewLoading ? " Đang tính toán…" : " Xem Trước Dòng Sẽ Kẻ"}
             </button>
@@ -155,7 +136,7 @@ export default function ViaSheetWritebackModal({
               type="button"
               disabled={commitLoading || previewLoading}
               onClick={handleCommit}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-1.5 text-xs font-semibold text-white shadow-lg shadow-emerald-950/40 hover:from-emerald-500 hover:to-teal-500 transition-all disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white  hover:brightness-95 transition-all disabled:opacity-50"
             >
               {commitLoading ? " Đang ghi lên Sheet…" : " Xác Nhận Kẻ & Ghi Lên Sheet"}
             </button>
@@ -179,11 +160,11 @@ export default function ViaSheetWritebackModal({
         {previewData && (
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-              <span className="text-[11px] text-slate-400">Tổng khách hàng</span>
+              <span className="text-xs text-slate-400">Tổng khách hàng</span>
               <p className="mt-1 text-base font-semibold text-white">{previewData.total_clients} khách</p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-              <span className="text-[11px] text-slate-400">Dòng mới / Cập nhật</span>
+              <span className="text-xs text-slate-400">Dòng mới / Cập nhật</span>
               <p className="mt-1 text-base font-semibold text-indigo-300">
                 <span className="text-emerald-400">+{previewData.summary.rows_inserted} mới</span>
                 {" · "}
@@ -191,13 +172,13 @@ export default function ViaSheetWritebackModal({
               </p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-              <span className="text-[11px] text-slate-400">Tổng chi tiêu QC</span>
+              <span className="text-xs text-slate-400">Tổng chi tiêu QC</span>
               <p className="mt-1 text-base font-semibold text-white font-mono">
                 {formatVnd(previewData.summary.total_spend_vnd)} đ
               </p>
             </div>
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
-              <span className="text-[11px] text-emerald-400 font-medium">Lợi nhuận (Phí)</span>
+              <span className="text-xs text-emerald-400 font-medium">Lợi nhuận (Phí)</span>
               <p className="mt-1 text-base font-bold text-emerald-300 font-mono">
                 +{formatVnd(previewData.summary.total_fee_vnd)} đ
               </p>
@@ -208,7 +189,7 @@ export default function ViaSheetWritebackModal({
         {/* Table Content */}
         <div className="mt-4 flex-1 overflow-auto rounded-xl border border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="sticky top-0 bg-slate-900/95 backdrop-blur-sm text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+            <thead className="sticky top-0 bg-slate-900/95 backdrop-blur-sm text-slate-400 uppercase tracking-wider text-xs border-b border-slate-800">
               <tr>
                 <th className="px-3 py-2.5 font-semibold">Khách hàng</th>
                 <th className="px-3 py-2.5 font-semibold">Tab Sheet</th>
@@ -248,10 +229,10 @@ export default function ViaSheetWritebackModal({
                         {item.customer_name}
                       </td>
                       <td className="px-3 py-2 text-slate-300 font-sans">
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px]">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs">
                           {item.sheet_title}
                         </span>
-                        <span className="ml-1 text-[10px] text-slate-500">#{item.row_index}</span>
+                        <span className="ml-1 text-xs text-slate-500">#{item.row_index}</span>
                       </td>
                       <td className="px-3 py-2 text-slate-400 font-sans max-w-[150px] truncate" title={item.account_names}>
                         {item.ad_accounts.length > 0 ? (
@@ -264,11 +245,11 @@ export default function ViaSheetWritebackModal({
                       </td>
                       <td className="px-3 py-2 font-sans">
                         {isNew ? (
-                          <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 border border-emerald-500/30">
+                          <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400 border border-emerald-500/30">
                             + Dòng mới #{item.row_index}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 border border-amber-500/30">
+                          <span className="inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-300 border border-amber-500/30">
                             Cập nhật #{item.row_index}
                           </span>
                         )}
@@ -288,14 +269,14 @@ export default function ViaSheetWritebackModal({
                       <td className="px-3 py-2 text-right text-indigo-200">
                         {formatVnd(item.total_vnd)} đ
                       </td>
-                      <td className="px-3 py-2 font-sans text-[11px] text-slate-400">
+                      <td className="px-3 py-2 font-sans text-xs text-slate-400">
                         {Number(item.preserved_deposits.budget_deposits_vnd || 0) > 0 && (
                           <span className="text-sky-400 mr-2">
                             Nạp: {formatVnd(item.preserved_deposits.budget_deposits_vnd)} đ
                           </span>
                         )}
                         {Number(item.preserved_deposits.usdt_received || 0) > 0 && (
-                          <span className="text-violet-300">
+                          <span className="text-indigo-300">
                             USDT: {item.preserved_deposits.usdt_received}
                           </span>
                         )}
@@ -326,6 +307,6 @@ export default function ViaSheetWritebackModal({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
