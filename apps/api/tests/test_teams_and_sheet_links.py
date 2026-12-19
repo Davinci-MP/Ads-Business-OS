@@ -686,6 +686,8 @@ def test_balance_and_daily_report_read_direct_from_team_public_sheet_url_without
         }
 
     monkeypatch.setattr("app.services.customer_sheets.read_customer_direct_sheet_tab", _fake_read_direct)
+    monkeypatch.setattr("app.services.customer_sheets.read_customer_public_month_tab", _fake_read_direct)  # D-124
+    monkeypatch.setattr("app.services.customer_sheets.prefetch_direct_sheet_tabs", lambda *a, **kw: {})
 
     try:
         # 1. /balance đọc trực tiếp từ tab gid=999 dù không có SheetReportSource nội bộ

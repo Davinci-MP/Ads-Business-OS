@@ -9,6 +9,7 @@ from typing import Any, Optional
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.connectors.sheets import SheetsAPIError
 from app.models.ad_account import AdAccountAssignment
 from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportClosure, SheetReportCustomerLink, SheetReportSnapshot, SheetReportSource, SheetReportSyncAttempt
@@ -507,7 +508,8 @@ def parse_flexible_sheet_date(raw: Any, default_year: Optional[int] = None) -> O
             return None
 
     # DD/MM/YYYY hoặc D/M/YYYY hoặc DD-MM-YYYY
-    m_dmy = _re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$", text)
+    # Chấp nhận dấu chấm ("18.12.2026") và hậu tố giờ ("18/12/2026 0:00:00") do Sheets xuất ra.
+    m_dmy = _re.match(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:[T\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)?$", text)
     if m_dmy:
         d_val, m_val, y_val = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
         if y_val < 100:
@@ -518,7 +520,7 @@ def parse_flexible_sheet_date(raw: Any, default_year: Optional[int] = None) -> O
             return None
 
     # D/M, DD/MM, D-M, DD-MM (không có năm)
-    m_dm = _re.match(r"^(\d{1,2})[-/](\d{1,2})$", text)
+    m_dm = _re.match(r"^(\d{1,2})[-/.](\d{1,2})$", text)
     if m_dm:
         d_val, m_val = int(m_dm.group(1)), int(m_dm.group(2))
         yr = default_year or _datetime.now(_ZoneInfo("Asia/Ho_Chi_Minh")).year
@@ -1197,7 +1199,51 @@ def _resolve_direct_target_meta(
     return target_meta
 
 
-def prefetch_direct_sheet_tabs(customers: list[Any], *, period: str | None = None) -> dict[str, int]:
+class NoMonthTabError(SheetsAPIError):
+    """Workbook của khách không có tab đúng tháng cần đọc (không đoán sang tab tháng khác)."""
+
+
+def _month_only_title_match(title: str, month: int, year: int | None) -> bool:
+    """Tab chỉ ghi tháng, không kèm tên khách: `T12`, `T12/2026`, `T12-2026`, `Tháng 12`, `Tháng 12/2026`."""
+    import re
+    import unicodedata
+
+    norm = unicodedata.normalize("NFD", str(title or "").strip().casefold())
+    norm = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn").replace("đ", "d")
+    m = re.match(r"^(?:t|thang)\s*0?(\d{1,2})(?:\s*[/\-.]\s*(\d{2}|\d{4}))?$", norm)
+    if not m or int(m.group(1)) != month:
+        return False
+    if m.group(2) and year is not None:
+        found = int(m.group(2))
+        return (found + 2000 if found < 100 else found) == year
+    return True
+
+
+def _resolve_strict_month_meta(
+    customer: Any, gid: int | None, period: str, all_metas: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Tab đúng tháng `period` ("YYYY-MM") trong workbook của khách, hoặc None. KHÔNG rơi về tab theo gid/tên tab/tab đầu tiên."""
+    import re as _re
+
+    m_period = _re.match(r"^(\d{4})-(\d{1,2})$", (period or "").strip())
+    if not m_period or not 1 <= int(m_period.group(2)) <= 12:
+        return None
+    year, month = int(m_period.group(1)), int(m_period.group(2))
+    from app.services.teams import _extract_month_match, _pick_best_tab_for_customer
+
+    visible = [m for m in all_metas if not m.get("hidden")]
+    best = _pick_best_tab_for_customer(visible, customer.name, month)
+    if best is not None:
+        matched = _extract_month_match(str(best.get("title") or ""), customer.name)
+        if matched and matched[0] == 2 and matched[1] == month:
+            return best
+    month_only = [m for m in visible if _month_only_title_match(str(m.get("title") or ""), month, year)]
+    if not month_only:
+        return None
+    return next((m for m in month_only if gid is not None and str(m.get("sheet_id")) == str(gid)), month_only[0])
+
+
+def prefetch_direct_sheet_tabs(customers: list[Any], *, period: str | None = None, strict_month: bool = False) -> dict[str, int]:
     """Nạp trước tab của nhiều khách: gom theo spreadsheet_id, mỗi workbook tốn 1 `spreadsheets.get` metadata
     + ceil(số tab / DETAIL_PREFETCH_CHUNK) `spreadsheets.get` gộp nhiều tab, thay vì 1 request/khách.
 
@@ -1210,7 +1256,7 @@ def prefetch_direct_sheet_tabs(customers: list[Any], *, period: str | None = Non
 
     groups: dict[str, list[tuple[Any, int | None]]] = {}
     for customer in customers:
-        raw_url = (getattr(customer, "public_sheet_url", None) or getattr(customer, "sheet_url", None) or "").strip()
+        raw_url = (getattr(customer, "public_sheet_url", None) or (None if strict_month else getattr(customer, "sheet_url", None)) or "").strip()
         if not raw_url:
             continue
         try:
@@ -1225,7 +1271,8 @@ def prefetch_direct_sheet_tabs(customers: list[Any], *, period: str | None = Non
             all_metas = conn.list_sheets()
             titles = []
             for customer, gid in members:
-                meta = _resolve_direct_target_meta(customer, gid, period, all_metas)
+                meta = (_resolve_strict_month_meta(customer, gid, period or "", all_metas) if strict_month
+                        else _resolve_direct_target_meta(customer, gid, period, all_metas))
                 if meta is not None and not meta.get("hidden") and meta.get("title"):
                     titles.append(str(meta["title"]))
             stats["tabs"] += conn.prefetch_sheet_details(titles)
@@ -1281,6 +1328,42 @@ def read_customer_direct_sheet_tab(
         "tab_title": target_meta.get("title"),
         "read_at": datetime.now(timezone.utc),
         "public_sheet_url": public_url,
+    }
+
+
+def read_customer_public_month_tab(
+    customer: Customer,
+    *,
+    period: str,
+    connector: Any | None = None,
+) -> dict[str, Any]:
+    """Đọc tab đúng tháng `period` từ **Sheet khách xem** (`public_sheet_url`) — nguồn duy nhất cho báo cáo gửi khách.
+
+    Không dùng `sheet_url`/Sheet nội bộ/snapshot; không rơi về tab theo gid hay tab đầu tiên.
+    Lỗi: ValueError (thiếu/sai link), NoMonthTabError (không có tab tháng đó), SheetsAPIError/SheetsAuthError (đọc lỗi).
+    """
+    from app.connectors.sheets import GoogleSheetsConnector, parse_spreadsheet_url
+    from app.services.sheets_report import _build_customer_report
+
+    raw_url = (customer.public_sheet_url or "").strip()
+    if not raw_url:
+        raise ValueError("Khách hàng chưa có link Sheet khách xem (public_sheet_url).")
+    spreadsheet_id = parse_spreadsheet_url(raw_url)
+    gid = _extract_gid_from_url(raw_url)
+    conn = connector or GoogleSheetsConnector(spreadsheet_id=spreadsheet_id, use_mock=False)
+    all_metas = conn.list_sheets()
+    target_meta = _resolve_strict_month_meta(customer, gid, period, all_metas)
+    if target_meta is None:
+        raise NoMonthTabError(f"Sheet khách xem không có tab tháng {period[5:7]}/{period[:4]}.")
+    detail = conn.read_sheet_detail(str(target_meta["title"]))
+    tab = _build_customer_report(target_meta, detail, linked_summary_rows=[], source_period=period)
+    return {
+        "tab": tab,
+        "spreadsheet_id": spreadsheet_id,
+        "gid": target_meta.get("sheet_id"),
+        "tab_title": target_meta.get("title"),
+        "read_at": datetime.now(timezone.utc),
+        "public_sheet_url": raw_url,
     }
 
 

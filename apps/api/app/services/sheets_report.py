@@ -7,6 +7,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
+from contextvars import ContextVar
 from typing import Any
 
 from app.connectors.sheets import GoogleSheetsConnector, SheetsAPIError, sheets_read_batch
@@ -105,6 +106,11 @@ def _exact_json(value: Any) -> Any:
     return value
 
 
+# Năm của kỳ đang đọc (`source_period` = "YYYY-MM"): ô ngày dạng "31/12" không có năm phải hiểu theo năm của tab,
+# không theo năm hiện tại (qua 1/1 dòng 31/12 của tab T12 vẫn là năm cũ).
+_PERIOD_YEAR: ContextVar[int | None] = ContextVar("sheet_report_period_year", default=None)
+
+
 def _date_value(cell: dict[str, Any] | None) -> str | None:
     if not cell:
         return None
@@ -120,7 +126,7 @@ def _date_value(cell: dict[str, Any] | None) -> str | None:
             return (datetime(1899, 12, 30) + timedelta(days=int(value))).date().isoformat()
         except (OverflowError, ValueError):
             return None
-    return parse_flexible_sheet_date(value)
+    return parse_flexible_sheet_date(value, default_year=_PERIOD_YEAR.get())
 
 
 def _source_cells(row: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -250,6 +256,23 @@ def _profile_valid(title: str, headers: dict[str, str], opening_cell: dict[str, 
 
 
 def _build_customer_report(
+    meta: dict[str, Any],
+    detail: dict[str, Any],
+    linked_summary_rows: list[dict[str, Any]],
+    hidden_titles: list[str] | None = None,
+    source_period: str | None = None,
+    mapping_config: dict[str, Any] | None = None,
+    workbook_key: str | None = None,
+) -> dict[str, Any]:
+    match = re.match(r"^(\d{4})-\d{1,2}$", (source_period or "").strip())
+    token = _PERIOD_YEAR.set(int(match.group(1)) if match else None)
+    try:
+        return _build_customer_report_impl(meta, detail, linked_summary_rows, hidden_titles, source_period, mapping_config, workbook_key)
+    finally:
+        _PERIOD_YEAR.reset(token)
+
+
+def _build_customer_report_impl(
     meta: dict[str, Any],
     detail: dict[str, Any],
     linked_summary_rows: list[dict[str, Any]],

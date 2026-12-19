@@ -25,7 +25,7 @@ def _master_key(monkeypatch):
     monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
 
 
-def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gui_trung(db):
+def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gui_trung(db, monkeypatch):
     # Cô lập dữ liệu Customer khỏi các test trước đó trong cùng SQLite session
     db.query(Customer).update({"is_active": False})
     db.flush()
@@ -38,6 +38,7 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
         name="JOKER_DAILY_REPORT",
         telegram_chat_id="70001001",
         telegram_username="joker_client",
+        public_sheet_url="https://docs.google.com/spreadsheets/d/PUBLIC_JOKER_FIXTURE/edit#gid=5",
         is_active=True,
     )
     # Khách thiếu username -> phải bỏ qua
@@ -108,6 +109,12 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     save_telegram_daily_report_config(db, enabled=True, send_time="09:30")
     db.commit()
 
+    # D-124: số liệu lấy từ Sheet khách xem (public_sheet_url), không phải snapshot nội bộ ở trên
+    from app.services import customer_sheets
+    monkeypatch.setattr(customer_sheets, "read_customer_public_month_tab",
+                        lambda customer, *, period, connector=None: {"tab": snap.report["customers"][0]})
+    monkeypatch.setattr(customer_sheets, "prefetch_direct_sheet_tabs", lambda *a, **kw: {"workbooks": 0, "tabs": 0})
+
     # 1. Kiểm tra trích xuất 5 trường & format HTML
     data = build_customer_daily_report(db, c_ok, now=now_utc, sync_sheet=False)
     assert data["customer_name"] == "JOKER_DAILY_REPORT"
@@ -115,7 +122,7 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert data["month_balance"] == "5,200,000 đ"
     assert data["yesterday_date"] == "29/11/2026"
     assert data["yesterday_spend"] == "1,250,000 đ"
-    assert data["sheet_url"] is None
+    assert data["sheet_url"] == "https://docs.google.com/spreadsheets/d/PUBLIC_JOKER_FIXTURE/edit#gid=5"
 
     msg_html = format_customer_daily_report_html(data)
     assert "JOKER_DAILY_REPORT" in msg_html
@@ -124,7 +131,7 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert "29/11/2026" in msg_html
     assert "1,250,000 đ" in msg_html
     assert "1AbCdEfGhIjKlMnOpQrStUvWxYz" not in msg_html
-    assert "Chưa gắn link bảng công khai" in msg_html
+    assert "Mở Google Sheet" in msg_html
 
     # 2. Chạy job lần 1 -> gửi 1 tin duy nhất cho c_ok, bỏ qua c_no_user và c_no_chat
     tg = TelegramBotConnector(bot_token="x", admin_chat_id="1000", allowed_chat_ids=["1000"], use_mock=True)
