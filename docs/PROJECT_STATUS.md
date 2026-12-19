@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-19 — Sửa báo cáo ngân sách hằng ngày: chỉ đọc Sheet khách xem (D-124)
+
+- Sự cố 11:21: tin gom "CHƯA CẬP NHẬT" liệt kê 21 khách dù nhân viên đã nhập. Khảo sát code: lỗi đọc Sheet (429/quyền/ID) bị nuốt thành "chưa có dòng hôm qua"; job đọc lẻ từng khách (không `sheets_read_batch`); khách không có `public_sheet_url` bị lấy số từ snapshot đối soát nội bộ; chọn tab có thể rơi về tab theo `gid` (tháng cũ); ô ngày không năm lấy năm hiện tại. Chưa có log production nên nguyên nhân trực tiếp của 21 khách vẫn là suy luận (nhiều khả năng lỗi đọc/quota hoặc snapshot cũ) — nên đối chiếu log 11:20 ngày 19/12 và `detail` AuditLog `telegram_daily_report_waiting`.
+- Đã sửa (`services/daily_customer_report.py`, `customer_sheets.py`, `sheets_report.py`): chỉ đọc `public_sheet_url` (`read_customer_public_month_tab`); trạng thái `NO_SHEET` / `READ_ERROR` (kèm nguyên nhân) / `NO_MONTH_TAB` / `NO_YESTERDAY_ROW`; cảnh báo Admin riêng 1 lần/ngày/loại cho `READ_ERROR` và `NO_MONTH_TAB`, vẫn thử lại ở lượt bù 11:50–17:00; đọc gộp theo workbook; tab tháng khớp chặt (T12, T12/2026, Tháng 12, kèm/không kèm tên khách); ngày không năm theo năm của kỳ; nhận `18.12.2026`, `18/12/2026 0:00:00`.
+- Tác động cần biết: khách chưa có `public_sheet_url` (kể cả khách chỉ có `sheet_url`/link trong Sheet nội bộ) không còn nhận báo cáo; số liệu `sheet_view_url` trong `/telegram/daily-report/config` chỉ còn `public_sheet_url`. Tham số `sync_sheet` của job còn nhưng không dùng (không còn đồng bộ snapshot nội bộ mỗi phút). Không đổi DB/migration/web.
+- Kiểm: `pytest -q tests` toàn bộ backend đạt (xem số liệu trong PR); test mới `tests/test_daily_report_public_sheet.py` (40 ca: định dạng ngày, tab tháng, 429, snapshot cũ, qua năm, NO_SHEET).
+- Còn lại: chưa kiểm với Google Sheets thật (test dùng connector giả); `topup_reconciliation` vẫn dùng `linked_snapshot_tab`/`sheet_url` (ngoài phạm vi báo cáo gửi khách).
+
 ## Cập nhật 2026-12-19 — UI PR4 (chặng cuối): Hộp thư / Telegram / Phân tích + dọn hệ thống (D-123)
 
 - Chỉ giao diện: không đổi API, SSE, Web Push, nghiệp vụ, backend, migration.

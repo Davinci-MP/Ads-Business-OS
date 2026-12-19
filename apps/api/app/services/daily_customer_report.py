@@ -1,4 +1,4 @@
-"""Báo cáo ngân sách hàng ngày qua Telegram cho khách hàng (đọc từ Google Sheet snapshot)."""
+"""Báo cáo ngân sách hàng ngày qua Telegram cho khách hàng (D-120, D-124: chỉ đọc Sheet khách xem `public_sheet_url`)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.sheets import SheetsAPIError, SheetsAuthError
+from app.connectors.sheets import SheetsAPIError, SheetsAuthError, sheets_read_batch
 from app.connectors.telegram import TelegramAPIError, TelegramBotConnector, TelegramDeliveryPaused
 from app.db import SessionLocal
 from app.models.customer import Customer
@@ -23,7 +23,7 @@ from app.models.sheet_reports import (
     SheetReportSource,
 )
 from app.services.app_settings import get_telegram_daily_report_config, telegram_delivery_paused
-from app.services.sheet_report_store import SyncBusy, latest_snapshot, sync_source
+from app.services.sheet_report_store import latest_snapshot
 from app.services.telegram_bot import get_configured_telegram_connector
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,12 @@ DAILY_REPORT_WAITING_ACTION = "telegram_daily_report_waiting"      # WAITING_SHE
 DAILY_REPORT_SKIPPED_ACTION = "telegram_daily_report_skipped"      # lọc: không cần báo
 DAILY_REPORT_ADMIN_NOTICE_ACTION = "telegram_daily_report_admin_notice"  # khóa `{ngày VN}`
 DAILY_REPORT_BALANCE_NOTICE_ACTION = "telegram_daily_report_balance_notice"  # khóa `{ngày VN}`
+DAILY_REPORT_READ_ERROR_NOTICE_ACTION = "telegram_daily_report_read_error_notice"  # khóa `{ngày VN}` (D-124)
+DAILY_REPORT_NO_MONTH_TAB_NOTICE_ACTION = "telegram_daily_report_no_month_tab_notice"  # khóa `{ngày VN}` (D-124)
 RETRY_START, RETRY_END = "11:50", "17:00"  # khung gửi bù (giờ VN)
+# D-124: trạng thái đọc Sheet khách xem. Chỉ NO_YESTERDAY_ROW là "chưa cập nhật"; các lỗi còn lại báo Admin riêng.
+SHEET_OK, SHEET_NO_SHEET, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB, SHEET_NO_YESTERDAY_ROW = (
+    "OK", "NO_SHEET", "READ_ERROR", "NO_MONTH_TAB", "NO_YESTERDAY_ROW")
 
 
 def _fmt_vnd(raw: Any) -> Optional[str]:
@@ -66,29 +71,25 @@ def _fmt_currency_amount(raw: Any, currency: str) -> Optional[str]:
 
 
 def report_sheet_url(customer: Customer) -> Optional[str]:
-    return next((value.strip() for value in (customer.public_sheet_url, customer.sheet_url)
-                 if value and value.strip()), None)
+    """Link Sheet khách xem — nguồn DUY NHẤT cho báo cáo gửi khách (D-124); không fallback `sheet_url`/Sheet nội bộ."""
+    return (customer.public_sheet_url or "").strip() or None
+
+
+def _active_customers_with_telegram(session: Session) -> list[Customer]:
+    from app.models.customer import get_customer_telegram_contacts
+
+    rows = session.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.id)).all()
+    return [c for c in rows if any(ct["chat_id"] and ct["username"] for ct in get_customer_telegram_contacts(c))]
 
 
 def eligible_customers(session: Session, period: Optional[str] = None) -> list[Customer]:
-    """Khách active có Telegram hợp lệ và nguồn Sheet mà renderer báo cáo đọc được."""
-    from app.models.customer import get_customer_telegram_contacts
+    """Khách active có Telegram hợp lệ và `public_sheet_url` (D-124). `period` giữ để tương thích, không còn dùng."""
+    return [c for c in _active_customers_with_telegram(session) if report_sheet_url(c)]
 
-    rows = session.scalars(
-        select(Customer)
-        .where(Customer.is_active.is_(True))
-        .order_by(Customer.id)
-    ).all()
-    source = _resolve_current_source(session, period or datetime.now(VN_TZ).strftime("%Y-%m"))
-    linked_ids = set(session.scalars(select(SheetReportCustomerLink.customer_id).where(
-        SheetReportCustomerLink.source_id == source.id, SheetReportCustomerLink.active.is_(True),
-    ))) if source and (source.spreadsheet_id or "").strip() else set()
-    out: list[Customer] = []
-    for c in rows:
-        contacts = get_customer_telegram_contacts(c)
-        if (report_sheet_url(c) or c.id in linked_ids) and any(ct["chat_id"] and ct["username"] for ct in contacts):
-            out.append(c)
-    return out
+
+def customers_without_public_sheet(session: Session) -> list[Customer]:
+    """Khách active có Telegram hợp lệ nhưng chưa có `public_sheet_url` → trạng thái NO_SHEET, không gửi báo cáo."""
+    return [c for c in _active_customers_with_telegram(session) if not report_sheet_url(c)]
 
 
 def _resolve_current_source(session: Session, period: str) -> Optional[SheetReportSource]:
@@ -206,40 +207,33 @@ def linked_snapshot_tab(session: Session, customer_id: int, period: str) -> Opti
     return next((t for t in tabs if t.get("sheet_id") == link.sheet_id), None)
 
 
-def _load_tab(session: Session, customer: Customer, period: str, sync_sheet: bool) -> tuple[Optional[dict[str, Any]], Optional[str], Optional[str]]:
-    """(tab, sheet_url, lỗi quyền) của tab tháng `period` — ưu tiên link riêng, sau đó snapshot nội bộ."""
-    tab: Optional[dict[str, Any]] = None
-    direct_url_raw = report_sheet_url(customer)
-    sheet_url = (customer.public_sheet_url or "").strip() or None
-    auth_error_msg: Optional[str] = None
+def _read_error_text(exc: Exception) -> str:
+    code = getattr(exc, "status_code", None)
+    reason = "vượt giới hạn lượt đọc (429)" if code == 429 else str(exc).strip() or type(exc).__name__
+    return reason[:200]
 
-    # Ưu tiên 1: Đọc trực tiếp từ link Sheet Team/Khách (public_sheet_url hoặc sheet_url riêng)
-    if direct_url_raw:
-        from app.services.customer_sheets import read_customer_direct_sheet_tab
 
-        try:
-            direct_res = read_customer_direct_sheet_tab(customer, period=period)
-            tab = direct_res.get("tab")
-            sheet_url = ((customer.public_sheet_url or "").strip()
-                         or (direct_res.get("public_sheet_url") or "").strip() or direct_url_raw)
-        except SheetsAuthError as exc:
-            logger.warning("Thiếu quyền Service Account khi đọc Sheet khách %s: %s", customer.id, exc)
-            auth_error_msg = "Lỗi quyền Service Account (chưa share file Sheet)"
-        except (SheetsAPIError, ValueError) as exc:
-            logger.warning("Không đọc trực tiếp được Sheet khách %s: %s", customer.id, exc)
+def _load_tab(customer: Customer, period: str) -> tuple[Optional[dict[str, Any]], Optional[str], str, Optional[str]]:
+    """(tab, sheet_url, trạng thái, mô tả lỗi) của tab tháng `period` — CHỈ từ `public_sheet_url` (D-124)."""
+    from app.services.customer_sheets import NoMonthTabError, read_customer_public_month_tab
 
-    # Ưu tiên 2: Nếu khách chưa có link riêng -> lấy số liệu từ SheetReportSource (KHÔNG lộ link Sheet Nội bộ)
-    if tab is None and not direct_url_raw:
-        source = _resolve_current_source(session, period)
-        if sync_sheet and source is not None:
-            try:
-                sync_source(session, source.id, "DAILY_REPORT")
-            except (SheetsAPIError, SyncBusy, ValueError):
-                logger.warning("Không sync lại được Sheet trước giờ gửi báo cáo (source=%s)", source.id)
-
-        tab = linked_snapshot_tab(session, customer.id, period)
-
-    return tab, sheet_url, auth_error_msg
+    url = report_sheet_url(customer)
+    if not url:
+        return None, None, SHEET_NO_SHEET, None
+    try:
+        res = read_customer_public_month_tab(customer, period=period)
+    except NoMonthTabError as exc:
+        return None, url, SHEET_NO_MONTH_TAB, _read_error_text(exc)
+    except SheetsAuthError as exc:
+        logger.warning("Thiếu quyền Service Account khi đọc Sheet khách %s: %s", customer.id, exc)
+        return None, url, SHEET_READ_ERROR, "Lỗi quyền Service Account (chưa share file Sheet)"
+    except (SheetsAPIError, ValueError) as exc:
+        logger.warning("Không đọc được Sheet khách %s (tháng %s): %s", customer.id, period, exc)
+        return None, url, SHEET_READ_ERROR, _read_error_text(exc)
+    except Exception as exc:  # noqa: BLE001 - 1 khách lỗi không được làm hỏng cả lượt gửi
+        logger.exception("Lỗi không lường trước khi đọc Sheet khách %s", customer.id)
+        return None, url, SHEET_READ_ERROR, f"Lỗi xử lý Sheet: {type(exc).__name__}"
+    return res.get("tab"), url, SHEET_OK, None
 
 
 def build_customer_daily_report(
@@ -247,7 +241,7 @@ def build_customer_daily_report(
     customer: Customer,
     *,
     now: Optional[datetime] = None,
-    sync_sheet: bool = False,
+    sync_sheet: bool = False,  # giữ tương thích: báo cáo khách không còn đọc/đồng bộ snapshot nội bộ (D-124)
 ) -> dict[str, Any]:
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
@@ -258,19 +252,21 @@ def build_customer_daily_report(
     yesterday_iso = yesterday_vn.isoformat()
     yesterday_ddmmyyyy = yesterday_vn.strftime("%d/%m/%Y")
 
-    tab, sheet_url, auth_error_msg = _load_tab(session, customer, period, sync_sheet)
+    tab, sheet_url, tab_status, error_msg = _load_tab(customer, period)
 
     totals = (tab or {}).get("tab_source_totals") or {}
     month_spend_val = (totals.get("spend_vnd") or {}).get("value")
     month_balance_val = (totals.get("current_balance") or {}).get("value")
 
-    month_spend_text = _fmt_vnd(month_spend_val) or auth_error_msg or "Chưa có số liệu"
-    month_balance_text = _fmt_vnd(month_balance_val) or auth_error_msg or "Chưa có số liệu"
-    yesterday_tab = tab
+    month_spend_text = _fmt_vnd(month_spend_val) or error_msg or "Chưa có số liệu"
+    month_balance_text = _fmt_vnd(month_balance_val) or error_msg or "Chưa có số liệu"
+    yesterday_tab, yesterday_status, yesterday_error = tab, tab_status, error_msg
     if yesterday_vn.strftime("%Y-%m") != period:  # ngày 1: "hôm qua" thuộc tab tháng trước
-        yesterday_tab, _, _ = _load_tab(session, customer, yesterday_vn.strftime("%Y-%m"), False)
+        yesterday_tab, _, yesterday_status, yesterday_error = _load_tab(customer, yesterday_vn.strftime("%Y-%m"))
     yesterday_spend_text = _extract_yesterday_spend(yesterday_tab, yesterday_iso)
     yesterday_totals = _yesterday_totals(yesterday_tab, yesterday_iso)
+    if yesterday_status == SHEET_OK and yesterday_totals is None:
+        yesterday_status = SHEET_NO_YESTERDAY_ROW
 
     from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
     shared = [a for a in accounts_for_customer(session, customer.id) if uses_campaign_spend(session, a)]
@@ -299,9 +295,11 @@ def build_customer_daily_report(
         "sheet_url": sheet_url,
         "has_sheet_url": bool(sheet_url),
         "month_balance_value": month_balance_val,
-        "sheet_error": auth_error_msg,
+        "sheet_error": yesterday_error or error_msg,
+        # D-124: NO_SHEET | READ_ERROR | NO_MONTH_TAB | NO_YESTERDAY_ROW | OK (xét tab chứa ngày hôm qua)
+        "sheet_status": yesterday_status,
         # D-120: dữ liệu có cấu trúc để lọc/kiểm tra độ mới (Decimal dạng chuỗi)
-        "sheet_fresh": yesterday_totals is not None,
+        "sheet_fresh": yesterday_status == SHEET_OK,
         "yesterday_totals": {cur: str(v) for cur, v in (yesterday_totals or {}).items()},
     }
 
@@ -408,10 +406,19 @@ def _process_customer(db: Session, cust: Customer, current: datetime, report_dat
     data = build_customer_daily_report(db, cust, now=current, sync_sheet=False)
     if not force:
         if not data["sheet_fresh"]:
-            if not _has_marker(db, DAILY_REPORT_WAITING_ACTION, [key]):
+            status = data.get("sheet_status") or SHEET_NO_YESTERDAY_ROW
+            if status == SHEET_NO_SHEET:  # link bị gỡ giữa chừng: bỏ qua, không gửi số từ nguồn khác
+                if not _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key]):
+                    _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", key, {"reason": SHEET_NO_SHEET})
+                    stats["no_sheet"] += 1
+                return
+            previous = _latest_waiting_status(db, key)
+            if previous != status:  # lần đầu, hoặc trạng thái đổi (vd. READ_ERROR → NO_YESTERDAY_ROW)
                 _mark(db, DAILY_REPORT_WAITING_ACTION, "customer", key,
-                      {"status": "WAITING_SHEET_UPDATE", "sheet_error": data.get("sheet_error"), "name": cust.name})
-                stats["waiting"] += 1
+                      {"status": "WAITING_SHEET_UPDATE", "sheet_status": status,
+                       "sheet_error": data.get("sheet_error"), "name": cust.name})
+                if previous is None:
+                    stats["waiting"] += 1
             return
         ok, reason = should_send_report(cust, data)
         if not ok:
@@ -446,6 +453,14 @@ def _deliver(db: Session, tg: TelegramBotConnector, rows: list[TelegramOutbox]) 
     return sent
 
 
+def _latest_waiting_status(db: Session, key: str) -> Optional[str]:
+    """Trạng thái chờ gần nhất của khách trong ngày (None = chưa chờ). Bản ghi cũ không có `sheet_status` = NO_YESTERDAY_ROW."""
+    row = db.scalar(select(AuditLog).where(
+        AuditLog.action == DAILY_REPORT_WAITING_ACTION, AuditLog.entity_type == "customer",
+        AuditLog.entity_id == key).order_by(AuditLog.id.desc()).limit(1))
+    return None if row is None else str((row.detail or {}).get("sheet_status") or SHEET_NO_YESTERDAY_ROW)
+
+
 def _waiting_customer_ids(db: Session, report_date: str) -> list[int]:
     """Khách có WAITING hôm nay mà CHƯA đã gửi/đã lọc."""
     ids: list[int] = []
@@ -459,25 +474,71 @@ def _waiting_customer_ids(db: Session, report_date: str) -> list[int]:
     return ids
 
 
-def _notify_admin_waiting(db: Session, tg: TelegramBotConnector, report_date: str) -> bool:
-    """1 tin gom/ngày cho Admin: các khách chưa cập nhật số liệu hôm qua."""
-    if _has_marker(db, DAILY_REPORT_ADMIN_NOTICE_ACTION, [report_date]):
-        return False
-    ids = _waiting_customer_ids(db, report_date)
+def _waiting_by_status(db: Session, report_date: str, status: str) -> list[tuple[int, Optional[str]]]:
+    """Khách đang chờ hôm nay mà trạng thái gần nhất = `status` → [(customer_id, mô tả lỗi)]."""
+    out: list[tuple[int, Optional[str]]] = []
+    for cid in _waiting_customer_ids(db, report_date):
+        row = db.scalar(select(AuditLog).where(
+            AuditLog.action == DAILY_REPORT_WAITING_ACTION, AuditLog.entity_type == "customer",
+            AuditLog.entity_id == f"{report_date}:{cid}").order_by(AuditLog.id.desc()).limit(1))
+        detail = (row.detail or {}) if row else {}
+        if str(detail.get("sheet_status") or SHEET_NO_YESTERDAY_ROW) == status:
+            out.append((cid, detail.get("sheet_error")))
+    return out
+
+
+def _send_admin_notice(db: Session, tg: TelegramBotConnector, action: str, report_date: str, text: str, payload: dict[str, Any]) -> None:
     admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
-    if not ids or not admin:
-        return False
-    names = [(db.get(Customer, cid).name if db.get(Customer, cid) else f"#{cid}") for cid in ids]
-    text = ("⏳ <b>CHƯA CẬP NHẬT SỐ LIỆU HÔM QUA</b>\n"
-            "Các khách sau chưa có dòng chi tiêu của ngày hôm qua trên Sheet, báo cáo ngân sách tạm hoãn "
-            f"(hệ thống tự gửi bù đến {RETRY_END} khi Sheet có số liệu):\n"
-            + "\n".join(f"• {html.escape(n)}" for n in names))
-    _mark(db, DAILY_REPORT_ADMIN_NOTICE_ACTION, "customer", report_date, {"customers": ids})
+    _mark(db, action, "customer", report_date, payload)
     db.flush()
     try:
         tg.send_message(admin, text, parse_mode="HTML")
     except (TelegramAPIError, TelegramDeliveryPaused):
         db.add(TelegramOutbox(chat_id=admin, message=text, last_error="admin notice"))
+
+
+def _customer_name(db: Session, cid: int) -> str:
+    cust = db.get(Customer, cid)
+    return cust.name if cust else f"#{cid}"
+
+
+def _notify_admin_waiting(db: Session, tg: TelegramBotConnector, report_date: str) -> bool:
+    """1 tin gom/ngày cho Admin: CHỈ các khách Sheet đã đọc được nhưng chưa có dòng ngày hôm qua (NO_YESTERDAY_ROW)."""
+    if _has_marker(db, DAILY_REPORT_ADMIN_NOTICE_ACTION, [report_date]):
+        return False
+    entries = _waiting_by_status(db, report_date, SHEET_NO_YESTERDAY_ROW)
+    admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
+    if not entries or not admin:
+        return False
+    ids = [cid for cid, _ in entries]
+    text = ("⏳ <b>CHƯA CẬP NHẬT SỐ LIỆU HÔM QUA</b>\n"
+            "Các khách sau chưa có dòng chi tiêu của ngày hôm qua trên Sheet khách xem, báo cáo ngân sách tạm hoãn "
+            f"(hệ thống tự gửi bù đến {RETRY_END} khi Sheet có số liệu):\n"
+            + "\n".join(f"• {html.escape(_customer_name(db, cid))}" for cid in ids))
+    _send_admin_notice(db, tg, DAILY_REPORT_ADMIN_NOTICE_ACTION, report_date, text, {"customers": ids})
+    return True
+
+
+def _notify_admin_sheet_problem(db: Session, tg: TelegramBotConnector, report_date: str, status: str) -> bool:
+    """D-124: 1 tin/ngày/loại cho Admin về READ_ERROR (kèm nguyên nhân) hoặc NO_MONTH_TAB; khách vẫn được thử lại ở lượt bù."""
+    action = DAILY_REPORT_READ_ERROR_NOTICE_ACTION if status == SHEET_READ_ERROR else DAILY_REPORT_NO_MONTH_TAB_NOTICE_ACTION
+    if _has_marker(db, action, [report_date]):
+        return False
+    entries = _waiting_by_status(db, report_date, status)
+    admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
+    if not entries or not admin:
+        return False
+    lines = "\n".join(
+        f"• {html.escape(_customer_name(db, cid))}" + (f" — {html.escape(str(err))}" if err else "") for cid, err in entries)
+    if status == SHEET_READ_ERROR:
+        text = ("⚠️ <b>LỖI ĐỌC SHEET KHÁCH</b>\n"
+                "Không đọc được Sheet khách xem của các khách sau (đây KHÔNG phải do chưa cập nhật số liệu). "
+                f"Hệ thống tự thử lại ở lượt gửi bù đến {RETRY_END}:\n{lines}")
+    else:
+        text = ("🗂 <b>THIẾU TAB THÁNG TRÊN SHEET KHÁCH</b>\n"
+                "Sheet khách xem của các khách sau không có tab đúng tháng hiện tại (T12, T12/2026, Tháng 12…). "
+                f"Hãy tạo/đặt tên tab; hệ thống tự thử lại ở lượt gửi bù đến {RETRY_END}:\n{lines}")
+    _send_admin_notice(db, tg, action, report_date, text, {"customers": [cid for cid, _ in entries], "status": status})
     return True
 
 
@@ -510,7 +571,24 @@ def _notify_admin_balance_unknown(db: Session, tg: TelegramBotConnector, report_
 
 
 def _new_stats() -> dict[str, Any]:
-    return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0}
+    return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0, "no_sheet": 0}
+
+
+def _process_batch(db: Session, customers: list[Customer], current: datetime, report_date: str, stats: dict[str, Any],
+                   queued_rows: list[TelegramOutbox], *, force: bool, skip_waiting: bool) -> None:
+    """Đọc Sheet theo lượt gộp (D-094): mỗi workbook ~1 request metadata + 1 request gộp nhiều tab, tránh 429."""
+    from app.services.customer_sheets import prefetch_direct_sheet_tabs
+
+    now_vn = current.astimezone(VN_TZ)
+    periods = list(dict.fromkeys([now_vn.strftime("%Y-%m"), (now_vn - timedelta(days=1)).strftime("%Y-%m")]))
+    with sheets_read_batch():
+        for period in periods:
+            prefetch_direct_sheet_tabs(customers, period=period, strict_month=True)
+        for cust in customers:
+            # Khách WAITING chỉ được kiểm tra lại ở lượt gửi bù (tránh đọc Sheet mỗi phút).
+            if skip_waiting and not force and _has_marker(db, DAILY_REPORT_WAITING_ACTION, [f"{report_date}:{cust.id}"]):
+                continue
+            _process_customer(db, cust, current, report_date, stats, queued_rows, force=force)
 
 
 def run_daily_customer_report_job(
@@ -519,7 +597,7 @@ def run_daily_customer_report_job(
     notifier: Optional[TelegramBotConnector] = None,
     now: Optional[datetime] = None,
     force: bool = False,
-    sync_sheet: bool = False,
+    sync_sheet: bool = False,  # giữ tương thích; không còn đồng bộ snapshot nội bộ (D-124)
 ) -> dict[str, Any]:
     """Lượt chính (từ `send_time`, mặc định cấu hình 11:20): lọc + kiểm tra độ mới số liệu, gửi qua TelegramOutbox.
 
@@ -545,26 +623,25 @@ def run_daily_customer_report_job(
         if telegram_delivery_paused(db) and not force:
             return {"status": "paused", "queued": 0, "sent": 0}
 
-        customers = eligible_customers(db, period=now_vn.strftime("%Y-%m"))
-        if sync_sheet and customers:
-            src = _resolve_current_source(db, now_vn.strftime("%Y-%m"))
-            if src is not None:
-                try:
-                    sync_source(db, src.id, "DAILY_REPORT")
-                except (SheetsAPIError, SyncBusy, ValueError):
-                    pass
+        stats_no_sheet = 0
+        customers = eligible_customers(db)
+        # D-124: khách chưa có public_sheet_url → NO_SHEET, không gửi (không lấy số từ Sheet nội bộ/snapshot).
+        for cust in ([] if force else customers_without_public_sheet(db)):
+            key = f"{report_date}:{cust.id}"
+            if not _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key]):
+                _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", key, {"reason": SHEET_NO_SHEET, "name": cust.name})
+                stats_no_sheet += 1
 
         tg = notifier or get_configured_telegram_connector(db)
         queued_rows: list[TelegramOutbox] = []
         stats = _new_stats()
-        for cust in customers:
-            # Khách WAITING chỉ được kiểm tra lại ở lượt gửi bù (tránh đọc Sheet mỗi phút).
-            if not force and _has_marker(db, DAILY_REPORT_WAITING_ACTION, [f"{report_date}:{cust.id}"]):
-                continue
-            _process_customer(db, cust, current, report_date, stats, queued_rows, force=force)
+        stats["no_sheet"] = stats_no_sheet
+        _process_batch(db, customers, current, report_date, stats, queued_rows, force=force, skip_waiting=True)
 
         db.flush()
         admin_notified = False if force else _notify_admin_waiting(db, tg, report_date)
+        read_error_notified = False if force else _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
+        no_month_notified = False if force else _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         balance_notified = False if force else _notify_admin_balance_unknown(db, tg, report_date)
         sent_count = _deliver(db, tg, queued_rows)
         db.commit()
@@ -575,6 +652,8 @@ def run_daily_customer_report_job(
             "queued": len(queued_rows),
             "sent": sent_count,
             "admin_notified": admin_notified,
+            "read_error_notified": read_error_notified,
+            "no_month_tab_notified": no_month_notified,
             "balance_notified": balance_notified,
             **stats,
         }
@@ -588,7 +667,7 @@ def run_daily_report_retry_job(
     *,
     notifier: Optional[TelegramBotConnector] = None,
     now: Optional[datetime] = None,
-    sync_sheet: bool = True,
+    sync_sheet: bool = True,  # giữ tương thích; không còn đồng bộ snapshot nội bộ (D-124)
 ) -> dict[str, Any]:
     """Gửi bù (D-120): chỉ khách WAITING_SHEET_UPDATE của hôm nay, trong khung 11:50–17:00 giờ VN.
 
@@ -616,22 +695,17 @@ def run_daily_report_retry_job(
         if not ids:
             return {"status": "nothing_waiting", "sent": 0}
 
-        eligible = {c.id: c for c in eligible_customers(db, period=now_vn.strftime("%Y-%m"))}
-        if sync_sheet:
-            src = _resolve_current_source(db, now_vn.strftime("%Y-%m"))
-            if src is not None:
-                try:
-                    sync_source(db, src.id, "DAILY_REPORT")
-                except (SheetsAPIError, SyncBusy, ValueError):
-                    pass
+        eligible = {c.id: c for c in eligible_customers(db)}
         tg = notifier or get_configured_telegram_connector(db)
         queued_rows: list[TelegramOutbox] = []
         stats = _new_stats()
-        for cid in ids:
-            cust = eligible.get(cid)
-            if cust is not None:
-                _process_customer(db, cust, current, report_date, stats, queued_rows)
+        _process_batch(db, [eligible[cid] for cid in ids if cid in eligible], current, report_date, stats, queued_rows,
+                       force=False, skip_waiting=False)
+        db.flush()
         sent = _deliver(db, tg, queued_rows)
+        # D-124: lỗi đọc/thiếu tab mới phát sinh ở lượt bù vẫn được báo (mỗi loại tối đa 1 tin/ngày).
+        _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
+        _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         _notify_admin_balance_unknown(db, tg, report_date)
         db.commit()
         return {"status": "completed", "report_date": report_date, "checked": len(ids), "queued": len(queued_rows),

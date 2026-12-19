@@ -1,4 +1,4 @@
-"""D-120: lọc khách tạm ngưng + cổng độ mới số liệu (11:20) + gửi bù 11:50–17:00."""
+"""D-120/D-124: lọc khách tạm ngưng + cổng độ mới số liệu (11:20) + gửi bù 11:50–17:00; số liệu CHỈ từ public_sheet_url."""
 from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -31,8 +31,22 @@ def _key(monkeypatch):
     monkeypatch.setattr(settings, "exchange_master_key", Fernet.generate_key().decode())
 
 
+READ_ERRORS: dict[int, Exception] = {}
+
+
 @pytest.fixture
-def env(isolated_db):
+def env(isolated_db, monkeypatch):
+    from app.services import customer_sheets
+    READ_ERRORS.clear()
+    tabs: dict = {}
+
+    def fake_read(customer, *, period, connector=None):  # Sheet khách xem giả: tab đọc "sống" từ `tabs`
+        if customer.id in READ_ERRORS:
+            raise READ_ERRORS[customer.id]
+        return {"tab": tabs[customer.id]}
+
+    monkeypatch.setattr(customer_sheets, "read_customer_public_month_tab", fake_read)
+    monkeypatch.setattr(customer_sheets, "prefetch_direct_sheet_tabs", lambda *a, **kw: {"workbooks": 0, "tabs": 0})
     db = isolated_db
     db.query(Customer).update({"is_active": False})
     src = SheetReportSource(period="2026-12", spreadsheet_id="1AbCdEfGhIjKlMnOpQrStUvWxYz", name="T12",
@@ -41,7 +55,7 @@ def env(isolated_db):
     save_telegram_daily_report_config(db, enabled=True, send_time="11:20")
     db.commit()
     tg = TelegramBotConnector(bot_token="x", admin_chat_id=ADMIN, allowed_chat_ids=[ADMIN], use_mock=True)
-    return db, src, tg, {}
+    return db, src, tg, tabs
 
 
 def add_customer(env, name, chat, *, spend=None, balance="5000000", threshold=None, sheet_id=None):
@@ -49,6 +63,7 @@ def add_customer(env, name, chat, *, spend=None, balance="5000000", threshold=No
     db, src, _, tabs = env
     sheet_id = sheet_id or (len(tabs) + 1)
     c = Customer(name=name, telegram_chat_id=chat, telegram_username=f"u{chat}", is_active=True,
+                 public_sheet_url=f"https://docs.google.com/spreadsheets/d/SHEET{chat}abcdefghijklmnopqrstuv/edit#gid=1",
                  budget_alert_threshold_vnd=Decimal(threshold) if threshold else None)
     db.add(c); db.flush()
     db.add(SheetReportCustomerLink(source_id=src.id, sheet_id=sheet_id, source_title=name, customer_id=c.id, active=True))
@@ -66,6 +81,7 @@ def set_yesterday(env, c, spend):
 
 
 def publish(env):
+    """Snapshot đối soát nội bộ (D-124: báo cáo khách KHÔNG đọc nó) — vẫn tạo để chứng minh nó bị bỏ qua."""
     db, src, _, tabs = env
     db.add(SheetReportSnapshot(source_id=src.id, read_at=at(11, 0), mapping_version="v1", mapping_config={},
                                quality="READY", report={"status": "READY", "customers": list(tabs.values())}))

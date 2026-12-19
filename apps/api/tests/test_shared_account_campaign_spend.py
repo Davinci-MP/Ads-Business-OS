@@ -198,8 +198,10 @@ def test_customer_finance_topup_staff_and_telegram_share_allocation(shared, monk
     assert metrics[w.secondary.id]["service_fee"] == Decimal("3.20")
     sheet_rows, _ = build_customer_rows(w.db, w.secondary, today)
     assert sheet_rows[0][5:8] == ["40", "8.00", "43"]
-    monkeypatch.setattr(customer_sheets, "read_customer_direct_sheet_tab", lambda c, **kw: {
-        "tab": {"tab_source_totals": {"spend_vnd": {"value": "500"}, "current_balance": {"value": "700"}}}})
+    fake_tab = lambda c, **kw: {
+        "tab": {"tab_source_totals": {"spend_vnd": {"value": "500"}, "current_balance": {"value": "700"}}}}
+    monkeypatch.setattr(customer_sheets, "read_customer_direct_sheet_tab", fake_tab)
+    monkeypatch.setattr(customer_sheets, "read_customer_public_month_tab", fake_tab)  # D-124
     daily = build_customer_daily_report(w.db, w.secondary)
     assert daily["shared_meta_spend"]["month"] == "40.00 VND"
     assert "500" in daily["month_spend"]  # authoritative Sheet report remains unchanged

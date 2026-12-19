@@ -31,6 +31,10 @@ def ctx(workspace, monkeypatch):  # noqa: F811
         customer_sheets, "read_customer_direct_sheet_tab",
         lambda customer, period=None: {"tab": {"tab_source_totals": totals}},
     )
+    monkeypatch.setattr(  # D-124: báo cáo khách đọc Sheet khách xem qua hàm riêng
+        customer_sheets, "read_customer_public_month_tab",
+        lambda customer, period=None, connector=None: {"tab": {"tab_source_totals": totals}},
+    )
     save_realtime_monitor_config(
         w.db, {"usdt_trc20_address": "TXYZagencyWallet", "bank_name": "VCB", "bank_account_number": "0123456789"}
     )
