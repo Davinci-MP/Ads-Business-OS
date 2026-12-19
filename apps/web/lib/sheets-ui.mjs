@@ -1,29 +1,13 @@
 /** Giao diện /sheets (D-121): nhãn trạng thái tiếng Việt, chip lọc nhanh, dòng TỔNG. Chỉ trình bày — không đổi nghiệp vụ. */
 import { sumDecimals } from "./materials.mjs";
+import { statusInfo } from "./status-labels.mjs";
 
-const STATUS = {
-  SUCCESS: ["Thành công", "good"],
-  RUNNING: ["Đang chạy", "muted"],
-  SOURCE_ROWS_CLASSIFIED: ["Đã phân loại", "good"],
-  VALID: ["Hợp lệ", "good"],
-  READY: ["Sẵn sàng", "good"],
-  CONFIRMED_PARTIAL: ["Xác nhận một phần", "warn"],
-  NEEDS_REVIEW: ["Cần kiểm tra", "warn"],
-  NEEDS_CONFIRMATION: ["Cần xác nhận", "warn"],
-  PARTIAL: ["Một phần", "warn"],
-  SOURCE_ERROR: ["Lỗi nguồn", "bad"],
-  STRUCTURE_ERROR: ["Lỗi cấu trúc", "bad"],
-  FAILED: ["Thất bại", "bad"],
-  ERROR: ["Lỗi", "bad"],
-};
+const LEGACY_TONE = { success: "good", warning: "warn", danger: "bad", info: "muted", neutral: "muted" };
 
-/** Mã trạng thái thô → { label tiếng Việt, tone: good|warn|bad|muted, code gốc cho tooltip }. */
+/** Mã trạng thái thô → { label tiếng Việt, tone: good|warn|bad|muted, code gốc cho tooltip }. Nguồn nhãn: lib/status-labels.mjs. */
 export function statusBadge(code) {
-  const raw = String(code ?? "").trim();
-  if (!raw) return { label: "Chưa rõ", tone: "muted", code: "" };
-  const hit = STATUS[raw.toUpperCase()];
-  if (hit) return { label: hit[0], tone: hit[1], code: raw };
-  return { label: /ERROR|FAIL/i.test(raw) ? "Lỗi" : raw, tone: /ERROR|FAIL/i.test(raw) ? "bad" : "warn", code: raw };
+  const info = statusInfo(code);
+  return { label: info.label, tone: LEGACY_TONE[info.tone], code: info.code };
 }
 
 export const TONE_CLASS = {

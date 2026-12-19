@@ -1,6 +1,4 @@
 import "./globals.css";
-import "./admin.css";
-import "./vibrant.css";
 import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro, Geist_Mono } from "next/font/google";
 import { AppShell } from "./shell";

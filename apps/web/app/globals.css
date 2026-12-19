@@ -1,339 +1,62 @@
-:root {
-  color-scheme: light;
-  --spotify-base: #141414;
-  --spotify-surface: #171717;
-  --spotify-hover: #242424;
-  --spotify-card: #171717;
-  --spotify-card-elevated: #1c1c1c;
-  --spotify-divider: #242424;
-  --spotify-border: #2e2e2e;
-  --spotify-green: #1961ed;
-  --spotify-green-hover: #3b82f6;
-  --spotify-white: #ebebeb;
-  --spotify-silver: #8a8a8a;
-  --spotify-subtle: #5c5c5c;
-  --spotify-red: #f87171;
-  --spotify-orange: #facc15;
-  --spotify-blue: #3b82f6;
-
-  /* Legacy variable mappings for backward compatibility */
-  --ux-page: #141414;
-  --ux-surface: #171717;
-  --ux-surface-2: #1c1c1c;
-  --ux-surface-3: #242424;
-  --ux-ink: #ebebeb;
-  --ux-ink-2: #8a8a8a;
-  --ux-ink-3: #5c5c5c;
-  --ux-line: #2e2e2e;
-  --ux-line-2: #474747;
-  --ux-accent: #1961ed;
-  --ux-accent-2: #3b82f6;
-  --ux-accent-soft: rgba(25, 97, 237, 0.15);
-  --ux-mint: #4ade80;
-  --ux-warn: #facc15;
-  --ux-danger: #f87171;
-}
+/* Thứ tự layer (thấp → cao). Utilities của Tailwind LUÔN thắng CSS chung; `remap` chỉ là lớp vá tạm cho trang cũ. */
+@layer theme, base, legacy, components, utilities, remap;
 
 @import "tailwindcss";
+@import "./tokens.css";
+@import "./admin.css" layer(legacy);
+@import "./components.css" layer(components);
+@import "./legacy-remap.css" layer(remap);
 @config "../tailwind.config.js";
 @source "./";
 
+/* Màu tím/indigo/fuchsia của Tailwind → thang xanh VEX (một màu nhấn, DESIGN.md §2). */
+@theme {
+  --color-indigo-50:#EAF3FD;  --color-indigo-100:#D6E8FB; --color-indigo-200:#B3D4F7; --color-indigo-300:#85B9F0; --color-indigo-400:#4A97E8;
+  --color-indigo-500:#1E7FDD; --color-indigo-600:#0B6BCB; --color-indigo-700:#0959AB; --color-indigo-800:#0A488A; --color-indigo-900:#0B3B70; --color-indigo-950:#08284D;
+  --color-violet-50:#EAF3FD;  --color-violet-100:#D6E8FB; --color-violet-200:#B3D4F7; --color-violet-300:#85B9F0; --color-violet-400:#4A97E8;
+  --color-violet-500:#1E7FDD; --color-violet-600:#0B6BCB; --color-violet-700:#0959AB; --color-violet-800:#0A488A; --color-violet-900:#0B3B70; --color-violet-950:#08284D;
+  --color-purple-50:#EAF3FD;  --color-purple-100:#D6E8FB; --color-purple-200:#B3D4F7; --color-purple-300:#85B9F0; --color-purple-400:#4A97E8;
+  --color-purple-500:#1E7FDD; --color-purple-600:#0B6BCB; --color-purple-700:#0959AB; --color-purple-800:#0A488A; --color-purple-900:#0B3B70; --color-purple-950:#08284D;
+  --color-fuchsia-50:#EAF3FD; --color-fuchsia-100:#D6E8FB; --color-fuchsia-200:#B3D4F7; --color-fuchsia-300:#85B9F0; --color-fuchsia-400:#4A97E8;
+  --color-fuchsia-500:#1E7FDD; --color-fuchsia-600:#0B6BCB; --color-fuchsia-700:#0959AB; --color-fuchsia-800:#0A488A; --color-fuchsia-900:#0B3B70; --color-fuchsia-950:#08284D;
+}
+
+/* ---------- Thẻ trần (layer base: thấp hơn legacy/components/utilities → class Tailwind luôn ghi đè được) ---------- */
 @layer base {
-  h1 { font-size: 1.5rem; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
-  h2 { font-size: 1.25rem; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
-  h3 { font-size: 1.125rem; font-weight: 600; color: var(--ink); }
-}
+  html, body { margin:0; max-width:100%; overflow-x:hidden; }
+  body {
+    background:var(--bg); color:var(--text); font-size:14px; line-height:1.5;
+    font-family:var(--font-be-vietnam-pro), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  }
+  h1, h2, h3, h4 { color:var(--text); }
+  h1 { font-size:20px; line-height:28px; font-weight:600; letter-spacing:-.01em; }
+  h2 { font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.005em; }
+  h3 { font-size:14px; line-height:20px; font-weight:600; }
+  h4 { font-size:13px; line-height:20px; font-weight:600; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color:transparent; }
+  button { cursor:pointer; }
+  button:disabled, input:disabled, select:disabled, textarea:disabled { cursor:not-allowed; opacity:.5; }
+  a { color:inherit; }
 
-* {
-  box-sizing: border-box;
-}
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea {
+    border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:var(--r-control);
+    padding:6px 10px; min-height:32px; font-size:13px; line-height:20px;
+  }
+  textarea { min-height:64px; }
+  input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:hover { border-color:var(--border-strong); }
+  input::placeholder, textarea::placeholder { color:var(--text-muted); }
+  input[type="checkbox"], input[type="radio"] { accent-color:var(--accent); width:16px; height:16px; }
+  :focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+  input:not([type="checkbox"]):not([type="radio"]):focus-visible, select:focus-visible, textarea:focus-visible {
+    outline:0; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft);
+  }
 
-html,
-body {
-  margin: 0;
-  max-width: 100%;
-  overflow-x: hidden;
-  font-family: var(--font-be-vietnam-pro), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background: #fff;
-  color: #171717;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-/* Spotify Dark Theme Scrollbars */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #121212;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #282828;
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #3e3e3e;
-}
-
-/* Spotify Surface & Component Classes */
-.page {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-}
-
-.page h1 {
-  font-size: 24px;
-  margin: 0 0 16px;
-  font-weight: 700;
-  color: #ffffff;
-}
-
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.card {
-  background: #181818;
-  border: 1px solid #282828;
-  color: #ffffff;
-  border-radius: 8px;
-  padding: 16px 20px;
-  box-shadow: 0 8px 8px rgba(0, 0, 0, 0.3);
-  transition: background-color 0.2s ease, transform 0.2s ease;
-}
-
-.card:hover {
-  background: #1f1f1f;
-}
-
-.card .label {
-  font-size: 12px;
-  color: #b3b3b3;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-  font-weight: 600;
-}
-
-.card .value {
-  font-size: 26px;
-  font-weight: 700;
-  margin-top: 6px;
-  color: #ffffff;
-}
-
-.card .value.warn {
-  color: #ffa42b;
-}
-
-.card .value.bad {
-  color: #f3727f;
-}
-
-/* Spotify Table */
-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #181818;
-  border: 1px solid #282828;
-  color: #ffffff;
-  border-radius: 8px;
-  overflow: hidden;
-  font-size: 13px;
-  box-shadow: 0 8px 8px rgba(0, 0, 0, 0.3);
-}
-
-th,
-td {
-  padding: 10px 14px;
-  border-bottom: 1px solid #282828;
-  text-align: left;
-  white-space: nowrap;
-}
-
-th {
-  background: #1f1f1f;
-  font-weight: 700;
-  color: #b3b3b3;
-  border-bottom: 1px solid #282828;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-  font-size: 11px;
-}
-
-tr:hover td {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-/* Spotify Tag / Pill Badges */
-.tag {
-  display: inline-block;
-  border-radius: 9999px;
-  padding: 3px 12px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.2px;
-}
-
-.tag.ok {
-  background: rgba(30, 215, 96, 0.15);
-  color: #1ed760;
-  border: 1px solid rgba(30, 215, 96, 0.3);
-}
-
-.tag.warn {
-  background: rgba(255, 164, 43, 0.15);
-  color: #ffa42b;
-  border: 1px solid rgba(255, 164, 43, 0.3);
-}
-
-.tag.bad {
-  background: rgba(243, 114, 127, 0.15);
-  color: #f3727f;
-  border: 1px solid rgba(243, 114, 127, 0.3);
-}
-
-/* Spotify Action Buttons & Toolbar */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.toolbar button {
-  background: #1ed760;
-  color: #000000;
-  border: 0;
-  border-radius: 9999px;
-  padding: 10px 22px;
-  font-size: 13px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-  cursor: pointer;
-  transition: background-color 0.2s ease, transform 0.1s ease;
-}
-
-.toolbar button:hover {
-  background: #1fdf64;
-  transform: scale(1.02);
-}
-
-.error-box {
-  background: rgba(243, 114, 127, 0.12);
-  color: #f3727f;
-  border: 1px solid rgba(243, 114, 127, 0.3);
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-  font-size: 13px;
-}
-
-.loading {
-  color: #b3b3b3;
-  font-size: 13px;
-}
-
-.section-title {
-  font-size: 16px;
-  font-weight: 700;
-  margin: 24px 0 12px;
-  color: #ffffff;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-}
-
-.muted {
-  color: #b3b3b3;
-}
-
-/* Forms with Spotify styling */
-.status-form {
-  background: #181818;
-  border: 1px solid #282828;
-  color: #ffffff;
-  border-radius: 8px;
-  padding: 16px 20px;
-  margin-bottom: 20px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  box-shadow: 0 8px 8px rgba(0, 0, 0, 0.3);
-}
-
-.status-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 11px;
-  color: #b3b3b3;
-  text-transform: uppercase;
-  letter-spacing: 1.2px;
-  font-weight: 600;
-}
-
-.status-form select,
-.status-form input {
-  padding: 8px 14px;
-  border: 1px solid #333333;
-  background: #1f1f1f;
-  color: #ffffff;
-  border-radius: 9999px;
-  font-size: 13px;
-  min-width: 180px;
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.status-form select:focus,
-.status-form input:focus {
-  border-color: #1ed760;
-}
-
-.status-form button {
-  background: #1ed760;
-  color: #000000;
-  border: 0;
-  border-radius: 9999px;
-  padding: 9px 20px;
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-  cursor: pointer;
-  transition: background-color 0.2s, transform 0.1s;
-}
-
-.status-form button:hover:not(:disabled) {
-  background: #1fdf64;
-  transform: scale(1.02);
-}
-
-.status-form button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.notice {
-  font-size: 12px;
-  margin-top: 8px;
-}
-
-.notice.ok {
-  color: #1ed760;
-}
-
-.notice.err {
-  color: #f3727f;
+  table { width:100%; border-collapse:collapse; background:var(--surface); color:var(--text); font-size:13px; }
+  th { background:var(--surface-2); color:var(--text-2); font-size:12px; font-weight:600; text-align:left; padding:8px 12px; height:36px; border-bottom:1px solid var(--border); white-space:nowrap; }
+  td { padding:4px 12px; height:36px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  tbody tr:hover td { background:var(--surface-2); }
+  ::-webkit-scrollbar { width:8px; height:8px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:var(--border-strong); border-radius:999px; }
 }

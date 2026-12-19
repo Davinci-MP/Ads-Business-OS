@@ -1,5 +1,20 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+
+## Cập nhật 2026-12-18 — UI PR1: nền tảng giao diện (D-123)
+
+- Theo D-123: tách CSS toàn cục thành layer (`theme, base, legacy, components, utilities, remap`), thêm `app/tokens.css` (màu nhấn `#0B6BCB`), `app/components.css` thay `vibrant.css` (bỏ 13 gradient, nút/thẻ/badge phẳng), bare-element defaults vào `@layer base` nên class Tailwind (`px-2`, `text-lg`…) nay thắng CSS toàn cục.
+- 284 selector `[class*=]` giữ nguyên hành vi trong `app/legacy-remap.css` (layer `remap`), bỏ ép tím; luật text-on-solid → trắng mở rộng; sẽ xoá dần ở PR2–PR4.
+- Thêm `components/ui/*` (Button, Badge, Card/KpiCard, DataTable, Field/Input/Select, Modal, PageHeader) và `lib/status-labels.mjs`; trang xem trước `/ui-preview` (không gọi API). Dọn `tailwind.config.js` (bỏ palette `spotify`/`brand`).
+- Không đổi API/backend/migration. Kiểm: `node --test` 118 pass; `npm run build` đạt; Playwright 8 trang: không tràn ngang, 0 lỗi trang, 0 gradient ở shell.
+- Còn lại (PR2–PR4): `workspace.css` (`/adscheck`) và các `bg-gradient-*` rải rác, 25 modal tự dựng, hex/inline style, kích thước sidebar/header, dark mode chưa thiết kế lại.
+
+## Cập nhật 2026-12-18 — Audit UI toàn `apps/web` + đề xuất DESIGN.md (chờ duyệt, chưa sửa mã)
+
+- Thêm `docs/UI_AUDIT.md` (audit CSS toàn cục, component dùng chung, danh sách style đè Tailwind, lộ trình 4 PR) và `docs/DESIGN.md` (token màu/chữ/khoảng cách, chuẩn header–lọc–bảng–badge tiếng Việt). Không đổi mã, API, backend hay migration.
+- Phát hiện chính (đo bằng Playwright trên `/materials`): CSS toàn cục không nằm trong `@layer` nên đè utility Tailwind v4 (`td px-2 py-1.5` → thực tế 18/12px; `h1 text-lg` → 28px); `vibrant.css` tạo gradient tím; 284 selector `[class*=…]` vá màu Tailwind tối.
+- Chờ VXNQR duyệt 5 điểm ở `DESIGN.md` §9 (màu nhấn, dark mode, mật độ, cỡ chữ, bỏ pill) trước khi làm PR1. Quyết định chính thức sẽ ghi `docs/DECISIONS.md` sau khi duyệt.
+
 ## Cập nhật 2026-12-18 — `/materials`: bỏ điều kiện `isAdmin` ở các tab nghiệp vụ
 
 - `sales-tab.tsx`, `vias-tab.tsx`, `page.tsx`: gỡ prop `isAdmin` (thực tế `page.tsx` đã truyền `manager`, nên nút vẫn hiện với Staff có `can_manage_materials`; tên prop gây hiểu nhầm). `+ Import VIA`, `Hiện`, đổi LIVE/DIE, `Xoá` đơn bán luôn hiển thị cho người đã qua cổng quyền của trang. Chỉ còn 2 mục Admin-only: nút `Phân quyền nhân viên` và tab `6. Nhật ký` (backend vẫn chặn `staff-access`, `audit-logs`).

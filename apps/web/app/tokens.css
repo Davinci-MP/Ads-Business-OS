@@ -1,0 +1,51 @@
+/* =====================================================================
+   TOKENS — nguồn màu/khoảng cách/bo góc duy nhất (docs/DESIGN.md, D-123).
+   Không đặt trong @layer: luôn thắng mọi khai báo biến cũ còn sót.
+   ===================================================================== */
+:root {
+  color-scheme: light;
+  /* nền / bề mặt */
+  --bg:#F6F8FB; --surface:#FFFFFF; --surface-2:#F8FAFC; --surface-3:#F1F5F9;
+  /* viền */
+  --border:#E2E8F0; --border-strong:#CBD5E1;
+  /* chữ */
+  --text:#0F172A; --text-2:#475569; --text-muted:#5B6678; --text-on-accent:#FFFFFF;
+  /* một màu nhấn (xanh VEX). --accent-bright chỉ cho logo / vòng focus / trang trí lớn */
+  --accent:#0B6BCB; --accent-hover:#0959AB; --accent-soft:#EAF3FD; --accent-bright:#0185ED;
+  /* ngữ nghĩa */
+  --success:#15803D; --success-soft:#ECFDF3;
+  --warning:#B45309; --warning-soft:#FFF7E6;
+  --danger:#B91C1C;  --danger-soft:#FEF2F2;
+  --info:#0B6BCB;    --info-soft:#EAF3FD;
+  --neutral:#475569; --neutral-soft:#F1F5F9;
+  --ring:#0185ED;
+  /* hình khối */
+  --r-control:6px; --r-card:8px; --r-modal:12px;
+  --shadow-card:0 1px 2px rgba(15,23,42,.06);
+  --shadow-pop:0 4px 12px rgba(15,23,42,.12);
+  --shadow-modal:0 12px 32px rgba(15,23,42,.18);
+  --overlay:rgba(15,23,42,.45);
+
+  /* ---- Bí danh cho mã cũ (admin.css, trang cũ). Không dùng trong mã mới. ---- */
+  --page:var(--bg); --ink:var(--text); --muted:var(--text-muted); --line:var(--border);
+  --indigo:var(--accent); --shadow:var(--shadow-card);
+  --st-ok:var(--success); --st-bad:var(--danger); --st-warn:var(--warning); --st-idle:var(--neutral);
+}
+
+/* Dark mode: giữ chạy, chưa thiết kế lại (D-123 điểm 2). Cùng tên token, giá trị tối. */
+:root[data-theme="dark"], :root.dark {
+  color-scheme: dark;
+  --bg:#0B0F17; --surface:#121A29; --surface-2:#192235; --surface-3:#202B42;
+  --border:#263247; --border-strong:#37455F;
+  --text:#E9EDF5; --text-2:#B5C0D3; --text-muted:#96A3BA; --text-on-accent:#FFFFFF;
+  --accent:#3B93F0; --accent-hover:#5BA6F4; --accent-soft:rgba(59,147,240,.16); --accent-bright:#0185ED;
+  --success:#4ADE80; --success-soft:rgba(74,222,128,.14);
+  --warning:#FBBF24; --warning-soft:rgba(251,191,36,.14);
+  --danger:#F87171;  --danger-soft:rgba(248,113,113,.14);
+  --info:#60A5FA;    --info-soft:rgba(96,165,250,.14);
+  --neutral:#94A3B8; --neutral-soft:rgba(148,163,184,.14);
+  --shadow-card:0 1px 2px rgba(0,0,0,.4);
+  --shadow-pop:0 4px 12px rgba(0,0,0,.5);
+  --shadow-modal:0 12px 32px rgba(0,0,0,.6);
+  --overlay:rgba(0,0,0,.6);
+}
