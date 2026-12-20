@@ -5,6 +5,7 @@
 @import "./tokens.css";
 @import "./admin.css" layer(legacy);
 @import "./components.css" layer(components);
+@import "./responsive.css" layer(components);
 @import "./legacy-remap.css" layer(remap);
 @config "../tailwind.config.js";
 @source "./";
@@ -44,6 +45,11 @@
     padding:6px 10px; min-height:32px; font-size:13px; line-height:20px;
   }
   textarea { min-height:64px; }
+  /* iOS Safari tự phóng to khi focus ô nhập có chữ <16px → ép 16px trên iPhone (!important ở layer thấp nhất thắng mọi layer khác). */
+  @media (max-width:767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea { font-size:16px !important; min-height:44px; }
+    textarea { min-height:72px; }
+  }
   input:not([type="checkbox"]):not([type="radio"]):hover, select:hover, textarea:hover { border-color:var(--border-strong); }
   input::placeholder, textarea::placeholder { color:var(--text-muted); }
   input[type="checkbox"], input[type="radio"] { accent-color:var(--accent); width:16px; height:16px; }

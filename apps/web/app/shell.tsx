@@ -10,6 +10,7 @@ import { unsubscribeThisDevice } from "../lib/push-client";
 import { PwaRegister } from "../components/pwa-register";
 import { MonoIcon } from "../components/mono-icon";
 import { Sidebar } from "./sidebar";
+import { BottomNav } from "../components/bottom-nav";
 import { AiCopilotDrawer } from "../components/AiCopilotDrawer";
 import { DraggableCopilotButton } from "../components/DraggableCopilotButton";
 import { InboxProvider, useInbox } from "../components/inbox-provider";
@@ -77,6 +78,15 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => setMobileOpen(false), [pathname]);
+
+  // iPad (768–1279px): sidebar thu gọn thành icon rail mặc định; desktop ≥1280 mở rộng; iPhone dùng drawer (không thu gọn).
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width:768px) and (max-width:1279px)");
+    const apply = () => setCollapsed(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
 
   useEffect(() => {
     setVerifiedWorkspacePath(null);
@@ -162,6 +172,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         mobileOpen={mobileOpen}
         onCollapse={() => setCollapsed((value) => !value)}
         onClose={() => setMobileOpen(false)}
+        onLogout={logout}
         connected={connected}
         brand="VEX TECH"
         authUser={authUser}
@@ -181,7 +192,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             <div
               role="group"
               aria-label="Chọn đơn vị tiền tệ hiển thị"
-              className="inline-flex items-center gap-[2px] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-[2px]"
+              className="currency-toggle inline-flex items-center gap-[2px] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-[2px]"
             >
               {(["VND", "USD"] as const).map((curr) => {
                 const active = displayCurrency === curr;
@@ -198,22 +209,22 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               })}
             </div>
             <button
-              className={`btn inline-flex items-center gap-[6px] border border-[var(--border)] px-3 py-[6px] text-xs font-semibold ${copilotOpen ? "bg-[var(--surface-3)]" : "bg-[var(--surface-2)]"}`}
+              className={`header-copilot btn inline-flex items-center gap-[6px] border border-[var(--border)] px-3 py-[6px] text-xs font-semibold ${copilotOpen ? "bg-[var(--surface-3)]" : "bg-[var(--surface-2)]"}`}
               onClick={() => setCopilotOpen((prev) => !prev)}
               aria-label="Mở AI Copilot"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
               </svg>
-              <span>Copilot</span>
+              <span className="header-copilot-label">Copilot</span>
               <kbd>Ctrl+K</kbd>
             </button>
             <button className="btn icon-btn" onClick={toggleTheme} aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}>
               <MonoIcon name={dark ? "sun" : "moon"} width={18} height={18} />
             </button>
             <InboxNotifyControls />
-            {authUser && <span className="max-w-[160px] truncate text-xs font-semibold" title={authUser.username}>{authUser.name || authUser.username}</span>}
-            <button type="button" className="btn" onClick={logout}>Đăng xuất</button>
+            {authUser && <span className="header-user max-w-[160px] truncate text-xs font-semibold" title={authUser.username}>{authUser.name || authUser.username}</span>}
+            <button type="button" className="header-logout btn" onClick={logout}>Đăng xuất</button>
           </div>
         </header>
         <main id="noi-dung-chinh" className="app-content min-w-0 w-full">{children}</main>
@@ -221,11 +232,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
         {/* Nút tròn nổi Copilot có thể kéo thả */}
         {!copilotOpen && (
-          <DraggableCopilotButton onOpen={() => setCopilotOpen(true)} />
+          <div className="fab-wrap"><DraggableCopilotButton onOpen={() => setCopilotOpen(true)} /></div>
         )}
 
         <AiCopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
       </div>
+      <BottomNav authUser={authUser} onMore={() => setMobileOpen(true)} />
     </div>
     </InboxProvider>
   );
@@ -247,7 +259,7 @@ function InboxNotifyControls() {
           Bật thông báo màn hình
         </button>
       )}
-      {notifyPermission === "denied" && <span className="text-xs" title="Hãy cho phép thông báo trong cài đặt trình duyệt">Thông báo bị chặn</span>}
+      {notifyPermission === "denied" && <span className="notify-note text-xs" title="Hãy cho phép thông báo trong cài đặt trình duyệt">Thông báo bị chặn</span>}
       {!connected && <span className="text-xs" role="status" title="Đang nối lại kênh tin nhắn realtime">Hộp thư: mất kết nối</span>}
     </>
   );

@@ -55,6 +55,7 @@ export function Sidebar({
   mobileOpen,
   onCollapse,
   onClose,
+  onLogout,
   connected,
   brand,
   authUser,
@@ -63,6 +64,7 @@ export function Sidebar({
   mobileOpen: boolean;
   onCollapse: () => void;
   onClose: () => void;
+  onLogout?: () => void;
   connected: boolean | null;
   brand: string;
   authUser?: AuthUser | null;
@@ -172,6 +174,7 @@ export function Sidebar({
               <small>Proxy: theo cấu hình từng VIA</small>
             </span>
           </div>
+          {onLogout && <button type="button" className="btn drawer-only drawer-logout" onClick={onLogout}>Đăng xuất</button>}
           <button
             className="collapse-button"
             onClick={onCollapse}

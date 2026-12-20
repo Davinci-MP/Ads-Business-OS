@@ -169,13 +169,6 @@ body:has(.staff-form-modal[open]) .admin-sidebar nav { overflow:hidden; }
 .dashboard-columns { grid-template-columns:1fr; }
 .customer-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }}
 @media (max-width:1023px){
-.admin-shell { --sidebar-width:0px; }
-.admin-sidebar { width:256px; transform:translateX(-100%); }
-.admin-sidebar.mobile-open { transform:translateX(0); }
-.mobile-open .brand-name,.mobile-open .nav-copy,.mobile-open .nav-section-label { display:initial; }
-.mobile-open .nav-item { justify-content:flex-start; }
-.sidebar-backdrop { position:fixed; inset:0; background:#02061788; backdrop-filter:blur(4px); z-index:44; border:0; }
-.mobile-menu { display:grid!important; }
 .admin-header { gap:10px; padding:10px 14px; min-height:60px; height:auto; flex-wrap:wrap; }
 .global-search { flex:1; min-width:140px; width:auto; }
 .global-search kbd { display:none; }
@@ -187,6 +180,15 @@ body:has(.staff-form-modal[open]) .admin-sidebar nav { overflow:hidden; }
 .admin-footer { margin:14px; }
 .admin-footer>span:last-child { display:none; }
 .filter-bar { padding:12px; }}
+@media (max-width:767px){
+/* Drawer điều hướng chỉ ở iPhone; iPad dùng icon rail (responsive.css). */
+.admin-shell { --sidebar-width:0px; }
+.admin-sidebar { width:256px; transform:translateX(-100%); }
+.admin-sidebar.mobile-open { transform:translateX(0); }
+.mobile-open .brand-name,.mobile-open .nav-copy,.mobile-open .nav-section-label { display:initial; }
+.mobile-open .nav-item { justify-content:flex-start; }
+.sidebar-backdrop { position:fixed; inset:0; background:#02061788; backdrop-filter:blur(4px); z-index:44; border:0; }
+.mobile-menu { display:grid!important; }}
 @media (max-width:480px){
 .metric-grid { gap:10px; }
 .metric-card { padding:14px; }
