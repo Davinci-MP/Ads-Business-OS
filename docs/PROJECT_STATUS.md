@@ -1,5 +1,15 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-20 — Responsive iPhone / iPad / PWA (chỉ UI/CSS/layout)
+
+- Phạm vi: chỉ `apps/web`; không đổi API, nghiệp vụ, backend, SSE, Web Push, migration, phân quyền Staff/Admin.
+- iOS/PWA: `viewportFit: "cover"` (`app/layout.tsx`); safe-area top/bottom/left/right cho header, drawer, bottom nav, modal, Copilot, panel Inbox (`app/responsive.css`); input/select/textarea ≥16px dưới 768px (`globals.css`, layer base); touch target ≥40px khi `pointer:coarse`, 44px cho tab/nút trên iPhone.
+- Shell: ≥1280 giữ nguyên; 768–1279 sidebar thu thành icon rail 80px mặc định (`shell.tsx`, matchMedia), topbar wrap không tràn; <768 ẩn sidebar cố định, dùng drawer + **bottom nav** (`components/bottom-nav.tsx`): Tổng quan, Hộp thư (badge chưa đọc), Khách hàng, Kho, Thêm (mở drawer đầy đủ, có nút Đăng xuất); lọc mục theo `canAccessPath`. VND/USD và chuông giữ trên topbar.
+- Trang chính: PageHeader xếp dọc gọn, KPI 2 cột trên iPhone, bảng `.table-scroll/.table-wrap` cuộn ngang có `-webkit-overflow-scrolling: touch` + cột đầu sticky, tab cuộn ngang, modal/dialog thành bottom-sheet (max-height + overflow-y), Copilot drawer full width.
+- `admin.css`: quy tắc drawer chuyển từ `max-width:1023px` sang `max-width:767px` (rule legacy `!important` thắng layer components).
+- Kiểm tra: `node --test tests/*.test.mjs` 145 pass (thêm `tests/ui-responsive.test.mjs`); `npm run build` đạt. Playwright (iPhone 14 390×844, iPad 768×1024, 1024×768; mock backend) trên /dashboard /customers /sheets /materials /adscheck /inbox /telegram /analytics: scrollWidth = innerWidth, 0 lỗi console/page, 0 input <16px, 0 touch target <40px. Ảnh trước/sau: `docs/ui-responsive/{before,after}/`.
+- Tồn đọng/giới hạn: chưa thử trên thiết bị iOS thật (chỉ giả lập Playwright/WebKit-device profile); `/adscheck` có layout riêng không qua shell nên chưa có bottom nav/safe-area, toolbar cuộn ngang trong vùng riêng (không tràn trang); bảng ngoài `.table-scroll/.table-wrap` chưa có cột sticky; header iPhone còn ~3 hàng (menu, điều khiển, tìm kiếm).
+
 ## Cập nhật 2026-12-19 — Sửa Service Worker bị redirect /login (PWA/Web Push)
 
 - Nguyên nhân (đã xác nhận bằng curl trên production): `GET /sw.js` trả `307 → /login?next=%2Fsw.js` vì `middleware.ts` chỉ miễn guard cho `/_next`, `/api`, `/favicon.ico`, `/login`, `/portal`; trình duyệt tải `sw.js`/manifest không kèm phiên nên SW không đăng ký/cập nhật được.

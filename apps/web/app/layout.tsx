@@ -9,6 +9,7 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",  // iOS: phủ kín màn hình, nội dung tự tránh Dynamic Island/Home bar bằng env(safe-area-inset-*)
   themeColor: "#2563eb",
 };
 

@@ -1,0 +1,131 @@
+/* =====================================================================
+   RESPONSIVE iPhone / iPad / PWA (layer `components`) — chỉ giao diện.
+   Mốc: <768 iPhone · 768–1279 iPad (sidebar thu gọn thành icon rail) · ≥1280 desktop (giữ nguyên).
+   ===================================================================== */
+:root { --bottomnav-h:56px; --safe-top:env(safe-area-inset-top, 0px); --safe-bottom:env(safe-area-inset-bottom, 0px);
+  --safe-left:env(safe-area-inset-left, 0px); --safe-right:env(safe-area-inset-right, 0px); }
+
+/* Bottom navigation + nút chỉ có ở drawer: ẩn mặc định, bật ở iPhone. */
+.bottom-nav, .drawer-only { display:none; }
+
+/* ---------- Cuộn ngang bằng cảm ứng mượt (mọi cỡ) ---------- */
+.table-scroll, .table-wrap, .overflow-x-auto { -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain; }
+
+/* ---------- Vùng chạm thoải mái trên thiết bị cảm ứng (iPad ≥40px, iPhone ≥44px) ---------- */
+@media (pointer:coarse) {
+  .btn, .segmented .btn, .btn.sm, .tab, .toolbar button, .status-form button, .nav-item, .collapse-button { min-height:40px; }
+  .btn.icon, .icon-btn { min-height:40px; min-width:40px; height:40px; }
+  .btn.icon { width:40px; }
+  .currency-toggle button { min-height:40px; min-width:44px; }
+  .select-tone, .link-btn { min-height:36px; }
+  .tab { padding-inline:14px; }
+}
+
+/* ---------- iPad: sidebar thu gọn thành icon rail mặc định (JS gắn `.collapsed`), topbar không tràn ---------- */
+@media (min-width:768px) and (max-width:1279px) {
+  .admin-header { gap:12px; padding-inline:max(16px, var(--safe-left)) max(16px, var(--safe-right)); flex-wrap:wrap; }
+  .header-breadcrumb, .header-divider { display:none; }
+  .global-search { flex:1 1 180px; min-width:140px; width:auto; margin-left:0; }
+  .header-copilot kbd, .global-search kbd { display:none; }
+  .header-user { max-width:110px; }
+  .app-content { padding:20px max(16px, var(--safe-left)) 24px max(16px, var(--safe-right)); }
+  .admin-sidebar { padding-left:var(--safe-left); }
+}
+@media (min-width:768px) and (max-width:1023px) {
+  .admin-shell { --sidebar-width:80px; }
+  .sidebar-is-collapsed { --sidebar-width:80px; }
+  .admin-sidebar { width:var(--sidebar-width); transform:none; }
+  .mobile-menu { display:none!important; }
+  .sidebar-backdrop { display:none; }
+}
+
+/* ---------- iPhone ---------- */
+@media (max-width:767px) {
+  /* Shell: sidebar → drawer; bottom nav cố định có safe-area */
+  .admin-shell { --sidebar-width:0px; }
+  .admin-sidebar { width:min(300px, 86vw); padding-top:var(--safe-top); padding-bottom:var(--safe-bottom); padding-left:var(--safe-left); transform:translateX(-100%); z-index:60; }
+  .admin-sidebar.mobile-open { transform:translateX(0); }
+  .sidebar-backdrop { z-index:59; }
+  .collapse-button { display:none; }
+  .drawer-only { display:flex; }
+  .drawer-logout { margin:8px 12px 4px; width:calc(100% - 24px); }
+  .mobile-menu { display:inline-grid!important; }
+  .nav-item { min-height:44px; font-size:14px; }
+  .nav-section-label { font-size:12px; }
+
+  .admin-header { position:sticky; top:0; padding:calc(8px + var(--safe-top)) max(12px, var(--safe-right)) 8px max(12px, var(--safe-left)); gap:8px; min-height:56px; }
+  .header-breadcrumb { display:none; }
+  .global-search { order:5; flex:1 1 100%; width:100%; min-width:0; margin-left:0; min-height:40px; padding:0 10px; }
+  .header-actions { flex:1 1 auto; justify-content:flex-end; gap:6px; flex-wrap:wrap; }
+  .notify-note { display:none; }
+  .header-user, .header-logout, .header-copilot-label, .header-copilot kbd { display:none!important; }
+  .header-copilot { padding:0!important; width:40px; min-height:40px; }
+  .currency-toggle button { min-height:40px; min-width:44px; font-size:13px; }
+
+  .app-content { padding:14px max(12px, var(--safe-right)) calc(var(--bottomnav-h) + var(--safe-bottom) + 20px) max(12px, var(--safe-left)); }
+  .admin-footer { margin:0 12px calc(var(--bottomnav-h) + var(--safe-bottom) + 12px); padding:12px 0; }
+  .fab-wrap { display:none; }
+  .admin-workspace.inbox-fixed { height:calc(100dvh - var(--bottomnav-h) - var(--safe-bottom)); }
+  .inbox-fixed .app-content { padding-bottom:8px; }
+
+  .bottom-nav { display:grid; grid-template-columns:repeat(5, 1fr); position:fixed; left:0; right:0; bottom:0; z-index:35;
+    background:var(--surface); border-top:1px solid var(--border); height:calc(var(--bottomnav-h) + var(--safe-bottom));
+    padding:0 var(--safe-right) var(--safe-bottom) var(--safe-left); }
+  .bottom-nav-item { all:unset; box-sizing:border-box; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+    min-height:var(--bottomnav-h); font-size:12px; font-weight:500; color:var(--text-2); cursor:pointer; text-decoration:none; -webkit-tap-highlight-color:transparent; }
+  .bottom-nav-item svg { width:22px; height:22px; }
+  .bottom-nav-item[aria-current="page"] { color:var(--accent); font-weight:600; }
+  .bottom-nav-item[aria-current="page"]::before { content:""; position:absolute; top:0; left:25%; right:25%; height:2px; background:var(--accent); }
+  .bottom-nav-item:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+  .bottom-nav-badge { position:absolute; top:6px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--danger); color:#fff;
+    font-size:12px; font-weight:700; line-height:18px; text-align:center; }
+
+  /* Tiêu đề trang + nút: xếp gọn */
+  .page-heading { flex-direction:column; align-items:stretch; gap:10px; }
+  .page-heading h1, .page-heading h2 { font-size:18px; line-height:26px; overflow-wrap:anywhere; }
+  .page-heading .page-actions { width:100%; }
+  .page-heading .page-actions > .btn, .page-heading .page-actions > a.btn { flex:1 1 auto; }
+
+  /* KPI: lưới 2 cột */
+  .cards, .metric-grid, .kpi-grid, .app-content :has(> .kpi:nth-child(2)), .app-content .grid:has(> :nth-child(2) .kpi) { display:grid; grid-template-columns:repeat(2, minmax(0,1fr))!important; gap:10px; }
+  .kpi { padding:12px; }
+  .kpi-value, .metric-value { font-size:18px; line-height:26px; }
+  .two-columns, .dashboard-columns, .customer-grid, .form-grid { grid-template-columns:1fr!important; }
+
+  /* Bảng: cuộn ngang trong khung, ghim cột định danh (cột đầu) */
+  .table-scroll table, .table-wrap table { min-width:560px; }
+  .table-scroll table th:first-child, .table-scroll table td:first-child,
+  .table-wrap table th:first-child, .table-wrap table td:first-child { position:sticky; left:0; z-index:2; box-shadow:1px 0 0 var(--border); }
+  .table-scroll table td:first-child, .table-wrap table td:first-child { background:var(--surface); }
+  .table-scroll table th:first-child, .table-wrap table th:first-child { background:var(--surface-2); z-index:3; }
+  .app-content table tbody tr:hover td:first-child { background:var(--surface-2); }
+
+  /* Tab + chip lọc: cuộn ngang thay vì xuống dòng nhiều tầng */
+  .tabs { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tab { flex:0 0 auto; white-space:nowrap; min-height:44px; }
+  .btn, .segmented .btn, .toolbar button, .status-form button { min-height:44px; }
+  .btn.sm { min-height:40px; }
+  .icon-btn, .btn.icon { min-height:44px; min-width:44px; height:44px; }
+  .header-actions .icon-btn { min-height:40px; min-width:40px; height:40px; }
+  .segmented { max-width:100%; overflow-x:auto; }
+
+  /* Modal → bottom sheet (dialog native + overlay tự dựng) */
+  dialog.admin-modal[open] { position:fixed; inset:auto 0 0 0; margin:0; width:100%!important; max-width:100%!important; max-height:calc(100dvh - var(--safe-top) - 12px);
+    border-radius:16px 16px 0 0; padding-bottom:calc(20px + var(--safe-bottom)); padding-inline:max(16px, var(--safe-left)) max(16px, var(--safe-right)); }
+  dialog.admin-modal[open]:not(.staff-form-modal):not(.admin-modal-wide) { overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .admin-modal.staff-form-modal, .admin-modal.admin-modal-wide { max-height:calc(100dvh - var(--safe-top) - 12px); }
+  .modal-overlay { place-items:end stretch; padding:0; }
+  .modal-card { width:100%; max-height:calc(100dvh - var(--safe-top) - 12px); border-radius:16px 16px 0 0; padding-bottom:var(--safe-bottom); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .copilot-drawer { width:100vw; max-width:100vw; padding-top:var(--safe-top); padding-bottom:var(--safe-bottom); }
+  .notifications, .search-results { left:12px; right:12px; top:calc(64px + var(--safe-top)); }
+
+  /* Inbox: panel ngữ cảnh toàn màn hình tôn trọng safe-area */
+  .inbox-ctx-panel.fixed { padding-top:var(--safe-top); padding-bottom:var(--safe-bottom); padding-left:var(--safe-left); padding-right:var(--safe-right); }
+}
+@media (min-width:768px) and (max-width:1279px) {
+  dialog.admin-modal[open] { max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 32px); }
+  .modal-card { max-height:calc(100dvh - 32px); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .copilot-drawer { padding-top:var(--safe-top); padding-bottom:var(--safe-bottom); }
+  .inbox-ctx-panel.fixed { padding-top:var(--safe-top); padding-bottom:var(--safe-bottom); }
+}

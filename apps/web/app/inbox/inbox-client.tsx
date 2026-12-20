@@ -340,7 +340,7 @@ export function InboxClient() {
         </section>
 
         {/* Cột phải: thông tin khách. Desktop xl: cột cố định; nhỏ hơn: panel toàn màn hình mở bằng nút "Thông tin khách". */}
-        <aside className={`${ctxOpen ? "fixed inset-0 z-40 flex" : "hidden xl:flex"} xl:static xl:z-auto h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-3 gap-3 border-l border-[var(--border)] bg-[var(--surface)]`}
+        <aside className={`inbox-ctx-panel ${ctxOpen ? "fixed inset-0 z-40 flex" : "hidden xl:flex"} xl:static xl:z-auto h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-3 gap-3 border-l border-[var(--border)] bg-[var(--surface)]`}
            aria-label="Thông tin khách hàng" data-testid="inbox-context-panel">
           <button type="button" className="btn xl:!hidden self-end shrink-0" onClick={() => setCtxOpen(false)} aria-label="Đóng thông tin khách">✕ Đóng</button>
           <InboxContext detail={detail} selected={selected} onOpen={open} isAdmin={isAdmin} />
