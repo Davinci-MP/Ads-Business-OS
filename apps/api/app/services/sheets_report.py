@@ -57,6 +57,18 @@ def _decimal(value: Any) -> Decimal | None:
         return None
 
 
+_CURRENCY_NOISE = re.compile(r"(?i)(₫|đ|vnd|vnđ)")
+
+
+def _safe_amount(value: Any) -> Decimal | None:
+    """Số hợp lệ hoặc None. Chấp nhận số thuần (có thể kèm đơn vị đ/₫/VND); dấu phẩy/chấm ngăn cách nghìn không đoán
+    (mơ hồ theo locale) → None để vận hành rà lại, không suy diễn."""
+    if isinstance(value, str):
+        value = _CURRENCY_NOISE.sub("", value).strip()
+    amount = _decimal(value)
+    return amount if amount is not None and amount.is_finite() else None
+
+
 def _effective_deposit_kind(
     deposit: dict[str, Any], amount: Decimal | None, owner: str, source_period: str | None,
     workbook_key: str | None = None,
@@ -870,9 +882,22 @@ def _build_customer_report_impl(
                 if deposit["kind"] == "RECEIPT" and amount_usdt is not None:
                     current_usdt = _decimal(totals["usdt_received"]) or Decimal(0)
                     totals["usdt_received"] = _decimal_text(current_usdt + amount_usdt)
-                    if deposit.get("amount_vnd") not in (None, ""):
-                        current_vnd = _decimal(totals["usdt_received_vnd"]) or Decimal(0)
-                        totals["usdt_received_vnd"] = _decimal_text(current_vnd + Decimal(str(deposit["amount_vnd"])))
+                    if str(deposit.get("amount_vnd") if deposit.get("amount_vnd") is not None else "").strip():
+                        amount_vnd = _safe_amount(deposit.get("amount_vnd"))
+                        if amount_vnd is None:
+                            # Ô quy đổi VND lỗi (#VALUE!, chữ…): không cộng, không làm hỏng cả lượt sync; cảnh báo để rà lại.
+                            issues.append({
+                                "severity": "warning",
+                                "source": f"{title}!{(deposit.get('source_cells') or [None, None])[1] or 'K' + str(deposit.get('source_row'))}",
+                                "message": (
+                                    f"Giá trị quy đổi VND của khoản nhận USDT không phải số hợp lệ ({str(deposit.get('amount_vnd'))[:40]!r}); "
+                                    "bỏ qua ô này khi cộng, cần kiểm tra lại số tiền (NEEDS_REVIEW)."
+                                ),
+                            })
+                            totals["usdt_received_vnd_needs_review"] = True
+                        else:
+                            current_vnd = _decimal(totals["usdt_received_vnd"]) or Decimal(0)
+                            totals["usdt_received_vnd"] = _decimal_text(current_vnd + amount_vnd)
                 elif deposit["kind"] == "REFUND" and amount_usdt is not None:
                     current_refund = _decimal(totals["usdt_refunded"]) or Decimal(0)
                     totals["usdt_refunded"] = _decimal_text(current_refund - amount_usdt)
