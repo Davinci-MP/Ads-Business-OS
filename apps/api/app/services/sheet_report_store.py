@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import InvalidOperation
 import json
 import os
 import time
@@ -284,8 +285,12 @@ def compare_rollover(session: Session, previous_id: int, next_id: int) -> list[d
             "previous_snapshot_id": previous.id if previous else None,
         }
         if old_value is not None and new_value is not None:
-            difference = Decimal(str(new_value)) - Decimal(str(old_value))
-            item["difference"] = str(difference)
-            item["status"] = "MATCH" if abs(difference) <= tolerance else "DIFF"
+            try:
+                difference = Decimal(str(new_value)) - Decimal(str(old_value))
+            except InvalidOperation:
+                difference = None  # giá trị không phải số: giữ MISSING, không làm hỏng cả lượt so sánh
+            if difference is not None:
+                item["difference"] = str(difference)
+                item["status"] = "MATCH" if abs(difference) <= tolerance else "DIFF"
         result.append(item)
     return result
