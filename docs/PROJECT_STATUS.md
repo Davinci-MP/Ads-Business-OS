@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-21 — Sửa HTTP 500 thứ 2: `GET /sheet-report-sources/year-summary` (ô số tiền khoản nhận không phải số)
+
+- Lỗi (production, /customers/finance): `decimal.InvalidOperation` tại `sheet_year_summary.compute_daily_profit_breakdown` khi cộng `Decimal(str(dep["amount_vnd"]))` với ô `#VALUE!`/chữ — cùng gốc với lỗi sync (PR #109).
+- Sửa (không đổi DB/migration/API shape hiện có): `sheet_year_summary.py` dùng lại `_safe_amount` của `sheets_report.py` qua helper `_amount()` cho mọi chỗ cộng `amount_vnd`, `amount_usdt`, `spend_vnd`, phí VND (cả vòng theo ngày và bảng khách của ngày đã chọn). Ô rỗng bỏ qua im lặng; ô lỗi không cộng, không đoán số mơ hồ (vd `1.234.567`), không ghi đè 0 (phí lỗi → `fee=None`). Kết quả thêm trường `invalid_amounts` (danh sách "KHÁCH ngày trường: giá trị", NEEDS_REVIEW) ở `compute_daily_profit_breakdown` và `build_year_summary`; rỗng nếu không có ô lỗi. Dòng hợp lệ vẫn cộng đúng, dấu REFUND giữ nguyên.
+- Rà soát `app/services/sheet*.py` + `daily_customer_report.py`: `daily_customer_report.py` đã bọc `InvalidOperation` ở mọi chỗ parse; `sheet_report_store.py` (so sánh chênh lệch) thêm bảo vệ → giữ `MISSING` khi giá trị không phải số. Còn lại chưa đổi: `sheet_writer.py` (đường ghi/đối soát VIA: lấy từ snapshot DB hoặc số tab đã validate; không phải đường đọc year-summary) — ghi nhận để rà riêng nếu gặp lỗi.
+- Test: `tests/test_year_summary_invalid_amounts.py` (None, "", `#VALUE!`, `abc` cho amount_vnd/amount_usdt; REFUND; spend/phí lỗi; `build_year_summary` trả payload, không 500).
+
 ## Cập nhật 2026-12-21 — Sửa HTTP 500 khi "Cập nhật ngay" nguồn Sheets (ô quy đổi VND không phải số)
 
 - Lỗi (production, `POST /sheet-report-sources/{id}/sync`): `decimal.InvalidOperation [ConversionSyntax]` tại `sheets_report.py` khi cộng `Decimal(str(deposit["amount_vnd"]))`; một ô cột K (quy đổi VND của khoản nhận USDT) chứa `#VALUE!`/chữ làm hỏng cả lượt sync nhiều khách.

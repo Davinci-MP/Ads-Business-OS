@@ -20,7 +20,7 @@ from app.models.sheet_reports import (
     SheetReportClosure, SheetReportCustomerLink, SheetReportSnapshot, SheetReportSource, SheetReportSyncAttempt,
 )
 from app.services.sheet_report_store import latest_snapshot
-from app.services.sheets_report import enrich_sheets_report, exact_decimal_sum
+from app.services.sheets_report import _safe_amount, enrich_sheets_report, exact_decimal_sum
 
 
 FLOW_FIELDS = ("budget_deposits_vnd", "spend_vnd", "fee", "billing_total", "usdt_received", "usdt_refunded", "usdt_net")
@@ -183,6 +183,19 @@ def _company_month(row: dict) -> dict:
     return entry
 
 
+def _amount(value: Any, invalid: list[str], where: str) -> Optional[Decimal]:
+    """Số hợp lệ; ô rỗng → None im lặng; ô lỗi (#VALUE!, chữ, số mơ hồ) → None và ghi vào `invalid` (NEEDS_REVIEW).
+
+    Không đoán số, không để một ô hỏng làm 500 cả báo cáo năm/ngày.
+    """
+    if value is None or not str(value).strip():
+        return None
+    amount = _safe_amount(value)
+    if amount is None:
+        invalid.append(f"{where}: {str(value)[:40]!r}")
+    return amount
+
+
 def compute_daily_profit_breakdown(
     session: Session,
     year: int,
@@ -224,6 +237,8 @@ def compute_daily_profit_breakdown(
         )
         customers_in_report = month_report.get("customers") or []
 
+    invalid_amounts: list[str] = []
+
     # Map customers & fee rates
     db_customers = session.scalars(select(Customer).where(Customer.is_active.is_(True))).all()
 
@@ -252,12 +267,9 @@ def compute_daily_profit_breakdown(
             if match_d and match_d.get("spend_vnd") is not None:
                 has_tier1 = True
                 clients_active_today += 1
-                sp = Decimal(str(match_d.get("spend_vnd") or "0"))
+                sp = _amount(match_d.get("spend_vnd"), invalid_amounts, f"{c_name} {day_iso} spend") or Decimal("0")
                 fe = match_d.get("fee_by_currency", {}).get("VND")
-                if fe is not None:
-                    fe_dec = Decimal(str(fe))
-                else:
-                    fe_dec = None
+                fe_dec = _amount(fe, invalid_amounts, f"{c_name} {day_iso} fee")
                 tier1_spends.append(sp)
                 if fe_dec is not None:
                     tier1_fees.append(fe_dec)
@@ -265,10 +277,11 @@ def compute_daily_profit_breakdown(
             # Check deposits on this day
             for dep in cust.get("deposits") or []:
                 if dep.get("included") and dep.get("business_date") == day_iso:
-                    if dep.get("amount_vnd") not in (None, ""):
-                        tier1_deposits.append(Decimal(str(dep["amount_vnd"])))
-                    if dep.get("amount_usdt") not in (None, ""):
-                        u_amt = Decimal(str(dep["amount_usdt"]))
+                    dep_vnd = _amount(dep.get("amount_vnd"), invalid_amounts, f"{c_name} {day_iso} amount_vnd")
+                    if dep_vnd is not None:
+                        tier1_deposits.append(dep_vnd)
+                    u_amt = _amount(dep.get("amount_usdt"), invalid_amounts, f"{c_name} {day_iso} amount_usdt")
+                    if u_amt is not None:
                         if dep.get("kind") == "REFUND":
                             tier1_usdt.append(-u_amt)
                         else:
@@ -345,18 +358,23 @@ def compute_daily_profit_breakdown(
             match_d = next((item for item in cust_daily if item.get("business_date") == selected_date_str), None)
             if match_d and match_d.get("spend_vnd") is not None:
                 c_source_type = "DAILY_ROW"
-                c_spend = Decimal(str(match_d.get("spend_vnd") or "0")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-                fe_raw = match_d.get("fee_by_currency", {}).get("VND")
+                c_spend = (
+                    _amount(match_d.get("spend_vnd"), invalid_amounts, f"{c.name} {selected_date_str} spend") or Decimal("0")
+                ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                fe_raw = _amount(
+                    match_d.get("fee_by_currency", {}).get("VND"), invalid_amounts, f"{c.name} {selected_date_str} fee"
+                )
                 if fe_raw is not None:
-                    c_fee = Decimal(str(fe_raw)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    c_fee = fe_raw.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
             # Deposits for client on selected date
             for dep in c_tab.get("deposits") or []:
                 if dep.get("included") and dep.get("business_date") == selected_date_str:
-                    if dep.get("amount_vnd") not in (None, ""):
-                        c_deposit += Decimal(str(dep["amount_vnd"]))
-                    if dep.get("amount_usdt") not in (None, ""):
-                        u_amt = Decimal(str(dep["amount_usdt"]))
+                    dep_vnd = _amount(dep.get("amount_vnd"), invalid_amounts, f"{c.name} {selected_date_str} amount_vnd")
+                    if dep_vnd is not None:
+                        c_deposit += dep_vnd
+                    u_amt = _amount(dep.get("amount_usdt"), invalid_amounts, f"{c.name} {selected_date_str} amount_usdt")
+                    if u_amt is not None:
                         c_usdt += (-u_amt if dep.get("kind") == "REFUND" else u_amt)
 
         c_fee_pct = (
@@ -423,6 +441,8 @@ def compute_daily_profit_breakdown(
         "daily_breakdown": daily_breakdown,
         "client_daily_breakdown": client_daily_breakdown,
         "daily_summary": daily_summary,
+        # Ô số tiền không hợp lệ đã bị bỏ qua khi cộng (NEEDS_REVIEW); rỗng = không có ô lỗi.
+        "invalid_amounts": sorted(set(invalid_amounts)),
     }
 
 
@@ -488,6 +508,7 @@ def build_year_summary(
         "daily_breakdown": daily_data["daily_breakdown"],
         "client_daily_breakdown": daily_data["client_daily_breakdown"],
         "daily_summary": daily_data["daily_summary"],
+        "invalid_amounts": daily_data["invalid_amounts"],
     }
 
 
