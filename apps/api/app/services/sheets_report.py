@@ -206,8 +206,15 @@ def _header_columns(analysis: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _find_column(headers: dict[str, str], predicate: Any) -> str | None:
+# Khối bảng chính của tab khách là A:H (NGÀY…Tổng). Các cột phụ bên phải (vd. M:O "TT", "ID TK", "Phí Cấp TKQC")
+# có thể lặp tên header; khi trùng thì chỉ tin cột nằm trong khối chính, vẫn không đoán nếu khối chính cũng trùng.
+_MAIN_BLOCK_LAST_COLUMN = 8  # H (0-based)
+
+
+def _find_column(headers: dict[str, str], predicate: Any, *, prefer_main_block: bool = False) -> str | None:
     matches = [letter for letter, header in headers.items() if predicate(_norm(header))]
+    if len(matches) > 1 and prefer_main_block:
+        matches = [letter for letter in matches if _col_index(letter) < _MAIN_BLOCK_LAST_COLUMN]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -376,12 +383,15 @@ def _build_customer_report_impl(
     )
 
     account_id_column = _find_column(
-        headers, lambda value: "id tk" in value or "account id" in value or "ad account" in value
+        headers, lambda value: "id tk" in value or "account id" in value or "ad account" in value,
+        prefer_main_block=True,
     )
-    usd_column = _find_column(headers, lambda value: value in {"usd", "chi tieu usd", "spend usd"})
-    vnd_column = _find_column(headers, lambda value: value in {"vnd", "chi tieu vnd", "spend vnd"})
-    fee_column = _find_column(headers, lambda value: value.startswith("phi") or value.startswith("fee"))
-    total_column = _find_column(headers, lambda value: value in {"tong", "tong cong", "total"})
+    usd_column = _find_column(headers, lambda value: value in {"usd", "chi tieu usd", "spend usd"}, prefer_main_block=True)
+    vnd_column = _find_column(headers, lambda value: value in {"vnd", "chi tieu vnd", "spend vnd"}, prefer_main_block=True)
+    fee_column = _find_column(
+        headers, lambda value: value.startswith("phi") or value.startswith("fee"), prefer_main_block=True
+    )
+    total_column = _find_column(headers, lambda value: value in {"tong", "tong cong", "total"}, prefer_main_block=True)
     usdt_column = (
         None if j_conflict
         else "J" if confirmed_j3
