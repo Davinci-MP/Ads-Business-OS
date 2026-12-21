@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-21 — Sửa NO_YESTERDAY_ROW hàng loạt do header trùng ở khối phụ (báo cáo ngày khách)
+
+- Hiện tượng (production 20/12/2026 11:20): 17 khách bị báo `NO_YESTERDAY_ROW` dù không có `READ_ERROR`, tab T12 tồn tại và có đủ dòng 19/12, 20/12 (ảnh NIKA T12, JOKER T12, TORO).
+- Nguyên nhân (đã tái hiện bằng ma trận thật): tab khách có khối phụ bên phải dòng 3 (`M3="TT"`, `N3="ID TK"`, `O3="Phí Cấp TKQC"`). `_find_column` (`app/services/sheets_report.py`) yêu cầu header **duy nhất** nên `ID TK` (C3 và N3) và "Phí…" (G3 và O3) cùng khớp → `ad_account_id`/`fee` = `UNIDENTIFIED` → không dựng được `account_rows`/`daily` → `_yesterday_totals` trả `None`. **Không** phải do ô I1 `T11/2026`, ô gộp cột A hay dòng kẻ xanh: các phần này đã được xử lý đúng (`_date_rows` mở rộng theo merge; ngày chỉ đọc từ cột A; tháng tab lấy theo tên tab/`period`, không đọc I1).
+- Sửa tối thiểu: `_find_column(..., prefer_main_block=True)` — khi trùng header thì chỉ tin cột thuộc khối chính A:H; nếu khối chính cũng trùng vẫn không đoán (giữ `UNIDENTIFIED`). Áp cho cột ID TK, USD, VND, Phí, Tổng. Không đổi công thức tài chính, không đổi mapping khác.
+- Test: `tests/test_daily_report_real_layout.py` (5 test) mô phỏng NIKA T12 (19/12 = 15.195.668 + 11.342.631 = 26.538.299), JOKER T12 (19/12 = 6.195.473 + 8.802.597 + 7.392.601 = 22.390.671), I1 = `T11/2026`, ô A gộp `"19/12"` + `""`, dòng kẻ xanh trống, biến thể TORO (L3 trống), và ca header trùng trong khối chính vẫn không đoán.
+- Lưu ý: ô I1 là số dư chuyển từ tháng cũ (J1), không phải tháng của tab; tháng chỉ theo tên tab.
+
 ## Cập nhật 2026-12-20 — Responsive iPhone / iPad / PWA (chỉ UI/CSS/layout)
 
 - Phạm vi: chỉ `apps/web`; không đổi API, nghiệp vụ, backend, SSE, Web Push, migration, phân quyền Staff/Admin.
