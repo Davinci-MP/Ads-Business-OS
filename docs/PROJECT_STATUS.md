@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-21 — Sửa HTTP 500 khi "Cập nhật ngay" nguồn Sheets (ô quy đổi VND không phải số)
+
+- Lỗi (production, `POST /sheet-report-sources/{id}/sync`): `decimal.InvalidOperation [ConversionSyntax]` tại `sheets_report.py` khi cộng `Decimal(str(deposit["amount_vnd"]))`; một ô cột K (quy đổi VND của khoản nhận USDT) chứa `#VALUE!`/chữ làm hỏng cả lượt sync nhiều khách.
+- Sửa (chỉ `app/services/sheets_report.py`, không đổi DB/migration/API): helper `_safe_amount` (số thuần, chấp nhận hậu tố đ/₫/VND; NaN/Infinity/bool → không hợp lệ; dấu phẩy/chấm ngăn nghìn như `1.234.567` **không đoán** vì mơ hồ theo locale → coi là không hợp lệ để rà lại). Ô trống/khoảng trắng bỏ qua im lặng. Ô lỗi: không cộng, thêm `issues` severity `warning` (nguồn `Tab!K<dòng>`, NEEDS_REVIEW) và cờ `usdt_received_vnd_needs_review` trong `period_totals`; các dòng hợp lệ vẫn được cộng. Nếu mọi ô đều lỗi thì `usdt_received_vnd` = `None`, không ghi đè bằng 0. Đã rà: các chỗ `Decimal(...)` còn lại trong hàm chỉ nhận giá trị đã parse/`_decimal_text`.
+- Test: `tests/test_sheets_report_invalid_usdt_vnd.py` (None, "", " ", `#VALUE!`, `abc`, `1.234.567`; tổng đúng 780.000 từ 2 dòng hợp lệ; tất cả lỗi → None; `_safe_amount`).
+- Giới hạn: chuỗi số kiểu `1.234.567` hoặc `1,234,567` trong cột K sẽ bị cảnh báo thay vì tự parse — cần chủ dự án xác nhận quy tắc locale nếu muốn hỗ trợ (NEEDS_CONFIRMATION).
+
 ## Cập nhật 2026-12-21 — Sửa NO_YESTERDAY_ROW hàng loạt do header trùng ở khối phụ (báo cáo ngày khách)
 
 - Hiện tượng (production 20/12/2026 11:20): 17 khách bị báo `NO_YESTERDAY_ROW` dù không có `READ_ERROR`, tab T12 tồn tại và có đủ dòng 19/12, 20/12 (ảnh NIKA T12, JOKER T12, TORO).
