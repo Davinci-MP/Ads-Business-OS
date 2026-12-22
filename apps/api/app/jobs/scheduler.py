@@ -50,7 +50,7 @@ def build_scheduler() -> BackgroundScheduler:
     from app.jobs.prepaid_job import prepaid_billing_job
     from app.jobs.token_keepalive import auto_verify_via_tokens
     from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
-    from app.services.daily_customer_report import run_daily_customer_report_job, run_daily_report_retry_job
+    from app.services.daily_customer_report import run_daily_customer_report_job, run_daily_report_retry_tick
     from app.services.telegram_group_watch import run_group_watch_job
     from app.services.telegram_bill_ai import run_bill_scan_job
     from app.services.telegram_sync import run_sync_reminder_job
@@ -74,15 +74,16 @@ def build_scheduler() -> BackgroundScheduler:
         coalesce=True,
         replace_existing=True,
     )
-    # D-120: gửi bù mỗi 30 phút (11:50–17:00 VN) chỉ cho khách WAITING_SHEET_UPDATE; job tự kiểm tra khung giờ.
+    # D-125: gửi bù TỰ THEO send_time (khe send_time+30', +60', … đến 17:00 VN, mỗi 30 phút). Tick mỗi phút; job tự tính khe và
+    # ghi AuditLog/log mỗi lượt → không phụ thuộc cron cứng, lỡ vài phút vẫn bù (misfire_grace_time rộng).
     scheduler.add_job(
-        run_daily_report_retry_job,
-        "cron",
-        hour="11-17",
-        minute="20,50",
+        run_daily_report_retry_tick,
+        "interval",
+        minutes=1,
         id="daily_customer_report_retry",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=300,
         replace_existing=True,
     )
     scheduler.add_job(

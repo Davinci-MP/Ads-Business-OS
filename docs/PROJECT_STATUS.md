@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-22 — Khung gửi bù báo cáo ngày tự theo `send_time` (D-125)
+
+- Sự cố 22/12/2026 (audit_log): `send_time` ~09:10–09:20; 09:10:35 gửi 9 khách, 18 khách `WAITING_SHEET_UPDATE`/`NO_YESTERDAY_ROW`, 1 khách `NO_MONTH_TAB`; từ 09:10:36 đến 15:40 không có dòng `telegram_daily_customer_report` nào gửi bù.
+- Khảo sát (`daily_customer_report.py`, `jobs/scheduler.py`): (a) khung bù cứng `RETRY_START="11:50"` → với send_time sớm không có lượt nào trong 09:10–11:50; (b) cron `hour=11-17, minute=20,50` chạy theo `Asia/Ho_Chi_Minh` (múi giờ đúng) nhưng dùng `misfire_grace_time` mặc định 1 giây — scheduler bận là lượt bị bỏ im lặng; (c) lượt bù không ghi log/AuditLog khi Sheet vẫn chưa có dòng hôm qua nên không phân biệt được "không chạy" với "chạy nhưng vẫn chờ"; (d) điều kiện lọc waiting (`_waiting_customer_ids`) không lỗi. Không xác nhận được từ mã nguồn vì sao 11:50–15:40 không gửi được: nếu các lượt đó đã chạy thì Sheet khách vẫn chưa có dòng 21/12 (hoặc lỗi parse như PR #108 chưa deploy) — log mới sẽ cho thấy ngay.
+- Sửa: khung bù = các khe `send_time`+30', +60', … đến 17:00 VN mỗi 30' (09:20 → 09:50…16:50). Job `daily_customer_report_retry` thành tick mỗi phút `run_daily_report_retry_tick` (`misfire_grace_time=300`), mỗi khe đúng một lượt, lỡ vài phút vẫn bù; đổi `send_time` có hiệu lực ngay. Mỗi lượt ghi log INFO `daily_report_retry <ngày> <giờ>: waiting= queued= sent= still_waiting= by_status=` và AuditLog `telegram_daily_report_retry_run` (`{ngày}:{khe}`, kèm kết quả/lỗi). Không đổi DB/migration, bộ lọc D-120, thông báo Admin D-124, khóa 1 tin/khách/ngày.
+- Test: `tests/test_daily_report_retry_window.py` (send_time 09:20 → bù từ 09:50, gửi cho khách đang WAITING; lỡ tick vẫn bù; lỗi không vỡ scheduler; khe không chạy lặp; disabled không tiêu khe); cập nhật `tests/test_scheduler.py`.
+- Cần theo dõi sau deploy: soi stdout `daily_report_retry` hoặc `audit_log` action `telegram_daily_report_retry_run`; nếu `still_waiting_by_status.NO_YESTERDAY_ROW` vẫn lớn dù Sheet đã có dòng hôm qua thì lỗi nằm ở đọc/parse Sheet, không phải lịch bù. Khách `NO_MONTH_TAB` (vd TEST ID 35) cần tạo/đặt tên tab T12.
+
 ## Cập nhật 2026-12-21 — Sửa HTTP 500 thứ 2: `GET /sheet-report-sources/year-summary` (ô số tiền khoản nhận không phải số)
 
 - Lỗi (production, /customers/finance): `decimal.InvalidOperation` tại `sheet_year_summary.compute_daily_profit_breakdown` khi cộng `Decimal(str(dep["amount_vnd"]))` với ô `#VALUE!`/chữ — cùng gốc với lỗi sync (PR #109).
