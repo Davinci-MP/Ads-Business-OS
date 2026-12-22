@@ -635,6 +635,8 @@ def mark_telegram_messages_read(
 class DailyReportConfigUpdate(BaseModel):
     enabled: bool
     send_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    # D-127: giờ gửi tin tổng kết Admin. Bỏ trống/không gửi trường = giữ giá trị đang lưu; "" = về mặc định D-126.
+    admin_summary_time: Optional[str] = Field(None, pattern=r"^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$")
 
 
 class DailyReportTestRequest(BaseModel):
@@ -669,7 +671,9 @@ def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
 @router.put("/daily-report/config", dependencies=[Depends(require_telegram_admin)])
 def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
-        saved = save_telegram_daily_report_config(db, enabled=body.enabled, send_time=body.send_time)
+        saved = save_telegram_daily_report_config(
+            db, enabled=body.enabled, send_time=body.send_time, admin_summary_time=body.admin_summary_time
+        )
     except AppSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
