@@ -106,7 +106,7 @@ def customer_msgs(tg):
 
 
 def admin_msgs(tg):
-    return [m for m in tg.sent_messages if m["chat_id"] == ADMIN]
+    return [m for m in tg.sent_messages if m["chat_id"] == ADMIN and not m["text"].startswith("Báo cáo chi tiêu ngày")]  # D-126: tổng kết có test riêng
 
 
 # --- 6a. Parse ngày Việt Nam ---
