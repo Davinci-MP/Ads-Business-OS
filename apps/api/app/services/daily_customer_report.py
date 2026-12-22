@@ -36,7 +36,10 @@ DAILY_REPORT_ADMIN_NOTICE_ACTION = "telegram_daily_report_admin_notice"  # khóa
 DAILY_REPORT_BALANCE_NOTICE_ACTION = "telegram_daily_report_balance_notice"  # khóa `{ngày VN}`
 DAILY_REPORT_READ_ERROR_NOTICE_ACTION = "telegram_daily_report_read_error_notice"  # khóa `{ngày VN}` (D-124)
 DAILY_REPORT_NO_MONTH_TAB_NOTICE_ACTION = "telegram_daily_report_no_month_tab_notice"  # khóa `{ngày VN}` (D-124)
-RETRY_START, RETRY_END = "11:50", "17:00"  # khung gửi bù (giờ VN)
+DAILY_REPORT_RETRY_RUN_ACTION = "telegram_daily_report_retry_run"  # khóa `{ngày VN}:{khe}` (D-125), detail = kết quả lượt bù
+# D-125: khung gửi bù TỰ THEO `send_time`: các khe send_time+30', +60', … đến RETRY_END (giờ VN), mỗi 30 phút.
+RETRY_END = "17:00"
+RETRY_INTERVAL_MIN = 30
 # D-124: trạng thái đọc Sheet khách xem. Chỉ NO_YESTERDAY_ROW là "chưa cập nhật"; các lỗi còn lại báo Admin riêng.
 SHEET_OK, SHEET_NO_SHEET, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB, SHEET_NO_YESTERDAY_ROW = (
     "OK", "NO_SHEET", "READ_ERROR", "NO_MONTH_TAB", "NO_YESTERDAY_ROW")
@@ -662,6 +665,75 @@ def run_daily_customer_report_job(
             db.close()
 
 
+def _hhmm_to_min(value: str) -> int:
+    hh, mm = value.split(":")
+    return int(hh) * 60 + int(mm)
+
+
+def retry_window_start(send_time: str) -> str:
+    """Giờ bắt đầu gửi bù = send_time + 30 phút (D-125)."""
+    total = _hhmm_to_min(send_time) + RETRY_INTERVAL_MIN
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def current_retry_slot(send_time: str, now_vn: datetime) -> Optional[int]:
+    """Khe gửi bù hiện tại (1 = send_time+30', 2 = +60', …); None nếu chưa tới khung hoặc quá RETRY_END."""
+    try:
+        start = _hhmm_to_min(send_time)
+    except ValueError:
+        return None
+    now_min = now_vn.hour * 60 + now_vn.minute
+    if now_min > _hhmm_to_min(RETRY_END):
+        return None
+    slot = (now_min - start) // RETRY_INTERVAL_MIN
+    return slot if slot >= 1 else None
+
+
+def run_daily_report_retry_tick(
+    session: Optional[Session] = None,
+    *,
+    notifier: Optional[TelegramBotConnector] = None,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Scheduler gọi mỗi phút (D-125): tới khe `send_time+30'·k` thì chạy ĐÚNG MỘT lượt bù cho khe đó.
+
+    Không phụ thuộc cron cứng/`misfire_grace_time`: tick nào đầu tiên lọt vào khe chưa chạy sẽ chạy (bù cả khi lỡ vài phút),
+    ghi AuditLog `telegram_daily_report_retry_run` (`{ngày}:{khe}`) kèm kết quả và log INFO. Lỗi không làm hỏng scheduler.
+    """
+    own_session = session is None
+    db = session or SessionLocal()
+    try:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        now_vn = current.astimezone(VN_TZ)
+        report_date = now_vn.date().isoformat()
+        cfg = get_telegram_daily_report_config(db)
+        if not cfg["enabled"]:
+            return {"status": "disabled", "sent": 0}
+        slot = current_retry_slot(cfg["send_time"], now_vn)
+        if slot is None:
+            return {"status": "outside_retry_window", "sent": 0}
+        key = f"{report_date}:{slot}"
+        if _has_marker(db, DAILY_REPORT_RETRY_RUN_ACTION, [key]):
+            return {"status": "slot_already_run", "slot": slot, "sent": 0}
+        try:
+            result = run_daily_report_retry_job(db, notifier=notifier, now=current)
+        except Exception as exc:  # noqa: BLE001 — không nuốt im lặng: log + marker để khe sau thử lại
+            db.rollback()
+            logger.exception("daily_report_retry: lỗi ở khe %s (%s)", slot, key)
+            result = {"status": "error", "error": f"{type(exc).__name__}: {exc}"[:300], "sent": 0}
+        if result.get("status") in ("paused", "disabled"):
+            return result  # chưa tính là đã chạy: tick sau thử lại khi hết tạm dừng
+        _mark(db, DAILY_REPORT_RETRY_RUN_ACTION, "customer", key,
+              {"slot": slot, "send_time": cfg["send_time"], "at": now_vn.strftime("%H:%M"), **result})
+        db.commit()
+        return {"slot": slot, **result}
+    finally:
+        if own_session:
+            db.close()
+
+
 def run_daily_report_retry_job(
     session: Optional[Session] = None,
     *,
@@ -669,7 +741,7 @@ def run_daily_report_retry_job(
     now: Optional[datetime] = None,
     sync_sheet: bool = True,  # giữ tương thích; không còn đồng bộ snapshot nội bộ (D-124)
 ) -> dict[str, Any]:
-    """Gửi bù (D-120): chỉ khách WAITING_SHEET_UPDATE của hôm nay, trong khung 11:50–17:00 giờ VN.
+    """Gửi bù (D-120/D-125): chỉ khách WAITING_SHEET_UPDATE của hôm nay, trong khung `send_time`+30' → 17:00 giờ VN.
 
     Có số liệu hôm qua → áp lại bộ lọc; đủ điều kiện thì gửi (đã khóa 1 tin/chat/ngày). Hết 17:00 → dừng, không báo lỗi.
     """
@@ -685,7 +757,7 @@ def run_daily_report_retry_job(
         cfg = get_telegram_daily_report_config(db)
         if not cfg["enabled"]:
             return {"status": "disabled", "sent": 0}
-        if hhmm < max(RETRY_START, cfg["send_time"]):
+        if hhmm < retry_window_start(cfg["send_time"]):
             return {"status": "before_retry_window", "now": hhmm, "sent": 0}
         if hhmm > RETRY_END:
             return {"status": "retry_window_closed", "now": hhmm, "sent": 0}
@@ -693,6 +765,7 @@ def run_daily_report_retry_job(
             return {"status": "paused", "sent": 0}
         ids = _waiting_customer_ids(db, report_date)
         if not ids:
+            logger.info("daily_report_retry %s %s: nothing_waiting", report_date, hhmm)
             return {"status": "nothing_waiting", "sent": 0}
 
         eligible = {c.id: c for c in eligible_customers(db)}
@@ -708,8 +781,13 @@ def run_daily_report_retry_job(
         _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         _notify_admin_balance_unknown(db, tg, report_date)
         db.commit()
+        still = _waiting_customer_ids(db, report_date)
+        by_status = {st: len(_waiting_by_status(db, report_date, st))
+                     for st in (SHEET_NO_YESTERDAY_ROW, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB)}
+        logger.info("daily_report_retry %s %s: waiting=%d queued=%d sent=%d still_waiting=%d by_status=%s",
+                    report_date, hhmm, len(ids), len(queued_rows), sent, len(still), by_status)
         return {"status": "completed", "report_date": report_date, "checked": len(ids), "queued": len(queued_rows),
-                "sent": sent, "still_waiting": len(_waiting_customer_ids(db, report_date)), **stats}
+                "sent": sent, "still_waiting": len(still), "still_waiting_by_status": by_status, **stats}
     finally:
         if own_session:
             db.close()

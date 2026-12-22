@@ -126,8 +126,8 @@ def test_scheduler_has_hourly_and_checkpoint_jobs_vn_tz():
         "telegram_group_watch", "telegram_sync_reminder",
     }
     retry = by_id["daily_customer_report_retry"]
-    assert retry.func.__name__ == "run_daily_report_retry_job" and str(retry.trigger.timezone) == "Asia/Ho_Chi_Minh"
-    assert "11-17" in str(retry.trigger) and "20,50" in str(retry.trigger)
+    assert retry.func.__name__ == "run_daily_report_retry_tick" and str(retry.trigger.timezone) == "Asia/Ho_Chi_Minh"
+    assert retry.trigger.interval.total_seconds() == 60 and retry.misfire_grace_time == 300  # D-125: khe tự tính theo send_time
     share = by_id["bm_share_accept_sync"]
     assert share.trigger.interval.total_seconds() == 120
     assert share.max_instances == 1 and share.coalesce is True
