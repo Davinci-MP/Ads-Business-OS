@@ -148,13 +148,28 @@ def test_19_12_2026_yesterday_row_found_in_public_sheet(world, dates):
     assert [m["chat_id"] for m in customer_msgs(tg)] == ["8001"] and admin_msgs(tg) == []
 
 
-def test_row_for_17_12_only_is_the_real_stale_case(world):
+def test_row_for_17_12_only_means_no_spend_yesterday_not_waiting(world):
+    """D-128: nhân viên không tạo dòng cho ngày khách không tiêu → tab hợp lệ thiếu dòng 18/12 = chi tiêu 0, không treo chờ."""
     db, tg = world
     c = add(db, "STALE", "8002", {"STALE T12": tab_rows(["16/12", "17/12"])})
+    data = build_customer_daily_report(db, c, now=at(19))
+    assert data["sheet_status"] == "OK" and data["sheet_fresh"] is True and data["yesterday_row_missing"] is True
+    assert data["yesterday_totals"] == {}
+    res = run_daily_customer_report_job(db, notifier=tg, now=at(19))
+    assert (res["sent"], res["waiting"], res["admin_notified"], res["skipped_filtered"]) == (0, 0, False, 1)
+    assert admin_msgs(tg) == [] and customer_msgs(tg) == []
+
+
+def test_untrusted_tab_structure_without_yesterday_row_still_waits(world):
+    """Tab không nhận diện được cột ID TK (lỗi cấu trúc/parse) thì KHÔNG đoán là không tiêu: vẫn NO_YESTERDAY_ROW chờ gửi bù."""
+    db, tg = world
+    rows = tab_rows(["16/12", "17/12"])
+    rows[2][2] = "Mã khác"  # header C3 không phải "ID TK"
+    c = add(db, "BADHDR", "8012", {"BADHDR T12": rows})
     assert build_customer_daily_report(db, c, now=at(19))["sheet_status"] == "NO_YESTERDAY_ROW"
     res = run_daily_customer_report_job(db, notifier=tg, now=at(19))
     assert (res["sent"], res["waiting"], res["admin_notified"]) == (0, 1, True)
-    assert "CHƯA CẬP NHẬT" in admin_msgs(tg)[0]["text"] and "STALE" in admin_msgs(tg)[0]["text"]
+    assert "CHƯA CẬP NHẬT" in admin_msgs(tg)[0]["text"] and "BADHDR" in admin_msgs(tg)[0]["text"]
 
 
 def test_stale_internal_snapshot_and_sheet_url_do_not_affect_customer_report(world):

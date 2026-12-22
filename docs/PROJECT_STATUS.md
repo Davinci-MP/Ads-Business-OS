@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-22 — Thiếu dòng hôm qua = không chi tiêu (D-128)
+
+- Quy trình thực tế đã xác nhận: nhân viên không tạo dòng ngày khách không tiêu (HUNTER T12 không có dòng 21/12) nên `NO_YESTERDAY_ROW` từng gây nhắc nhầm "CHƯA CẬP NHẬT" và treo chờ đến 17:00 cho cả khách nghỉ.
+- Sửa (chỉ backend `daily_customer_report.py`): tab tháng hợp lệ mà thiếu dòng hôm qua → `sheet_status=OK`, `yesterday_row_missing=true`, `yesterday_totals={}` (chi tiêu 0), không vào WAITING, không có tin Admin "CHƯA CẬP NHẬT". Bộ lọc số dư D-120 áp lại: an toàn → không gửi khách (tổng kết Admin: `• TÊN: Không có chi tiêu`); âm/dưới ngưỡng → gửi cảnh báo (tổng kết: `… - Còn: số dư`); không đọc được số dư → không gửi khách, giữ cảnh báo Admin riêng. `READ_ERROR` và `NO_MONTH_TAB` giữ nguyên chờ gửi bù + cảnh báo riêng.
+- Rào an toàn (cần VXNQR xác nhận): chỉ coi thiếu dòng = 0 khi cấu trúc tab nhận diện được (`profile_status != STRUCTURE_ERROR` và cột ID TK nhận diện được); ngược lại vẫn `NO_YESTERDAY_ROW` chờ gửi bù để lỗi parse (kiểu sự cố 20/12) không bị nuốt thành "không tiêu". Hạn chế còn lại: nếu nhân viên QUÊN nhập dòng một ngày có chi tiêu thật, hệ thống sẽ coi là 0 (không thể phân biệt từ Sheet) — số này được phát hiện qua đối soát Meta/Sheets chứ không qua nhắc cập nhật.
+- Test: `tests/test_daily_report_no_row_zero_spend.py` (5 ca: HUNTER thiếu dòng + số dư dương → không chờ, tổng kết `• HUNTER: Không có chi tiêu`; số dư âm → vẫn gửi cảnh báo; dưới ngưỡng → gửi; số dư không đọc được → cảnh báo Admin riêng; READ_ERROR/NO_MONTH_TAB vẫn chờ + cảnh báo). Cập nhật các test D-120/D-125/D-126/D-127 dùng kịch bản chờ bằng tab cấu trúc không tin cậy (`stale_rows`); `test_daily_report_eligibility` bỏ tin tổng kết khỏi phép đếm vì phụ thuộc giờ thật (sau 17:00 VN có tin chốt ngày).
+- Chưa chạy trên production; sau deploy nên soi `daily_report_retry`/tin tổng kết để xác nhận khách nghỉ hiện `Không có chi tiêu` thay vì `Chưa có số liệu`.
+
 ## Cập nhật 2026-12-22 — Admin tự đặt giờ gửi tin tổng kết báo cáo ngày (D-127)
 
 - Cấu hình hiện tại lưu ở `app_settings` (key `TELEGRAM_DAILY_REPORT_CONFIG_KEY`, JSON mã hóa: `enabled`, `send_time`). Thêm `admin_summary_time` (HH:MM giờ VN, tùy chọn) vào cùng bản ghi — không DB/migration. Bản ghi cũ đọc ra `""` (mặc định).
