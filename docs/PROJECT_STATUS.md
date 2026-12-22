@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-22 — Tin tổng kết chi tiêu từng khách gửi riêng cho Admin (D-126)
+
+- Thêm (chỉ backend, `app/services/daily_customer_report.py`): sau lượt báo cáo ngày, Admin nhận 1 tin/ngày `Báo cáo chi tiêu ngày DD/MM` liệt kê từng khách (`Tiêu: … - Còn: …` / `Không có chi tiêu` / `Chưa có số liệu` / `Lỗi đọc Sheet` / `Thiếu tab tháng`) và dòng `Tổng chi tiêu ngày DD/MM: X đ · Đã gửi: A/B khách`. Mẫu chi tiết và quy tắc: D-126.
+- Thời điểm: ngay khi hết khách WAITING (sau lượt chính `run_daily_customer_report_job` hoặc lượt bù `run_daily_report_retry_job`), hoặc tick đầu tiên chạm/qua 17:00 VN (`run_daily_report_retry_tick`, kể cả đúng 17:00 khi khe 16:50 đã chạy). Chống gửi đúp bằng AuditLog `telegram_daily_report_admin_summary` khóa `{YYYY-MM-DD}`; log INFO `daily_report_admin_summary …`.
+- Không đọc lại Sheet: `_process_customer` lưu `summary` (yesterday_totals, balance, currency, outcome, reason, sheet_status) vào `detail` AuditLog gửi/lọc/chờ; tin tổng kết chỉ đọc AuditLog. Decimal `ROUND_HALF_UP`, giữ dấu âm, thiếu số dư → `—`, tiền tệ khác giữ riêng; tách tin khi vượt ~3.800 ký tự.
+- Test: `tests/test_daily_report_admin_summary.py` (8 ca: gửi ngay khi waiting=0 + định dạng + sắp xếp + tổng Decimal + không đọc lại Sheet; chờ lượt bù xong mới gửi đúng 1 lần; chốt 17:00/17:01/18:30 với NO_YESTERDAY_ROW/NO_MONTH_TAB/READ_ERROR; không gửi đúp; không có khách thì không gửi; tách >4096; định dạng số). Cập nhật các test cũ để bỏ tin tổng kết khỏi phép đếm tin Admin.
+- Phụ thuộc: nhánh này xếp chồng trên PR #111 (D-125, `run_daily_report_retry_tick`); merge #111 trước.
+- Giới hạn: số dư lấy từ ô `current_balance` của tab tháng hiện tại (cùng nguồn báo cáo khách); khách gửi tay bằng nút "Gửi ngay" không có `summary` nên hiển thị `Đã gửi`; mẫu số B không gồm khách `NO_SHEET`. Chưa chạy trên production.
+
 ## Cập nhật 2026-12-22 — Khung gửi bù báo cáo ngày tự theo `send_time` (D-125)
 
 - Sự cố 22/12/2026 (audit_log): `send_time` ~09:10–09:20; 09:10:35 gửi 9 khách, 18 khách `WAITING_SHEET_UPDATE`/`NO_YESTERDAY_ROW`, 1 khách `NO_MONTH_TAB`; từ 09:10:36 đến 15:40 không có dòng `telegram_daily_customer_report` nào gửi bù.

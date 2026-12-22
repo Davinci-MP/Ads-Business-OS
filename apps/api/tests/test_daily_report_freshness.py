@@ -93,7 +93,7 @@ def customer_msgs(tg):
 
 
 def admin_msgs(tg):
-    return [m for m in tg.sent_messages if m["chat_id"] == ADMIN]
+    return [m for m in tg.sent_messages if m["chat_id"] == ADMIN and not m["text"].startswith("Báo cáo chi tiêu ngày")]  # D-126: tổng kết có test riêng
 
 
 def test_should_send_rules_use_decimal_and_threshold():
@@ -112,7 +112,7 @@ def test_zero_spend_and_positive_balance_is_skipped(env):
     c = add_customer(env, "PAUSED_OK", "7001", spend="0", balance="5000000")
     res = run_daily_customer_report_job(db, notifier=tg, now=at(11, 20))
     assert (res["sent"], res["skipped_filtered"], res["waiting"]) == (0, 1, 0)
-    assert tg.sent_messages == []
+    assert customer_msgs(tg) == [] and admin_msgs(tg) == []  # chỉ còn tin tổng kết D-126 (test riêng)
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == DAILY_REPORT_SKIPPED_ACTION)) is not None
     # lượt sau trong ngày không đọc/gửi lại
     assert run_daily_customer_report_job(db, notifier=tg, now=at(11, 21))["sent"] == 0

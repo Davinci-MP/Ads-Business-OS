@@ -140,15 +140,16 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
     assert res1["eligible"] == 1
     assert res1["queued"] == 1
     assert res1["sent"] == 1
-    assert len(tg.sent_messages) == 1
-    assert tg.sent_messages[0]["chat_id"] == "70001001"
-    assert tg.sent_messages[0]["parse_mode"] == "HTML"
+    to_customers = [m for m in tg.sent_messages if m["chat_id"] != "1000"]  # chat 1000 = Admin: nhận thêm tổng kết (D-126)
+    assert len(to_customers) == 1
+    assert to_customers[0]["chat_id"] == "70001001"
+    assert to_customers[0]["parse_mode"] == "HTML"
 
     # 3. Chạy job lần 2 trong cùng ngày -> idempotency chặn gửi trùng
     res2 = run_daily_customer_report_job(db, notifier=tg, now=now_utc, sync_sheet=False)
     assert res2["queued"] == 0
     assert res2["sent"] == 0
     assert res2["skipped_duplicate"] == 1
-    assert len(tg.sent_messages) == 1
+    assert len([m for m in tg.sent_messages if m["chat_id"] != "1000"]) == 1
     outbox_count = db.scalar(select(func.count(TelegramOutbox.id)).where(TelegramOutbox.chat_id == "70001001"))
     assert outbox_count == 1

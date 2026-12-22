@@ -36,6 +36,7 @@ DAILY_REPORT_ADMIN_NOTICE_ACTION = "telegram_daily_report_admin_notice"  # khóa
 DAILY_REPORT_BALANCE_NOTICE_ACTION = "telegram_daily_report_balance_notice"  # khóa `{ngày VN}`
 DAILY_REPORT_READ_ERROR_NOTICE_ACTION = "telegram_daily_report_read_error_notice"  # khóa `{ngày VN}` (D-124)
 DAILY_REPORT_NO_MONTH_TAB_NOTICE_ACTION = "telegram_daily_report_no_month_tab_notice"  # khóa `{ngày VN}` (D-124)
+DAILY_REPORT_ADMIN_SUMMARY_ACTION = "telegram_daily_report_admin_summary"  # khóa `{YYYY-MM-DD}` (D-126)
 DAILY_REPORT_RETRY_RUN_ACTION = "telegram_daily_report_retry_run"  # khóa `{ngày VN}:{khe}` (D-125), detail = kết quả lượt bù
 # D-125: khung gửi bù TỰ THEO `send_time`: các khe send_time+30', +60', … đến RETRY_END (giờ VN), mỗi 30 phút.
 RETRY_END = "17:00"
@@ -395,6 +396,18 @@ def _valid_chat_ids(cust: Customer) -> list[str]:
     return out
 
 
+def _summary_snapshot(cust: Customer, data: dict[str, Any], outcome: str, reason: Optional[str] = None) -> dict[str, Any]:
+    """D-126: số liệu tối thiểu lưu vào AuditLog ngay lúc đọc Sheet để dựng tin tổng kết mà KHÔNG đọc lại Sheet."""
+    balance = _dec(data.get("month_balance_value"))
+    return {
+        "name": cust.name, "outcome": outcome, "reason": reason,
+        "sheet_status": data.get("sheet_status"),
+        "yesterday_totals": dict(data.get("yesterday_totals") or {}),
+        "balance": str(balance) if balance is not None else None,
+        "currency": "VND",
+    }
+
+
 def _process_customer(db: Session, cust: Customer, current: datetime, report_date: str, stats: dict[str, Any],
                       queued_rows: list[TelegramOutbox], *, force: bool = False) -> None:
     """Một khách: đã gửi/đã lọc → bỏ qua; chưa có số liệu hôm qua → WAITING; ngược lại lọc rồi xếp hàng gửi (tối đa 1 tin/chat/ngày)."""
@@ -419,20 +432,23 @@ def _process_customer(db: Session, cust: Customer, current: datetime, report_dat
             if previous != status:  # lần đầu, hoặc trạng thái đổi (vd. READ_ERROR → NO_YESTERDAY_ROW)
                 _mark(db, DAILY_REPORT_WAITING_ACTION, "customer", key,
                       {"status": "WAITING_SHEET_UPDATE", "sheet_status": status,
-                       "sheet_error": data.get("sheet_error"), "name": cust.name})
+                       "sheet_error": data.get("sheet_error"), "name": cust.name,
+                       "summary": _summary_snapshot(cust, data, "WAITING")})
                 if previous is None:
                     stats["waiting"] += 1
             return
         ok, reason = should_send_report(cust, data)
         if not ok:
-            _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", key, {"reason": reason})
+            _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", key,
+                  {"reason": reason, "summary": _summary_snapshot(cust, data, "SKIPPED_FILTERED", reason)})
             stats["skipped_filtered"] += 1
             return
     html_msg = format_customer_daily_report_html(data)
     for target_cid in pending:
         outbox = TelegramOutbox(chat_id=target_cid, message=html_msg)
         db.add(outbox)
-        _mark(db, DAILY_REPORT_AUDIT_ACTION, "customer", f"{key}:{target_cid}", {"period": data["period"], "chat_id": target_cid})
+        _mark(db, DAILY_REPORT_AUDIT_ACTION, "customer", f"{key}:{target_cid}", {"period": data["period"], "chat_id": target_cid,
+                  "summary": _summary_snapshot(cust, data, "SENT")})
         queued_rows.append(outbox)
 
 
@@ -573,6 +589,163 @@ def _notify_admin_balance_unknown(db: Session, tg: TelegramBotConnector, report_
     return True
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# D-126: tin tổng kết báo cáo chi tiêu từng khách gửi riêng cho Admin (1 lần/ngày, không đọc lại Sheet)
+# ---------------------------------------------------------------------------------------------------------------
+TELEGRAM_SAFE_LEN = 3800  # chừa biên so với giới hạn 4096 ký tự của Telegram (đã escape HTML)
+_WAITING_TEXT = {
+    SHEET_NO_YESTERDAY_ROW: "Chưa có số liệu",
+    SHEET_READ_ERROR: "Lỗi đọc Sheet",
+    SHEET_NO_MONTH_TAB: "Thiếu tab tháng",
+}
+
+
+def _vn_amount(value: Decimal, currency: str = "VND") -> str:
+    """Số tiền kiểu VN (dấu chấm nghìn): VND làm tròn ROUND_HALF_UP về đồng + " đ"; tiền tệ khác 2 số lẻ (dấu phẩy). Giữ dấu âm."""
+    cur = (currency or "VND").upper()
+    if cur == "VND":
+        q = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        return f"{q:,.0f}".replace(",", ".") + " đ"
+    q = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{q:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") + f" {cur}"
+
+
+def _positive_spend(totals: dict[str, Any]) -> dict[str, Decimal]:
+    out: dict[str, Decimal] = {}
+    for cur, raw in (totals or {}).items():
+        dec = _dec(raw)
+        if dec is not None and dec.is_finite() and dec > 0:
+            out[str(cur).upper()] = dec
+    return out
+
+
+def _collect_summary_entries(db: Session, report_date: str) -> list[dict[str, Any]]:
+    """Kết quả trong ngày của từng khách, đọc từ AuditLog (ưu tiên: đã gửi > đã lọc > đang chờ). Không đụng Sheet."""
+    by_cid: dict[int, dict[str, Any]] = {}
+    rank = {"SENT": 3, "SKIPPED_FILTERED": 2, "WAITING": 1}
+
+    def put(cid: int, entry: dict[str, Any]) -> None:
+        cur = by_cid.get(cid)
+        if cur is None or rank[entry["outcome"]] >= rank[cur["outcome"]]:
+            if cur is not None and rank[entry["outcome"]] == rank[cur["outcome"]] and entry["outcome"] != "WAITING":
+                return  # nhiều chat cùng khách: giữ bản ghi đầu
+            by_cid[cid] = entry
+
+    for action, outcome in ((DAILY_REPORT_WAITING_ACTION, "WAITING"), (DAILY_REPORT_SKIPPED_ACTION, "SKIPPED_FILTERED"),
+                            (DAILY_REPORT_AUDIT_ACTION, "SENT")):
+        rows = db.scalars(select(AuditLog).where(
+            AuditLog.action == action, AuditLog.entity_type == "customer",
+            AuditLog.entity_id.like(report_date + ":%")).order_by(AuditLog.id)).all()
+        for row in rows:
+            detail = row.detail or {}
+            if action == DAILY_REPORT_SKIPPED_ACTION and not isinstance(detail.get("summary"), dict):
+                continue  # NO_SHEET/không có số liệu lưu: không thuộc phạm vi báo cáo
+            try:
+                cid = int(row.entity_id.split(":")[1])
+            except (IndexError, ValueError):
+                continue
+            snap = dict(detail.get("summary") or {})
+            snap.setdefault("outcome", outcome)
+            snap["outcome"] = outcome
+            if outcome == "WAITING":  # trạng thái chờ MỚI NHẤT của khách
+                snap["sheet_status"] = detail.get("sheet_status") or snap.get("sheet_status") or SHEET_NO_YESTERDAY_ROW
+                by_cid[cid] = snap if cid not in by_cid or by_cid[cid]["outcome"] == "WAITING" else by_cid[cid]
+            else:
+                put(cid, snap)
+    for cid, snap in by_cid.items():
+        snap["customer_id"] = cid
+        snap.setdefault("name", _customer_name(db, cid))
+    return list(by_cid.values())
+
+
+def _summary_line(entry: dict[str, Any]) -> tuple[str, Decimal, int]:
+    """(dòng hiển thị, chi tiêu VND để sắp xếp, nhóm 0=có chi tiêu / 1=không chi tiêu / 2=chưa có số liệu hoặc lỗi)."""
+    name = html.escape(str(entry.get("name") or f"#{entry.get('customer_id')}"))
+    outcome = entry.get("outcome")
+    if outcome == "WAITING":
+        label = _WAITING_TEXT.get(str(entry.get("sheet_status")), _WAITING_TEXT[SHEET_NO_YESTERDAY_ROW])
+        return f"• {name}: {label}", Decimal(0), 2
+    spend = _positive_spend(entry.get("yesterday_totals") or {})
+    balance = _dec(entry.get("balance"))
+    balance_text = _vn_amount(balance, entry.get("currency") or "VND") if balance is not None and balance.is_finite() else "—"
+    if spend:
+        spend_text = " · ".join(_vn_amount(v, c) for c, v in sorted(spend.items(), key=lambda kv: (kv[0] != "VND", kv[0])))
+        return f"• {name}: Tiêu: {spend_text} - Còn: {balance_text}", spend.get("VND", Decimal(0)), 0
+    if "yesterday_totals" not in entry:  # gửi tay/bản ghi cũ không lưu số liệu: không đoán
+        return f"• {name}: Đã gửi", Decimal(0), 1
+    if outcome == "SENT" or str(entry.get("reason")) == "BALANCE_UNKNOWN_NO_SPEND":
+        return f"• {name}: Không có chi tiêu - Còn: {balance_text}", Decimal(0), 1
+    return f"• {name}: Không có chi tiêu", Decimal(0), 1
+
+
+def build_admin_summary_messages(db: Session, report_date: str) -> tuple[list[str], dict[str, Any]]:
+    """Dựng tin tổng kết (đã tách ≤ TELEGRAM_SAFE_LEN ký tự/tin) và thống kê; rỗng nếu chưa có khách nào trong phạm vi."""
+    entries = _collect_summary_entries(db, report_date)
+    if not entries:
+        return [], {"customers": 0}
+    rows = sorted(((*_summary_line(e), e) for e in entries),
+                  key=lambda r: (r[2], -r[1] if r[2] == 0 else Decimal(0), str(r[3].get("name") or "").casefold()))
+    spend_date = (datetime.fromisoformat(report_date).date() - timedelta(days=1)).strftime("%d/%m")
+    totals: dict[str, Decimal] = {}
+    for e in entries:
+        if e.get("outcome") == "WAITING":
+            continue
+        for cur, v in _positive_spend(e.get("yesterday_totals") or {}).items():
+            totals[cur] = totals.get(cur, Decimal(0)) + v
+    sent = sum(1 for e in entries if e.get("outcome") == "SENT")
+    unresolved = sum(1 for e in entries if e.get("outcome") == "WAITING")
+    total_text = " + ".join(_vn_amount(v, c) for c, v in sorted(totals.items(), key=lambda kv: (kv[0] != "VND", kv[0]))) or "0 đ"
+    footer = f"Tổng chi tiêu ngày {spend_date}: {total_text} · Đã gửi: {sent}/{len(entries)} khách"
+    if unresolved:
+        footer += f" · Chưa xong: {unresolved}"
+    header = f"Báo cáo chi tiêu ngày {spend_date}"
+    lines = [r[0] for r in rows]
+    chunks: list[list[str]] = [[]]
+    size = len(header) + 12
+    for line in lines:
+        if size + len(line) + 1 > TELEGRAM_SAFE_LEN - len(footer) - 2 and chunks[-1]:
+            chunks.append([])
+            size = len(header) + 12
+        chunks[-1].append(line)
+        size += len(line) + 1
+    total = len(chunks)
+    messages = []
+    for i, chunk in enumerate(chunks, 1):
+        title = header if total == 1 else f"{header} ({i}/{total})"
+        body = f"{title}\n" + "\n".join(chunk)
+        if i == total:
+            body += f"\n{footer}"
+        messages.append(body)
+    return messages, {"customers": len(entries), "sent": sent, "unresolved": unresolved, "messages": total,
+                      "total_spend": {c: str(v) for c, v in totals.items()}}
+
+
+def _send_admin_summary_if_due(db: Session, tg: TelegramBotConnector, now_vn: datetime) -> bool:
+    """D-126: gửi tin tổng kết cho Admin đúng 1 lần/ngày khi (a) không còn khách chờ, hoặc (b) lần đầu chạm/qua RETRY_END (17:00 VN)."""
+    report_date = now_vn.date().isoformat()
+    if _has_marker(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, [report_date]):
+        return False
+    closing = now_vn.hour * 60 + now_vn.minute >= _hhmm_to_min(RETRY_END)
+    waiting = _waiting_customer_ids(db, report_date)
+    if waiting and not closing:
+        return False
+    admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
+    messages, stats = build_admin_summary_messages(db, report_date)
+    if not messages or not admin:
+        return False
+    _mark(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, "customer", report_date,
+          {**stats, "trigger": "DAY_CLOSE" if waiting or closing else "ALL_DONE", "still_waiting": len(waiting)})
+    db.flush()
+    for text in messages:
+        try:
+            tg.send_message(admin, text, parse_mode="HTML")
+        except (TelegramAPIError, TelegramDeliveryPaused):
+            db.add(TelegramOutbox(chat_id=admin, message=text, last_error="admin summary"))
+    logger.info("daily_report_admin_summary %s: customers=%s sent=%s unresolved=%s messages=%s",
+                report_date, stats["customers"], stats["sent"], stats["unresolved"], stats["messages"])
+    return True
+
+
 def _new_stats() -> dict[str, Any]:
     return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0, "no_sheet": 0}
 
@@ -647,6 +820,7 @@ def run_daily_customer_report_job(
         no_month_notified = False if force else _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         balance_notified = False if force else _notify_admin_balance_unknown(db, tg, report_date)
         sent_count = _deliver(db, tg, queued_rows)
+        summary_sent = False if force else _send_admin_summary_if_due(db, tg, now_vn)
         db.commit()
         return {
             "status": "completed",
@@ -658,6 +832,7 @@ def run_daily_customer_report_job(
             "read_error_notified": read_error_notified,
             "no_month_tab_notified": no_month_notified,
             "balance_notified": balance_notified,
+            "admin_summary_sent": summary_sent,
             **stats,
         }
     finally:
@@ -713,10 +888,21 @@ def run_daily_report_retry_tick(
             return {"status": "disabled", "sent": 0}
         slot = current_retry_slot(cfg["send_time"], now_vn)
         if slot is None:
-            return {"status": "outside_retry_window", "sent": 0}
+            result: dict[str, Any] = {"status": "outside_retry_window", "sent": 0}
+            if now_vn.hour * 60 + now_vn.minute >= _hhmm_to_min(RETRY_END):
+                # D-126: tick đầu tiên chạm/qua 17:00 chốt ngày — gửi tổng kết dù còn khách chờ/lỗi (1 lần/ngày nhờ marker).
+                tg = notifier or get_configured_telegram_connector(db)
+                result["admin_summary_sent"] = _send_admin_summary_if_due(db, tg, now_vn)
+                db.commit()
+            return result
         key = f"{report_date}:{slot}"
         if _has_marker(db, DAILY_REPORT_RETRY_RUN_ACTION, [key]):
-            return {"status": "slot_already_run", "slot": slot, "sent": 0}
+            result = {"status": "slot_already_run", "slot": slot, "sent": 0}
+            if now_vn.hour * 60 + now_vn.minute >= _hhmm_to_min(RETRY_END):  # đúng 17:00 vẫn thuộc khe đã chạy: vẫn chốt ngày
+                tg = notifier or get_configured_telegram_connector(db)
+                result["admin_summary_sent"] = _send_admin_summary_if_due(db, tg, now_vn)
+                db.commit()
+            return result
         try:
             result = run_daily_report_retry_job(db, notifier=notifier, now=current)
         except Exception as exc:  # noqa: BLE001 — không nuốt im lặng: log + marker để khe sau thử lại
@@ -766,7 +952,10 @@ def run_daily_report_retry_job(
         ids = _waiting_customer_ids(db, report_date)
         if not ids:
             logger.info("daily_report_retry %s %s: nothing_waiting", report_date, hhmm)
-            return {"status": "nothing_waiting", "sent": 0}
+            tg = notifier or get_configured_telegram_connector(db)
+            summary_sent = _send_admin_summary_if_due(db, tg, now_vn)
+            db.commit()
+            return {"status": "nothing_waiting", "sent": 0, "admin_summary_sent": summary_sent}
 
         eligible = {c.id: c for c in eligible_customers(db)}
         tg = notifier or get_configured_telegram_connector(db)
@@ -780,6 +969,7 @@ def run_daily_report_retry_job(
         _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
         _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         _notify_admin_balance_unknown(db, tg, report_date)
+        summary_sent = _send_admin_summary_if_due(db, tg, now_vn)
         db.commit()
         still = _waiting_customer_ids(db, report_date)
         by_status = {st: len(_waiting_by_status(db, report_date, st))
@@ -787,7 +977,8 @@ def run_daily_report_retry_job(
         logger.info("daily_report_retry %s %s: waiting=%d queued=%d sent=%d still_waiting=%d by_status=%s",
                     report_date, hhmm, len(ids), len(queued_rows), sent, len(still), by_status)
         return {"status": "completed", "report_date": report_date, "checked": len(ids), "queued": len(queued_rows),
-                "sent": sent, "still_waiting": len(still), "still_waiting_by_status": by_status, **stats}
+                "sent": sent, "still_waiting": len(still), "still_waiting_by_status": by_status,
+                "admin_summary_sent": summary_sent, **stats}
     finally:
         if own_session:
             db.close()
