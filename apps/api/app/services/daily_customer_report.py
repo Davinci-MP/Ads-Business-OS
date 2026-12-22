@@ -721,20 +721,29 @@ def build_admin_summary_messages(db: Session, report_date: str) -> tuple[list[st
 
 
 def _send_admin_summary_if_due(db: Session, tg: TelegramBotConnector, now_vn: datetime) -> bool:
-    """D-126: gửi tin tổng kết cho Admin đúng 1 lần/ngày khi (a) không còn khách chờ, hoặc (b) lần đầu chạm/qua RETRY_END (17:00 VN)."""
+    """D-126: gửi tin tổng kết cho Admin đúng 1 lần/ngày khi (a) không còn khách chờ, hoặc (b) lần đầu chạm/qua RETRY_END (17:00 VN).
+
+    D-127: nếu cấu hình `admin_summary_time` thì chỉ gửi khi chạm/qua giờ đó (dùng dữ liệu đã lưu, không đọc lại Sheet)."""
     report_date = now_vn.date().isoformat()
     if _has_marker(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, [report_date]):
         return False
-    closing = now_vn.hour * 60 + now_vn.minute >= _hhmm_to_min(RETRY_END)
+    now_min = now_vn.hour * 60 + now_vn.minute
+    # D-127: Admin đặt giờ riêng → chỉ gửi khi tick chạm/qua giờ đó (thay cho "hết khách chờ"/chốt 17:00); để trống = D-126.
+    scheduled = get_telegram_daily_report_config(db).get("admin_summary_time") or ""
+    closing = now_min >= _hhmm_to_min(RETRY_END)
     waiting = _waiting_customer_ids(db, report_date)
-    if waiting and not closing:
+    if scheduled:
+        if now_min < _hhmm_to_min(scheduled):
+            return False
+    elif waiting and not closing:
         return False
     admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
     messages, stats = build_admin_summary_messages(db, report_date)
     if not messages or not admin:
         return False
     _mark(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, "customer", report_date,
-          {**stats, "trigger": "DAY_CLOSE" if waiting or closing else "ALL_DONE", "still_waiting": len(waiting)})
+          {**stats, "trigger": "SCHEDULED" if scheduled else ("DAY_CLOSE" if waiting or closing else "ALL_DONE"),
+           "scheduled_time": scheduled or None, "still_waiting": len(waiting)})
     db.flush()
     for text in messages:
         try:

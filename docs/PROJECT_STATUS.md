@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-22 — Admin tự đặt giờ gửi tin tổng kết báo cáo ngày (D-127)
+
+- Cấu hình hiện tại lưu ở `app_settings` (key `TELEGRAM_DAILY_REPORT_CONFIG_KEY`, JSON mã hóa: `enabled`, `send_time`). Thêm `admin_summary_time` (HH:MM giờ VN, tùy chọn) vào cùng bản ghi — không DB/migration. Bản ghi cũ đọc ra `""` (mặc định).
+- Backend: `app_settings.get/save_telegram_daily_report_config` (+ `admin_summary_time`; `None` = giữ giá trị đang lưu, `""` = xóa, sai định dạng → `AppSettingsError`); `PUT /telegram/daily-report/config` nhận trường tùy chọn (regex HH:MM hoặc rỗng), `GET` trả thêm `admin_summary_time`. `_send_admin_summary_if_due` (daily_customer_report.py): để trống → D-126 (hết khách chờ hoặc 17:00); có giá trị → gửi đúng 1 lần/ngày khi tick chạm/qua giờ đó, kể cả còn khách chờ (dòng tổng có `Chưa xong: N`), không đọc lại Sheet; khóa `telegram_daily_report_admin_summary` `{YYYY-MM-DD}` giữ nguyên, detail thêm `trigger=SCHEDULED`/`scheduled_time`.
+- Web (`apps/web/app/telegram/page.tsx`, tab "3. Báo cáo & Tự động hóa"): ô `type=time` "Giờ gửi tin tổng kết Admin", nút "Dùng mặc định" khi đã đặt, chú thích hành vi; lưu cùng nút "Lưu lịch gửi". Hàng `flex-wrap`, đã chụp iPhone 390 và iPad: không tràn ngang (scrollWidth = innerWidth), ô giờ cao 44px trên iPhone, 0 lỗi trang.
+- Test: `tests/test_daily_report_admin_summary_time.py` (7 ca: lưu/giữ/xóa/validate; API PUT-GET; chế độ mặc định — gửi khi waiting=0 và chốt 17:00; chế độ đặt giờ — chờ tới giờ dù waiting=0, đúng 1 lần, không đọc lại Sheet, gửi cả khi còn khách chờ và bỏ qua mốc 17:00, giờ đặt sớm hơn send_time), `tests/telegram-summary-time.test.mjs` (3 ca). pytest 1931 passed, 5 skipped; `node --test` 148 pass; `npm run build` đạt.
+- Giới hạn: không tự kiểm tra giờ tổng kết có nhỏ hơn giờ gửi báo cáo (khi đó tin chờ tới lúc có dữ liệu); chưa chạy trên production.
+
 ## Cập nhật 2026-12-22 — Tin tổng kết chi tiêu từng khách gửi riêng cho Admin (D-126)
 
 - Thêm (chỉ backend, `app/services/daily_customer_report.py`): sau lượt báo cáo ngày, Admin nhận 1 tin/ngày `Báo cáo chi tiêu ngày DD/MM` liệt kê từng khách (`Tiêu: … - Còn: …` / `Không có chi tiêu` / `Chưa có số liệu` / `Lỗi đọc Sheet` / `Thiếu tab tháng`) và dòng `Tổng chi tiêu ngày DD/MM: X đ · Đã gửi: A/B khách`. Mẫu chi tiết và quy tắc: D-126.

@@ -289,11 +289,15 @@ def save_telegram_delivery_pause(session: Session, paused: bool) -> None:
 TELEGRAM_DAILY_REPORT_CONFIG_KEY = "telegram.daily_customer_report"
 
 
-def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
-    """Đọc cấu hình gửi báo cáo ngân sách hàng ngày cho khách hàng (enabled, send_time HH:MM)."""
-    import json
+_HHMM_RE = r"(?:[01]\d|2[0-3]):[0-5]\d"
 
-    default = {"enabled": False, "send_time": "09:30"}
+
+def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
+    """Cấu hình báo cáo ngân sách hàng ngày: enabled, send_time (HH:MM) và admin_summary_time (D-127; "" = mặc định D-126)."""
+    import json
+    import re
+
+    default = {"enabled": False, "send_time": "09:30", "admin_summary_time": ""}
     token = session.scalar(
         select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     )
@@ -306,19 +310,31 @@ def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
         send_time = str(parsed.get("send_time") or "09:30").strip()
         if len(send_time) != 5 or send_time[2] != ":":
             send_time = "09:30"
-        return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time}
+        summary_time = str(parsed.get("admin_summary_time") or "").strip()
+        if not re.fullmatch(_HHMM_RE, summary_time):
+            summary_time = ""  # bản ghi cũ/không hợp lệ → hành vi mặc định
+        return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time, "admin_summary_time": summary_time}
     except Exception:
         return default
 
 
-def save_telegram_daily_report_config(session: Session, *, enabled: bool, send_time: str) -> dict[str, Any]:
+def save_telegram_daily_report_config(
+    session: Session, *, enabled: bool, send_time: str, admin_summary_time: Optional[str] = None
+) -> dict[str, Any]:
+    """`admin_summary_time`: None = giữ giá trị đang lưu; "" = xóa (về mặc định D-126); "HH:MM" = đặt giờ gửi tổng kết."""
     import json
     import re
 
     clean_time = send_time.strip()
-    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", clean_time):
+    if not re.fullmatch(_HHMM_RE, clean_time):
         raise AppSettingsError("Giờ gửi phải theo định dạng HH:MM (00:00 - 23:59).")
-    payload = {"enabled": bool(enabled), "send_time": clean_time}
+    if admin_summary_time is None:
+        clean_summary = get_telegram_daily_report_config(session)["admin_summary_time"]
+    else:
+        clean_summary = admin_summary_time.strip()
+        if clean_summary and not re.fullmatch(_HHMM_RE, clean_summary):
+            raise AppSettingsError("Giờ gửi tin tổng kết Admin phải theo định dạng HH:MM (00:00 - 23:59) hoặc để trống.")
+    payload = {"enabled": bool(enabled), "send_time": clean_time, "admin_summary_time": clean_summary}
     token = _encrypt(json.dumps(payload))
     row = session.get(AppSetting, TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     if row is None:

@@ -89,6 +89,8 @@ function TelegramManagementPage() {
   // Daily Customer Report Config & Preview
   const [dailyEnabled, setDailyEnabled] = useState(false);
   const [dailyTime, setDailyTime] = useState("09:30");
+  // D-127: giờ gửi tin tổng kết cho Admin; "" = mặc định (gửi khi hết khách chờ hoặc chốt 17:00)
+  const [adminSummaryTime, setAdminSummaryTime] = useState("");
   const [eligibleCustomers, setEligibleCustomers] = useState<
     Array<{
       id: number;
@@ -129,6 +131,7 @@ function TelegramManagementPage() {
       dailyCfg: {
         enabled: boolean;
         send_time: string;
+        admin_summary_time?: string;
         eligible_customers: Array<{
           id: number;
           name: string;
@@ -158,6 +161,7 @@ function TelegramManagementPage() {
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
+        setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
         setSelectedTestCustomerId((prev) => eligible.some((c) => c.id === prev) ? prev : (eligible[0]?.id ?? 0));
@@ -181,6 +185,7 @@ function TelegramManagementPage() {
         fetchJson<{
           enabled: boolean;
           send_time: string;
+          admin_summary_time?: string;
           eligible_customers: Array<{
             id: number;
             name: string;
@@ -211,6 +216,7 @@ function TelegramManagementPage() {
       if (dailyCfg) {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
+        setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
         setSelectedTestCustomerId((prev) =>
@@ -381,13 +387,16 @@ function TelegramManagementPage() {
   const handleSaveDailyConfig = async () => {
     setSavingDaily(true);
     try {
-      const res = await putJson<{ enabled: boolean; send_time: string }>("/telegram/daily-report/config", {
-        enabled: dailyEnabled,
-        send_time: dailyTime,
-      });
+      const res = await putJson<{ enabled: boolean; send_time: string; admin_summary_time?: string }>(
+        "/telegram/daily-report/config",
+        { enabled: dailyEnabled, send_time: dailyTime, admin_summary_time: adminSummaryTime },
+      );
+      const summaryNote = res.admin_summary_time
+        ? `tin tổng kết Admin lúc ${res.admin_summary_time}`
+        : "tin tổng kết Admin: mặc định (khi hết khách chờ hoặc chốt 17:00)";
       setToast({
         ok: true,
-        text: `Đã lưu lịch báo cáo hàng ngày: ${res.enabled ? "BẬT" : "TẮT"} lúc ${res.send_time} (giờ VN).`,
+        text: `Đã lưu lịch báo cáo hàng ngày: ${res.enabled ? "BẬT" : "TẮT"} lúc ${res.send_time} (giờ VN); ${summaryNote}.`,
       });
     } catch (err) {
       setToast({ ok: false, text: err instanceof Error ? err.message : "Không lưu được lịch báo cáo." });
@@ -959,6 +968,33 @@ function TelegramManagementPage() {
               {savingDaily ? "Đang lưu…" : "Lưu lịch gửi"}
             </button>
           </div>
+        </div>
+
+        <div className="daily-summary-time flex items-center gap-[10px] flex-wrap mb-[12px]">
+          <label className="inline-flex items-center gap-[6px] text-[13px] font-semibold flex-wrap" htmlFor="admin-summary-time">
+            <span>Giờ gửi tin tổng kết Admin</span>
+            <input className="border border-[var(--border)] rounded-[6px] py-[6px] px-[10px] text-[13px] font-mono"
+              id="admin-summary-time"
+              type="time"
+              step="60"
+              aria-label="Giờ gửi tin tổng kết Admin"
+              value={adminSummaryTime}
+              onChange={(e) => setAdminSummaryTime(e.target.value)}
+            />
+          </label>
+          {adminSummaryTime ? (
+            <button className="border border-[var(--border)] bg-[var(--surface)] rounded-[6px] py-[6px] px-[10px] text-[12px] cursor-pointer"
+              type="button"
+              onClick={() => setAdminSummaryTime("")}
+            >
+              Dùng mặc định
+            </button>
+          ) : null}
+          <span className="text-[12px] text-[var(--text-muted)] flex-1 min-w-[220px]">
+            {adminSummaryTime
+              ? `Gửi đúng 1 lần/ngày khi chạm ${adminSummaryTime} (giờ VN), dùng số liệu đã lưu, không đọc lại Sheet.`
+              : "Để trống: gửi ngay khi hết khách chờ gửi bù, hoặc chốt lúc 17:00. Nhớ bấm Lưu lịch gửi."}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
