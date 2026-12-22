@@ -105,8 +105,9 @@ def test_sheet_read_error_is_not_reported_as_stale_and_admin_gets_error_notice_o
     # D-124: lỗi đọc ≠ chưa cập nhật → khách không nhận số cũ; Admin nhận tin LỖI ĐỌC riêng (không phải "CHƯA CẬP NHẬT")
     assert result["eligible"] == 1 and result["sent"] == 0 and result["waiting"] == 1
     assert result["admin_notified"] is False and result["read_error_notified"] is True
-    assert [m["chat_id"] for m in tg.sent_messages] == ["1000"]
-    text = tg.sent_messages[0]["text"]
+    notices = [m for m in tg.sent_messages if not m["text"].startswith("Báo cáo chi tiêu ngày")]  # D-126 chốt 17:00 theo giờ thật
+    assert [m["chat_id"] for m in notices] == ["1000"]
+    text = notices[0]["text"]
     assert "LỖI ĐỌC SHEET" in text and "CHƯA CẬP NHẬT" not in text and linked.name in text and "Service Account" in text
     assert len([r for r in caplog.records if f"{linked.id}" in r.message]) == 1
 

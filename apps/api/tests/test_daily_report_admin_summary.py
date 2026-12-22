@@ -15,6 +15,13 @@ from test_daily_report_public_sheet import (  # noqa: F401 — fixtures dùng l�
     ADMIN, FakeSheets, _key, add, at, customer_msgs, tab_rows, world,
 )
 
+
+def stale_rows(dates):
+    """Tab có header lạ ở C3 (cấu trúc không tin cậy) → thiếu dòng hôm qua vẫn là NO_YESTERDAY_ROW (D-128 không đoán là 0)."""
+    rows = tab_rows(dates)
+    rows[2][2] = "Mã khác"
+    return rows
+
 HEADER = "Báo cáo chi tiêu ngày 21/12"
 
 
@@ -74,8 +81,8 @@ def test_format_amounts_sorting_totals_and_sent_immediately_when_nothing_waiting
 def test_waits_for_retry_to_finish_then_sends_exactly_once(morning):
     db, tg = morning
     ok = add(db, "OKAY", "9101", {"OKAY T12": _rows(500000, 2000000)})
-    a = add(db, "LATE_A", "9102", {"LATE_A T12": tab_rows(["20/12"])})
-    b = add(db, "LATE_B", "9103", {"LATE_B T12": tab_rows(["20/12"])})
+    a = add(db, "LATE_A", "9102", {"LATE_A T12": stale_rows(["20/12"])})
+    b = add(db, "LATE_B", "9103", {"LATE_B T12": stale_rows(["20/12"])})
     res = run_daily_customer_report_job(db, notifier=tg, now=at(22, 9, 20))
     assert (res["waiting"], res["admin_summary_sent"]) == (2, False) and summary_msgs(tg) == []
     # khe 1 (09:50): chỉ LATE_A có số → vẫn còn LATE_B chờ → chưa tổng kết
@@ -100,7 +107,7 @@ def test_waits_for_retry_to_finish_then_sends_exactly_once(morning):
 def test_day_close_at_1700_sends_even_if_customers_still_waiting_or_failing(morning, close_at):
     db, tg = morning
     add(db, "SENT_OK", "9201", {"SENT_OK T12": _rows(1000000, 3000000)})
-    add(db, "NOROW", "9202", {"NOROW T12": tab_rows(["20/12"])})
+    add(db, "NOROW", "9202", {"NOROW T12": stale_rows(["20/12"])})
     add(db, "NOTAB", "9203", {"NOTAB T11": tab_rows(["21/12"])})
     add(db, "BROKEN", "9204", {"BROKEN T12": _rows(1, 1)}, fail=SheetsAPIError("quota", status_code=429))
     res = run_daily_customer_report_job(db, notifier=tg, now=at(22, 9, 20))

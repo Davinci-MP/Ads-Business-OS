@@ -14,6 +14,13 @@ from app.services.daily_customer_report import (
 from test_daily_report_public_sheet import (  # noqa: F401 — fixtures dùng lại
     ADMIN, FakeSheets, _key, add, at, tab_rows, world,
 )
+
+
+def stale_rows(dates):
+    """Tab có header lạ ở C3 (cấu trúc không tin cậy) → thiếu dòng hôm qua vẫn là NO_YESTERDAY_ROW (D-128 không đoán là 0)."""
+    rows = tab_rows(dates)
+    rows[2][2] = "Mã khác"
+    return rows
 from test_staff_dashboard_rbac import headers, workspace  # noqa: F401
 
 
@@ -87,7 +94,7 @@ def test_default_mode_sends_when_nothing_waiting_and_ignores_summary_time_logic(
 def test_default_mode_waits_until_1700_when_customers_still_waiting(world):
     db, tg = world
     _cfg(db, "")
-    add(db, "STALE", "9402", {"STALE T12": tab_rows(["20/12"])})
+    add(db, "STALE", "9402", {"STALE T12": stale_rows(["20/12"])})
     _ticks(db, tg, (9, 20), (12, 30), (16, 0))
     assert summaries(tg) == []
     _ticks(db, tg, (17, 0))
@@ -115,7 +122,7 @@ def test_scheduled_mode_waits_for_time_even_when_nothing_waiting_then_sends_once
 def test_scheduled_mode_sends_at_time_even_if_customers_still_waiting_and_ignores_1700(world):
     db, tg = world
     _cfg(db, "18:30")
-    c = add(db, "STALE", "9404", {"STALE T12": tab_rows(["20/12"])})
+    c = add(db, "STALE", "9404", {"STALE T12": stale_rows(["20/12"])})
     add(db, "OKAY", "9405", {"OKAY T12": tab_rows(["20/12", "21/12"], spend=100000)})
     _ticks(db, tg, (9, 20), (17, 0), (17, 30), (18, 29))
     assert summaries(tg) == []                               # qua 17:00 vẫn chờ giờ đã đặt

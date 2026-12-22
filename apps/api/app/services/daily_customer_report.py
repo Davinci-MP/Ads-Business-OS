@@ -240,6 +240,16 @@ def _load_tab(customer: Customer, period: str) -> tuple[Optional[dict[str, Any]]
     return res.get("tab"), url, SHEET_OK, None
 
 
+def _tab_structure_trusted(tab: Optional[dict[str, Any]]) -> bool:
+    """Tab đọc được và nhận diện đúng cột (ID TK…): chỉ khi đó "không có dòng hôm qua" mới có nghĩa là không chi tiêu.
+
+    Chặn trường hợp lỗi cấu trúc/parse (vd. header không khớp) bị hiểu nhầm thành "không tiêu" và nuốt báo cáo."""
+    if not tab or tab.get("profile_status") == "STRUCTURE_ERROR":
+        return False
+    fields = tab.get("field_status") or {}
+    return (fields.get("ad_account_id") or {}).get("status") not in (None, "UNIDENTIFIED")
+
+
 def build_customer_daily_report(
     session: Session,
     customer: Customer,
@@ -269,8 +279,14 @@ def build_customer_daily_report(
         yesterday_tab, _, yesterday_status, yesterday_error = _load_tab(customer, yesterday_vn.strftime("%Y-%m"))
     yesterday_spend_text = _extract_yesterday_spend(yesterday_tab, yesterday_iso)
     yesterday_totals = _yesterday_totals(yesterday_tab, yesterday_iso)
+    row_missing = False
     if yesterday_status == SHEET_OK and yesterday_totals is None:
-        yesterday_status = SHEET_NO_YESTERDAY_ROW
+        if _tab_structure_trusted(yesterday_tab):
+            # D-128: nhân viên không tạo dòng cho ngày khách không tiêu → tab tháng hợp lệ mà thiếu dòng hôm qua = chi tiêu 0.
+            row_missing = True
+            yesterday_totals = {}
+        else:  # không tin cấu trúc tab (header không nhận diện được…) → không đoán 0, giữ chờ như D-120
+            yesterday_status = SHEET_NO_YESTERDAY_ROW
 
     from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
     shared = [a for a in accounts_for_customer(session, customer.id) if uses_campaign_spend(session, a)]
@@ -304,6 +320,7 @@ def build_customer_daily_report(
         "sheet_status": yesterday_status,
         # D-120: dữ liệu có cấu trúc để lọc/kiểm tra độ mới (Decimal dạng chuỗi)
         "sheet_fresh": yesterday_status == SHEET_OK,
+        "yesterday_row_missing": row_missing,  # D-128: không có dòng hôm qua → coi là 0, vẫn lọc theo số dư
         "yesterday_totals": {cur: str(v) for cur, v in (yesterday_totals or {}).items()},
     }
 

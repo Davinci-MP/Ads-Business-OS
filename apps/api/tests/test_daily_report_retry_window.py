@@ -22,6 +22,13 @@ from test_daily_report_public_sheet import (  # noqa: F401 — fixtures dùng l�
 )
 
 
+def stale_rows(dates):
+    """Tab có header lạ ở C3 (cấu trúc không tin cậy) → thiếu dòng hôm qua vẫn là NO_YESTERDAY_ROW (D-128 không đoán là 0)."""
+    rows = tab_rows(dates)
+    rows[2][2] = "Mã khác"
+    return rows
+
+
 class _Records(logging.Handler):
     def __init__(self):
         super().__init__(logging.DEBUG)
@@ -74,7 +81,7 @@ def test_send_time_0920_retries_from_0950_and_sends_to_waiting_customers(morning
     db, tg = morning
     stale = ["20/12"]  # Sheet chưa có dòng 21/12 (hôm qua) lúc 09:20
     names = ["JOKER", "HUNTER", "XINZHAO"]
-    custs = [add(db, n, str(9000 + i), {f"{n} T12": tab_rows(stale)}) for i, n in enumerate(names)]
+    custs = [add(db, n, str(9000 + i), {f"{n} T12": stale_rows(stale)}) for i, n in enumerate(names)]
     ok = add(db, "OKAY", "9100", {"OKAY T12": tab_rows(["21/12"])})
     main = run_daily_customer_report_job(db, notifier=tg, now=at(22, 9, 20))
     assert (main["sent"], main["waiting"]) == (1, 3)
@@ -105,7 +112,7 @@ def test_send_time_0920_retries_from_0950_and_sends_to_waiting_customers(morning
 
 def test_late_first_tick_still_runs_the_missed_slot_and_still_waiting_is_logged(morning, caplog):
     db, tg = morning
-    c = add(db, "SLOW", "9200", {"SLOW T12": tab_rows(["20/12"])})
+    c = add(db, "SLOW", "9200", {"SLOW T12": stale_rows(["20/12"])})
     run_daily_customer_report_job(db, notifier=tg, now=at(22, 9, 20))
     # scheduler bận/lỡ: tick đầu tiên của khe 1 chỉ tới lúc 10:07 → vẫn chạy bù
     with caplog.at_level(logging.INFO, logger="app.services.daily_customer_report"):
@@ -121,7 +128,7 @@ def test_late_first_tick_still_runs_the_missed_slot_and_still_waiting_is_logged(
 
 def test_retry_error_is_logged_marked_and_does_not_raise(morning, caplog, monkeypatch):
     db, tg = morning
-    add(db, "BOOM", "9300", {"BOOM T12": tab_rows(["20/12"])})
+    add(db, "BOOM", "9300", {"BOOM T12": stale_rows(["20/12"])})
     run_daily_customer_report_job(db, notifier=tg, now=at(22, 9, 20))
 
     def boom(*a, **k):
