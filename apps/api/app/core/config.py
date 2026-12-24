@@ -136,7 +136,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GEMINI_API_KEY", "ADSOS_GEMINI_API_KEY", "AI_API_KEY", "ADSOS_AI_API_KEY"),
     )
     gemini_model: str = Field(
-        default="gemini-3-flash-preview",
+        default="gemini-2.5-flash",
         validation_alias=AliasChoices("GEMINI_MODEL", "ADSOS_GEMINI_MODEL", "AI_MODEL", "ADSOS_AI_MODEL"),
     )
     ollama_base_url: str = Field(
