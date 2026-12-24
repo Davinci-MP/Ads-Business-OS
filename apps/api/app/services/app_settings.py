@@ -210,7 +210,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
         "GEMINI_MODEL", "ai", "Tên model Gemini",
         "Để trống/không đổi nếu không chắc.",
         "text", ("settings", "gemini_model"),
-        _pattern("Tên model", r"[A-Za-z0-9._-]{3,64}", "chữ, số, chấm, gạch"), "gemini-3-flash-preview",
+        _pattern("Tên model", r"[A-Za-z0-9._-]{3,64}", "chữ, số, chấm, gạch"), "gemini-2.5-flash",
     ),
     SettingSpec(
         "EXCHANGE_ALLOW_REMOTE", "exchange", "Cho phép Binance/PingPong chạy trên server",

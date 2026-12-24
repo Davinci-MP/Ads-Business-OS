@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-24 — AI bóc bill: "Gemini không khả dụng (HTTP 404)" (tin 550)
+
+- Khảo sát (`app/services/telegram_bill_ai.py`): URL cứng `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (khóa gửi qua header `x-goog-api-key`); model lấy từ hồ sơ Gemini đang bật trong Cài đặt AI (D-068, DB) nếu có, nếu không thì `settings.gemini_model` (env `GEMINI_MODEL`, mặc định cũ `gemini-3-flash-preview`). Khi 404/429/503 chỉ thử thêm `gemini-2.5-flash`; mọi lỗi đều bị nuốt thành "HTTP 404" nên không biết Google nói gì.
+- **Chưa xác định chắc nguyên nhân gốc**: sandbox không gọi được Google nên không tái hiện. Giả thuyết hợp lý: model trong hồ sơ DB/env (mặc định cũ là bản `preview`) không còn/không tồn tại cho API v1beta; nếu cả `gemini-2.5-flash` cũng 404 thì có thể tên model trong hồ sơ DB sai định dạng hoặc khóa/dự án không có quyền model. Log mới sẽ cho biết chính xác.
+- Sửa: (1) model mặc định `gemini-2.5-flash` (`core/config.py` và ô "Tên model Gemini" ở Cài đặt → Tích hợp); vẫn override được bằng env `GEMINI_MODEL`/hồ sơ AI. (2) Chuỗi fallback `BILL_FALLBACK_MODELS = (gemini-2.5-flash, gemini-2.0-flash)` sau model cấu hình; chuẩn hóa tiền tố `models/` (tránh URL `models/models/...`). (3) Mọi phản hồi không phải 200 được log WARNING `Gemini bóc bill: HTTP <mã> model=<model>: <STATUS>: <message gốc của Google>` (rút gọn 200 ký tự, khóa API nếu lỡ xuất hiện bị thay bằng `***`); lỗi trả về cũng kèm lý do ngắn (`Gemini không khả dụng (HTTP 404: NOT_FOUND: …)`), lỗi 400/401/403 raise ngay với message gốc.
+- Không đổi hành vi bóc bill khác, không đổi DB/migration, không đổi Copilot (`ai/providers/gemini.py` có chuỗi fallback riêng, vẫn mặc định cứng `gemini-3-flash-preview` khi cấu hình rỗng).
+- Test: `tests/test_bill_vision_gemini_errors.py` (7 ca: mặc định + override env; 404 rồi fallback thành công; tiền tố `models/`; tất cả 404 → message có lý do Google, log từng lần, khóa bị che; 400/403 raise ngay; 429/503 + body không phải JSON).
+- Sau deploy: nếu hồ sơ Gemini trong Cài đặt AI đang ghi model cũ/sai, nên sửa tên model ở đó (hồ sơ DB ưu tiên hơn env) và soi log `Gemini bóc bill: HTTP …` để biết lý do chính xác.
+
 ## Cập nhật 2026-12-22 — Thiếu dòng hôm qua = không chi tiêu (D-128)
 
 - Quy trình thực tế đã xác nhận: nhân viên không tạo dòng ngày khách không tiêu (HUNTER T12 không có dòng 21/12) nên `NO_YESTERDAY_ROW` từng gây nhắc nhầm "CHƯA CẬP NHẬT" và treo chờ đến 17:00 cho cả khách nghỉ.

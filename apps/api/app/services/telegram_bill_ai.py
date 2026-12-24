@@ -259,11 +259,35 @@ def vet_suggestion(found: BillExtraction, context: dict[str, Any]) -> BillExtrac
 
 # ------------------------------------------------------------------ Gemini Vision
 
+BILL_FALLBACK_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")  # thử lần lượt khi model cấu hình 404/429/503
+
+
+def _normalize_model(model: str) -> str:
+    name = (model or "").strip()
+    return name[len("models/"):] if name.startswith("models/") else name  # URL đã có sẵn "models/"
+
+
+def _google_error(res: httpx.Response, api_key: str) -> str:
+    """Thông điệp lỗi gốc của Google (error.status: error.message), rút gọn, đã gỡ khóa API nếu lỡ xuất hiện."""
+    text = ""
+    try:
+        err = res.json().get("error") or {}
+        text = f"{err.get('status') or ''}: {err.get('message') or ''}".strip(": ").strip()
+    except (ValueError, AttributeError):
+        text = (res.text or "")[:200]
+    text = " ".join(text.split())
+    if api_key:
+        text = text.replace(api_key, "***")
+    return text[:200]
+
+
 class GeminiBillVision:
-    """Gemini REST v1beta. Khóa gửi qua header (không đưa vào URL để lỗi httpx không lộ khóa)."""
+    """Gemini REST v1beta. Khóa gửi qua header (không đưa vào URL để lỗi httpx không lộ khóa).
+
+    Model lấy từ hồ sơ Gemini trong Cài đặt AI (D-068) hoặc env `GEMINI_MODEL` (mặc định gemini-2.5-flash)."""
 
     def __init__(self, api_key: str, model: str, timeout: float = 60.0) -> None:
-        self._api_key, self.model, self.timeout = api_key.strip(), model.strip(), timeout
+        self._api_key, self.model, self.timeout = api_key.strip(), _normalize_model(model), timeout
 
     def analyze(self, *, image: Optional[bytes], mime: Optional[str], text: str,
                 context: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -274,18 +298,22 @@ class GeminiBillVision:
         payload = {"contents": [{"role": "user", "parts": parts}],
                    "generationConfig": {"temperature": 0, "responseMimeType": "application/json"}}
         last = "HTTP lỗi"
-        for model in dict.fromkeys([self.model, "gemini-2.5-flash"]):
+        for model in dict.fromkeys([self.model, *BILL_FALLBACK_MODELS]):
             try:
                 res = httpx.post(GEMINI_URL.format(model=model), json=payload, timeout=self.timeout,
                                  headers={"x-goog-api-key": self._api_key, "Content-Type": "application/json"})
             except httpx.HTTPError as exc:
                 last = type(exc).__name__
-                continue
-            if res.status_code in (404, 429, 503):
-                last = f"HTTP {res.status_code}"
+                logger.warning("Gemini bóc bill: lỗi kết nối model=%s (%s)", model, last)
                 continue
             if res.status_code != 200:
-                raise BillVisionError(f"Gemini trả HTTP {res.status_code}")
+                detail = _google_error(res, self._api_key)
+                # Log gốc từ Google để chẩn đoán (404 model không tồn tại, 400 sai yêu cầu, 429 hết quota…); không có khóa API.
+                logger.warning("Gemini bóc bill: HTTP %s model=%s: %s", res.status_code, model, detail or "(không có nội dung)")
+                last = f"HTTP {res.status_code}" + (f": {detail[:120]}" if detail else "")
+                if res.status_code in (404, 429, 503):
+                    continue
+                raise BillVisionError(f"Gemini trả {last}")
             try:
                 body = res.json()
                 out = "".join(p.get("text", "") for p in body["candidates"][0]["content"]["parts"])
