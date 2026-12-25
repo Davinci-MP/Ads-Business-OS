@@ -1,5 +1,16 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-25 — Xóa vĩnh viễn và khôi phục khách đã vô hiệu hóa (D-129)
+
+- Khảo sát: `DELETE /customers/{id}` chỉ vô hiệu hóa (đóng phân công TKQC, thu hồi lịch ghi Sheets). Có 32 cột khóa ngoại trỏ tới `customers.id`, phần lớn không khai báo `ondelete`; ngoài ra ID khách còn nằm trong JSON (`staff_users.assigned_customer_ids`, `telegram_bot_configs.staff_customer_scope`, `app_settings`) và `approvals.entity_id`, `topup_submissions.suggested_customer_id`.
+- Backend `app/services/customer_deletion.py`: mỗi khóa ngoại được phân loại CHẶN / chặn khi còn hiệu lực / xóa cùng khách / bỏ tham chiếu. Bảng mới chưa phân loại sẽ tự chặn và làm test fail. Tin nhắn Telegram, tác vụ và cảnh báo được giữ, chỉ bỏ tham chiếu. Khóa Extension đang bật thì chặn, đã tắt thì xóa (không SET NULL vì khóa không gắn khách được hiểu là khóa nội bộ).
+- Dọn ID khỏi JSON khi xóa, vì SQLite có thể cấp lại ID cũ và khách mới sẽ thừa hưởng quyền, phí tháng.
+- Lịch sử phân công TKQC đã đóng vẫn CHẶN xóa vĩnh viễn (NEEDS_CONFIRMATION nếu VXNQR muốn nới cho khách từng có TKQC nhưng chưa phát sinh chi tiêu).
+- Vô hiệu hóa giờ ghi đúng tên người thao tác vào audit (trước đây luôn là `admin`).
+- Web `/customers`: khách vô hiệu hóa có nút Khôi phục và Xóa vĩnh viễn (chỉ Admin), Modal bắt buộc lý do, danh sách 409 hiện ngay trong Modal; thêm bộ lọc Mọi trạng thái / Hoạt động / Đã vô hiệu hóa.
+- Không đổi DB/migration. Chưa chạy trên production.
+- Test: `tests/test_customer_permanent_delete.py`, `apps/web/tests/customer-delete.test.mjs`; đã chạy luồng thật bằng trình duyệt với backend và DB tạm.
+
 ## Cập nhật 2026-12-24 — AI bóc bill: "Gemini không khả dụng (HTTP 404)" (tin 550)
 
 - Khảo sát (`app/services/telegram_bill_ai.py`): URL cứng `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (khóa gửi qua header `x-goog-api-key`); model lấy từ hồ sơ Gemini đang bật trong Cài đặt AI (D-068, DB) nếu có, nếu không thì `settings.gemini_model` (env `GEMINI_MODEL`, mặc định cũ `gemini-3-flash-preview`). Khi 404/429/503 chỉ thử thêm `gemini-2.5-flash`; mọi lỗi đều bị nuốt thành "HTTP 404" nên không biết Google nói gì.

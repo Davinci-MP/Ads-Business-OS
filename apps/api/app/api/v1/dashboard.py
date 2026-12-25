@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -16,10 +16,11 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.core.local_admin import require_local_admin_or_owner
-from app.core.security import get_current_staff, has_permission, resolve_staff_scope
+from app.core.security import get_current_staff, get_optional_current_staff, has_permission, resolve_staff_scope
 from app.models import AdAccount, Approval, AuditLog, Customer, StaffUser
 from app.connectors.sheets import parse_spreadsheet_url
 from app.services import accounts as account_service
+from app.services import customer_deletion
 from app.services import dashboard as dashboard_service
 from app.services import operations_overview as operations_service
 from app.services import treasury as treasury_service
@@ -655,14 +656,67 @@ def update_customer(customer_id: int, payload: CustomerCreate, db: Session = Dep
     return {"status": "UPDATED", "customer_id": customer.id, "name": customer.name}
 
 
+def _customer_admin_actor(staff: Optional[StaffUser] = Depends(get_optional_current_staff)) -> str:
+    return staff.username[:64] if staff is not None else "admin"
+
+
 @router.delete("/customers/{customer_id}", dependencies=[Depends(require_local_admin_or_owner)])
-def delete_customer(customer_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_customer(
+    customer_id: int,
+    permanent: bool = Query(False, description="true = xóa hẳn khách rác đã vô hiệu hóa; mặc định chỉ vô hiệu hóa"),
+    reason: str = Query("", max_length=500, description="Bắt buộc khi permanent=true, lưu vào nhật ký"),
+    actor: str = Depends(_customer_admin_actor),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if permanent:
+        if not reason.strip():
+            raise HTTPException(status_code=422, detail="Cần nhập lý do xóa vĩnh viễn.")
+        return _change_customer(db, lambda: {
+            "status": "DELETED",
+            **customer_deletion.permanently_delete_customer(db, customer_id, actor=actor, reason=reason.strip()),
+        })
     try:
-        customer = account_service.deactivate_customer(db, customer_id)
+        customer = account_service.deactivate_customer(db, customer_id, actor=actor)
         db.commit()
     except account_service.AccountError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"status": "DEACTIVATED", "customer_id": customer.id, "is_active": customer.is_active}
+
+
+def _change_customer(db: Session, change: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Khóa ghi, chạy và commit một lần; lỗi nào cũng rollback toàn bộ."""
+    try:
+        _lock_sqlite_assignments(db)
+        result = change()
+        db.commit()
+        return result
+    except customer_deletion.CustomerNotFound as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except customer_deletion.CustomerConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Khách vừa phát sinh dữ liệu mới; tải lại trước khi thử.") from exc
+    except OperationalError as exc:
+        db.rollback()
+        if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+            raise
+        raise HTTPException(status_code=409, detail="Dữ liệu đang được cập nhật; tải lại và thử lại.") from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/customers/{customer_id}/restore", dependencies=[Depends(require_local_admin_or_owner)])
+def restore_customer(customer_id: int, actor: str = Depends(_customer_admin_actor),
+                     db: Session = Depends(get_db)) -> dict[str, Any]:
+    def change() -> dict[str, Any]:
+        customer = customer_deletion.restore_customer(db, customer_id, actor=actor)
+        return {"status": "RESTORED", "customer_id": customer.id, "is_active": customer.is_active}
+
+    return _change_customer(db, change)
 
 
 class SheetC4SyncRequest(BaseModel):
