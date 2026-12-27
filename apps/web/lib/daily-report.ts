@@ -1,0 +1,84 @@
+import { formatBalanceVnd } from "./vnd.mjs";
+
+type Tone = "success" | "warning" | "danger" | "info" | "neutral";
+
+export type DailyCheckRow = {
+  customer_id: number;
+  name: string;
+  sheet_status: "OK" | "NO_SHEET" | "NO_MONTH_TAB" | "READ_ERROR" | "STRUCTURE_ERROR";
+  yesterday_row_missing: boolean;
+  yesterday_spend: string | null;
+  currency: string;
+  yesterday_totals: Record<string, string>;
+  balance: string | null;
+  balance_currency: string;
+  already_sent_today: boolean;
+  matches_filter: boolean;
+  will_send: boolean;
+  error_detail: string | null;
+};
+
+export type DailyCheckResult = {
+  report_date: string;
+  spend_date: string;
+  checked_at: string;
+  counts: { total: number; with_spend: number; zero_spend: number; already_sent: number; pending_send: number; resendable: number; issues: number };
+  customers: DailyCheckRow[];
+};
+
+export type DailyResendResult = DailyCheckResult & {
+  sent: number;
+  skipped: number;
+  errors: number;
+  delivery_failed: number;
+  admin_summary: "SENT" | "QUEUED" | "NO_ADMIN" | "EMPTY";
+};
+
+export function moneyText(value: string | null, currency: string): string {
+  if (value === null) return "—";
+  if (currency === "VND") return `${formatBalanceVnd(value)} đ`;
+  return `${Number(value).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+}
+
+/** Nhiều tiền tệ thì liệt kê riêng, không cộng chéo. */
+export function spendText(row: DailyCheckRow): string {
+  const totals = Object.entries(row.yesterday_totals);
+  return totals.length > 1 ? totals.map(([code, value]) => moneyText(value, code)).join(" · ") : moneyText(row.yesterday_spend, row.currency);
+}
+
+export function statusLabel(row: DailyCheckRow): { text: string; tone: Tone } {
+  switch (row.sheet_status) {
+    case "NO_SHEET": return { text: "Chưa gắn Sheet", tone: "warning" };
+    case "NO_MONTH_TAB": return { text: "Thiếu tab tháng", tone: "danger" };
+    case "READ_ERROR": return { text: "Lỗi đọc Sheet", tone: "danger" };
+    case "STRUCTURE_ERROR": return { text: "Lỗi cấu trúc Sheet", tone: "danger" };
+    default: return row.yesterday_row_missing ? { text: "Không có dòng hôm qua", tone: "neutral" } : { text: "Đã có số liệu", tone: "success" };
+  }
+}
+
+export function rowState(row: DailyCheckRow): { text: string; tone: Tone } {
+  if (row.already_sent_today) return { text: "Đã gửi", tone: "success" };
+  if (row.will_send) return { text: "Sẽ gửi", tone: "info" };
+  return { text: row.sheet_status === "OK" ? "Không cần gửi" : "Chưa gửi được", tone: "neutral" };
+}
+
+const ADMIN_SUMMARY = {
+  SENT: "Đã gửi báo cáo tổng hợp về bot Admin",
+  QUEUED: "Báo cáo tổng hợp chưa gửi được, hệ thống sẽ tự thử lại",
+  NO_ADMIN: "Chưa cấu hình chat Admin nên không gửi báo cáo tổng hợp",
+  EMPTY: "Chưa có số liệu để gửi báo cáo tổng hợp",
+};
+
+export function resendSummary(res: Pick<DailyResendResult, "sent" | "skipped" | "errors" | "admin_summary">): { ok: boolean; text: string } {
+  return {
+    ok: res.errors === 0 && res.admin_summary === "SENT",
+    text: `Đã gửi ${res.sent} khách · Bỏ qua ${res.skipped} · Lỗi ${res.errors} · ${ADMIN_SUMMARY[res.admin_summary]}`,
+  };
+}
+
+/** Giờ tổng kết Admin sớm hơn giờ gửi khách (hay gặp: chọn 12:00 SA = 00:00) làm tin tổng kết bắn ngay sau lượt sáng. */
+export function summaryTimeWarning(summaryTime: string, sendTime: string): string | null {
+  if (!summaryTime || !sendTime || summaryTime >= sendTime) return null;
+  const midnight = summaryTime.startsWith("00:") ? ` ${summaryTime} là nửa đêm (12 giờ SA); nếu muốn buổi trưa hãy chọn 12:${summaryTime.slice(3)} (CH/PM).` : "";
+  return `Giờ tổng kết Admin (${summaryTime}) sớm hơn giờ gửi khách (${sendTime}): tin tổng kết sẽ gửi ngay sau lượt sáng, chưa gồm số liệu nhập trễ.${midnight}`;
+}

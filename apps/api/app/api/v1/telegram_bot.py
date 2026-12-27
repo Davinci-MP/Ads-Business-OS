@@ -48,6 +48,7 @@ from app.services.app_settings import (
     telegram_delivery_paused,
 )
 from app.services.automation_rules import ensure_default_rules, evaluate_automation_rules
+from app.services import daily_customer_report
 from app.services.daily_customer_report import (
     DAILY_REPORT_AUDIT_ACTION,
     _already_queued_today,
@@ -905,6 +906,29 @@ def telegram_admin_actor(
     if credentials is not None and credentials.scheme.lower() == "bearer":
         return f"web:{get_current_staff(credentials, db).username}"[:64]
     return "web:admin"
+
+
+# --- D-130: kiểm tra / gửi lại báo cáo ngày khi nhân viên nhập số liệu trễ (chỉ admin) ---
+
+
+class DailyReportResendRequest(BaseModel):
+    include_already_sent: bool = Field(default=False, strict=True)
+
+
+@router.post("/daily-report/check-sheets", dependencies=[Depends(require_telegram_admin)])
+def check_daily_report_sheets(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Chỉ đọc Sheet khách xem; không gửi tin Telegram nào."""
+    return daily_customer_report.check_daily_report_sheets(db)
+
+
+@router.post("/daily-report/resend-updated")
+def resend_updated_daily_report(body: Optional[DailyReportResendRequest] = None, actor: str = Depends(telegram_admin_actor),
+                                db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return daily_customer_report.resend_updated_daily_report(
+            db, actor=actor, include_already_sent=bool(body and body.include_already_sent))
+    except (daily_customer_report.DailyReportBusy, TelegramDeliveryPaused) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 class GroupAutoRemindUpdate(BaseModel):

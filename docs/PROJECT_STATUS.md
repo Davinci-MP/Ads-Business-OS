@@ -1,5 +1,15 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-27 — Kiểm tra số liệu và gửi lại khi nhân viên nhập trễ (D-130)
+
+- Nguyên nhân phải có nút riêng: khách thiếu dòng hôm qua lúc 09:10 được coi là không tiêu (D-128) và bị khóa `telegram_daily_report_skipped` cả ngày, nên nhập trễ thì lượt tự động không gửi nữa. Tin tổng kết cũng giữ số liệu đọc lần đầu.
+- Backend: `check_daily_report_sheets` (chỉ đọc) và `resend_updated_daily_report` trong `daily_customer_report.py`; 2 endpoint Admin-only trong `telegram_bot.py`. Tổng kết lấy bản số liệu MỚI NHẤT trong AuditLog; lần đọc lỗi không đè số đã đọc được. Khách đã nhận vẫn được cập nhật số cho tin tổng kết (`telegram_daily_report_refresh`).
+- Chống gửi đúp: lượt tay, lượt chính và lượt bù dùng chung một khóa trong tiến trình (hiện chạy 1 tiến trình uvicorn; nếu tăng số worker phải chuyển sang khóa DB). Khóa "đã gửi" được commit trước bước tổng kết.
+- Bấm trước `send_time`: không khóa khách không tiêu/lỗi, lượt tự động vẫn xét lại và vẫn gửi tổng kết. Bấm sau `send_time`: tin tổng kết của nút tay được tính là tin của ngày, lượt tự động không gửi thêm.
+- Web: `daily-report-resend-panel.tsx` (2 nút, bảng kết quả, Modal xác nhận), cảnh báo khi giờ tổng kết Admin sớm hơn giờ gửi khách.
+- Không đổi DB/migration. Chưa chạy trên production.
+- Test: `tests/test_daily_report_manual_resend.py`, `apps/web/tests/daily-report-resend.test.mjs`.
+
 ## Cập nhật 2026-12-25 — Xóa vĩnh viễn và khôi phục khách đã vô hiệu hóa (D-129)
 
 - Khảo sát: `DELETE /customers/{id}` chỉ vô hiệu hóa (đóng phân công TKQC, thu hồi lịch ghi Sheets). Có 32 cột khóa ngoại trỏ tới `customers.id`, phần lớn không khai báo `ondelete`; ngoài ra ID khách còn nằm trong JSON (`staff_users.assigned_customer_ids`, `telegram_bot_configs.staff_customer_scope`, `app_settings`) và `approvals.entity_id`, `topup_submissions.suggested_customer_id`.

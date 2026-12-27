@@ -6,11 +6,13 @@ import { CompactMultiSelectList } from "../../components/CompactMultiSelectList"
 import { useCallback, useEffect, useRef, useState } from "react";
 import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
+import { DailyReportResendPanel } from "./daily-report-resend-panel";
 import PermissionsMatrixPanel from "./permissions-matrix-panel";
 import StaffSendPanel from "./staff-send-panel";
 import GroupWatchPanel from "./group-watch-panel";
 import GroupBillPanel from "./group-bill-panel";
 import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
+import { summaryTimeWarning } from "../../lib/daily-report";
 import { PAGE_CACHE_TTL_MS, usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import {
   deleteJson,
@@ -995,7 +997,14 @@ function TelegramManagementPage() {
               ? `Gửi đúng 1 lần/ngày khi chạm ${adminSummaryTime} (giờ VN), dùng số liệu đã lưu, không đọc lại Sheet.`
               : "Để trống: gửi ngay khi hết khách chờ gửi bù, hoặc chốt lúc 17:00. Nhớ bấm Lưu lịch gửi."}
           </span>
+          {summaryTimeWarning(adminSummaryTime, dailyTime) && (
+            <p role="alert" className="m-0 basis-full rounded-[8px] border border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning)] py-[8px] px-[10px] text-[12px] font-semibold">
+              {summaryTimeWarning(adminSummaryTime, dailyTime)}
+            </p>
+          )}
         </div>
+
+        <DailyReportResendPanel />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
