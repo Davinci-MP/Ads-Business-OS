@@ -128,7 +128,7 @@ def test_scheduled_mode_sends_at_time_even_if_customers_still_waiting_and_ignore
     assert summaries(tg) == []                               # qua 17:00 vẫn chờ giờ đã đặt
     _ticks(db, tg, (18, 30))
     (msg,) = summaries(tg)
-    assert "• STALE: Chưa có số liệu" in msg["text"] and "Chưa xong: 1" in msg["text"]
+    assert "• STALE: Lỗi cấu trúc Sheet" in msg["text"] and "Chưa xong: 1" in msg["text"]
     assert rows(db)[0].detail["still_waiting"] == 1
     _ticks(db, tg, (18, 31), (19, 0))
     assert len(summaries(tg)) == 1

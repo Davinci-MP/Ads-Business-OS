@@ -169,7 +169,7 @@ def test_untrusted_tab_structure_without_yesterday_row_still_waits(world):
     assert build_customer_daily_report(db, c, now=at(19))["sheet_status"] == "NO_YESTERDAY_ROW"
     res = run_daily_customer_report_job(db, notifier=tg, now=at(19))
     assert (res["sent"], res["waiting"], res["admin_notified"]) == (0, 1, True)
-    assert "CHƯA CẬP NHẬT" in admin_msgs(tg)[0]["text"] and "BADHDR" in admin_msgs(tg)[0]["text"]
+    assert "LỖI CẤU TRÚC SHEET" in admin_msgs(tg)[0]["text"] and "BADHDR" in admin_msgs(tg)[0]["text"]
 
 
 def test_stale_internal_snapshot_and_sheet_url_do_not_affect_customer_report(world):

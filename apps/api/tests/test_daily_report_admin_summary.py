@@ -118,7 +118,7 @@ def test_day_close_at_1700_sends_even_if_customers_still_waiting_or_failing(morn
     (msg,) = summary_msgs(tg)
     lines = msg["text"].split("\n")
     assert lines[1] == "• SENT_OK: Tiêu: 1.000.000 đ - Còn: 3.000.000 đ"
-    assert lines[2:5] == ["• BROKEN: Lỗi đọc Sheet", "• NOROW: Chưa có số liệu", "• NOTAB: Thiếu tab tháng"]
+    assert lines[2:5] == ["• BROKEN: Lỗi đọc Sheet", "• NOROW: Lỗi cấu trúc Sheet", "• NOTAB: Thiếu tab tháng"]
     assert lines[-1] == "Tổng chi tiêu ngày 21/12: 1.000.000 đ · Đã gửi: 1/4 khách · Chưa xong: 3"
     assert summary_rows(db)[0].detail["trigger"] == "DAY_CLOSE" and summary_rows(db)[0].detail["still_waiting"] == 3
     run_daily_report_retry_tick(db, notifier=tg, now=at(22, close_at[0], close_at[1] + 1))
