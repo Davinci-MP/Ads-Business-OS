@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { filterByName } from "../lib/compact-selection.ts";
 import { moneyText, resendSummary, rowState, spendText, statusLabel, summaryTimeWarning } from "../lib/daily-report.ts";
 
 const panel = readFileSync(new URL("../app/telegram/daily-report-resend-panel.tsx", import.meta.url), "utf8");
@@ -41,4 +42,22 @@ test("D-130: panel nằm trong tab báo cáo; gửi luôn qua Modal, checkbox m�
   assert.match(panel, /const openConfirm = \(\) => \{\s*setIncludeSent\(false\)/);
   assert.match(panel, /include_already_sent: includeSent/);
   assert.match(panel, /<Th num>Chi tiêu hôm qua<\/Th><Th num>Số dư<\/Th>/);
+});
+
+test("Lọc tên khách: không phân biệt hoa/thường, dấu; ô trống trả đủ danh sách", () => {
+  const rows = [{ name: "NIKA" }, { name: "Đức Hunter" }, { name: "hunter vip" }];
+  const names = (query) => filterByName(rows, query).map((r) => r.name);
+  assert.deepEqual(names("HUNTER"), ["Đức Hunter", "hunter vip"]);
+  assert.deepEqual(names("  nik "), ["NIKA"]);
+  assert.deepEqual(names("duc"), ["Đức Hunter"]);
+  assert.deepEqual(names("   "), rows.map((r) => r.name));
+  assert.deepEqual(names("không có"), []);
+});
+
+test("Lọc tên khách chỉ ở client: ô lọc trước nút Kiểm tra, số khách nhận và nội dung gửi không theo bộ lọc", () => {
+  assert.ok(panel.indexOf('placeholder="Lọc tên khách hàng..."') < panel.indexOf("Kiểm tra số liệu\"}</Button>"));
+  assert.match(panel, /onChange=\{\(e\) => setNameFilter\(e\.target\.value\)\}/);
+  assert.match(panel, /Hiển thị \{rows\.length\}\/\{result\.customers\.length\} khách/);
+  assert.match(panel, /const recipients = counts \? \(includeSent \? counts\.resendable : counts\.pending_send\) : null/);
+  assert.match(panel, /"\/telegram\/daily-report\/resend-updated", \{ include_already_sent: includeSent \}\)/);
 });

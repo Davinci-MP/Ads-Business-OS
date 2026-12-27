@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Badge, Button, DataTable, Modal, Td, Th } from "../../components/ui/index";
 import { postJson } from "../../lib/api";
+import { filterByName } from "../../lib/compact-selection";
 import {
   moneyText, rowState, resendSummary, spendText, statusLabel,
   type DailyCheckResult, type DailyResendResult,
@@ -13,6 +14,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString("vi-VN", { timeZ
 /** D-130: nhân viên nhập số liệu trễ → Admin kiểm tra Sheet khách xem rồi gửi lại cho khách. */
 export function DailyReportResendPanel() {
   const [result, setResult] = useState<DailyCheckResult | null>(null);
+  const [nameFilter, setNameFilter] = useState("");
   const [busy, setBusy] = useState<"check" | "send" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [includeSent, setIncludeSent] = useState(false);
@@ -53,6 +55,9 @@ export function DailyReportResendPanel() {
   };
 
   const counts = result?.counts;
+  // Chỉ lọc bảng đang xem; số khách sẽ nhận luôn lấy từ `counts` của server.
+  const filtering = nameFilter.trim() !== "";
+  const rows = filterByName(result?.customers ?? [], nameFilter);
   const recipients = counts ? (includeSent ? counts.resendable : counts.pending_send) : null;
 
   return (
@@ -62,7 +67,16 @@ export function DailyReportResendPanel() {
           <h3 className="m-0 text-[14px] font-bold">Nhân viên cập nhật số liệu trễ?</h3>
           <p className="m-0 text-[12px] text-[var(--text-muted)]">Kiểm tra Sheet khách xem, rồi gửi cho các khách chưa nhận. Bot Admin nhận lại tin tổng kết.</p>
         </div>
-        <div className="flex gap-[8px] flex-wrap">
+        <div className="flex items-center gap-[8px] flex-wrap max-sm:w-full">
+          <div className="relative w-[210px] max-sm:w-full">
+            <input type="text" inputMode="search" enterKeyHint="search" autoComplete="off" aria-label="Lọc tên khách hàng" placeholder="Lọc tên khách hàng..."
+              className="w-full !pr-[44px]" value={nameFilter} onChange={(e) => setNameFilter(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") setNameFilter(""); }} />
+            {nameFilter && (
+              <button type="button" aria-label="Xóa bộ lọc tên" title="Xóa bộ lọc tên" onClick={() => setNameFilter("")}
+                className="absolute inset-y-0 right-0 w-[44px] !min-h-0 !p-0 !border-0 !bg-transparent !shadow-none text-[18px] leading-none !text-[var(--text-muted)] hover:!text-[var(--text)]">×</button>
+            )}
+          </div>
           <Button disabled={busy !== null} onClick={() => void check()}>{busy === "check" ? "Đang đọc Sheet…" : "Kiểm tra số liệu"}</Button>
           <Button variant="primary" disabled={busy !== null} onClick={openConfirm}>{busy === "send" ? "Đang gửi…" : "Gửi số liệu lại cho khách hàng"}</Button>
         </div>
@@ -76,11 +90,16 @@ export function DailyReportResendPanel() {
           <p className="m-0 mb-[8px] text-[12px] text-[var(--text-muted)]">
             Đọc lúc {clock(result.checked_at)} · {counts.total} khách · {counts.with_spend} có chi tiêu · {counts.zero_spend} không chi tiêu · {counts.already_sent} đã gửi · {counts.pending_send} sẽ gửi · {counts.issues} lỗi Sheet
           </p>
-          {result.customers.length > 0 && (
+          {filtering && (
+            <p role="status" className="m-0 mb-[8px] text-[12px] text-[var(--text-muted)]">
+              <strong className="text-[var(--text)]">Hiển thị {rows.length}/{result.customers.length} khách</strong> · Bộ lọc chỉ áp dụng cho bảng, không đổi danh sách khách nhận tin.
+            </p>
+          )}
+          {rows.length > 0 && (
             <DataTable className="max-h-[420px] overflow-y-auto">
               <thead><tr><Th>Tên khách</Th><Th>Trạng thái</Th><Th num>Chi tiêu hôm qua</Th><Th num>Số dư</Th><Th>Đã gửi / Sẽ gửi</Th></tr></thead>
               <tbody>
-                {result.customers.map((row) => {
+                {rows.map((row) => {
                   const status = statusLabel(row);
                   const state = rowState(row);
                   return (
@@ -103,6 +122,7 @@ export function DailyReportResendPanel() {
         <Modal title="Gửi số liệu lại cho khách hàng" onClose={() => { if (busy !== "send") setConfirming(false); }}>
           <div className="panel-body">
             {busy === "check" ? <p role="status">Đang đọc Sheet để đếm số khách sẽ nhận…</p> : recipients !== null && result ? <>
+              {filtering && <p className="text-[var(--text-muted)]">Bộ lọc tên không áp dụng khi gửi: tính trên toàn bộ {counts!.total} khách.</p>}
               <p>Sẽ gửi cho <strong>{recipients} khách</strong> (theo số liệu đọc lúc {clock(result.checked_at)}). Hệ thống đọc lại Sheet ngay trước khi gửi nên số khách có thể thay đổi.</p>
               {counts!.issues > 0 && <p className="text-[var(--warning)]">{counts!.issues} khách đang lỗi Sheet sẽ không nhận tin.</p>}
             </> : null}
