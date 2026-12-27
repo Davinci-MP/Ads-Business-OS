@@ -6,13 +6,14 @@ import { CompactMultiSelectList } from "../../components/CompactMultiSelectList"
 import { useCallback, useEffect, useRef, useState } from "react";
 import CommandMenuPanel from "./command-menu-panel";
 import { DailyBroadcastPanel } from "./daily-broadcast-panel";
+import { DailyReportCustomerList, type PausedCustomer } from "./daily-report-customer-list";
 import { DailyReportResendPanel } from "./daily-report-resend-panel";
 import PermissionsMatrixPanel from "./permissions-matrix-panel";
 import StaffSendPanel from "./staff-send-panel";
 import GroupWatchPanel from "./group-watch-panel";
 import GroupBillPanel from "./group-bill-panel";
 import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
-import { summaryTimeWarning } from "../../lib/daily-report";
+import { holdSettingsError, summaryTimeWarning } from "../../lib/daily-report";
 import { PAGE_CACHE_TTL_MS, usePersistentState, useUiPreferences } from "../../components/ui-preferences";
 import {
   deleteJson,
@@ -39,7 +40,7 @@ export default function TelegramPage() {
 }
 
 function TelegramManagementPage() {
-  const { getPageCache, setPageCache } = useUiPreferences();
+  const { getPageCache, setPageCache, invalidatePageCache } = useUiPreferences();
   const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands" | "groups" | "bills">(
     "adsos.telegram.tab",
     "connection"
@@ -93,6 +94,10 @@ function TelegramManagementPage() {
   const [dailyTime, setDailyTime] = useState("09:30");
   // D-127: giờ gửi tin tổng kết cho Admin; "" = mặc định (gửi khi hết khách chờ hoặc chốt 17:00)
   const [adminSummaryTime, setAdminSummaryTime] = useState("");
+  // D-131: tạm hoãn khi quá ít khách có số liệu hôm qua; "0" = tắt
+  const [minUpdatedRatio, setMinUpdatedRatio] = useState("20");
+  const [staffChatId, setStaffChatId] = useState("");
+  const [pausedCustomers, setPausedCustomers] = useState<PausedCustomer[]>([]);
   const [eligibleCustomers, setEligibleCustomers] = useState<
     Array<{
       id: number;
@@ -134,6 +139,9 @@ function TelegramManagementPage() {
         enabled: boolean;
         send_time: string;
         admin_summary_time?: string;
+        min_updated_ratio_pct?: number;
+        notify_staff_chat_id?: string;
+        paused_customers?: PausedCustomer[];
         eligible_customers: Array<{
           id: number;
           name: string;
@@ -164,6 +172,9 @@ function TelegramManagementPage() {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
         setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
+        setMinUpdatedRatio(String(dailyCfg.min_updated_ratio_pct ?? 20));
+        setStaffChatId(dailyCfg.notify_staff_chat_id ?? "");
+        setPausedCustomers(dailyCfg.paused_customers ?? []);
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
         setSelectedTestCustomerId((prev) => eligible.some((c) => c.id === prev) ? prev : (eligible[0]?.id ?? 0));
@@ -188,6 +199,9 @@ function TelegramManagementPage() {
           enabled: boolean;
           send_time: string;
           admin_summary_time?: string;
+          min_updated_ratio_pct?: number;
+          notify_staff_chat_id?: string;
+          paused_customers?: PausedCustomer[];
           eligible_customers: Array<{
             id: number;
             name: string;
@@ -219,6 +233,9 @@ function TelegramManagementPage() {
         setDailyEnabled(dailyCfg.enabled);
         setDailyTime(dailyCfg.send_time);
         setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
+        setMinUpdatedRatio(String(dailyCfg.min_updated_ratio_pct ?? 20));
+        setStaffChatId(dailyCfg.notify_staff_chat_id ?? "");
+        setPausedCustomers(dailyCfg.paused_customers ?? []);
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
         setSelectedTestCustomerId((prev) =>
@@ -386,13 +403,30 @@ function TelegramManagementPage() {
     setAllowedChatsInput(remaining.join(", "));
   };
 
+  // Sau khi tạm ngưng/bật lại: chỉ làm mới 2 danh sách, giữ nguyên ô cấu hình đang sửa dở.
+  const refreshDailyCustomers = async () => {
+    invalidatePageCache("telegram:main");
+    const cfg = await fetchJson<{ eligible_customers: typeof eligibleCustomers; paused_customers?: PausedCustomer[] }>("/telegram/daily-report/config");
+    const eligible = cfg.eligible_customers.filter((c) => !c.missing_sheet_link);
+    setEligibleCustomers(eligible);
+    setPausedCustomers(cfg.paused_customers ?? []);
+    setSelectedTestCustomerId((prev) => eligible.some((c) => c.id === prev) ? prev : (eligible[0]?.id ?? 0));
+  };
+
   const handleSaveDailyConfig = async () => {
+    const invalid = holdSettingsError(minUpdatedRatio, staffChatId);
+    if (invalid) {
+      setToast({ ok: false, text: invalid });
+      return;
+    }
     setSavingDaily(true);
     try {
       const res = await putJson<{ enabled: boolean; send_time: string; admin_summary_time?: string }>(
         "/telegram/daily-report/config",
-        { enabled: dailyEnabled, send_time: dailyTime, admin_summary_time: adminSummaryTime },
+        { enabled: dailyEnabled, send_time: dailyTime, admin_summary_time: adminSummaryTime,
+          min_updated_ratio_pct: Number(minUpdatedRatio), notify_staff_chat_id: staffChatId.trim() },
       );
+      invalidatePageCache("telegram:main");
       const summaryNote = res.admin_summary_time
         ? `tin tổng kết Admin lúc ${res.admin_summary_time}`
         : "tin tổng kết Admin: mặc định (khi hết khách chờ hoặc chốt 17:00)";
@@ -1004,34 +1038,29 @@ function TelegramManagementPage() {
           )}
         </div>
 
-        <DailyReportResendPanel />
+        <div className="grid grid-cols-1 gap-[12px] mb-[14px] sm:grid-cols-2">
+          <label className="block text-[13px] font-semibold" htmlFor="min-updated-ratio">
+            Ngưỡng tạm hoãn (%)
+            <input className="block w-full mt-[4px]" id="min-updated-ratio" type="number" inputMode="numeric" min="0" max="100" step="1"
+              aria-describedby="min-updated-ratio-note" value={minUpdatedRatio} onChange={(e) => setMinUpdatedRatio(e.target.value)} />
+            <span id="min-updated-ratio-note" className="block mt-[4px] text-[12px] font-normal text-[var(--text-muted)]">
+              Đến giờ gửi mà dưới mức này khách có số liệu hôm qua thì bot chưa gửi cho khách và báo Admin. 0 = tắt.
+            </span>
+          </label>
+          <label className="block text-[13px] font-semibold" htmlFor="notify-staff-chat">
+            Chat ID nhóm nhân viên nhắc cập nhật
+            <input className="block w-full mt-[4px]" id="notify-staff-chat" type="text" autoComplete="off" placeholder="-1001234567890"
+              aria-describedby="notify-staff-chat-note" value={staffChatId} onChange={(e) => setStaffChatId(e.target.value)} />
+            <span id="notify-staff-chat-note" className="block mt-[4px] text-[12px] font-normal text-[var(--text-muted)]">
+              Không bắt buộc. Nhóm này nhận cùng cảnh báo, không kèm nút gửi. Bot phải ở trong nhóm. Nhớ bấm Lưu lịch gửi.
+            </span>
+          </label>
+        </div>
+
+        <DailyReportResendPanel key={pausedCustomers.map((c) => c.id).join()} />
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
-            <div className="text-[12px] font-bold mb-[8px]">
-              Khách hàng đủ điều kiện nhận báo cáo ({eligibleCustomers.length})
-            </div>
-            {eligibleCustomers.length === 0 ? (
-              <div className="text-[12px] text-[var(--text-muted)]">
-                Chưa có khách hàng nào có đủ Telegram hợp lệ và liên kết Google Sheet.
-              </div>
-            ) : (
-              <div className="max-h-[160px] overflow-y-auto flex flex-col gap-[6px]">
-                {eligibleCustomers.map((c) => (
-                  <div className="flex justify-between flex-wrap gap-[6px] text-[12px] bg-[var(--surface)] py-[6px] px-[8px] rounded-[6px] border border-[var(--border)]"
-                    key={c.id}
-                  >
-                    <strong>
-                      #{c.id} {c.name}{" "}
-                    </strong>
-                    <span className="font-mono text-[var(--text-muted)]">
-                      @{c.telegram_username} · {c.telegram_chat_id}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <DailyReportCustomerList eligible={eligibleCustomers} paused={pausedCustomers} onChanged={refreshDailyCustomers} />
 
           <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-[8px] p-[12px]">
             <div className="text-[12px] font-bold mb-[8px]">

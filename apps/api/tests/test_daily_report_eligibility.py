@@ -24,7 +24,7 @@ def ctx(workspace, monkeypatch):  # noqa: F811
     monkeypatch.setattr(reports.logger, "propagate", True)
     for customer in w.customers:
         customer.is_active = False
-    save_telegram_daily_report_config(w.db, enabled=True, send_time="00:00")
+    save_telegram_daily_report_config(w.db, enabled=True, send_time="00:00", min_updated_ratio_pct=0)
     monkeypatch.setattr(customer_sheets, "read_customer_public_month_tab",
                         lambda *a, **kw: pytest.fail("Eligibility/skip must not read Sheets"))
     monkeypatch.setattr(customer_sheets, "prefetch_direct_sheet_tabs", lambda *a, **kw: {"workbooks": 0, "tabs": 0})

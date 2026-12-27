@@ -52,7 +52,7 @@ def env(isolated_db, monkeypatch):
     src = SheetReportSource(period="2026-12", spreadsheet_id="1AbCdEfGhIjKlMnOpQrStUvWxYz", name="T12",
                             mapping_version="v1", mapping_config={}, active=True, sync_enabled=False)
     db.add(src); db.flush()
-    save_telegram_daily_report_config(db, enabled=True, send_time="11:20")
+    save_telegram_daily_report_config(db, enabled=True, send_time="11:20", min_updated_ratio_pct=0)
     db.commit()
     tg = TelegramBotConnector(bot_token="x", admin_chat_id=ADMIN, allowed_chat_ids=[ADMIN], use_mock=True)
     return db, src, tg, tabs

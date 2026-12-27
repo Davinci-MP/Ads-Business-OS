@@ -82,3 +82,10 @@ export function summaryTimeWarning(summaryTime: string, sendTime: string): strin
   const midnight = summaryTime.startsWith("00:") ? ` ${summaryTime} là nửa đêm (12 giờ SA); nếu muốn buổi trưa hãy chọn 12:${summaryTime.slice(3)} (CH/PM).` : "";
   return `Giờ tổng kết Admin (${summaryTime}) sớm hơn giờ gửi khách (${sendTime}): tin tổng kết sẽ gửi ngay sau lượt sáng, chưa gồm số liệu nhập trễ.${midnight}`;
 }
+
+/** D-131: kiểm tra ô ngưỡng tạm hoãn và Chat ID nhóm nhân viên trước khi lưu. */
+export function holdSettingsError(ratio: string, staffChatId: string): string | null {
+  if (!/^\d{1,3}$/.test(ratio.trim()) || Number(ratio) > 100) return "Ngưỡng tạm hoãn phải là số nguyên từ 0 đến 100.";
+  if (staffChatId.trim() && !/^-?[1-9]\d{0,19}$/.test(staffChatId.trim())) return "Chat ID nhóm nhân viên phải là số (ví dụ -1001234567890) hoặc để trống.";
+  return null;
+}

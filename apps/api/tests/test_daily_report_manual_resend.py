@@ -22,7 +22,7 @@ MORNING, LATE = at(27, 9, 10), at(27, 10, 5)
 @pytest.fixture
 def day(world):
     db, tg = world
-    save_telegram_daily_report_config(db, enabled=True, send_time="09:10")
+    save_telegram_daily_report_config(db, enabled=True, send_time="09:10", min_updated_ratio_pct=0)
     db.commit()
     return db, tg
 

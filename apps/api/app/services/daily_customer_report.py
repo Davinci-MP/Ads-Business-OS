@@ -44,6 +44,10 @@ DAILY_REPORT_RETRY_RUN_ACTION = "telegram_daily_report_retry_run"  # khóa `{ng�
 # D-130: nút tay "Gửi số liệu lại". RESEND = gửi lại chat đã nhận hôm nay; REFRESH = chỉ cập nhật số liệu mới nhất cho tin tổng kết.
 DAILY_REPORT_MANUAL_RESEND_ACTION = "telegram_daily_report_manual_resend"  # khóa `{ngày VN}:{customer_id}:{chat_id}`
 DAILY_REPORT_REFRESH_ACTION = "telegram_daily_report_refresh"  # khóa `{ngày VN}:{customer_id}`
+# D-131: cổng "cả đội chưa cập nhật" của ngày, khóa `{ngày VN}`; bản ghi mới nhất là trạng thái hiện tại.
+DAILY_REPORT_GATE_ACTION = "telegram_daily_report_update_gate"
+GATE_HOLD, GATE_PASSED = "HOLD_LOW_UPDATE_RATIO", "PASSED"
+HOLD_NO_ROW = "HOLD_NO_ROW"  # đang tạm hoãn: thiếu dòng hôm qua CHƯA được coi là không chi tiêu
 # D-125: khung gửi bù TỰ THEO `send_time`: các khe send_time+30', +60', … đến RETRY_END (giờ VN), mỗi 30 phút.
 RETRY_END = "17:00"
 RETRY_INTERVAL_MIN = 30
@@ -105,11 +109,22 @@ def report_sheet_url(customer: Customer) -> Optional[str]:
     return (customer.public_sheet_url or "").strip() or None
 
 
-def _active_customers_with_telegram(session: Session) -> list[Customer]:
+def _active_customers_with_telegram(session: Session, *, paused: bool = False) -> list[Customer]:
     from app.models.customer import get_customer_telegram_contacts
 
-    rows = session.scalars(select(Customer).where(Customer.is_active.is_(True)).order_by(Customer.id)).all()
+    rows = session.scalars(select(Customer).where(
+        Customer.is_active.is_(True), Customer.daily_report_paused.is_(paused)).order_by(Customer.id)).all()
     return [c for c in rows if any(ct["chat_id"] and ct["username"] for ct in get_customer_telegram_contacts(c))]
+
+
+def paused_customers(session: Session) -> list[Customer]:
+    """D-131: khách active có Telegram đang tạm ngưng báo cáo ngày (chỉ để hiển thị/bật lại)."""
+    return _active_customers_with_telegram(session, paused=True)
+
+
+def _reportable_ids(session: Session) -> set[int]:
+    """Khách còn trong phạm vi báo cáo ngày. Dấu vết AuditLog của khách đã vô hiệu hóa/tạm ngưng trong ngày phải bỏ qua."""
+    return set(session.scalars(select(Customer.id).where(Customer.is_active.is_(True), Customer.daily_report_paused.is_(False))))
 
 
 def eligible_customers(session: Session, period: Optional[str] = None) -> list[Customer]:
@@ -276,6 +291,17 @@ def _tab_structure_trusted(tab: Optional[dict[str, Any]]) -> bool:
     return (fields.get("ad_account_id") or {}).get("status") not in (None, "UNIDENTIFIED")
 
 
+def _yesterday_state(tab: Optional[dict[str, Any]], status: str, yesterday_iso: str) -> tuple[str, Optional[dict[str, Decimal]], bool]:
+    """(trạng thái, tổng chi tiêu hôm qua, thiếu dòng hôm qua) của tab chứa ngày hôm qua."""
+    totals = _yesterday_totals(tab, yesterday_iso)
+    if status == SHEET_OK and totals is None:
+        if _tab_structure_trusted(tab):
+            # D-128: nhân viên không tạo dòng cho ngày khách không tiêu → tab tháng hợp lệ mà thiếu dòng hôm qua = chi tiêu 0.
+            return SHEET_OK, {}, True
+        return SHEET_NO_YESTERDAY_ROW, None, False  # không tin cấu trúc tab → không đoán 0, giữ chờ như D-120
+    return status, totals, False
+
+
 def build_customer_daily_report(
     session: Session,
     customer: Customer,
@@ -304,15 +330,7 @@ def build_customer_daily_report(
     if yesterday_vn.strftime("%Y-%m") != period:  # ngày 1: "hôm qua" thuộc tab tháng trước
         yesterday_tab, _, yesterday_status, yesterday_error = _load_tab(customer, yesterday_vn.strftime("%Y-%m"))
     yesterday_spend_text = _extract_yesterday_spend(yesterday_tab, yesterday_iso)
-    yesterday_totals = _yesterday_totals(yesterday_tab, yesterday_iso)
-    row_missing = False
-    if yesterday_status == SHEET_OK and yesterday_totals is None:
-        if _tab_structure_trusted(yesterday_tab):
-            # D-128: nhân viên không tạo dòng cho ngày khách không tiêu → tab tháng hợp lệ mà thiếu dòng hôm qua = chi tiêu 0.
-            row_missing = True
-            yesterday_totals = {}
-        else:  # không tin cấu trúc tab (header không nhận diện được…) → không đoán 0, giữ chờ như D-120
-            yesterday_status = SHEET_NO_YESTERDAY_ROW
+    yesterday_status, yesterday_totals, row_missing = _yesterday_state(yesterday_tab, yesterday_status, yesterday_iso)
 
     from app.services.customer_campaign_spend import accounts_for_customer, uses_campaign_spend, customer_campaign_spend
     shared = [a for a in accounts_for_customer(session, customer.id) if uses_campaign_spend(session, a)]
@@ -452,6 +470,17 @@ def _summary_snapshot(cust: Customer, data: dict[str, Any], outcome: str, reason
     }
 
 
+def _mark_waiting(db: Session, cust: Customer, data: dict[str, Any], key: str, actor: str = "daily_customer_report_job") -> bool:
+    """Ghi trạng thái chờ khi mới phát sinh hoặc đổi (vd. READ_ERROR → NO_YESTERDAY_ROW). True = khách bắt đầu chờ hôm nay."""
+    status = data.get("sheet_status") or SHEET_NO_YESTERDAY_ROW
+    previous = _latest_waiting_status(db, key)
+    if previous != status:
+        _mark(db, DAILY_REPORT_WAITING_ACTION, "customer", key,
+              {"status": "WAITING_SHEET_UPDATE", "sheet_status": status, "sheet_error": data.get("sheet_error"), "name": cust.name,
+               "summary": _summary_snapshot(cust, data, "WAITING")}, actor=actor)
+    return previous is None
+
+
 def _process_customer(db: Session, cust: Customer, current: datetime, report_date: str, stats: dict[str, Any],
                       queued_rows: list[TelegramOutbox], *, force: bool = False) -> None:
     """Một khách: đã gửi/đã lọc → bỏ qua; chưa có số liệu hôm qua → WAITING; ngược lại lọc rồi xếp hàng gửi (tối đa 1 tin/chat/ngày)."""
@@ -472,14 +501,7 @@ def _process_customer(db: Session, cust: Customer, current: datetime, report_dat
                     _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", key, {"reason": SHEET_NO_SHEET})
                     stats["no_sheet"] += 1
                 return
-            previous = _latest_waiting_status(db, key)
-            if previous != status:  # lần đầu, hoặc trạng thái đổi (vd. READ_ERROR → NO_YESTERDAY_ROW)
-                _mark(db, DAILY_REPORT_WAITING_ACTION, "customer", key,
-                      {"status": "WAITING_SHEET_UPDATE", "sheet_status": status,
-                       "sheet_error": data.get("sheet_error"), "name": cust.name,
-                       "summary": _summary_snapshot(cust, data, "WAITING")})
-                if previous is None:
-                    stats["waiting"] += 1
+            stats["waiting"] += _mark_waiting(db, cust, data, key)
             return
         ok, reason = should_send_report(cust, data)
         if not ok:
@@ -527,12 +549,13 @@ def _latest_waiting_status(db: Session, key: str) -> Optional[str]:
 def _waiting_customer_ids(db: Session, report_date: str) -> list[int]:
     """Khách có WAITING hôm nay mà CHƯA đã gửi/đã lọc."""
     ids: list[int] = []
+    reportable = _reportable_ids(db)
     for entity_id in db.scalars(select(AuditLog.entity_id).where(
             AuditLog.action == DAILY_REPORT_WAITING_ACTION, AuditLog.entity_type == "customer",
             AuditLog.entity_id.like(report_date + ":%")).order_by(AuditLog.id)):
         cid = int(entity_id.split(":")[1])
         key = f"{report_date}:{cid}"
-        if cid not in ids and not _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key]) and not _any_sent_today(db, report_date, cid):
+        if cid in reportable and cid not in ids and not _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key]) and not _any_sent_today(db, report_date, cid):
             ids.append(cid)
     return ids
 
@@ -550,14 +573,23 @@ def _waiting_by_status(db: Session, report_date: str, status: str) -> list[tuple
     return out
 
 
-def _send_admin_notice(db: Session, tg: TelegramBotConnector, action: str, report_date: str, text: str, payload: dict[str, Any]) -> None:
+def _send_admin_notice(db: Session, tg: TelegramBotConnector, action: str, report_date: str, text: str, payload: dict[str, Any],
+                       *, buttons: bool = False) -> None:
     admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
     _mark(db, action, "customer", report_date, payload)
     db.flush()
     try:
-        tg.send_message(admin, text, parse_mode="HTML")
-    except (TelegramAPIError, TelegramDeliveryPaused):
+        tg.send_message(admin, text, parse_mode="HTML", **({"reply_markup": action_keyboard(report_date)} if buttons else {}))
+    except (TelegramAPIError, TelegramDeliveryPaused):  # bản gửi bù từ outbox không có nút; web vẫn thao tác được
         db.add(TelegramOutbox(chat_id=admin, message=text, last_error="admin notice"))
+
+
+def action_keyboard(report_date: str, *, can_send: bool = True) -> dict[str, Any]:
+    """D-131: nút thao tác cho Admin; quyền luôn được kiểm tra lại lúc bấm (telegram_daily_report_actions)."""
+    rows = [[{"text": "🔍 Kiểm tra lại số liệu", "callback_data": f"dr:chk:{report_date}"}]]
+    if can_send:
+        rows.append([{"text": "📤 Gửi khách chưa nhận", "callback_data": f"dr:snd:{report_date}"}])
+    return {"inline_keyboard": rows}
 
 
 def _customer_name(db: Session, cid: int) -> str:
@@ -579,7 +611,7 @@ def _notify_admin_waiting(db: Session, tg: TelegramBotConnector, report_date: st
             "Không nhận diện được các cột (vd. ID TK) trên Sheet khách xem của các khách sau nên chưa xác định được chi tiêu hôm qua. "
             f"Hãy kiểm tra hàng tiêu đề; hệ thống tự thử lại ở lượt gửi bù đến {RETRY_END}:\n"
             + "\n".join(f"• {html.escape(_customer_name(db, cid))}" for cid in ids))
-    _send_admin_notice(db, tg, DAILY_REPORT_ADMIN_NOTICE_ACTION, report_date, text, {"customers": ids})
+    _send_admin_notice(db, tg, DAILY_REPORT_ADMIN_NOTICE_ACTION, report_date, text, {"customers": ids}, buttons=True)
     return True
 
 
@@ -602,7 +634,7 @@ def _notify_admin_sheet_problem(db: Session, tg: TelegramBotConnector, report_da
         text = ("🗂 <b>THIẾU TAB THÁNG TRÊN SHEET KHÁCH</b>\n"
                 "Sheet khách xem của các khách sau không có tab đúng tháng hiện tại (T12, T12/2026, Tháng 12…). "
                 f"Hãy tạo/đặt tên tab; hệ thống tự thử lại ở lượt gửi bù đến {RETRY_END}:\n{lines}")
-    _send_admin_notice(db, tg, action, report_date, text, {"customers": [cid for cid, _ in entries], "status": status})
+    _send_admin_notice(db, tg, action, report_date, text, {"customers": [cid for cid, _ in entries], "status": status}, buttons=True)
     return True
 
 
@@ -617,7 +649,7 @@ def _notify_admin_balance_unknown(db: Session, tg: TelegramBotConnector, report_
         if (row.detail or {}).get("reason") != "BALANCE_UNKNOWN_NO_SPEND":
             continue
         cust = db.get(Customer, int(row.entity_id.split(":")[1]))
-        if cust is not None and cust.name not in names:
+        if cust is not None and cust.is_active and not cust.daily_report_paused and cust.name not in names:
             names.append(cust.name)
     admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
     if not names or not admin:
@@ -697,6 +729,8 @@ def _collect_summary_entries(db: Session, report_date: str) -> list[dict[str, An
         if snap is None:  # gửi tay/bản ghi cũ không lưu số liệu: giữ số đã có, không đoán
             snap = current if current is not None and current["outcome"] != "WAITING" else {}
         by_cid[cid] = {**snap, "outcome": "SENT" if sent else "SKIPPED_FILTERED"}
+    reportable = _reportable_ids(db)
+    by_cid = {cid: e for cid, e in by_cid.items() if cid in reportable or e["outcome"] == "SENT"}
     for cid, entry in by_cid.items():
         entry["customer_id"] = cid
         entry.setdefault("name", _customer_name(db, cid))
@@ -718,6 +752,8 @@ def _summary_line(entry: dict[str, Any]) -> tuple[str, Decimal, int]:
         return f"• {name}: Tiêu: {spend_text} - Còn: {balance_text}", spend.get("VND", Decimal(0)), 0
     if "yesterday_totals" not in entry:  # gửi tay/bản ghi cũ không lưu số liệu: không đoán
         return f"• {name}: Đã gửi", Decimal(0), 1
+    if entry.get("reason") == HOLD_NO_ROW:
+        return f"• {name}: Chưa có dòng số liệu hôm qua", Decimal(0), 2
     if outcome == "SENT" or str(entry.get("reason")) == "BALANCE_UNKNOWN_NO_SPEND":
         return f"• {name}: Không có chi tiêu - Còn: {balance_text}", Decimal(0), 1
     return f"• {name}: Không có chi tiêu", Decimal(0), 1
@@ -771,9 +807,9 @@ def _early_summary_key(report_date: str) -> str:
 
 
 def _send_admin_summary(db: Session, tg: TelegramBotConnector, report_date: str, *, key: str, meta: dict[str, Any],
-                        actor: str = "daily_customer_report_job") -> tuple[str, dict[str, Any]]:
+                        actor: str = "daily_customer_report_job", force_updated: bool = False) -> tuple[str, dict[str, Any]]:
     """Dựng và gửi tin tổng kết → ("SENT" | "QUEUED" (gửi lỗi, chờ outbox) | "NO_ADMIN" | "EMPTY", thống kê)."""
-    updated = _has_marker(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, [report_date, _early_summary_key(report_date)])
+    updated = force_updated or _has_marker(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, [report_date, _early_summary_key(report_date)])
     messages, stats = build_admin_summary_messages(db, report_date, updated=updated)
     admin = str(getattr(tg, "admin_chat_id", "") or "").strip()
     if not messages:
@@ -800,6 +836,8 @@ def _send_admin_summary_if_due(db: Session, tg: TelegramBotConnector, now_vn: da
     D-127: nếu cấu hình `admin_summary_time` thì chỉ gửi khi chạm/qua giờ đó (dùng dữ liệu đã lưu, không đọc lại Sheet)."""
     report_date = now_vn.date().isoformat()
     if _has_marker(db, DAILY_REPORT_ADMIN_SUMMARY_ACTION, [report_date]):
+        return False
+    if _gate_state(db, report_date) == GATE_HOLD:  # D-131: đang tạm hoãn, Admin đã nhận cảnh báo riêng
         return False
     now_min = now_vn.hour * 60 + now_vn.minute
     # D-127: Admin đặt giờ riêng → chỉ gửi khi tick chạm/qua giờ đó (thay cho "hết khách chờ"/chốt 17:00); để trống = D-126.
@@ -833,11 +871,99 @@ def _sheet_batch(customers: list[Customer], current: datetime) -> Iterator[None]
         yield
 
 
+def _open_customers(db: Session, customers: list[Customer], report_date: str, *, skip_waiting: bool) -> list[Customer]:
+    """Khách còn việc hôm nay (chưa gửi đủ chat, chưa bị lọc). Khách WAITING chỉ được kiểm tra lại ở lượt gửi bù."""
+    out = []
+    for cust in customers:
+        key = f"{report_date}:{cust.id}"
+        if _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key]) or (skip_waiting and _has_marker(db, DAILY_REPORT_WAITING_ACTION, [key])):
+            continue
+        if _pending_chats(db, cust, report_date):
+            out.append(cust)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# D-131: tới giờ gửi mà gần như cả đội chưa có dòng hôm qua → tạm hoãn, không kết luận "không chi tiêu"
+# ---------------------------------------------------------------------------------------------------------------
+def _gate_state(db: Session, report_date: str) -> Optional[str]:
+    row = db.scalar(select(AuditLog).where(
+        AuditLog.action == DAILY_REPORT_GATE_ACTION, AuditLog.entity_type == "customer", AuditLog.entity_id == report_date)
+        .order_by(AuditLog.id.desc()).limit(1))
+    return None if row is None else str((row.detail or {}).get("status"))
+
+
+def _below_ratio(updated: int, readable: int, min_pct: int) -> bool:
+    return min_pct > 0 and readable > 0 and Decimal(updated) * 100 / Decimal(readable) < min_pct
+
+
+def _update_ratio(customers: list[Customer], current: datetime) -> tuple[int, int, list[tuple[Customer, dict[str, Any]]]]:
+    """(số khách có dòng hôm qua, số khách đọc được tab tháng, khách lỗi Sheet). Gọi trong `_sheet_batch`."""
+    yesterday = (current.astimezone(VN_TZ) - timedelta(days=1)).date()
+    updated = readable = 0
+    problems: list[tuple[Customer, dict[str, Any]]] = []
+    for cust in customers:
+        tab, _, status, error = _load_tab(cust, yesterday.strftime("%Y-%m"))
+        status, _, row_missing = _yesterday_state(tab, status, yesterday.isoformat())
+        if status == SHEET_OK:
+            readable += 1
+            updated += not row_missing
+        elif status != SHEET_NO_SHEET:
+            problems.append((cust, {"sheet_status": status, "sheet_error": error}))
+    return updated, readable, problems
+
+
+def _mark_gate(db: Session, report_date: str, status: str, updated: int, readable: int, min_pct: int,
+               actor: str = "daily_customer_report_job") -> None:
+    _mark(db, DAILY_REPORT_GATE_ACTION, "customer", report_date,
+          {"status": status, "has_yesterday_row": updated, "eligible_readable": readable, "min_updated_ratio_pct": min_pct}, actor=actor)
+    db.flush()
+
+
+def _check_gate(db: Session, tg: TelegramBotConnector, customers: list[Customer], current: datetime, cfg: dict[str, Any]) -> bool:
+    """Đánh giá tỷ lệ cập nhật; True = tạm hoãn. Chỉ báo 1 lần/ngày; lỗi Sheet thật vẫn báo riêng như cũ."""
+    now_vn = current.astimezone(VN_TZ)
+    report_date = now_vn.date().isoformat()
+    previous, min_pct = _gate_state(db, report_date), cfg["min_updated_ratio_pct"]
+    if min_pct == 0:
+        if previous == GATE_HOLD:  # Admin vừa tắt cơ chế tạm hoãn
+            _mark_gate(db, report_date, GATE_PASSED, 0, 0, 0)
+        return False
+    updated, readable, problems = _update_ratio(customers, current)
+    if not _below_ratio(updated, readable, min_pct):
+        if readable:  # chưa đọc được khách nào thì để lượt bù đánh giá lại
+            _mark_gate(db, report_date, GATE_PASSED, updated, readable, min_pct)
+        return False
+    for cust, data in problems:
+        _mark_waiting(db, cust, data, f"{report_date}:{cust.id}")
+    if previous != GATE_HOLD:
+        _mark_gate(db, report_date, GATE_HOLD, updated, readable, min_pct)
+        spend_date = (now_vn - timedelta(days=1)).strftime("%d/%m")
+        text = (f"⚠️ Đã đến {cfg['send_time']} nhưng mới có {updated}/{readable} khách có số liệu ngày {spend_date}. "
+                "Nghi ngờ nhân viên chưa cập nhật Sheet — bot tạm hoãn gửi báo cáo khách.")
+        targets = [(str(getattr(tg, "admin_chat_id", "") or "").strip(), {"reply_markup": action_keyboard(report_date)})]
+        if cfg["notify_staff_chat_id"] != targets[0][0]:
+            targets.append((cfg["notify_staff_chat_id"], {}))  # nhóm nhân viên: không gắn nút
+        for chat_id, extra in targets:
+            if not chat_id:
+                continue
+            try:
+                tg.send_message(chat_id, text, parse_mode="HTML", **extra)
+            except (TelegramAPIError, TelegramDeliveryPaused):
+                db.add(TelegramOutbox(chat_id=chat_id, message=text, last_error="daily report hold"))
+    logger.info("daily_report_gate %s: HOLD updated=%d readable=%d min_pct=%d", report_date, updated, readable, min_pct)
+    _notify_admin_waiting(db, tg, report_date)
+    _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
+    _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
+    return True
+
+
 def _process_batch(db: Session, customers: list[Customer], current: datetime, report_date: str, stats: dict[str, Any],
                    queued_rows: list[TelegramOutbox], *, force: bool, skip_waiting: bool) -> None:
-    with _sheet_batch(customers, current):
+    # Lượt chính chạy mỗi phút: chỉ đọc trước Sheet của khách còn việc.
+    to_read = customers if force else _open_customers(db, customers, report_date, skip_waiting=skip_waiting)
+    with _sheet_batch(to_read, current):
         for cust in customers:
-            # Khách WAITING chỉ được kiểm tra lại ở lượt gửi bù (tránh đọc Sheet mỗi phút).
             if skip_waiting and not force and _has_marker(db, DAILY_REPORT_WAITING_ACTION, [f"{report_date}:{cust.id}"]):
                 continue
             _process_customer(db, cust, current, report_date, stats, queued_rows, force=force)
@@ -889,7 +1015,18 @@ def run_daily_customer_report_job(
         queued_rows: list[TelegramOutbox] = []
         stats = _new_stats()
         stats["no_sheet"] = stats_no_sheet
-        _process_batch(db, customers, current, report_date, stats, queued_rows, force=force, skip_waiting=True)
+        gate = None if force else _gate_state(db, report_date)
+        if gate == GATE_HOLD and cfg["min_updated_ratio_pct"] > 0:
+            db.commit()  # đang tạm hoãn: lượt bù (30 phút/lần) hoặc Admin bấm tay sẽ đánh giá lại, không đọc Sheet mỗi phút
+            return {"status": "held", "report_date": report_date, "queued": 0, "sent": 0}
+        skip_waiting = gate != GATE_HOLD
+        # Chỉ đánh giá tỷ lệ khi hôm nay chưa qua cổng và còn khách chưa xử lý.
+        must_check = not force and gate != GATE_PASSED and bool(_open_customers(db, customers, report_date, skip_waiting=skip_waiting))
+        with _sheet_batch(customers if must_check else [], current):
+            if must_check and _check_gate(db, tg, customers, current, cfg):
+                db.commit()
+                return {"status": "held", "report_date": report_date, "queued": 0, "sent": 0}
+            _process_batch(db, customers, current, report_date, stats, queued_rows, force=force, skip_waiting=skip_waiting)
 
         db.flush()
         admin_notified = False if force else _notify_admin_waiting(db, tg, report_date)
@@ -998,6 +1135,33 @@ def run_daily_report_retry_tick(
             db.close()
 
 
+def _send_pass(db: Session, tg: TelegramBotConnector, customers: list[Customer], current: datetime, report_date: str,
+               *, checked: int) -> dict[str, Any]:
+    """Một lượt gửi bù: lọc lại, gửi, báo lỗi Sheet mới phát sinh, chốt tổng kết nếu đủ điều kiện."""
+    now_vn = current.astimezone(VN_TZ)
+    hhmm = now_vn.strftime("%H:%M")
+    queued_rows: list[TelegramOutbox] = []
+    stats = _new_stats()
+    _process_batch(db, customers, current, report_date, stats, queued_rows,
+                   force=False, skip_waiting=False)
+    db.flush()
+    sent = _deliver(db, tg, queued_rows)
+    # D-124: lỗi đọc/thiếu tab mới phát sinh ở lượt bù vẫn được báo (mỗi loại tối đa 1 tin/ngày).
+    _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
+    _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
+    _notify_admin_balance_unknown(db, tg, report_date)
+    summary_sent = _send_admin_summary_if_due(db, tg, now_vn)
+    db.commit()
+    still = _waiting_customer_ids(db, report_date)
+    by_status = {st: len(_waiting_by_status(db, report_date, st))
+                 for st in (SHEET_NO_YESTERDAY_ROW, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB)}
+    logger.info("daily_report_retry %s %s: waiting=%d queued=%d sent=%d still_waiting=%d by_status=%s",
+                report_date, hhmm, checked, len(queued_rows), sent, len(still), by_status)
+    return {"status": "completed", "report_date": report_date, "checked": checked, "queued": len(queued_rows),
+            "sent": sent, "still_waiting": len(still), "still_waiting_by_status": by_status,
+            "admin_summary_sent": summary_sent, **stats}
+
+
 @_single_run
 def run_daily_report_retry_job(
     session: Optional[Session] = None,
@@ -1029,6 +1193,16 @@ def run_daily_report_retry_job(
         if telegram_delivery_paused(db):
             return {"status": "paused", "sent": 0}
         ids = _waiting_customer_ids(db, report_date)
+        gate = _gate_state(db, report_date)
+        if gate == GATE_HOLD or (gate is None and ids and cfg["min_updated_ratio_pct"] > 0):
+            everyone = eligible_customers(db)
+            tg = notifier or get_configured_telegram_connector(db)
+            with _sheet_batch(everyone, current):
+                if _check_gate(db, tg, everyone, current, cfg):
+                    db.commit()
+                    return {"status": "held", "report_date": report_date, "sent": 0}
+                if gate == GATE_HOLD:  # đủ số liệu: chạy lượt gửi đầy đủ, không chỉ khách đang chờ
+                    return _send_pass(db, tg, everyone, current, report_date, checked=len(everyone))
         if not ids:
             logger.info("daily_report_retry %s %s: nothing_waiting", report_date, hhmm)
             tg = notifier or get_configured_telegram_connector(db)
@@ -1038,26 +1212,7 @@ def run_daily_report_retry_job(
 
         eligible = {c.id: c for c in eligible_customers(db)}
         tg = notifier or get_configured_telegram_connector(db)
-        queued_rows: list[TelegramOutbox] = []
-        stats = _new_stats()
-        _process_batch(db, [eligible[cid] for cid in ids if cid in eligible], current, report_date, stats, queued_rows,
-                       force=False, skip_waiting=False)
-        db.flush()
-        sent = _deliver(db, tg, queued_rows)
-        # D-124: lỗi đọc/thiếu tab mới phát sinh ở lượt bù vẫn được báo (mỗi loại tối đa 1 tin/ngày).
-        _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
-        _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
-        _notify_admin_balance_unknown(db, tg, report_date)
-        summary_sent = _send_admin_summary_if_due(db, tg, now_vn)
-        db.commit()
-        still = _waiting_customer_ids(db, report_date)
-        by_status = {st: len(_waiting_by_status(db, report_date, st))
-                     for st in (SHEET_NO_YESTERDAY_ROW, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB)}
-        logger.info("daily_report_retry %s %s: waiting=%d queued=%d sent=%d still_waiting=%d by_status=%s",
-                    report_date, hhmm, len(ids), len(queued_rows), sent, len(still), by_status)
-        return {"status": "completed", "report_date": report_date, "checked": len(ids), "queued": len(queued_rows),
-                "sent": sent, "still_waiting": len(still), "still_waiting_by_status": by_status,
-                "admin_summary_sent": summary_sent, **stats}
+        return _send_pass(db, tg, [eligible[cid] for cid in ids if cid in eligible], current, report_date, checked=len(ids))
     finally:
         if own_session:
             db.close()
@@ -1127,7 +1282,9 @@ def _read_manual_batch(db: Session, current: datetime) -> list[tuple[Customer, d
 
 def _manual_payload(current: datetime, items: list[dict[str, Any]]) -> dict[str, Any]:
     now_vn = current.astimezone(VN_TZ)
-    return {"report_date": now_vn.date().isoformat(), "spend_date": (now_vn - timedelta(days=1)).date().isoformat(),
+    readable = [i for i in items if i["sheet_status"] == SHEET_OK]
+    return {"has_yesterday_row": sum(not i["yesterday_row_missing"] for i in readable), "eligible_readable": len(readable),
+            "report_date": now_vn.date().isoformat(), "spend_date": (now_vn - timedelta(days=1)).date().isoformat(),
             "checked_at": now_vn.isoformat(), "counts": _check_counts(items), "customers": items}
 
 
@@ -1140,7 +1297,7 @@ def check_daily_report_sheets(db: Session, *, now: Optional[datetime] = None) ->
 
 
 def resend_updated_daily_report(
-    db: Session, *, actor: str, include_already_sent: bool = False,
+    db: Session, *, actor: str, include_already_sent: bool = False, force_updated_label: bool = False,
     notifier: Optional[TelegramBotConnector] = None, now: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """Nút tay: đọc mới Sheet, áp bộ lọc D-120/D-128, gửi khách rồi gửi Admin tin tổng kết theo số mới nhất.
@@ -1159,11 +1316,22 @@ def resend_updated_daily_report(
         # Bấm trước giờ gửi chính: không khóa khách "không tiêu"/"chờ", để lượt tự động vẫn xét lại khi có số.
         early = cfg["enabled"] and now_vn.strftime("%H:%M") < cfg["send_time"]
         tg = notifier or get_configured_telegram_connector(db)
+        batch = _read_manual_batch(db, current)
+        # D-131: chưa đủ khách có số liệu thì vẫn gửi khách đã có số, nhưng không chốt "không chi tiêu" cho khách còn lại.
+        gate, held = _gate_state(db, report_date), False
+        if gate != GATE_PASSED:
+            readable = [data for _, data in batch if data["sheet_status"] == SHEET_OK]
+            updated = sum(not data["yesterday_row_missing"] for data in readable)
+            min_pct = cfg["min_updated_ratio_pct"]
+            held = _below_ratio(updated, len(readable), min_pct) or (gate == GATE_HOLD and not readable)
+            if gate == GATE_HOLD and not held:  # đủ số liệu: mở cổng, lượt tự động chạy bình thường trở lại
+                _mark_gate(db, report_date, GATE_PASSED, updated, len(readable), min_pct, actor=actor)
+        provisional = early or held
         queued: list[tuple[int, TelegramOutbox]] = []
         prepared: list[tuple[Customer, dict[str, Any]]] = []
         already_only = filtered = 0
 
-        for cust, data in _read_manual_batch(db, current):
+        for cust, data in batch:
             key = f"{report_date}:{cust.id}"
             pending = _pending_chats(db, cust, report_date)
             item = _check_item(cust, data, pending=pending)
@@ -1171,14 +1339,11 @@ def resend_updated_daily_report(
             if data["sheet_status"] == SHEET_NO_SHEET:
                 continue
             if not data["sheet_fresh"]:
-                if early:
+                if provisional:
                     _mark(db, DAILY_REPORT_REFRESH_ACTION, "customer", key,
                           {"summary": _summary_snapshot(cust, data, "WAITING")}, actor=actor)
-                elif _latest_waiting_status(db, key) != data["sheet_status"]:
-                    _mark(db, DAILY_REPORT_WAITING_ACTION, "customer", key,
-                          {"status": "WAITING_SHEET_UPDATE", "sheet_status": data["sheet_status"],
-                           "sheet_error": data["sheet_error"], "name": cust.name,
-                           "summary": _summary_snapshot(cust, data, "WAITING")}, actor=actor)
+                else:
+                    _mark_waiting(db, cust, data, key, actor=actor)
                 continue
             _, reason = should_send_report(cust, data)
             targets = (_valid_chat_ids(cust) if include_already_sent else pending) if item["matches_filter"] else []
@@ -1198,7 +1363,9 @@ def resend_updated_daily_report(
                 action, snapshot = DAILY_REPORT_REFRESH_ACTION, _summary_snapshot(cust, data, "SENT")
             else:
                 filtered += 1
-                action = DAILY_REPORT_REFRESH_ACTION if early else DAILY_REPORT_SKIPPED_ACTION
+                action = DAILY_REPORT_REFRESH_ACTION if provisional else DAILY_REPORT_SKIPPED_ACTION
+                if held and data["yesterday_row_missing"]:
+                    reason = HOLD_NO_ROW
                 snapshot = _summary_snapshot(cust, data, "SKIPPED_FILTERED", reason)
             _mark(db, action, "customer", key, {"reason": reason, "manual": True, "summary": snapshot}, actor=actor)
 
@@ -1207,13 +1374,13 @@ def resend_updated_daily_report(
         db.commit()  # giữ khóa chống gửi đúp dù bước tổng kết phía sau lỗi
         sent_ids = {cid for cid, row in queued if row.status == OUTBOX_SENT}
         failed_ids = {cid for cid, row in queued if row.status != OUTBOX_SENT}
-        if not early:
+        if not provisional:
             _notify_admin_waiting(db, tg, report_date)
             _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
             _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
             _notify_admin_balance_unknown(db, tg, report_date)
         summary_status, _ = _send_admin_summary(
-            db, tg, report_date, key=_early_summary_key(report_date) if early else report_date,
+            db, tg, report_date, key=_early_summary_key(report_date) if provisional else report_date, force_updated=force_updated_label,
             meta={"trigger": "MANUAL_RESEND", "include_already_sent": include_already_sent}, actor=actor)
         db.commit()
 

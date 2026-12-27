@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.connectors.sheets import SheetsAPIError
+from app.models.customer import Customer
 from app.models.finance import AuditLog
 from app.services.app_settings import save_telegram_daily_report_config
 from app.services.daily_customer_report import (
@@ -40,7 +41,7 @@ def _sid(c):
 @pytest.fixture
 def morning(world):
     db, tg = world
-    save_telegram_daily_report_config(db, enabled=True, send_time="09:20")
+    save_telegram_daily_report_config(db, enabled=True, send_time="09:20", min_updated_ratio_pct=0)
     db.commit()
     return db, tg
 
@@ -137,6 +138,7 @@ def test_no_summary_when_no_customer_in_scope(morning):
 def test_long_summary_is_split_under_telegram_limit(morning):
     db, _ = morning
     for i in range(160):
+        db.add(Customer(id=1000 + i, name=f"KHACH_{i:03d}"))
         _mark(db, DAILY_REPORT_SKIPPED_ACTION, "customer", f"2026-12-22:{1000 + i}",
               {"reason": "SAFE", "summary": {"name": f"KHACH_{i:03d}_" + "X" * 30, "outcome": "SKIPPED_FILTERED",
                                               "yesterday_totals": {}, "balance": "1000000", "currency": "VND"}})

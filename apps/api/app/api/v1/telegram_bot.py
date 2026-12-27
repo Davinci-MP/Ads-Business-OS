@@ -638,6 +638,8 @@ class DailyReportConfigUpdate(BaseModel):
     send_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     # D-127: giờ gửi tin tổng kết Admin. Bỏ trống/không gửi trường = giữ giá trị đang lưu; "" = về mặc định D-126.
     admin_summary_time: Optional[str] = Field(None, pattern=r"^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$")
+    min_updated_ratio_pct: Optional[int] = Field(None, ge=0, le=100, strict=True)  # D-131
+    notify_staff_chat_id: Optional[str] = Field(None, max_length=32)
 
 
 class DailyReportTestRequest(BaseModel):
@@ -655,6 +657,7 @@ def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
     return {
         **cfg,
         "waiting_sheet_update": waiting,  # D-120: WAITING_SHEET_UPDATE hôm nay (chưa gửi/chưa lọc)
+        "paused_customers": [{"id": c.id, "name": c.name} for c in daily_customer_report.paused_customers(db)],  # D-131
         "eligible_customers": [
             {
                 "id": c.id,
@@ -673,7 +676,8 @@ def get_daily_report_config(db: Session = Depends(get_db)) -> dict[str, Any]:
 def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         saved = save_telegram_daily_report_config(
-            db, enabled=body.enabled, send_time=body.send_time, admin_summary_time=body.admin_summary_time
+            db, enabled=body.enabled, send_time=body.send_time, admin_summary_time=body.admin_summary_time,
+            min_updated_ratio_pct=body.min_updated_ratio_pct, notify_staff_chat_id=body.notify_staff_chat_id,
         )
     except AppSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
