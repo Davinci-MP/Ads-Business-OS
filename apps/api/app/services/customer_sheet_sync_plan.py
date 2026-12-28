@@ -26,13 +26,13 @@ def day_text(day: str | None) -> str:
 
 def is_rate_formula(formula: str | None, row: int) -> bool:
     """`=E{row}*I{row}` (hoặc đảo thứ tự)."""
-    text = re.sub(r"[\s$]", "", formula or "").upper()
+    text = re.sub(r"[\s$]", "", str(formula or "")).upper()
     return text in (f"=E{row}*I{row}", f"=I{row}*E{row}")
 
 
 def _own_refs(formula: str | None, row: int, columns: set[str]) -> bool:
     """Công thức chỉ tham chiếu đúng các ô cùng dòng (bỏ qua ô khóa tuyệt đối như $G$2)."""
-    refs = {(c, int(n)) for a, c, b, n in _REF.findall((formula or "").upper()) if not (a and b)}
+    refs = {(c, int(n)) for a, c, b, n in _REF.findall(str(formula or "").upper()) if not (a and b)}
     return str(formula or "").startswith("=") and refs == {(c, row) for c in columns}
 
 
