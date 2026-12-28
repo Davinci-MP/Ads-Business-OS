@@ -5,7 +5,7 @@ import { Badge, Button, DataTable, Field, Input, Modal, Td, Th } from "../../com
 import { postJson } from "../../lib/api";
 import { filterByText } from "../../lib/compact-selection";
 import {
-  SYNC_FILTERS, SYNC_STATUS, filterSyncItems, initialSelection, isSelectable, sortSyncItems, syncConflictReason, syncExecuteBody, syncSelection, syncDateBounds, syncDay, syncDiff, syncItemKey, syncPosition, syncSearchText, syncUsd, syncVnd,
+  SYNC_FILTERS, SYNC_STATUS, filterSyncItems, isSelectable, sortSyncItems, syncConflictReason, syncCustomers, syncExecuteBody, syncSelection, syncDateBounds, syncDay, syncDiff, syncItemKey, syncPosition, syncSearchText, syncSelectAll, syncUsd, syncVnd,
   type SyncExecuteResult, type SyncFilter, type SyncItem, type SyncPreview,
 } from "../../lib/customer-sync-preview";
 
@@ -27,6 +27,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SyncPreview | null>(null);
   const [filter, setFilter] = useState<SyncFilter>("TODO");
+  const [customer, setCustomer] = useState("");  // customer_id; "" = tất cả
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
@@ -46,7 +47,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
     try {
       const data = await postJson<SyncPreview>(`/sheet-report-sources/${sourceId}/sync-from-customer-sheets/preview`,
         { date_from: from, date_to: to }, { signal: controller.signal, detailedErrors: true });
-      setResult(data); setSelected(initialSelection(data.items)); setFilter("TODO"); setQuery("");
+      setResult(data); setSelected(new Set()); setFilter("TODO"); setCustomer(""); setQuery("");
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Không quét được dữ liệu so sánh.");
     } finally {
@@ -76,8 +77,11 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
   }
 
   const items = useMemo(() => sortSyncItems(result?.items ?? []), [result]);
-  const matches = useMemo(() => filterByText(items, query, syncSearchText), [items, query]);
+  const customers = useMemo(() => syncCustomers(items), [items]);
+  const matches = useMemo(() => filterByText(customer ? items.filter((item) => String(item.customer_id) === customer) : items, query, syncSearchText), [items, customer, query]);
   const visible = filterSyncItems(matches, filter);
+  const all = syncSelectAll(visible, selected);
+  const skippedNote = all.skipped > 0 ? `“Chọn tất cả” bỏ qua ${all.skipped} dòng của khách theo dõi Chênh, hãy tự tích từng dòng.` : null;
   const chosen = useMemo(() => syncSelection(items, selected), [items, selected]);
   const hiddenSelected = chosen.items.length - visible.filter((item) => selected.has(syncItemKey(item))).length;
   const kpis = result ? [
@@ -135,7 +139,11 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
               </Button>
             ))}
           </div>
-          <div className="relative w-[240px] max-sm:w-full lg:ml-auto">
+          <select aria-label="Lọc theo khách" value={customer} onChange={(e) => setCustomer(e.target.value)} className="!w-[200px] max-sm:!w-full lg:ml-auto">
+            <option value="">Tất cả khách ({filterSyncItems(items, "TODO").length})</option>
+            {customers.map(({ id, name, count }) => <option key={id} value={id}>{name} ({count})</option>)}
+          </select>
+          <div className="relative w-[240px] max-sm:w-full">
             <input type="text" inputMode="search" enterKeyHint="search" autoComplete="off" aria-label="Lọc tên khách hoặc ID TK" placeholder="Lọc tên khách / ID TK..."
               className="w-full !pr-[44px]" value={query} onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); } }} />
@@ -145,10 +153,16 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
             )}
           </div>
           </div>
-          {visible.length === 0 ? <p className="m-0 py-[16px] text-center text-[13px] text-[var(--text-muted)]">{matches.some((item) => item.status !== "MATCHED") || query ? "Không có dòng nào." : "Không có dòng cần xử lý."}</p> : (
+          {skippedNote && <p className="m-0 text-[12px] text-[var(--warning)]">{skippedNote}</p>}
+          {visible.length === 0 ? <p className="m-0 py-[16px] text-center text-[13px] text-[var(--text-muted)]">{matches.some((item) => item.status !== "MATCHED") || query || customer ? "Không có dòng nào." : "Không có dòng cần xử lý."}</p> : (
             <DataTable className="lg:max-xl:[&_td]:!px-[8px] lg:max-xl:[&_th]:!px-[8px] max-lg:[&>table]:!min-w-[1120px]">
               <thead><tr>
-                <Th className={`${PIN_CHECK} max-lg:!bg-[var(--surface-2)]`}><span className="sr-only">Chọn</span></Th><Th className={`${PIN_NAME} max-lg:!bg-[var(--surface-2)]`}>Khách</Th>
+                <Th className={`${PIN_CHECK} max-lg:!bg-[var(--surface-2)]`}>
+                  <label className="flex min-h-[44px] items-center justify-center lg:min-h-[32px]" title={skippedNote ?? "Chọn tất cả dòng đang hiển thị"}>
+                    <input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked={all.checked} disabled={all.disabled}
+                      ref={(box) => { if (box) box.indeterminate = all.indeterminate; }} onChange={() => setSelected(all.next)} />
+                  </label>
+                </Th><Th className={`${PIN_NAME} max-lg:!bg-[var(--surface-2)]`}>Khách</Th>
                 <Th>Ngày</Th><Th>TKQC</Th><Th>Trạng thái</Th><Th num>Sheet khách</Th><Th num>Nội bộ</Th><Th num>Chênh lệch</Th><Th>Ghi chú / Vị trí</Th>
               </tr></thead>
               <tbody>
