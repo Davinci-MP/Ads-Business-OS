@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Modal đồng bộ Sheet: không tích sẵn, lọc theo khách, Chọn tất cả (D-133 mục 9)
+
+- VXNQR báo đã bật ghi thật trên production và quét dữ liệu thật (39 khách, 86 dòng cần xử lý).
+- Modal: quét xong 0 dòng được tích; thêm dropdown lọc theo khách (kết hợp chip trạng thái và ô tìm kiếm) và ô "Chọn tất cả" cho dòng đang hiển thị, bỏ qua dòng lỗi, bị chặn và khách theo dõi Chênh. Chỉ đổi frontend.
+
 ## Cập nhật 2026-12-28 — Chặn thêm hàng khi ID TK hai Sheet không khớp (D-133 mục 8)
 
 - VXNQR đã chạy `--apply` trên bản sao với Google thật: SAGA, BOWL, NIKA đạt mọi mục kiểm tra, 16/16 dòng ghi khớp (thêm 13, sửa 3).

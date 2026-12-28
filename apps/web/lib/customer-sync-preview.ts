@@ -21,9 +21,8 @@ export type SyncItem = {
   internal_rate: string | null;
   /** Lý do không ghi tự động được (trùng dòng, tỷ giá khác, bố cục không chắc): không cho tích. */
   blocked: string | null;
-  default_selected: boolean;
   message: string | null;
-  /** Khách có theo dõi "Chênh": không tích sẵn, Admin tự kiểm tra rồi mới chọn. */
+  /** Khách có theo dõi "Chênh": "Chọn tất cả" bỏ qua, Admin tự kiểm tra rồi tích từng dòng. */
   warning: string | null;
   cells: string[];
   customer_row: number | null;
@@ -67,8 +66,28 @@ export const syncItemKey = (item: SyncItem) =>
 
 export const isSelectable = (item: SyncItem) => (item.status === "ADD" || item.status === "CONFLICT") && !item.blocked;
 
-export const initialSelection = (items: SyncItem[]) =>
-  new Set(items.filter((item) => isSelectable(item) && item.default_selected).map(syncItemKey));
+/** Khách đang có dòng cần xử lý, tên A–Z, kèm số dòng. */
+export function syncCustomers(items: SyncItem[]) {
+  const customers = new Map<number, { id: number; name: string; count: number }>();
+  for (const { customer_id: id, name } of filterSyncItems(items, "TODO")) {
+    const entry = customers.get(id) ?? { id, name, count: 0 };
+    entry.count += 1;
+    customers.set(id, entry);
+  }
+  return [...customers.values()].sort((a, b) => a.name.localeCompare(b.name, "vi") || a.id - b.id);
+}
+
+/** Ô "Chọn tất cả" cho các dòng đang hiển thị. Dòng khách theo dõi Chênh không bao giờ được tích hàng loạt, nhưng vẫn bỏ tích được. */
+export function syncSelectAll(visible: SyncItem[], selected: Set<string>) {
+  const allowed = visible.filter(isSelectable);
+  const bulk = allowed.filter((item) => !item.warning);
+  const picked = allowed.some((item) => selected.has(syncItemKey(item)));
+  const checked = bulk.length > 0 && bulk.every((item) => selected.has(syncItemKey(item)));
+  const next = new Set(selected);
+  if (checked || bulk.length === 0) allowed.forEach((item) => next.delete(syncItemKey(item)));
+  else bulk.forEach((item) => next.add(syncItemKey(item)));
+  return { checked, indeterminate: picked && !checked, disabled: bulk.length === 0 && !picked, skipped: allowed.length - bulk.length, next };
+}
 
 /** Tóm tắt lựa chọn cho hộp thoại xác nhận ghi. */
 export function syncSelection(items: SyncItem[], selected: Set<string>) {
