@@ -1,5 +1,11 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Chặn thêm hàng khi ID TK hai Sheet không khớp (D-133 mục 8)
+
+- VXNQR đã chạy `--apply` trên bản sao với Google thật: SAGA, BOWL, NIKA đạt mọi mục kiểm tra, 16/16 dòng ghi khớp (thêm 13, sửa 3).
+- Lần thử lộ ra trường hợp Sheet nội bộ nhập sai ID TK: dòng đúng của Sheet khách bị coi là "Thêm mới" nên một khoản thành hai dòng. Nay ngày có dòng nội bộ không khớp ID nào của Sheet khách thì dòng "Thêm mới" của ngày đó bị chặn và báo rõ, áp dụng cho cả modal, phần ghi và script thử.
+- Cờ ghi thật vẫn TẮT, chờ VXNQR duyệt.
+
 ## Cập nhật 2026-12-28 — Script thử ghi lấy được khóa đã lưu trong Cài đặt → Tích hợp (D-133)
 
 - `scripts.sheet_sync_copy_test` có thêm `--credentials-from-app-settings`: mở DB ứng dụng ở chế độ chỉ đọc, lấy đúng một dòng khóa Service Account, không in/log khóa. DB thử vẫn là SQLite tạm; chốt `--deny-sheet-id` và mặc định xem trước giữ nguyên.

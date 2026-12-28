@@ -1,4 +1,5 @@
 """D-133 giai đoạn 2: ghi Sheet khách → Sheet nội bộ, chỉ trên workbook giả trong bộ nhớ."""
+import copy
 import json
 from datetime import date
 from decimal import Decimal
@@ -208,7 +209,7 @@ def test_duplicate_internal_rows_block_the_whole_tab(sync):
 @pytest.mark.parametrize(("customer", "internal", "text"), [
     ([row(4, 8, A1, 5)], [row(4, 9, A1, 1)], "chưa có dòng mẫu trước ngày"),
     ([row(4, 8, A1, 5)], [row(4, 9, A1, 1), row(5, 7, A1, 1)], "không theo thứ tự"),
-    ([row(4, 8, A3, 5)], [row(4, 8, A1, 1), row(5, 9, A1, 1), row(6, 8, A2, 1)], "nhiều chỗ"),
+    ([row(4, 8, A3, 5), row(5, 8, A1, 1), row(6, 8, A2, 1)], [row(4, 8, A1, 1), row(5, 9, A1, 1), row(6, 8, A2, 1)], "nhiều chỗ"),
     ([row(4, 8, A2, 5)], [[*row(4, 7, A1, 1)[:6], 5, 6]], "Không có dòng mẫu"),
     ([row(4, 8, A1, 5)], [row(4, 8, A1, {"value": 1, "formula": "=1+0"})], "là công thức khác"),
     ([usd_row(4, 8, A1, 2, 27000)], [row(4, 8, A1, 1)], "khác loại tiền"),
@@ -216,7 +217,7 @@ def test_duplicate_internal_rows_block_the_whole_tab(sync):
 ])
 def test_uncertain_layout_is_blocked_with_reason(sync, customer, internal, text):
     book = sync.setup(customer, internal)
-    item, = [i for i in sync.preview(8)["items"]]
+    item, = [i for i in sync.preview(8)["items"] if i["status"] != "MATCHED"]
     assert item["status"] in ("ADD", "CONFLICT") and text in item["blocked"] and not item["default_selected"]
     assert sync.run(8)["summary"]["skipped"] == 1 and not book.batches
 
@@ -331,3 +332,23 @@ def test_read_tab_only_requests_a_to_i(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", lambda self, request, **_: urls.append(request.url) or httpx.Response(200, json={"sheets": [{}]}, request=request))
     writer.InternalSheetClient(INTERNAL).read_tab("LOCK", 90)
     assert urls[0].params["ranges"] == "'LOCK'!A1:I90"
+
+
+def test_wrong_internal_account_id_is_reported_and_never_added_as_a_second_row(sync):
+    """Như NIKA 24/12: nội bộ nhập sai ID TK. Chỉ báo, không thêm hàng; sửa đúng ID thì thành dòng lệch tiền."""
+    internal = [receipts(row(4, 10, A2, 13374057), 4), separator(5)]
+    book = sync.setup([row(4, 10, A1, 15686600), row(5, 11, A1, 300)], internal)
+    before = copy.deepcopy(book.grid)
+    scan = sync.preview(10, 11)
+    items = {i["date"]: i for i in scan["items"]}
+    wrong = items["2026-12-10"]
+    assert wrong["status"] == "ADD" and not wrong["default_selected"]
+    assert all(text in wrong["blocked"] for text in ("10/12", A2, "13.374.057 đ", "dòng 4", "sai ID TK"))
+    assert items["2026-12-11"]["blocked"] is None and items["2026-12-11"]["default_selected"]  # ngày khác không bị vạ lây
+    result = sync.call("execute", sync.body(scan, [wrong])).json()  # kể cả khi client cố gửi dòng bị chặn
+    assert result["summary"]["skipped"] == 1 and "sai ID TK" in result["results"][0]["message"]
+    assert not book.batches and book.grid == before
+
+    book.grid[TAB][(4, 2)]["entered"] = A1  # Admin sửa đúng ID trên Sheet nội bộ
+    fixed, = sync.preview(10)["items"]
+    assert fixed["status"] == "CONFLICT" and fixed["blocked"] is None and not fixed["default_selected"]

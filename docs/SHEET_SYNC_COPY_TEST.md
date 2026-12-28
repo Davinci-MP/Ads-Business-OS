@@ -42,6 +42,8 @@ Chốt `--deny-sheet-id` luôn được kiểm tra trước khi mở DB.
 
 ## Đọc kết quả
 
+Dòng `ADD` có `[ ]` kèm "Sheet nội bộ có dòng không có trên Sheet khách" là dòng bị chặn: ID TK hai bên có thể đang lệch. Sửa Sheet cho khớp rồi chạy lại, script không thêm hàng cho ngày đó.
+
 Mỗi tab in `ĐẠT` hoặc `SAI` kèm tọa độ cho 7 mục: công thức `G:H`; `F = E×I` của dòng USD; cột từ `J` trở đi (PEDRI, LOCK, TOMMY, HUNTER chỉ đọc tới `L`, các tab khác tới `P`); dòng `A:I` đã có; vùng gộp ô; màu dòng phân cách; ô lỗi mới phát sinh. Cuối cùng script quét lại, các dòng vừa ghi phải khớp Sheet khách.
 
 | Mã thoát | Ý nghĩa |

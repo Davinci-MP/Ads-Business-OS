@@ -125,7 +125,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
           </dl>
           <p className="m-0 text-[13px] text-[var(--text-muted)]">
             Đã kiểm tra {result.summary.customers_checked} khách.
-            {result.summary.internal_only > 0 && ` ${result.summary.internal_only} dòng chỉ có bên Sheet nội bộ, không thuộc phạm vi đồng bộ.`}
+            {result.summary.internal_only > 0 && ` ${result.summary.internal_only} dòng chỉ có bên Sheet nội bộ. Ngày có dòng như vậy sẽ không thêm dòng mới cho khách đó.`}
           </p>
           <div className="flex flex-wrap items-center gap-[8px]">
           <div className="flex flex-wrap gap-[8px]" role="group" aria-label="Lọc theo trạng thái">

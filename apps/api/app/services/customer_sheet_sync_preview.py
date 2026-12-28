@@ -176,6 +176,14 @@ def _text(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
 
 
+def _stray_blocker(day: str, rows: list[_Row] | None) -> str | None:
+    """Ngày có dòng nội bộ không khớp ID TK nào của Sheet khách: báo để sửa, không thêm hàng (tránh cộng hai lần một khoản)."""
+    if not rows:
+        return None
+    found = ", ".join(f"TK {r.act_id} {'chưa có VND' if r.vnd is None else f'{r.vnd:,.0f} đ'.replace(',', '.')} (dòng {r.number})" for r in rows)
+    return f"Ngày {day_text(day)} Sheet nội bộ có dòng không có trên Sheet khách: {found}. Có thể sai ID TK; sửa cho khớp rồi quét lại."
+
+
 def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to: str, layout: TabLayout) -> tuple[list[dict[str, Any]], int]:
     """(các dòng kết quả, số dòng chỉ có bên nội bộ). Khóa so khớp trong một khách: (ngày, ID TK)."""
     in_range = lambda row: row.day is None or date_from <= row.day <= date_to  # noqa: E731
@@ -211,6 +219,10 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
     duplicate = next((f"Tab nội bộ đang trùng dòng ngày {day_text(day)}, TK {act} (dòng {', '.join(str(r.number) for r in right)}); "
                       "xử lý trùng rồi quét lại mới ghi được tab này."
                       for (day, act), (_, right) in sorted(groups.items()) if len(right) > 1), None)
+    strays: dict[str, list[_Row]] = defaultdict(list)  # dòng chỉ có bên nội bộ: có thể là chính khoản đó nhưng sai ID TK
+    for (day, _), (left, right) in sorted(groups.items()):
+        if not left:
+            strays[day] += right
     internal_only = 0
     for (day, act_id), (left, right) in sorted(groups.items()):
         if not left:
@@ -236,7 +248,7 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
         if problems:
             emit(SKIPPED_ERROR, c, i, "; ".join(problems), cells)
         elif i is None:
-            emit(ADD, c, None, blocked=duplicate or layout.add_blocker(c))
+            emit(ADD, c, None, blocked=duplicate or _stray_blocker(day, strays.get(day)) or layout.add_blocker(c))
         elif not (c.is_usd and i.rate is not None and i.rate != c.rate) and c.vnd == i.vnd and (c.usd or 0) == (i.usd or 0):  # USD trống ở TK VND tương đương 0
             emit(MATCHED, c, i)
         else:
