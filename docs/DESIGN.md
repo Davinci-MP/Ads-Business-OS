@@ -119,7 +119,7 @@ Không gradient, không bóng màu. Nút chỉ icon phải có `aria-label`.
 - KPI: nhãn 12px `--text-2` → số 24/600 `tabular-nums` → chú thích 12px `--text-muted`. Cảnh báo: **vạch trái 3px** màu ngữ nghĩa (không đổ nền cả thẻ). Thẻ KPI bấm được dùng thẻ `div role="button" tabIndex=0` (tránh style `button` toàn cục).
 
 ### 7.5 Modal / Drawer
-- Một component `Modal` (dialog native, khoá cuộn nền, trả focus, Esc đóng). Rộng `sm 420 · md 560 · lg 720`; bo 12px; `--shadow-modal`; lớp phủ `rgba(15,23,42,.45)`.
+- Một component `Modal` (dialog native, khoá cuộn nền, trả focus, Esc đóng). Rộng `sm 420 · md 560 · lg 720 · xl 1240` (`xl` chỉ cho bảng đối chiếu nhiều cột, tối đa 95vw); bo 12px; `--shadow-modal`; lớp phủ `rgba(15,23,42,.45)`.
 - Cấu trúc: tiêu đề 16/600 + nút Đóng · thân cuộn · chân: nút phụ trái-phải, **nút chính cuối cùng bên phải**. Không dựng `fixed inset-0` thủ công (hiện 25 chỗ).
 - z-index: một thang duy nhất — dropdown 30 · sticky 20 · drawer 40 · modal 50 · toast 60.
 

@@ -1,7 +1,7 @@
 import { formatBalanceVnd } from "./vnd.mjs";
 
 export type SyncStatus = "ADD" | "CONFLICT" | "MATCHED" | "SKIPPED_ERROR";
-export type SyncFilter = "ALL" | "ADD" | "CONFLICT" | "SKIPPED_ERROR";
+export type SyncFilter = "ALL" | SyncStatus;
 
 export type SyncItem = {
   customer_id: number;
@@ -35,7 +35,7 @@ export type SyncPreview = {
   items: SyncItem[];
 };
 
-export const SYNC_FILTERS: [SyncFilter, string][] = [["ALL", "Tất cả"], ["ADD", "Thêm mới"], ["CONFLICT", "Lệch số tiền"], ["SKIPPED_ERROR", "Lỗi"]];
+export const SYNC_FILTERS: [SyncFilter, string][] = [["ALL", "Tất cả"], ["ADD", "Thêm mới"], ["CONFLICT", "Lệch số tiền"], ["SKIPPED_ERROR", "Lỗi"], ["MATCHED", "Đã khớp"]];
 
 export const SYNC_STATUS: Record<SyncStatus, { text: string; tone: "info" | "warning" | "success" | "danger" }> = {
   ADD: { text: "Thêm mới", tone: "info" },
@@ -63,6 +63,31 @@ export const initialSelection = (items: SyncItem[]) =>
 
 export const filterSyncItems = (items: SyncItem[], filter: SyncFilter) =>
   filter === "ALL" ? items : items.filter((item) => item.status === filter);
+
+const STATUS_ORDER: Record<SyncStatus, number> = { SKIPPED_ERROR: 0, CONFLICT: 1, ADD: 2, MATCHED: 3 };
+
+/** Dòng cần xử lý lên trước: Lỗi → Lệch → Thêm mới → Đã khớp; trong nhóm theo Khách → Ngày → dòng trên Sheet. */
+export const sortSyncItems = (items: SyncItem[]) => [...items].sort((a, b) =>
+  STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name, "vi") || a.customer_id - b.customer_id
+  || (a.date ?? "").localeCompare(b.date ?? "") || (a.customer_row ?? a.internal_row ?? 0) - (b.customer_row ?? b.internal_row ?? 0));
+
+/** Chuỗi để lọc theo tên khách, tên TKQC hoặc ID TK (gõ kèm tiền tố act_ cũng được). */
+export const syncSearchText = (item: SyncItem) =>
+  [item.name, item.account_name, item.ad_account_id && `act_${item.ad_account_id}`].filter(Boolean).join("\n");
+
+/** Vị trí dòng trên hai Sheet; null khi lỗi cấp khách (không gắn với dòng nào). */
+export function syncPosition(item: SyncItem): string | null {
+  const parts = [item.customer_row && `Sheet khách dòng ${item.customer_row}`, item.internal_row ? `Nội bộ dòng ${item.internal_row}` : item.status === "ADD" && "Nội bộ chưa có dòng"];
+  return parts.filter(Boolean).join(" · ") || null;
+}
+
+/** Dòng lệch: khác ở cột nào (USD trống tương đương 0, giống quy tắc so khớp ở backend). */
+export function syncConflictReason(item: SyncItem): string | null {
+  if (item.status !== "CONFLICT") return null;
+  const usd = (syncUsd(item.customer_usd) ?? "") !== (syncUsd(item.internal_usd) ?? "");
+  const vnd = item.customer_vnd !== item.internal_vnd;
+  return `Khác ${[vnd && "VND", usd && "USD"].filter(Boolean).join(" và ")}`;
+}
 
 export const syncVnd = (value: string | null) => value === null ? "—" : `${formatBalanceVnd(value)} đ`;
 

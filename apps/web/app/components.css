@@ -136,6 +136,7 @@ dialog::backdrop { background:var(--overlay); }
 .admin-modal.modal-sm { width:min(420px, calc(100vw - 32px)); }
 .admin-modal.modal-md { width:min(560px, calc(100vw - 32px)); }
 .admin-modal.modal-lg { width:min(720px, calc(100vw - 32px)); }
+.admin-modal.modal-xl { width:min(1240px, 95vw); }
 
 /* ---------- PR3: tab trang con (gạch chân), dropdown trạng thái theo sắc thái, nút chữ ---------- */
 .tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--border); }

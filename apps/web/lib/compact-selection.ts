@@ -15,6 +15,11 @@ export function selectAllVisible(selectedIds: number[], options: CompactSelectOp
 
 /** Lọc danh sách đang xem theo tên, không phân biệt hoa/thường và dấu. */
 export function filterByName<T extends { name: string }>(rows: T[], query: string): T[] {
+  return filterByText(rows, query, (row) => row.name);
+}
+
+/** Như `filterByName` nhưng tìm trong chuỗi do `textOf` trả về (vd. tên + ID). */
+export function filterByText<T>(rows: T[], query: string, textOf: (row: T) => string): T[] {
   const needle = searchText(query);
-  return rows.filter((row) => searchText(row.name).includes(needle));
+  return rows.filter((row) => searchText(textOf(row)).includes(needle));
 }
