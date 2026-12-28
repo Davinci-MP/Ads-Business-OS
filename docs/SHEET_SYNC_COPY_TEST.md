@@ -2,7 +2,7 @@
 
 Script `apps/api/scripts/sheet_sync_copy_test.py` dùng đúng writer của ứng dụng để ghi vào **bản sao** Sheet nội bộ, rồi tự so ảnh trước và sau.
 
-- Dùng SQLite tạm, không mở DB của ứng dụng. Không cần bật `ADSOS_INTERNAL_SHEET_SYNC_WRITES_ENABLED` trên máy chủ.
+- Dùng SQLite tạm cho mọi dữ liệu thử. DB của ứng dụng chỉ được mở khi có `--credentials-from-app-settings`, ở chế độ chỉ đọc, và chỉ lấy một dòng khóa Service Account. Không cần bật `ADSOS_INTERNAL_SHEET_SYNC_WRITES_ENABLED` trên máy chủ.
 - Mặc định chỉ xem trước. Chỉ `--apply` mới ghi, và chỉ ghi được vào ID bản sao.
 - `--deny-sheet-id` (bắt buộc) là Sheet nội bộ thật. Trùng ID với bản sao thì dừng với mã 3 trước khi đọc bất cứ gì. `ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID` nếu có cũng bị cấm ghi.
 - Sheet khách chỉ được đọc.
@@ -25,26 +25,20 @@ docker compose exec api python -m scripts.sheet_sync_copy_test \
   --tab 'SAGA=LINK_SHEET_KHÁCH_SAGA' \
   --tab 'BOWL=LINK_SHEET_KHÁCH_BOWL' \
   --tab 'NIKA=LINK_SHEET_KHÁCH_NIKA' \
-  --include-unticked
+  --include-unticked \
+  --credentials-from-app-settings
 ```
 
 Bước 2: danh sách `[x]` đúng ý thì chạy lại nguyên lệnh đó, thêm `--apply`.
 
 `--include-unticked` chọn cả dòng "Lệch số tiền" và khách theo dõi Chênh. Bỏ cờ này thì chỉ thử các dòng "Thêm mới" được tích sẵn.
 
-### Khi báo chưa cấu hình Service Account
+### Service Account lấy từ đâu
 
-Khóa nhập ở Cài đặt → Tích hợp nằm trong DB nên script không thấy. Chép tạm tệp khóa vào container, không dán nội dung khóa vào lệnh:
+- `--credentials-from-app-settings`: khóa đã lưu ở Cài đặt → Tích hợp. Script giải mã bằng `ADSOS_EXCHANGE_MASTER_KEY` có sẵn trong container, giữ trong bộ nhớ của tiến trình, không in ra và không ghi thành tệp. Khi có cờ này, `ADSOS_GOOGLE_SERVICE_ACCOUNT_JSON`/`_FILE` trong env bị bỏ qua.
+- Không có cờ: dùng hai biến env đó như ứng dụng.
 
-```bash
-docker compose cp /ĐƯỜNG_DẪN/khoa.json api:/tmp/sa.json
-```
-
-Thêm `-e ADSOS_GOOGLE_SERVICE_ACCOUNT_FILE=/tmp/sa.json` ngay sau `exec` ở lệnh trên. Thử xong thì xóa:
-
-```bash
-docker compose exec api rm /tmp/sa.json
-```
+Chốt `--deny-sheet-id` luôn được kiểm tra trước khi mở DB.
 
 ## Đọc kết quả
 
