@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Lọc tên khách trong bảng kiểm tra số liệu
+
+- `/telegram` tab 3, khung "Nhân viên cập nhật số liệu trễ?": thêm ô "Lọc tên khách hàng..." bên trái nút "Kiểm tra số liệu", có nút xóa nhanh (hoặc phím Esc).
+- Lọc trên bảng đã tải, không gọi lại API; không phân biệt hoa/thường và dấu (dùng chung chuẩn hóa ở `lib/compact-selection.ts`). Khi lọc hiện "Hiển thị X/Y khách".
+- Bộ lọc không ảnh hưởng "Gửi số liệu lại cho khách hàng": số khách trong hộp xác nhận vẫn lấy từ server, hộp thoại có nhắc khi đang lọc.
+- Chỉ sửa web; không đổi backend/DB. Test: `apps/web/tests/daily-report-resend.test.mjs`.
+
 ## Cập nhật 2026-12-27 — Kiểm tra số liệu và gửi lại khi nhân viên nhập trễ (D-130)
 
 - Nguyên nhân phải có nút riêng: khách thiếu dòng hôm qua lúc 09:10 được coi là không tiêu (D-128) và bị khóa `telegram_daily_report_skipped` cả ngày, nên nhập trễ thì lượt tự động không gửi nữa. Tin tổng kết cũng giữ số liệu đọc lần đầu.

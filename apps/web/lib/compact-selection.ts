@@ -12,3 +12,9 @@ export function filterSelectOptions(options: CompactSelectOption[], query: strin
 export function selectAllVisible(selectedIds: number[], options: CompactSelectOption[]): number[] {
   return [...new Set([...selectedIds, ...options.map((option) => option.id)])];
 }
+
+/** Lọc danh sách đang xem theo tên, không phân biệt hoa/thường và dấu. */
+export function filterByName<T extends { name: string }>(rows: T[], query: string): T[] {
+  const needle = searchText(query);
+  return rows.filter((row) => searchText(row.name).includes(needle));
+}
