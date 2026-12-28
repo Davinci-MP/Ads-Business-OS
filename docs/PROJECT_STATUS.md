@@ -1,5 +1,15 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Nhắc nhân viên cập nhật Sheet và cảnh báo nghi quên nhập (D-132, PR 2/2)
+
+- Backend: job `daily_report_staff_reminder` (mỗi phút, chống lặp bằng AuditLog `telegram_daily_report_staff_reminder`), nút `dr:done` và `/done_sheet` trong `telegram_daily_report_actions.py`; đối chiếu nội bộ trong `daily_report_cross_check.py`.
+- Kiểm tra và gửi khi nhân viên bấm xong dùng chung một lần đọc Sheet. Bấm trước `send_time` không khóa khách chưa có số; lượt chính vẫn xét lại.
+- `check-sheets`/`resend-updated` thêm `missing_input_check` (nhãn) và `counts.possible_missing_input`. Admin nhận tối đa 1 tin "Nghi quên nhập"/ngày; khi đang tạm hoãn thì danh sách nằm ngay trong tin tạm hoãn.
+- Giới hạn: đồng bộ SMIT chỉ lưu tổng tiêu lũy kế, nên đối chiếu dùng chi tiêu theo ngày đã xác minh trong DB. TKQC chưa đồng bộ chi tiêu theo ngày sẽ hiện "Chưa đối chiếu được SMIT".
+- Web: công tắc và giờ nhắc ở `/telegram` tab 3; badge vàng "Nghi quên nhập (SMIT có tiêu)" trong bảng kiểm tra.
+- Không đổi DB/migration. Chưa chạy trên production, chưa thử với bot Telegram thật.
+- Test: `tests/test_daily_report_staff_reminder.py`, `apps/web/tests/daily-report-staff-reminder.test.mjs`.
+
 ## Cập nhật 2026-12-28 — Tạm hoãn khi cả đội chưa cập nhật Sheet, nút Admin trên Telegram, tạm ngưng theo khách (D-131, PR 1/2)
 
 - Backend: cổng tỷ lệ cập nhật trong `daily_customer_report.py` (`_check_gate`), nút Telegram ở `telegram_daily_report_actions.py`, `PATCH /api/v1/customers/{id}/daily-report-paused` (Admin-only, có AuditLog). Đang tạm hoãn thì không đọc Sheet mỗi phút, chỉ đọc lại ở khe bù 30 phút hoặc khi Admin bấm.

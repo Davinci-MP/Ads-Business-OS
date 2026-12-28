@@ -26,6 +26,7 @@ from app.models.sheet_reports import (
     SheetReportSource,
 )
 from app.services.app_settings import get_telegram_daily_report_config, telegram_delivery_paused
+from app.services.daily_report_cross_check import POSSIBLE_MISSING_INPUT, cross_check_spend
 from app.services.sheet_report_store import latest_snapshot
 from app.services.telegram_bot import get_configured_telegram_connector
 
@@ -39,6 +40,7 @@ DAILY_REPORT_ADMIN_NOTICE_ACTION = "telegram_daily_report_admin_notice"  # khóa
 DAILY_REPORT_BALANCE_NOTICE_ACTION = "telegram_daily_report_balance_notice"  # khóa `{ngày VN}`
 DAILY_REPORT_READ_ERROR_NOTICE_ACTION = "telegram_daily_report_read_error_notice"  # khóa `{ngày VN}` (D-124)
 DAILY_REPORT_NO_MONTH_TAB_NOTICE_ACTION = "telegram_daily_report_no_month_tab_notice"  # khóa `{ngày VN}` (D-124)
+DAILY_REPORT_MISSING_INPUT_NOTICE_ACTION = "telegram_daily_report_missing_input_notice"  # khóa `{ngày VN}` (D-132)
 DAILY_REPORT_ADMIN_SUMMARY_ACTION = "telegram_daily_report_admin_summary"  # khóa `{YYYY-MM-DD}` (D-126)
 DAILY_REPORT_RETRY_RUN_ACTION = "telegram_daily_report_retry_run"  # khóa `{ngày VN}:{khe}` (D-125), detail = kết quả lượt bù
 # D-130: nút tay "Gửi số liệu lại". RESEND = gửi lại chat đã nhận hôm nay; REFRESH = chỉ cập nhật số liệu mới nhất cho tin tổng kết.
@@ -493,6 +495,8 @@ def _process_customer(db: Session, cust: Customer, current: datetime, report_dat
     if not pending or (not force and _has_marker(db, DAILY_REPORT_SKIPPED_ACTION, [key])):
         return
     data = build_customer_daily_report(db, cust, now=current, sync_sheet=False)
+    if data["yesterday_row_missing"]:
+        stats["row_missing"].append(cust)
     if not force:
         if not data["sheet_fresh"]:
             status = data.get("sheet_status") or SHEET_NO_YESTERDAY_ROW
@@ -595,6 +599,35 @@ def action_keyboard(report_date: str, *, can_send: bool = True) -> dict[str, Any
 def _customer_name(db: Session, cid: int) -> str:
     cust = db.get(Customer, cid)
     return cust.name if cust else f"#{cid}"
+
+
+def _missing_input_names(db: Session, customers: list[Customer], current: datetime) -> list[tuple[int, str]]:
+    day = (current.astimezone(VN_TZ) - timedelta(days=1)).date()
+    checks = cross_check_spend(db, customers, day)
+    return [(c.id, c.name) for c in customers if checks.get(c.id) == POSSIBLE_MISSING_INPUT]
+
+
+def missing_input_section(names: list[str]) -> str:
+    """Mục ngắn trong tin Admin; không kèm số tiền nội bộ."""
+    shown = "\n".join(f"• {html.escape(name)}" for name in names[:40])
+    more = f"\n… và {len(names) - 40} khách khác" if len(names) > 40 else ""
+    return f"🟡 <b>Nghi quên nhập (SMIT có tiêu): {len(names)} khách</b>\n{shown}{more}"
+
+
+def _notify_admin_missing_input(db: Session, tg: TelegramBotConnector, report_date: str, customers: list[Customer],
+                                current: datetime) -> bool:
+    """D-132: 1 tin/ngày; không giữ lại hay đổi tin gửi khách."""
+    if not customers or _has_marker(db, DAILY_REPORT_MISSING_INPUT_NOTICE_ACTION, [report_date]) \
+            or not str(getattr(tg, "admin_chat_id", "") or "").strip():
+        return False
+    found = _missing_input_names(db, customers, current)
+    if not found:
+        return False
+    text = ("⚠️ Sheet khách xem chưa có dòng hôm qua nhưng dữ liệu nội bộ ghi nhận có chi tiêu. Hãy nhắc nhân viên kiểm tra.\n"
+            + missing_input_section([name for _, name in found]))
+    _send_admin_notice(db, tg, DAILY_REPORT_MISSING_INPUT_NOTICE_ACTION, report_date, text,
+                       {"customers": [cid for cid, _ in found]}, buttons=True)
+    return True
 
 
 def _notify_admin_waiting(db: Session, tg: TelegramBotConnector, report_date: str) -> bool:
@@ -856,7 +889,8 @@ def _send_admin_summary_if_due(db: Session, tg: TelegramBotConnector, now_vn: da
 
 
 def _new_stats() -> dict[str, Any]:
-    return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0, "no_sheet": 0}
+    return {"skipped_duplicate": 0, "waiting": 0, "skipped_filtered": 0, "no_sheet": 0,
+            "row_missing": []}  # khách thiếu dòng hôm qua trong lượt này, để đối chiếu nội bộ (D-132)
 
 
 @contextmanager
@@ -897,20 +931,22 @@ def _below_ratio(updated: int, readable: int, min_pct: int) -> bool:
     return min_pct > 0 and readable > 0 and Decimal(updated) * 100 / Decimal(readable) < min_pct
 
 
-def _update_ratio(customers: list[Customer], current: datetime) -> tuple[int, int, list[tuple[Customer, dict[str, Any]]]]:
-    """(số khách có dòng hôm qua, số khách đọc được tab tháng, khách lỗi Sheet). Gọi trong `_sheet_batch`."""
+def _update_ratio(customers: list[Customer], current: datetime) -> tuple[int, list[Customer], int, list[tuple[Customer, dict[str, Any]]]]:
+    """(số khách có dòng hôm qua, khách thiếu dòng, số khách đọc được tab tháng, khách lỗi Sheet). Gọi trong `_sheet_batch`."""
     yesterday = (current.astimezone(VN_TZ) - timedelta(days=1)).date()
-    updated = readable = 0
+    updated = 0
+    missing: list[Customer] = []
     problems: list[tuple[Customer, dict[str, Any]]] = []
     for cust in customers:
         tab, _, status, error = _load_tab(cust, yesterday.strftime("%Y-%m"))
         status, _, row_missing = _yesterday_state(tab, status, yesterday.isoformat())
         if status == SHEET_OK:
-            readable += 1
             updated += not row_missing
+            if row_missing:
+                missing.append(cust)
         elif status != SHEET_NO_SHEET:
             problems.append((cust, {"sheet_status": status, "sheet_error": error}))
-    return updated, readable, problems
+    return updated, missing, updated + len(missing), problems
 
 
 def _mark_gate(db: Session, report_date: str, status: str, updated: int, readable: int, min_pct: int,
@@ -929,7 +965,7 @@ def _check_gate(db: Session, tg: TelegramBotConnector, customers: list[Customer]
         if previous == GATE_HOLD:  # Admin vừa tắt cơ chế tạm hoãn
             _mark_gate(db, report_date, GATE_PASSED, 0, 0, 0)
         return False
-    updated, readable, problems = _update_ratio(customers, current)
+    updated, missing, readable, problems = _update_ratio(customers, current)
     if not _below_ratio(updated, readable, min_pct):
         if readable:  # chưa đọc được khách nào thì để lượt bù đánh giá lại
             _mark_gate(db, report_date, GATE_PASSED, updated, readable, min_pct)
@@ -941,16 +977,21 @@ def _check_gate(db: Session, tg: TelegramBotConnector, customers: list[Customer]
         spend_date = (now_vn - timedelta(days=1)).strftime("%d/%m")
         text = (f"⚠️ Đã đến {cfg['send_time']} nhưng mới có {updated}/{readable} khách có số liệu ngày {spend_date}. "
                 "Nghi ngờ nhân viên chưa cập nhật Sheet — bot tạm hoãn gửi báo cáo khách.")
-        targets = [(str(getattr(tg, "admin_chat_id", "") or "").strip(), {"reply_markup": action_keyboard(report_date)})]
+        found = _missing_input_names(db, missing, current)
+        admin_text = text
+        if found:  # D-132: chỉ Admin thấy danh sách; đã nêu ở đây thì không gửi tin riêng nữa
+            admin_text += "\n\n" + missing_input_section([name for _, name in found])
+            _mark(db, DAILY_REPORT_MISSING_INPUT_NOTICE_ACTION, "customer", report_date, {"customers": [cid for cid, _ in found]})
+        targets = [(str(getattr(tg, "admin_chat_id", "") or "").strip(), admin_text, {"reply_markup": action_keyboard(report_date)})]
         if cfg["notify_staff_chat_id"] != targets[0][0]:
-            targets.append((cfg["notify_staff_chat_id"], {}))  # nhóm nhân viên: không gắn nút
-        for chat_id, extra in targets:
+            targets.append((cfg["notify_staff_chat_id"], text, {}))  # nhóm nhân viên: không gắn nút
+        for chat_id, message, extra in targets:
             if not chat_id:
                 continue
             try:
-                tg.send_message(chat_id, text, parse_mode="HTML", **extra)
+                tg.send_message(chat_id, message, parse_mode="HTML", **extra)
             except (TelegramAPIError, TelegramDeliveryPaused):
-                db.add(TelegramOutbox(chat_id=chat_id, message=text, last_error="daily report hold"))
+                db.add(TelegramOutbox(chat_id=chat_id, message=message, last_error="daily report hold"))
     logger.info("daily_report_gate %s: HOLD updated=%d readable=%d min_pct=%d", report_date, updated, readable, min_pct)
     _notify_admin_waiting(db, tg, report_date)
     _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
@@ -1033,6 +1074,8 @@ def run_daily_customer_report_job(
         read_error_notified = False if force else _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
         no_month_notified = False if force else _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
         balance_notified = False if force else _notify_admin_balance_unknown(db, tg, report_date)
+        row_missing = stats.pop("row_missing")
+        missing_input_notified = False if force else _notify_admin_missing_input(db, tg, report_date, row_missing, current)
         sent_count = _deliver(db, tg, queued_rows)
         summary_sent = False if force else _send_admin_summary_if_due(db, tg, now_vn)
         db.commit()
@@ -1046,6 +1089,7 @@ def run_daily_customer_report_job(
             "read_error_notified": read_error_notified,
             "no_month_tab_notified": no_month_notified,
             "balance_notified": balance_notified,
+            "missing_input_notified": missing_input_notified,
             "admin_summary_sent": summary_sent,
             **stats,
         }
@@ -1150,6 +1194,7 @@ def _send_pass(db: Session, tg: TelegramBotConnector, customers: list[Customer],
     _notify_admin_sheet_problem(db, tg, report_date, SHEET_READ_ERROR)
     _notify_admin_sheet_problem(db, tg, report_date, SHEET_NO_MONTH_TAB)
     _notify_admin_balance_unknown(db, tg, report_date)
+    _notify_admin_missing_input(db, tg, report_date, stats.pop("row_missing"), current)
     summary_sent = _send_admin_summary_if_due(db, tg, now_vn)
     db.commit()
     still = _waiting_customer_ids(db, report_date)
@@ -1259,6 +1304,7 @@ def _check_item(cust: Customer, data: dict[str, Any], *, pending: list[str]) -> 
         "matches_filter": matches,
         "will_send": matches and bool(pending),
         "error_detail": error,
+        "missing_input_check": data.get("missing_input_check"),  # D-132: chỉ là nhãn, không có số tiền nội bộ
     }
 
 
@@ -1271,13 +1317,19 @@ def _check_counts(items: list[dict[str, Any]]) -> dict[str, int]:
         "pending_send": sum(i["will_send"] for i in items),
         "resendable": sum(i["matches_filter"] for i in items),  # số khách nhận nếu gửi lại cả khách đã nhận
         "issues": len(items) - len(ok),
+        "possible_missing_input": sum(i["missing_input_check"] == POSSIBLE_MISSING_INPUT for i in items),
     }
 
 
 def _read_manual_batch(db: Session, current: datetime) -> list[tuple[Customer, dict[str, Any]]]:
     customers = eligible_customers(db)
     with _sheet_batch(customers, current):
-        return [(cust, build_customer_daily_report(db, cust, now=current)) for cust in customers + customers_without_public_sheet(db)]
+        batch = [(cust, build_customer_daily_report(db, cust, now=current)) for cust in customers + customers_without_public_sheet(db)]
+    checks = cross_check_spend(db, [c for c, data in batch if data["yesterday_row_missing"]],
+                               (current.astimezone(VN_TZ) - timedelta(days=1)).date())
+    for cust, data in batch:
+        data["missing_input_check"] = checks.get(cust.id)
+    return batch
 
 
 def _manual_payload(current: datetime, items: list[dict[str, Any]]) -> dict[str, Any]:

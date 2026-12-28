@@ -292,6 +292,7 @@ TELEGRAM_DAILY_REPORT_CONFIG_KEY = "telegram.daily_customer_report"
 _HHMM_RE = r"(?:[01]\d|2[0-3]):[0-5]\d"
 _CHAT_ID_RE = r"-?[1-9]\d{0,19}"
 DEFAULT_MIN_UPDATED_RATIO_PCT = 20  # D-131
+DEFAULT_STAFF_REMINDER_TIME = "08:50"  # D-132
 
 
 def _valid_ratio(value: Any) -> bool:
@@ -300,12 +301,14 @@ def _valid_ratio(value: Any) -> bool:
 
 def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
     """Cấu hình báo cáo ngân sách hàng ngày: enabled, send_time (HH:MM), admin_summary_time (D-127; "" = mặc định D-126),
-    min_updated_ratio_pct (D-131; 0 = tắt tạm hoãn) và notify_staff_chat_id ("" = không báo nhóm nhân viên)."""
+    min_updated_ratio_pct (D-131; 0 = tắt tạm hoãn) và notify_staff_chat_id ("" = không báo nhóm nhân viên),
+    staff_reminder_enabled/staff_reminder_time (D-132: nhắc nhóm nhân viên cập nhật Sheet)."""
     import json
     import re
 
     default = {"enabled": False, "send_time": "09:30", "admin_summary_time": "",
-               "min_updated_ratio_pct": DEFAULT_MIN_UPDATED_RATIO_PCT, "notify_staff_chat_id": ""}
+               "min_updated_ratio_pct": DEFAULT_MIN_UPDATED_RATIO_PCT, "notify_staff_chat_id": "",
+               "staff_reminder_enabled": False, "staff_reminder_time": DEFAULT_STAFF_REMINDER_TIME}
     token = session.scalar(
         select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     )
@@ -323,9 +326,12 @@ def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
             summary_time = ""  # bản ghi cũ/không hợp lệ → hành vi mặc định
         ratio = parsed.get("min_updated_ratio_pct")
         staff_chat = str(parsed.get("notify_staff_chat_id") or "").strip()
+        reminder_time = str(parsed.get("staff_reminder_time") or "")
         return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time, "admin_summary_time": summary_time,
                 "min_updated_ratio_pct": ratio if _valid_ratio(ratio) else DEFAULT_MIN_UPDATED_RATIO_PCT,
-                "notify_staff_chat_id": staff_chat if re.fullmatch(_CHAT_ID_RE, staff_chat) else ""}
+                "notify_staff_chat_id": staff_chat if re.fullmatch(_CHAT_ID_RE, staff_chat) else "",
+                "staff_reminder_enabled": parsed.get("staff_reminder_enabled") is True,
+                "staff_reminder_time": reminder_time if re.fullmatch(_HHMM_RE, reminder_time) else DEFAULT_STAFF_REMINDER_TIME}
     except Exception:
         return default
 
@@ -333,6 +339,7 @@ def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
 def save_telegram_daily_report_config(
     session: Session, *, enabled: bool, send_time: str, admin_summary_time: Optional[str] = None,
     min_updated_ratio_pct: Optional[int] = None, notify_staff_chat_id: Optional[str] = None,
+    staff_reminder_enabled: Optional[bool] = None, staff_reminder_time: Optional[str] = None,
 ) -> dict[str, Any]:
     """Các tham số tùy chọn: None = giữ giá trị đang lưu. `admin_summary_time`: "" = xóa (về mặc định D-126); "HH:MM" = đặt giờ gửi tổng kết."""
     import json
@@ -354,8 +361,15 @@ def save_telegram_daily_report_config(
     staff_chat = current["notify_staff_chat_id"] if notify_staff_chat_id is None else notify_staff_chat_id.strip()
     if staff_chat and not re.fullmatch(_CHAT_ID_RE, staff_chat):
         raise AppSettingsError("Chat ID nhóm nhân viên phải là số (ví dụ -1001234567890) hoặc để trống.")
+    reminder_on = current["staff_reminder_enabled"] if staff_reminder_enabled is None else bool(staff_reminder_enabled)
+    reminder_time = current["staff_reminder_time"] if staff_reminder_time is None else staff_reminder_time.strip()
+    if not re.fullmatch(_HHMM_RE, reminder_time):
+        raise AppSettingsError("Giờ nhắc nhân viên phải theo định dạng HH:MM (00:00 - 23:59).")
+    if reminder_on and not staff_chat:
+        raise AppSettingsError("Cần nhập Chat ID nhóm nhân viên trước khi bật nhắc nhân viên.")
     payload = {"enabled": bool(enabled), "send_time": clean_time, "admin_summary_time": clean_summary,
-               "min_updated_ratio_pct": ratio, "notify_staff_chat_id": staff_chat}
+               "min_updated_ratio_pct": ratio, "notify_staff_chat_id": staff_chat,
+               "staff_reminder_enabled": reminder_on, "staff_reminder_time": reminder_time}
     token = _encrypt(json.dumps(payload))
     row = session.get(AppSetting, TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     if row is None:

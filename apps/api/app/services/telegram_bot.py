@@ -1572,6 +1572,12 @@ class TelegramBotAgent:
                 self.telegram.send_message(chat_id, notice)
                 return {"status": "processed", "chat_id": chat_id, "text": notice}
 
+        if update.get("message") and text and text.split()[0].lower().split("@")[0] == "/done_sheet":
+            from app.services import telegram_daily_report_actions
+            done_result = telegram_daily_report_actions.handle_done_command(session, message, update_id, self.telegram, self._defer)
+            if done_result is not None:  # None: không phải nhóm nhân viên/Admin → bot xử lý như trước, không lên tiếng thêm
+                return done_result
+
         if chat.get("type") in {"group", "supergroup"}:
             from app.services.telegram_bm_shares import receive
             proposal_result = receive(session, message, update.get("update_id"), self.telegram)
