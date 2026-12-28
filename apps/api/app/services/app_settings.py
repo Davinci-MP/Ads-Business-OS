@@ -290,14 +290,22 @@ TELEGRAM_DAILY_REPORT_CONFIG_KEY = "telegram.daily_customer_report"
 
 
 _HHMM_RE = r"(?:[01]\d|2[0-3]):[0-5]\d"
+_CHAT_ID_RE = r"-?[1-9]\d{0,19}"
+DEFAULT_MIN_UPDATED_RATIO_PCT = 20  # D-131
+
+
+def _valid_ratio(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100
 
 
 def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
-    """Cấu hình báo cáo ngân sách hàng ngày: enabled, send_time (HH:MM) và admin_summary_time (D-127; "" = mặc định D-126)."""
+    """Cấu hình báo cáo ngân sách hàng ngày: enabled, send_time (HH:MM), admin_summary_time (D-127; "" = mặc định D-126),
+    min_updated_ratio_pct (D-131; 0 = tắt tạm hoãn) và notify_staff_chat_id ("" = không báo nhóm nhân viên)."""
     import json
     import re
 
-    default = {"enabled": False, "send_time": "09:30", "admin_summary_time": ""}
+    default = {"enabled": False, "send_time": "09:30", "admin_summary_time": "",
+               "min_updated_ratio_pct": DEFAULT_MIN_UPDATED_RATIO_PCT, "notify_staff_chat_id": ""}
     token = session.scalar(
         select(AppSetting.encrypted_value).where(AppSetting.key == TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     )
@@ -313,15 +321,20 @@ def get_telegram_daily_report_config(session: Session) -> dict[str, Any]:
         summary_time = str(parsed.get("admin_summary_time") or "").strip()
         if not re.fullmatch(_HHMM_RE, summary_time):
             summary_time = ""  # bản ghi cũ/không hợp lệ → hành vi mặc định
-        return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time, "admin_summary_time": summary_time}
+        ratio = parsed.get("min_updated_ratio_pct")
+        staff_chat = str(parsed.get("notify_staff_chat_id") or "").strip()
+        return {"enabled": bool(parsed.get("enabled", False)), "send_time": send_time, "admin_summary_time": summary_time,
+                "min_updated_ratio_pct": ratio if _valid_ratio(ratio) else DEFAULT_MIN_UPDATED_RATIO_PCT,
+                "notify_staff_chat_id": staff_chat if re.fullmatch(_CHAT_ID_RE, staff_chat) else ""}
     except Exception:
         return default
 
 
 def save_telegram_daily_report_config(
-    session: Session, *, enabled: bool, send_time: str, admin_summary_time: Optional[str] = None
+    session: Session, *, enabled: bool, send_time: str, admin_summary_time: Optional[str] = None,
+    min_updated_ratio_pct: Optional[int] = None, notify_staff_chat_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """`admin_summary_time`: None = giữ giá trị đang lưu; "" = xóa (về mặc định D-126); "HH:MM" = đặt giờ gửi tổng kết."""
+    """Các tham số tùy chọn: None = giữ giá trị đang lưu. `admin_summary_time`: "" = xóa (về mặc định D-126); "HH:MM" = đặt giờ gửi tổng kết."""
     import json
     import re
 
@@ -334,7 +347,15 @@ def save_telegram_daily_report_config(
         clean_summary = admin_summary_time.strip()
         if clean_summary and not re.fullmatch(_HHMM_RE, clean_summary):
             raise AppSettingsError("Giờ gửi tin tổng kết Admin phải theo định dạng HH:MM (00:00 - 23:59) hoặc để trống.")
-    payload = {"enabled": bool(enabled), "send_time": clean_time, "admin_summary_time": clean_summary}
+    current = get_telegram_daily_report_config(session)
+    ratio = current["min_updated_ratio_pct"] if min_updated_ratio_pct is None else min_updated_ratio_pct
+    if not _valid_ratio(ratio):
+        raise AppSettingsError("Ngưỡng tạm hoãn phải là số nguyên từ 0 đến 100.")
+    staff_chat = current["notify_staff_chat_id"] if notify_staff_chat_id is None else notify_staff_chat_id.strip()
+    if staff_chat and not re.fullmatch(_CHAT_ID_RE, staff_chat):
+        raise AppSettingsError("Chat ID nhóm nhân viên phải là số (ví dụ -1001234567890) hoặc để trống.")
+    payload = {"enabled": bool(enabled), "send_time": clean_time, "admin_summary_time": clean_summary,
+               "min_updated_ratio_pct": ratio, "notify_staff_chat_id": staff_chat}
     token = _encrypt(json.dumps(payload))
     row = session.get(AppSetting, TELEGRAM_DAILY_REPORT_CONFIG_KEY)
     if row is None:

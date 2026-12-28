@@ -1270,6 +1270,7 @@ class TelegramBotAgent:
             is_sync_admin_cb = cb_data.startswith(ADMIN_CALLBACK_PREFIXES + GROUP_CALLBACK_PREFIXES)
             is_menu_cb = cb_data.startswith(MENU_CALLBACK_PREFIX)
             is_bmshare_cb = cb_data.startswith("bms:")
+            is_daily_report_cb = cb_data.startswith("dr:")
             cb_chat_type = (cb_chat.get("type") or "").strip().lower()
             if is_public_myid and cb_chat_type in ("group", "supergroup"):
                 return None
@@ -1277,7 +1278,7 @@ class TelegramBotAgent:
             is_sync_cb = cb_data == SYNC_CALLBACK
             if is_sync_cb and (cb_chat_type != "private" or cb_from.get("id") != cb_chat_id):
                 return None
-            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb and not is_sync_admin_cb and not is_menu_cb:
+            if not is_public_myid and not is_ext_cb and not is_customer_menu_cb and not is_staff_cb and not is_camp_cb and not is_stopads_cb and not is_bill_cb and not is_msg_read_cb and not is_bmshare_cb and not is_sync_cb and not is_sync_admin_cb and not is_menu_cb and not is_daily_report_cb:
                 return None
 
             update_id = str(update.get("update_id")) if update.get("update_id") is not None else None
@@ -1285,6 +1286,9 @@ class TelegramBotAgent:
                 select(TelegramActivityLog.id).where(TelegramActivityLog.update_id == update_id)
             ):
                 return {"status": "duplicate", "chat_id": cb_chat_id}
+            if is_daily_report_cb:  # tự kiểm tra quyền/tạm dừng và luôn trả lời nút
+                from app.services import telegram_daily_report_actions
+                return telegram_daily_report_actions.handle_callback(session, callback, update_id, self.telegram, self._defer)
             if telegram_delivery_paused(session):
                 return self._record_paused_update(
                     session,

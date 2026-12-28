@@ -20,7 +20,7 @@ export default function CustomersPage() {
 
 function CustomersContent() {
   const { data, customersLoading, errors, reload, reloadCustomers, accountsLoading, accountsError, reloadAccounts } = useAdminData();
-  const { prefs, displayCurrency, fxRates, updatePreferences, customersCacheByMonth, setCustomersCacheForMonth } = useUiPreferences();
+  const { prefs, displayCurrency, fxRates, updatePreferences, customersCacheByMonth, setCustomersCacheForMonth, invalidatePageCache } = useUiPreferences();
   const toast = useToast();
   const router = useRouter();
   const [search, setSearch] = usePersistentState("adsos.customers.search", "");
@@ -42,6 +42,7 @@ function CustomersContent() {
   const [sheetUrl, setSheetUrl] = useState("");
   const [sheetTab, setSheetTab] = useState("");
   const [syncTime, setSyncTime] = useState("");
+  const [dailyPaused, setDailyPaused] = useState(false);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [accountSearch, setAccountSearch] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -174,6 +175,7 @@ function CustomersContent() {
     setSheetUrl(customer === "new" ? "" : customer.sheet_url || "");
     setSheetTab(customer === "new" ? "" : customer.sheet_tab_name || "");
     setSyncTime(customer === "new" ? "" : customer.sync_time || "");
+    setDailyPaused(customer !== "new" && Boolean(customer.daily_report_paused));
     setSelection(null);
     setAccountSearch("");
     setFormError(null);
@@ -217,12 +219,17 @@ function CustomersContent() {
           fee_rate: mRateNum,
         });
       }
+      if (editing !== "new" && dailyPaused !== Boolean(editing.daily_report_paused)) {
+        await patchJson(`/customers/${editing.id}/daily-report-paused`, { paused: dailyPaused });
+        invalidatePageCache("telegram:main");
+      }
       profileSaved = true;
       const retained: Customer = {
         ...body,
         id: result.customer_id,
         recon_mode: "SIMPLE_FEE",
         is_active: true,
+        daily_report_paused: dailyPaused,
         sheet_sync_approval_status: body.sheet_url && body.sheet_tab_name && body.sync_time ? "PENDING" : null,
       };
       setSelection(selected);
@@ -539,6 +546,13 @@ function CustomersContent() {
           <label>Tên tab Sheets<input maxLength={255} placeholder="JOKER" value={sheetTab} onChange={event => setSheetTab(event.target.value)}/></label>
           <label>Giờ đồng bộ<input type="time" step="60" value={syncTime} onChange={event => setSyncTime(event.target.value)}/></label>
         </div>
+        {editing !== "new" && <>
+          <label className="flex items-center gap-[8px] cursor-pointer">
+            <input type="checkbox" checked={dailyPaused} disabled={saving} aria-describedby="daily-paused-note" onChange={event => setDailyPaused(event.target.checked)}/>
+            <span>Tạm ngưng báo cáo ngày</span>
+          </label>
+          <small id="daily-paused-note" className="block">Khách không nhận báo cáo chi tiêu ngày và không bị cảnh báo thiếu số liệu. Các tin nhắn khác không đổi.</small>
+        </>}
         <div aria-busy={accountsLoading}>
           {accountsError ? <>
             <label>Gắn / bỏ gắn TKQC</label>

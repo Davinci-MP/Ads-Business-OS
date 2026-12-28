@@ -106,7 +106,7 @@ def test_daily_customer_report_bo_qua_khach_thieu_info_format_5_dong_va_chong_gu
             active=True,
         )
     )
-    save_telegram_daily_report_config(db, enabled=True, send_time="09:30")
+    save_telegram_daily_report_config(db, enabled=True, send_time="09:30", min_updated_ratio_pct=0)
     db.commit()
 
     # D-124: số liệu lấy từ Sheet khách xem (public_sheet_url), không phải snapshot nội bộ ở trên

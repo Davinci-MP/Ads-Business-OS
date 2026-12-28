@@ -381,7 +381,8 @@ def list_customers(
          "sheet_account_count": (recon_cache.get(c.id) or {}).get("sheet_account_count"),
          "mismatched_accounts_count": (recon_cache.get(c.id) or {}).get("mismatched_accounts_count") or 0,
          "discrepancy_summary": (recon_cache.get(c.id) or {}).get("discrepancy_summary"),
-         "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active}
+         "sheet_sync_approval_status": approvals.get(c.id), "is_active": c.is_active,
+         "daily_report_paused": bool(c.daily_report_paused)}
         for c in customers
     ]
 
@@ -707,6 +708,25 @@ def _change_customer(db: Session, change: Callable[[], dict[str, Any]]) -> dict[
     except Exception:
         db.rollback()
         raise
+
+
+class DailyReportPausedUpdate(BaseModel):
+    paused: bool = Field(..., strict=True)
+
+
+@router.patch("/customers/{customer_id}/daily-report-paused", dependencies=[Depends(require_local_admin_or_owner)])
+def update_customer_daily_report_paused(customer_id: int, payload: DailyReportPausedUpdate, db: Session = Depends(get_db),
+                                        actor: str = Depends(_customer_admin_actor)) -> dict[str, Any]:
+    """D-131: tạm ngưng/bật lại báo cáo ngày của một khách (không ảnh hưởng hồ sơ, TKQC hay các loại tin khác)."""
+    customer = db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(404, "Không tìm thấy khách hàng")
+    if customer.daily_report_paused != payload.paused:
+        customer.daily_report_paused = payload.paused
+        db.add(AuditLog(actor=actor, action="customer_daily_report_paused" if payload.paused else "customer_daily_report_resumed",
+                        entity_type="customer", entity_id=str(customer_id), detail={"paused": payload.paused}))
+        db.commit()
+    return {"customer_id": customer.id, "daily_report_paused": customer.daily_report_paused}
 
 
 @router.post("/customers/{customer_id}/restore", dependencies=[Depends(require_local_admin_or_owner)])

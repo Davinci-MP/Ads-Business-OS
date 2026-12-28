@@ -76,7 +76,7 @@ def _key(monkeypatch):
 def world(isolated_db, monkeypatch):
     db = isolated_db
     db.query(Customer).update({"is_active": False})
-    save_telegram_daily_report_config(db, enabled=True, send_time="11:20")
+    save_telegram_daily_report_config(db, enabled=True, send_time="11:20", min_updated_ratio_pct=0)
     db.commit()
     FakeSheets.registry = {}
     FakeSheets.requested = []

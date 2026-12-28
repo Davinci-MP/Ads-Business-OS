@@ -36,7 +36,7 @@ test("D-130: tiền, trạng thái và cột gửi", () => {
 });
 
 test("D-130: panel nằm trong tab báo cáo; gửi luôn qua Modal, checkbox mặc định bỏ tick", () => {
-  assert.match(page, /<DailyReportResendPanel \/>/);
+  assert.match(page, /<DailyReportResendPanel\b/);
   assert.match(panel, /onClick=\{openConfirm\}/);
   assert.match(panel, /useState\(false\);\s*const \[error/);
   assert.match(panel, /const openConfirm = \(\) => \{\s*setIncludeSent\(false\)/);

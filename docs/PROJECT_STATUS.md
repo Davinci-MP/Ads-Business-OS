@@ -1,5 +1,15 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Tạm hoãn khi cả đội chưa cập nhật Sheet, nút Admin trên Telegram, tạm ngưng theo khách (D-131, PR 1/2)
+
+- Backend: cổng tỷ lệ cập nhật trong `daily_customer_report.py` (`_check_gate`), nút Telegram ở `telegram_daily_report_actions.py`, `PATCH /api/v1/customers/{id}/daily-report-paused` (Admin-only, có AuditLog). Đang tạm hoãn thì không đọc Sheet mỗi phút, chỉ đọc lại ở khe bù 30 phút hoặc khi Admin bấm.
+- Khách `TEST` đã xóa vẫn hiện "Thiếu tab tháng": truy vấn của `check-sheets` vốn đã lọc `is_active`; chỗ thiếu lọc là các danh sách dựng từ AuditLog (tin tổng kết, cảnh báo, danh sách chờ), nay đã lọc. CHƯA xác minh trên DB production vì sao `TEST` hiện trong bảng: cần kiểm tra `is_active` của khách này sau khi deploy.
+- Nếu cả ngày không đạt ngưỡng: sau 17:00 không còn lượt tự đánh giá lại, không có tổng kết tự động; Admin vẫn gửi được bằng nút.
+- Web: 2 ô cấu hình và danh sách tạm ngưng/bật lại ở `/telegram` tab 3; ô "Tạm ngưng báo cáo ngày" trong form sửa khách `/customers`.
+- Migration `a3f4a5b6c7d8` (thêm cột, đã thử upgrade/downgrade trên DB riêng). Chưa chạy trên production, chưa thử với bot Telegram thật.
+- Chưa làm (PR 2, chờ duyệt): nhắc nhân viên theo giờ, `/done_sheet`, đối chiếu SMIT.
+- Test: `tests/test_daily_report_update_gate.py`, `apps/web/tests/daily-report-hold-settings.test.mjs`.
+
 ## Cập nhật 2026-12-28 — Lọc tên khách trong bảng kiểm tra số liệu
 
 - `/telegram` tab 3, khung "Nhân viên cập nhật số liệu trễ?": thêm ô "Lọc tên khách hàng..." bên trái nút "Kiểm tra số liệu", có nút xóa nhanh (hoặc phím Esc).

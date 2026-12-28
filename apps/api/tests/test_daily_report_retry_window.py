@@ -59,7 +59,7 @@ def _id(c):
 @pytest.fixture
 def morning(world):
     db, tg = world
-    save_telegram_daily_report_config(db, enabled=True, send_time="09:20")
+    save_telegram_daily_report_config(db, enabled=True, send_time="09:20", min_updated_ratio_pct=0)
     db.commit()
     return db, tg
 
