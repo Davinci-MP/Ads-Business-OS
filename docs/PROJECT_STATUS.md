@@ -1,5 +1,13 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Bảng xem trước đồng bộ Sheet dễ rà soát hơn (D-133, chỉ frontend)
+
+- VXNQR đã chạy thử preview trên Sheet thật (33 khách, 147 dòng) và báo modal hẹp làm khuất cột chênh lệch.
+- Modal `/sheets` "Xem trước đồng bộ từ Sheet khách → Nội bộ" rộng tối đa 1240px/95vw (cỡ `xl` mới của `Modal`); tách cột Khách, Ngày, TKQC, Trạng thái, Sheet khách, Nội bộ, Chênh lệch, Ghi chú / Vị trí. Từ 1024px không cuộn ngang; màn hẹp hơn cuộn trong khung, ghim ô tích và tên khách.
+- Sắp xếp Lỗi → Lệch → Thêm mới → Đã khớp, trong nhóm theo Khách → Ngày. Thêm ô lọc tên khách / ID TK và chip "Đã khớp".
+- Không đổi backend, API hay quy tắc so khớp. Giai đoạn 2 vẫn tạm dừng theo yêu cầu VXNQR.
+- Test: `apps/web/tests/customer-sync-preview.test.mjs`.
+
 ## Cập nhật 2026-12-28 — Xem trước đồng bộ Sheet khách → Sheet nội bộ, giai đoạn 1 chỉ đọc (D-133)
 
 - Backend: `POST /api/v1/sheet-report-sources/{source_id}/sync-from-customer-sheets/preview` (Admin-only), service `customer_sheet_sync_preview.py`. Mặc định hôm qua giờ VN; khoảng ngày phải nằm trong kỳ của nguồn. Không ghi Google Sheets, không ghi DB, không migration.
