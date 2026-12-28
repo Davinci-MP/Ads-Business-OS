@@ -1,7 +1,7 @@
 import { formatBalanceVnd } from "./vnd.mjs";
 
 export type SyncStatus = "ADD" | "CONFLICT" | "MATCHED" | "SKIPPED_ERROR";
-export type SyncFilter = "ALL" | SyncStatus;
+export type SyncFilter = "TODO" | Exclude<SyncStatus, "MATCHED">;
 
 export type SyncItem = {
   customer_id: number;
@@ -17,6 +17,10 @@ export type SyncItem = {
   internal_usd: string | null;
   internal_vnd: string | null;
   diff_vnd: string | null;
+  customer_rate: string | null;
+  internal_rate: string | null;
+  /** Lý do không ghi tự động được (trùng dòng, tỷ giá khác, bố cục không chắc): không cho tích. */
+  blocked: string | null;
   default_selected: boolean;
   message: string | null;
   /** Khách có theo dõi "Chênh": không tích sẵn, Admin tự kiểm tra rồi mới chọn. */
@@ -33,9 +37,14 @@ export type SyncPreview = {
   date_to: string;
   summary: { customers_checked: number; add: number; conflict: number; matched: number; skipped_error: number; internal_only: number };
   items: SyncItem[];
+  /** Cờ ghi thật của backend (chỉ đổi bằng biến môi trường). */
+  writes_enabled: boolean;
 };
 
-export const SYNC_FILTERS: [SyncFilter, string][] = [["ALL", "Tất cả"], ["ADD", "Thêm mới"], ["CONFLICT", "Lệch số tiền"], ["SKIPPED_ERROR", "Lỗi"], ["MATCHED", "Đã khớp"]];
+export type SyncResultRow = { customer_id: number; name: string | null; date: string; ad_account_id: string; result: "ADDED" | "UPDATED" | "SKIPPED" | "FAILED" | "UNKNOWN"; message: string | null };
+export type SyncExecuteResult = { summary: { added: number; updated: number; skipped: number; failed: number; unknown: number }; results: SyncResultRow[] };
+
+export const SYNC_FILTERS: [SyncFilter, string][] = [["TODO", "Cần xử lý"], ["ADD", "Thêm mới"], ["CONFLICT", "Lệch số tiền"], ["SKIPPED_ERROR", "Lỗi"]];
 
 export const SYNC_STATUS: Record<SyncStatus, { text: string; tone: "info" | "warning" | "success" | "danger" }> = {
   ADD: { text: "Thêm mới", tone: "info" },
@@ -56,17 +65,36 @@ export function syncDateBounds(period: string, now = new Date()): { min: string;
 export const syncItemKey = (item: SyncItem) =>
   [item.customer_id, item.date, item.ad_account_id, item.customer_row, item.internal_row].join("|");
 
-export const isSelectable = (item: SyncItem) => item.status === "ADD" || item.status === "CONFLICT";
+export const isSelectable = (item: SyncItem) => (item.status === "ADD" || item.status === "CONFLICT") && !item.blocked;
 
 export const initialSelection = (items: SyncItem[]) =>
   new Set(items.filter((item) => isSelectable(item) && item.default_selected).map(syncItemKey));
 
+/** Tóm tắt lựa chọn cho hộp thoại xác nhận ghi. */
+export function syncSelection(items: SyncItem[], selected: Set<string>) {
+  const chosen = items.filter((item) => isSelectable(item) && selected.has(syncItemKey(item)));
+  return {
+    items: chosen,
+    add: chosen.filter((item) => item.status === "ADD").length,
+    conflict: chosen.filter((item) => item.status === "CONFLICT").length,
+    customers: new Set(chosen.map((item) => item.customer_id)).size,
+    warned: [...new Set(chosen.filter((item) => item.warning).map((item) => item.name))],
+  };
+}
+
+/** Gửi kèm số liệu đang thấy: backend bỏ qua dòng nào đã đổi sau lần quét. Tiền giữ nguyên chuỗi, không qua số thực. */
+export const syncExecuteBody = (preview: SyncPreview, items: SyncItem[]) => ({
+  date_from: preview.date_from, date_to: preview.date_to, confirm: true,
+  items: items.map(({ customer_id, date, ad_account_id, status, customer_usd, customer_vnd, customer_rate, internal_usd, internal_vnd, internal_rate }) =>
+    ({ customer_id, date, ad_account_id, status, customer_usd, customer_vnd, customer_rate, internal_usd, internal_vnd, internal_rate })),
+});
+
 export const filterSyncItems = (items: SyncItem[], filter: SyncFilter) =>
-  filter === "ALL" ? items : items.filter((item) => item.status === filter);
+  filter === "TODO" ? items.filter((item) => item.status !== "MATCHED") : items.filter((item) => item.status === filter);
 
 const STATUS_ORDER: Record<SyncStatus, number> = { SKIPPED_ERROR: 0, CONFLICT: 1, ADD: 2, MATCHED: 3 };
 
-/** Dòng cần xử lý lên trước: Lỗi → Lệch → Thêm mới → Đã khớp; trong nhóm theo Khách → Ngày → dòng trên Sheet. */
+/** Lỗi → Lệch → Thêm mới; trong nhóm theo Khách → Ngày → dòng trên Sheet. */
 export const sortSyncItems = (items: SyncItem[]) => [...items].sort((a, b) =>
   STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name, "vi") || a.customer_id - b.customer_id
   || (a.date ?? "").localeCompare(b.date ?? "") || (a.customer_row ?? a.internal_row ?? 0) - (b.customer_row ?? b.internal_row ?? 0));
@@ -86,7 +114,8 @@ export function syncConflictReason(item: SyncItem): string | null {
   if (item.status !== "CONFLICT") return null;
   const usd = (syncUsd(item.customer_usd) ?? "") !== (syncUsd(item.internal_usd) ?? "");
   const vnd = item.customer_vnd !== item.internal_vnd;
-  return `Khác ${[vnd && "VND", usd && "USD"].filter(Boolean).join(" và ")}`;
+  const rate = item.customer_rate && item.internal_rate && item.customer_rate !== item.internal_rate;
+  return `Khác ${[vnd && "VND", usd && "USD", rate && "tỷ giá"].filter(Boolean).join(" và ")}`;
 }
 
 export const syncVnd = (value: string | null) => value === null ? "—" : `${formatBalanceVnd(value)} đ`;

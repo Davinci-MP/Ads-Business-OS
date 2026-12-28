@@ -5,8 +5,8 @@ import { Badge, Button, DataTable, Field, Input, Modal, Td, Th } from "../../com
 import { postJson } from "../../lib/api";
 import { filterByText } from "../../lib/compact-selection";
 import {
-  SYNC_FILTERS, SYNC_STATUS, filterSyncItems, initialSelection, isSelectable, sortSyncItems, syncConflictReason, syncDateBounds, syncDay, syncDiff, syncItemKey, syncPosition, syncSearchText, syncUsd, syncVnd,
-  type SyncFilter, type SyncItem, type SyncPreview,
+  SYNC_FILTERS, SYNC_STATUS, filterSyncItems, initialSelection, isSelectable, sortSyncItems, syncConflictReason, syncExecuteBody, syncSelection, syncDateBounds, syncDay, syncDiff, syncItemKey, syncPosition, syncSearchText, syncUsd, syncVnd,
+  type SyncExecuteResult, type SyncFilter, type SyncItem, type SyncPreview,
 } from "../../lib/customer-sync-preview";
 
 function Money({ vnd, usd }: { vnd: string | null; usd: string | null }) {
@@ -18,7 +18,7 @@ function Money({ vnd, usd }: { vnd: string | null; usd: string | null }) {
 const PIN_CHECK = "!w-[44px] min-w-[44px] !px-0 max-lg:sticky max-lg:left-0 max-lg:z-[2] max-lg:bg-[var(--surface)] max-lg:!shadow-none";
 const PIN_NAME = "min-w-[92px] max-lg:sticky max-lg:left-[44px] max-lg:z-[2] max-lg:max-w-[120px] max-lg:bg-[var(--surface)] max-lg:shadow-[1px_0_0_var(--border)]";
 
-/** D-133 giai đoạn 1: chỉ xem trước đối chiếu Sheet khách → Sheet nội bộ. Lựa chọn chỉ nằm trên màn hình, chưa gửi đi đâu. */
+/** D-133: đối chiếu Sheet khách → Sheet nội bộ, Admin chọn dòng rồi xác nhận mới ghi. Backend khóa ghi bằng biến môi trường. */
 export default function CustomerSyncPreview({ sourceId, period, onClose }: { sourceId: number; period: string; onClose: () => void }) {
   const [bounds] = useState(() => syncDateBounds(period));
   const [from, setFrom] = useState(bounds.initial);
@@ -26,14 +26,18 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SyncPreview | null>(null);
-  const [filter, setFilter] = useState<SyncFilter>("ALL");
+  const [filter, setFilter] = useState<SyncFilter>("TODO");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [written, setWritten] = useState<SyncExecuteResult | null>(null);
+  const writeLock = useRef(false);  // chặn bấm đúp trước khi React kịp vẽ lại
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
   const badRange = !from || !to ? "Chọn đủ từ ngày và đến ngày." : from > to ? "Từ ngày phải trước hoặc bằng đến ngày." : null;
-  const changeDate = (set: (value: string) => void) => (value: string) => { set(value); setResult(null); setError(null); };
+  const changeDate = (set: (value: string) => void) => (value: string) => { set(value); setResult(null); setError(null); setWritten(null); };
 
   async function scan() {
     const controller = new AbortController();
@@ -42,12 +46,28 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
     try {
       const data = await postJson<SyncPreview>(`/sheet-report-sources/${sourceId}/sync-from-customer-sheets/preview`,
         { date_from: from, date_to: to }, { signal: controller.signal, detailedErrors: true });
-      setResult(data); setSelected(initialSelection(data.items)); setFilter("ALL"); setQuery("");
+      setResult(data); setSelected(initialSelection(data.items)); setFilter("TODO"); setQuery("");
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Không quét được dữ liệu so sánh.");
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
+  }
+
+  async function write() {
+    if (!result || writeLock.current) return;
+    writeLock.current = true;
+    setWriting(true); setError(null); setWritten(null);
+    let failure: string | null = null;
+    try {
+      setWritten(await postJson<SyncExecuteResult>(`/sheet-report-sources/${sourceId}/sync-from-customer-sheets/execute`,
+        syncExecuteBody(result, chosen.items), { detailedErrors: true }));
+    } catch (e) {
+      failure = `${e instanceof Error ? e.message : "Không nhận được kết quả ghi."} Hãy quét lại để kiểm tra trước khi ghi tiếp.`;
+    }
+    writeLock.current = false;
+    setWriting(false); setConfirming(false);
+    if (failure) { setResult(null); setError(failure); } else await scan();
   }
 
   function toggle(item: SyncItem) {
@@ -58,27 +78,41 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
   const items = useMemo(() => sortSyncItems(result?.items ?? []), [result]);
   const matches = useMemo(() => filterByText(items, query, syncSearchText), [items, query]);
   const visible = filterSyncItems(matches, filter);
-  const hiddenSelected = selected.size - visible.filter((item) => selected.has(syncItemKey(item))).length;
+  const chosen = useMemo(() => syncSelection(items, selected), [items, selected]);
+  const hiddenSelected = chosen.items.length - visible.filter((item) => selected.has(syncItemKey(item))).length;
   const kpis = result ? [
     ["Thêm mới", result.summary.add], ["Lệch số tiền", result.summary.conflict], ["Đã khớp", result.summary.matched], ["Lỗi/bỏ qua", result.summary.skipped_error],
   ] as const : [];
 
   return (
-    <Modal title="Xem trước đồng bộ từ Sheet khách → Nội bộ" size="xl" onClose={onClose}>
+    <Modal title="Xem trước đồng bộ từ Sheet khách → Nội bộ" size="xl" onClose={() => { if (!writing) onClose(); }}>
       <div className="grid min-w-0 gap-[16px]">
         <p className="m-0 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] px-[12px] py-[10px] text-[13px]">
-          <strong>Giai đoạn 1:</strong> chỉ xem trước đối chiếu — chưa ghi lên Sheet nội bộ.
+          Quét chỉ đọc hai Sheet. Sheet nội bộ chỉ thay đổi khi bạn tích dòng, bấm <strong>Ghi vào Sheet nội bộ</strong> và xác nhận.
         </p>
         <div className="grid grid-cols-2 items-start gap-[12px] sm:grid-cols-[1fr_1fr_auto]">
           <Field label="Từ ngày"><Input type="date" value={from} min={bounds.min} max={bounds.max} disabled={busy} onChange={(e) => changeDate(setFrom)(e.target.value)} /></Field>
           <Field label="Đến ngày"><Input type="date" value={to} min={bounds.min} max={bounds.max} disabled={busy} onChange={(e) => changeDate(setTo)(e.target.value)} /></Field>
-          <Button variant="primary" className="col-span-2 sm:col-span-1 sm:mt-[24px]" disabled={busy || !!badRange} onClick={() => void scan()}>
+          <Button variant="primary" className="col-span-2 sm:col-span-1 sm:mt-[24px]" disabled={busy || !!badRange} onClick={() => { setWritten(null); void scan(); }}>
             {busy ? "Đang quét…" : "Quét so sánh"}
           </Button>
         </div>
         {badRange && <p className="m-0 text-[13px] text-[var(--danger)]">{badRange}</p>}
         {error && <p role="alert" className="m-0 text-[13px] text-[var(--danger)]">{error}</p>}
         {busy && <p role="status" className="m-0 text-[13px] text-[var(--text-muted)]">Đang đọc Sheet khách và Sheet nội bộ. Có thể mất vài phút nếu nhiều khách.</p>}
+
+        {written && (
+          <div role="status" className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] px-[12px] py-[10px] text-[13px]">
+            <strong>Kết quả ghi:</strong> thêm {written.summary.added} dòng, cập nhật {written.summary.updated}, bỏ qua {written.summary.skipped}, lỗi {written.summary.failed}, chưa rõ kết quả {written.summary.unknown}.
+            {written.results.some((row) => row.message) && (
+              <ul className="m-0 mt-[6px] max-h-[160px] overflow-y-auto pl-[18px]">
+                {written.results.filter((row) => row.message).map((row) => (
+                  <li key={`${row.customer_id}|${row.date}|${row.ad_account_id}`} className="[overflow-wrap:anywhere]">{row.name ?? "Khách"} · {syncDay(row.date)} · {row.ad_account_id}: {row.message}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {result && <>
           <dl className="m-0 grid grid-cols-2 gap-[8px] sm:grid-cols-4" aria-label="Tóm tắt so sánh">
@@ -111,7 +145,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
             )}
           </div>
           </div>
-          {visible.length === 0 ? <p className="m-0 py-[16px] text-center text-[13px] text-[var(--text-muted)]">Không có dòng nào.</p> : (
+          {visible.length === 0 ? <p className="m-0 py-[16px] text-center text-[13px] text-[var(--text-muted)]">{matches.some((item) => item.status !== "MATCHED") || query ? "Không có dòng nào." : "Không có dòng cần xử lý."}</p> : (
             <DataTable className="lg:max-xl:[&_td]:!px-[8px] lg:max-xl:[&_th]:!px-[8px] max-lg:[&>table]:!min-w-[1120px]">
               <thead><tr>
                 <Th className={`${PIN_CHECK} max-lg:!bg-[var(--surface-2)]`}><span className="sr-only">Chọn</span></Th><Th className={`${PIN_NAME} max-lg:!bg-[var(--surface-2)]`}>Khách</Th>
@@ -142,6 +176,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
                       <Td num className={`whitespace-nowrap ${item.status === "CONFLICT" ? "bg-[var(--warning-soft)] font-bold text-[var(--danger)]" : ""}`}>{syncDiff(item.diff_vnd)}</Td>
                       <Td className="text-[12px] [overflow-wrap:anywhere]">
                         {item.warning && <div className="mb-[4px] rounded-[6px] bg-[var(--warning-soft)] px-[8px] py-[4px] font-semibold text-[var(--warning)]">⚠ {item.warning}</div>}
+                        {item.blocked && <div className="mb-[4px] font-semibold text-[var(--danger)]">Không ghi tự động: {item.blocked}</div>}
                         {(reason || item.message) && <div>{[reason, item.message].filter(Boolean).join(". ")}</div>}
                         {position && <div className="text-[var(--text-muted)]">{position}</div>}
                       </Td>
@@ -151,9 +186,35 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
               </tbody>
             </DataTable>
           )}
-          <p className="m-0 text-[13px]" aria-live="polite">Đang tích {selected.size} dòng{hiddenSelected > 0 && ` (${hiddenSelected} dòng đang bị bộ lọc ẩn)`}. Lựa chọn này chưa được lưu và chưa ghi lên Sheet nội bộ.</p>
+          <div className="flex flex-wrap items-center justify-between gap-[12px]">
+            <p className="m-0 text-[13px]" aria-live="polite">Đang tích {chosen.items.length} dòng{hiddenSelected > 0 && ` (${hiddenSelected} dòng đang bị bộ lọc ẩn)`}.
+              {!result.writes_enabled && " Ghi thật đang tắt trên máy chủ nên chỉ xem trước được."}</p>
+            <Button variant="primary" className="max-sm:w-full" disabled={busy || !result.writes_enabled || chosen.items.length === 0} onClick={() => setConfirming(true)}>Ghi vào Sheet nội bộ</Button>
+          </div>
         </>}
       </div>
+      {confirming && (
+        <Modal title="Xác nhận ghi vào Sheet nội bộ" size="sm" onClose={() => { if (!writing) setConfirming(false); }}>
+          <div className="grid gap-[12px] text-[13px]">
+            <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-[12px] gap-y-[6px]">
+              <dt>Thêm mới</dt><dd className="m-0 text-right font-bold tabular-nums">{chosen.add} dòng</dd>
+              <dt>Cập nhật dòng lệch</dt><dd className="m-0 text-right font-bold tabular-nums">{chosen.conflict} dòng</dd>
+              <dt>Số khách</dt><dd className="m-0 text-right font-bold tabular-nums">{chosen.customers}</dd>
+              <dt>Khoảng ngày</dt><dd className="m-0 text-right font-bold tabular-nums">{syncDay(from)} – {syncDay(to)}</dd>
+            </dl>
+            {chosen.conflict > 0 && <p className="m-0">Dòng lệch sẽ lấy số của Sheet khách thay cho số đang có trên Sheet nội bộ.</p>}
+            {hiddenSelected > 0 && <p className="m-0">Trong đó có {hiddenSelected} dòng đang bị bộ lọc ẩn.</p>}
+            {chosen.warned.length > 0 && (
+              <p className="m-0 rounded-[6px] bg-[var(--warning-soft)] px-[8px] py-[6px] font-semibold text-[var(--warning)] [overflow-wrap:anywhere]">⚠ Đang chọn khách có theo dõi Chênh O:P: {chosen.warned.join(", ")}. Kiểm tra lại trước khi ghi.</p>
+            )}
+            {writing && <p role="status" className="m-0 text-[var(--text-muted)]">Đang ghi từng tab, đừng đóng trang.</p>}
+            <div className="flex justify-end gap-[8px]">
+              <Button disabled={writing} onClick={() => setConfirming(false)}>Hủy</Button>
+              <Button variant="primary" disabled={writing} onClick={() => void write()}>{writing ? "Đang ghi…" : `Ghi ${chosen.items.length} dòng`}</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </Modal>
   );
 }

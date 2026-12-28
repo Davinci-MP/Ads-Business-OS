@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     sheets_scheduler_enabled: bool = True
     sheets_scheduler_lock_port: int = 8910
     customer_sheets_writes_enabled: bool = False
+    internal_sheet_sync_writes_enabled: bool = False  # D-133: ghi Sheet khách → Sheet nội bộ; tách riêng cờ ghi bill
     checkpoint_grace_minutes: int = 15
     # Exchange connections (D-056): Fernet master key (bắt buộc khi lưu credentials);
     # scheduler auto-sync exchange mặc định TẮT

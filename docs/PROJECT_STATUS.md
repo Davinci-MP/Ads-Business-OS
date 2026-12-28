@@ -1,5 +1,14 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Ghi đồng bộ Sheet khách → Sheet nội bộ (D-133 giai đoạn 2, cờ ghi đang TẮT)
+
+- Bảng xem trước ẩn dòng "Đã khớp", giữ ô tổng; chip gồm Cần xử lý, Thêm mới, Lệch số tiền, Lỗi.
+- Endpoint mới `POST /api/v1/sheet-report-sources/{id}/sync-from-customer-sheets/execute`, chỉ Admin. Cần `APP_ENV=production` và `ADSOS_INTERNAL_SHEET_SYNC_WRITES_ENABLED=true`; mặc định tắt.
+- `customer_sheet_sync_plan.py` lập yêu cầu `batchUpdate` (chỉ `A:F` + `I`, chèn trong `A:I`); `customer_sheet_sync_writer.py` khóa theo nguồn, đọc lại trước khi ghi, ghi từng tab, AuditLog `CUSTOMER_SHEET_SYNC_STARTED`/`_FINISHED`.
+- Preview đọc thêm tỷ giá `I` của dòng USD và trả `blocked` cho dòng không ghi tự động được.
+- **Chưa kiểm chứng với Google Sheets API thật**; mới chạy trên workbook giả. Trước khi bật cần thử trên một bản sao của Sheet nội bộ và VXNQR phê duyệt.
+- Test: `tests/test_customer_sheet_sync_writer.py`, `tests/fake_internal_sheet.py`, `apps/web/tests/customer-sync-preview.test.mjs`.
+
 ## Cập nhật 2026-12-28 — Bảng xem trước đồng bộ Sheet dễ rà soát hơn (D-133, chỉ frontend)
 
 - VXNQR đã chạy thử preview trên Sheet thật (33 khách, 147 dòng) và báo modal hẹp làm khuất cột chênh lệch.
