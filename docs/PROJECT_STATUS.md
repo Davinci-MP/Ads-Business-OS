@@ -7,7 +7,7 @@
 - Khảo sát Sheet thật kỳ 12/2026 (chỉ đọc, mẫu một số tab): hai bên cùng bố cục, tiêu đề dòng 3, dữ liệu từ dòng 4; `F` là số nhập tay ở TK VND, là công thức `=E×I` ở TK USD (`I` là tỷ giá của dòng, `E` có thể là chữ kiểu "568,38"); `G:H` là công thức; cột A merge dọc khi một ngày có nhiều TK; dòng phân cách merge `A:H` nhưng vẫn có dữ liệu nhận tiền ở `J:L`. Một số tab nội bộ đang ẩn nên preview báo lỗi thay vì đọc.
 - Khách có theo dõi "Chênh": bỏ tích sẵn, cảnh báo vàng, vẫn chọn được. Kỳ 12/2026, 27 tab đang hiện ngoài 4 tab giới hạn `A:L` không có tiêu đề "Chênh"; TOMMY có ở `O:P` và thuộc nhóm giới hạn nên cảnh báo theo nhóm.
 - Giai đoạn 2 đã chốt nguyên tắc ghi trong D-133 (writer riêng `batchUpdate`; TK USD giữ công thức `F`, chỉ ghi `E`). `sheet_writer.py` hiện ghi đè `G:H` bằng số và không xử lý merge/dòng phân cách.
-- NEEDS_CONFIRMATION trước giai đoạn 2: dòng USD mới lấy tỷ giá cột `I` từ đâu. Chỉ ghi `E` thì `F` tính theo `I` của Sheet nội bộ; ô `I` trống làm `F` bằng 0, `I` khác Sheet khách làm VND lệch.
+- Tỷ giá dòng USD mới đã chốt trong D-133 mục (6): theo cột `I` của đúng dòng trên Sheet khách. Preview giai đoạn 1 chưa đọc/so sánh cột `I`; phần này làm cùng giai đoạn 2.
 - Cần kiểm tra riêng: luồng backup trong `spend_reconciliation.py` ghi `K2`/`L2`, trên Sheet thật là nhãn "NS NHẬN"/"CÒN".
 - Chưa chạy endpoint này với Google Sheets thật hoặc trên production.
 - Test: `tests/test_customer_sheet_sync_preview.py`, `apps/web/tests/customer-sync-preview.test.mjs`.
