@@ -5,7 +5,7 @@ import { Badge, Button, DataTable, Modal, Td, Th } from "../../components/ui/ind
 import { postJson } from "../../lib/api";
 import { filterByName } from "../../lib/compact-selection";
 import {
-  moneyText, rowState, resendSummary, spendText, statusLabel,
+  crossCheckNote, moneyText, rowState, resendSummary, spendText, statusLabel,
   type DailyCheckResult, type DailyResendResult,
 } from "../../lib/daily-report";
 
@@ -102,10 +102,11 @@ export function DailyReportResendPanel() {
                 {rows.map((row) => {
                   const status = statusLabel(row);
                   const state = rowState(row);
+                  const note = crossCheckNote(row);
                   return (
                     <tr key={row.customer_id}>
                       <Td><strong>{row.name}</strong></Td>
-                      <Td><Badge tone={status.tone}>{status.text}</Badge>{row.error_detail && row.error_detail !== status.text && <small className="block text-[12px] text-[var(--text-muted)] max-w-[280px] whitespace-normal">{row.error_detail}</small>}</Td>
+                      <Td><Badge tone={status.tone}>{status.text}</Badge>{note && <small className="block text-[12px] text-[var(--text-muted)]">{note}</small>}{row.error_detail && row.error_detail !== status.text && <small className="block text-[12px] text-[var(--text-muted)] max-w-[280px] whitespace-normal">{row.error_detail}</small>}</Td>
                       <Td num>{spendText(row)}</Td>
                       <Td num>{moneyText(row.balance, row.balance_currency)}</Td>
                       <Td><Badge tone={state.tone}>{state.text}</Badge></Td>

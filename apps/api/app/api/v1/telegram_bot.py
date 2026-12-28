@@ -640,6 +640,8 @@ class DailyReportConfigUpdate(BaseModel):
     admin_summary_time: Optional[str] = Field(None, pattern=r"^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$")
     min_updated_ratio_pct: Optional[int] = Field(None, ge=0, le=100, strict=True)  # D-131
     notify_staff_chat_id: Optional[str] = Field(None, max_length=32)
+    staff_reminder_enabled: Optional[bool] = Field(None, strict=True)  # D-132
+    staff_reminder_time: Optional[str] = Field(None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
 class DailyReportTestRequest(BaseModel):
@@ -678,6 +680,7 @@ def update_daily_report_config(body: DailyReportConfigUpdate, db: Session = Depe
         saved = save_telegram_daily_report_config(
             db, enabled=body.enabled, send_time=body.send_time, admin_summary_time=body.admin_summary_time,
             min_updated_ratio_pct=body.min_updated_ratio_pct, notify_staff_chat_id=body.notify_staff_chat_id,
+            staff_reminder_enabled=body.staff_reminder_enabled, staff_reminder_time=body.staff_reminder_time,
         )
     except AppSettingsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None

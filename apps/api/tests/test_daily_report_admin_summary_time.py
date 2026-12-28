@@ -55,7 +55,8 @@ def test_config_roundtrip_keep_clear_and_validation(world):
     assert get_telegram_daily_report_config(db)["admin_summary_time"] == ""
     _cfg(db, "12:30")
     assert get_telegram_daily_report_config(db) == {
-        "enabled": True, "send_time": "09:20", "admin_summary_time": "12:30", "min_updated_ratio_pct": 0, "notify_staff_chat_id": ""}
+        "enabled": True, "send_time": "09:20", "admin_summary_time": "12:30", "min_updated_ratio_pct": 0, "notify_staff_chat_id": "",
+        "staff_reminder_enabled": False, "staff_reminder_time": "08:50"}
     save_telegram_daily_report_config(db, enabled=False, send_time="09:40")  # không truyền → giữ nguyên
     assert get_telegram_daily_report_config(db)["admin_summary_time"] == "12:30"
     save_telegram_daily_report_config(db, enabled=True, send_time="09:40", admin_summary_time="")  # "" → về mặc định

@@ -81,7 +81,7 @@ def test_check_sheets_is_read_only_and_reports_every_status(day):
         assert items[name]["yesterday_spend"] is None and items[name]["will_send"] is False and items[name]["error_detail"]
     assert "số dư" in items["NOBAL"]["error_detail"]
     assert result["counts"] == {"total": 8, "with_spend": 1, "zero_spend": 3, "already_sent": 0,
-                                "pending_send": 2, "resendable": 2, "issues": 4}
+                                "pending_send": 2, "resendable": 2, "issues": 4, "possible_missing_input": 0}
 
 
 def test_late_entry_is_sent_and_admin_gets_updated_summary_with_new_amounts(day):

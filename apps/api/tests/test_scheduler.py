@@ -123,7 +123,7 @@ def test_scheduler_has_hourly_and_checkpoint_jobs_vn_tz():
         "bm_share_accept_sync",
         "telegram_bm_share_notifications",
         "telegram_group_bill_scan",
-        "telegram_group_watch", "telegram_sync_reminder",
+        "telegram_group_watch", "telegram_sync_reminder", "daily_report_staff_reminder",
     }
     retry = by_id["daily_customer_report_retry"]
     assert retry.func.__name__ == "run_daily_report_retry_tick" and str(retry.trigger.timezone) == "Asia/Ho_Chi_Minh"

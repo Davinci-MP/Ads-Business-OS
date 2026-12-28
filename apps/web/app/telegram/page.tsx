@@ -97,6 +97,9 @@ function TelegramManagementPage() {
   // D-131: tạm hoãn khi quá ít khách có số liệu hôm qua; "0" = tắt
   const [minUpdatedRatio, setMinUpdatedRatio] = useState("20");
   const [staffChatId, setStaffChatId] = useState("");
+  // D-132: nhắc nhóm nhân viên cập nhật Sheet mỗi sáng
+  const [reminderOn, setReminderOn] = useState(false);
+  const [reminderTime, setReminderTime] = useState("08:50");
   const [pausedCustomers, setPausedCustomers] = useState<PausedCustomer[]>([]);
   const [eligibleCustomers, setEligibleCustomers] = useState<
     Array<{
@@ -141,6 +144,8 @@ function TelegramManagementPage() {
         admin_summary_time?: string;
         min_updated_ratio_pct?: number;
         notify_staff_chat_id?: string;
+        staff_reminder_enabled?: boolean;
+        staff_reminder_time?: string;
         paused_customers?: PausedCustomer[];
         eligible_customers: Array<{
           id: number;
@@ -174,6 +179,8 @@ function TelegramManagementPage() {
         setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
         setMinUpdatedRatio(String(dailyCfg.min_updated_ratio_pct ?? 20));
         setStaffChatId(dailyCfg.notify_staff_chat_id ?? "");
+        setReminderOn(dailyCfg.staff_reminder_enabled ?? false);
+        setReminderTime(dailyCfg.staff_reminder_time ?? "08:50");
         setPausedCustomers(dailyCfg.paused_customers ?? []);
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
@@ -201,6 +208,8 @@ function TelegramManagementPage() {
           admin_summary_time?: string;
           min_updated_ratio_pct?: number;
           notify_staff_chat_id?: string;
+          staff_reminder_enabled?: boolean;
+          staff_reminder_time?: string;
           paused_customers?: PausedCustomer[];
           eligible_customers: Array<{
             id: number;
@@ -235,6 +244,8 @@ function TelegramManagementPage() {
         setAdminSummaryTime(dailyCfg.admin_summary_time ?? "");
         setMinUpdatedRatio(String(dailyCfg.min_updated_ratio_pct ?? 20));
         setStaffChatId(dailyCfg.notify_staff_chat_id ?? "");
+        setReminderOn(dailyCfg.staff_reminder_enabled ?? false);
+        setReminderTime(dailyCfg.staff_reminder_time ?? "08:50");
         setPausedCustomers(dailyCfg.paused_customers ?? []);
         const eligible = (dailyCfg.eligible_customers || []).filter((c) => !c.missing_sheet_link);
         setEligibleCustomers(eligible);
@@ -414,7 +425,7 @@ function TelegramManagementPage() {
   };
 
   const handleSaveDailyConfig = async () => {
-    const invalid = holdSettingsError(minUpdatedRatio, staffChatId);
+    const invalid = holdSettingsError(minUpdatedRatio, staffChatId, reminderOn, reminderTime);
     if (invalid) {
       setToast({ ok: false, text: invalid });
       return;
@@ -424,7 +435,8 @@ function TelegramManagementPage() {
       const res = await putJson<{ enabled: boolean; send_time: string; admin_summary_time?: string }>(
         "/telegram/daily-report/config",
         { enabled: dailyEnabled, send_time: dailyTime, admin_summary_time: adminSummaryTime,
-          min_updated_ratio_pct: Number(minUpdatedRatio), notify_staff_chat_id: staffChatId.trim() },
+          min_updated_ratio_pct: Number(minUpdatedRatio), notify_staff_chat_id: staffChatId.trim(),
+          staff_reminder_enabled: reminderOn, staff_reminder_time: reminderTime },
       );
       invalidatePageCache("telegram:main");
       const summaryNote = res.admin_summary_time
@@ -1055,6 +1067,25 @@ function TelegramManagementPage() {
               Không bắt buộc. Nhóm này nhận cùng cảnh báo, không kèm nút gửi. Bot phải ở trong nhóm. Nhớ bấm Lưu lịch gửi.
             </span>
           </label>
+        </div>
+
+        <div className="mb-[14px]">
+          <div className="flex items-center gap-[10px] flex-wrap">
+            <label className="inline-flex items-center gap-[8px] min-h-[44px] sm:min-h-0 text-[13px] font-semibold cursor-pointer">
+              <input type="checkbox" checked={reminderOn} aria-describedby="staff-reminder-note" onChange={(e) => setReminderOn(e.target.checked)} />
+              <span>Nhắc nhóm nhân viên cập nhật Sheet lúc</span>
+            </label>
+            <input type="time" step="60" aria-label="Giờ nhắc nhóm nhân viên" value={reminderTime} disabled={!reminderOn}
+              className="font-mono disabled:opacity-60" onChange={(e) => setReminderTime(e.target.value)} />
+          </div>
+          <p id="staff-reminder-note" className="m-0 mt-[4px] text-[12px] text-[var(--text-muted)]">
+            Mỗi ngày 1 tin kèm nút &quot;✅ Đã cập nhật xong&quot;. Khi nhân viên bấm hoặc gửi /done_sheet, bot kiểm tra Sheet; đủ ngưỡng thì gửi báo cáo cho khách ngay.
+          </p>
+          {reminderOn && (!staffChatId.trim() || !dailyEnabled) && (
+            <p role="alert" className="m-0 mt-[4px] text-[12px] font-semibold text-[var(--warning)]">
+              {!staffChatId.trim() ? "Cần nhập Chat ID nhóm nhân viên ở trên." : "Báo cáo ngày đang tắt nên bot sẽ không gửi tin nhắc."}
+            </p>
+          )}
         </div>
 
         <DailyReportResendPanel key={pausedCustomers.map((c) => c.id).join()} />

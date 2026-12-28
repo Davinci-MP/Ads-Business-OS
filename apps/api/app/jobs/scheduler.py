@@ -51,6 +51,7 @@ def build_scheduler() -> BackgroundScheduler:
     from app.jobs.token_keepalive import auto_verify_via_tokens
     from app.services.daily_customer_broadcast import run_daily_customer_broadcast_job
     from app.services.daily_customer_report import run_daily_customer_report_job, run_daily_report_retry_tick
+    from app.services.telegram_daily_report_actions import run_staff_reminder_job
     from app.services.telegram_group_watch import run_group_watch_job
     from app.services.telegram_bill_ai import run_bill_scan_job
     from app.services.telegram_sync import run_sync_reminder_job
@@ -86,6 +87,8 @@ def build_scheduler() -> BackgroundScheduler:
         misfire_grace_time=300,
         replace_existing=True,
     )
+    scheduler.add_job(run_staff_reminder_job, "interval", minutes=1, id="daily_report_staff_reminder",
+                      max_instances=1, coalesce=True, replace_existing=True)  # D-132
     scheduler.add_job(
         run_daily_customer_broadcast_job,
         "interval",
