@@ -22,11 +22,13 @@ import {
   type SheetSyncHistoryEnvelope,
 } from "../../lib/api";
 import { formatVnd } from "../../lib/vnd.mjs";
+import { isAdminUser, readStoredAuthUser } from "../../lib/rbac";
 import ViaSheetWritebackModal from "../../components/ViaSheetWritebackModal";
 import { PAGE_CACHE_TTL_MS, useUiPreferences } from "../../components/ui-preferences";
 import { sumDecimals as sumDecimalStrings } from "../../lib/materials.mjs";
 import { QUICK_FILTERS, TONE_CLASS, matchesQuickFilter, sameName, statusBadge, totalsRow } from "../../lib/sheets-ui.mjs";
 import CustomerSetup from "./customer-setup";
+import CustomerSyncPreview from "./customer-sync-preview";
 import LinkReview from "./link-review";
 const TONE_FROM_LEGACY = { good: "success", warn: "warning", bad: "danger", muted: "neutral" } as const;
 
@@ -292,6 +294,9 @@ export default function SheetsPage() {
 
   // Modals & Feedback
   const [showWritebackModal, setShowWritebackModal] = useState(false);
+  const [showSyncPreview, setShowSyncPreview] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => setIsAdmin(isAdminUser(readStoredAuthUser())), []);
   const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
   const [backupPreview, setBackupPreview] = useState<{
     dry_run: boolean;
@@ -825,6 +830,7 @@ export default function SheetsPage() {
           }
           menu={[
             { label: "Kẻ & Ghi báo cáo từ VIA lên Sheet", onClick: () => setShowWritebackModal(true) },
+            ...(isAdmin ? [{ label: "Xem trước đồng bộ từ Sheet khách → Nội bộ", disabled: !selected?.active, onClick: () => setShowSyncPreview(true) }] : []),
             {
               label: actionLoading === "backup-dry" ? "Đang quét…" : "Đối soát & Backup lên Sheet nội bộ",
               disabled: actionLoading === "backup-dry",
@@ -2297,6 +2303,10 @@ export default function SheetsPage() {
           void refreshDetail();
         }}
       />
+
+      {showSyncPreview && selected && isAdmin && (
+        <CustomerSyncPreview key={selected.id} sourceId={selected.id} period={selected.period} onClose={() => setShowSyncPreview(false)} />
+      )}
 
       {backupPreview && (
         <Modal title="Đối soát & Backup lên Sheet Nội bộ" size="md" onClose={() => setBackupPreview(null)}>
