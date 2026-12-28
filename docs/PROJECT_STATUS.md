@@ -1,5 +1,17 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Xem trước đồng bộ Sheet khách → Sheet nội bộ, giai đoạn 1 chỉ đọc (D-133)
+
+- Backend: `POST /api/v1/sheet-report-sources/{source_id}/sync-from-customer-sheets/preview` (Admin-only), service `customer_sheet_sync_preview.py`. Mặc định hôm qua giờ VN; khoảng ngày phải nằm trong kỳ của nguồn. Không ghi Google Sheets, không ghi DB, không migration.
+- Web: `/sheets` → `Tác vụ nâng cao ▾` → "Xem trước đồng bộ từ Sheet khách → Nội bộ" (chỉ Admin). Chưa có nút ghi; lựa chọn chỉ nằm trên màn hình.
+- Khảo sát Sheet thật kỳ 12/2026 (chỉ đọc, mẫu một số tab): hai bên cùng bố cục, tiêu đề dòng 3, dữ liệu từ dòng 4; `F` là số nhập tay ở TK VND, là công thức `=E×I` ở TK USD (`I` là tỷ giá của dòng, `E` có thể là chữ kiểu "568,38"); `G:H` là công thức; cột A merge dọc khi một ngày có nhiều TK; dòng phân cách merge `A:H` nhưng vẫn có dữ liệu nhận tiền ở `J:L`. Một số tab nội bộ đang ẩn nên preview báo lỗi thay vì đọc.
+- Khách có theo dõi "Chênh": bỏ tích sẵn, cảnh báo vàng, vẫn chọn được. Kỳ 12/2026, 27 tab đang hiện ngoài 4 tab giới hạn `A:L` không có tiêu đề "Chênh"; TOMMY có ở `O:P` và thuộc nhóm giới hạn nên cảnh báo theo nhóm.
+- Giai đoạn 2 đã chốt nguyên tắc ghi trong D-133 (writer riêng `batchUpdate`; TK USD giữ công thức `F`, chỉ ghi `E`). `sheet_writer.py` hiện ghi đè `G:H` bằng số và không xử lý merge/dòng phân cách.
+- Tỷ giá dòng USD mới đã chốt trong D-133 mục (6): theo cột `I` của đúng dòng trên Sheet khách. Preview giai đoạn 1 chưa đọc/so sánh cột `I`; phần này làm cùng giai đoạn 2.
+- Cần kiểm tra riêng: luồng backup trong `spend_reconciliation.py` ghi `K2`/`L2`, trên Sheet thật là nhãn "NS NHẬN"/"CÒN".
+- Chưa chạy endpoint này với Google Sheets thật hoặc trên production.
+- Test: `tests/test_customer_sheet_sync_preview.py`, `apps/web/tests/customer-sync-preview.test.mjs`.
+
 ## Cập nhật 2026-12-28 — Nhắc nhân viên cập nhật Sheet và cảnh báo nghi quên nhập (D-132, PR 2/2)
 
 - Backend: job `daily_report_staff_reminder` (mỗi phút, chống lặp bằng AuditLog `telegram_daily_report_staff_reminder`), nút `dr:done` và `/done_sheet` trong `telegram_daily_report_actions.py`; đối chiếu nội bộ trong `daily_report_cross_check.py`.

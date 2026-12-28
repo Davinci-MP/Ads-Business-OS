@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.meta_sync import router as meta_sync_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.sheets import router as sheets_router
-from app.api.v1.sheet_report_sources import router as sheet_report_sources_router
+from app.api.v1.sheet_report_sources import customer_sync_router, router as sheet_report_sources_router
 from app.api.v1.reviews import router as reviews_router
 from app.api.v1.reports import router as reports_router
 from app.api.v1.analytics import router as analytics_router
@@ -155,6 +155,7 @@ app.include_router(meta_sync_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(sheets_router, prefix="/api/v1")
 app.include_router(sheet_report_sources_router, prefix="/api/v1")
+app.include_router(customer_sync_router, prefix="/api/v1")
 app.include_router(reviews_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
 app.include_router(analytics_router, prefix="/api/v1")

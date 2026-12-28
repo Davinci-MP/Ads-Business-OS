@@ -1,5 +1,5 @@
 """Nguồn báo cáo Sheets nội bộ; không ghi Google Sheets hoặc sổ tài chính."""
-from datetime import datetime
+from datetime import date, datetime
 from copy import deepcopy
 from typing import Optional
 
@@ -28,10 +28,13 @@ from app.services.customer_sheets import (
     customer_sheets_overview,
     sync_customer_ad_accounts_from_sheets,
 )
+from app.services.customer_sheet_sync_preview import preview_customer_sheet_sync
 from app.services.customer_setup import SetupError, apply_setup, setup_proposals
 from app.services.link_review import build_link_review
 
 router = APIRouter(prefix="/sheets/sources", tags=["sheet-report-sources"], dependencies=[Depends(require_local_admin_or_owner)])
+# D-133: đồng bộ Sheet khách → Sheet nội bộ (giai đoạn 1 chỉ xem trước), cùng guard quản trị.
+customer_sync_router = APIRouter(prefix="/sheet-report-sources", tags=["sheet-report-sources"], dependencies=[Depends(require_local_admin_or_owner)])
 
 
 class SourceCreate(BaseModel):
@@ -51,6 +54,12 @@ class SourceUpdate(BaseModel):
 class ClosureCreate(BaseModel):
     snapshot_id: int
     acknowledge_partial: bool = False
+
+
+class CustomerSheetSyncPreviewRequest(BaseModel):
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    customer_ids: Optional[list[int]] = None
 
 
 class SheetWritebackRequest(BaseModel):
@@ -502,3 +511,19 @@ def update_auto_backup_settings_endpoint(
     db.commit()
     return res
 
+
+@customer_sync_router.post("/{source_id}/sync-from-customer-sheets/preview")
+def preview_sync_from_customer_sheets(
+    source_id: int, payload: Optional[CustomerSheetSyncPreviewRequest] = None, db: Session = Depends(get_db),
+) -> dict:
+    """Chỉ đọc hai Sheet và trả kết quả so khớp A:F; không ghi Google Sheets, không ghi DB."""
+    source = _source(db, source_id)
+    body = payload or CustomerSheetSyncPreviewRequest()
+    try:
+        return preview_customer_sheet_sync(
+            db, source, date_from=body.date_from, date_to=body.date_to, customer_ids=body.customer_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except SheetsAPIError as exc:
+        raise HTTPException(502, f"Không đọc được Sheet nội bộ: {exc}") from exc
