@@ -151,6 +151,8 @@ def _staff_done(db: Session, actor: str, tg: TelegramBotConnector, now: Optional
         result = report.resend_updated_daily_report(db, actor=actor, notifier=tg, now=now)
     failed = f", {result['delivery_failed']} khách gửi lỗi" if result["delivery_failed"] else ""
     issues = f"\n⚠️ {result['sheet_issues']} khách đang lỗi Sheet, chưa nhận được báo cáo." if result["sheet_issues"] else ""
+    if result["held_for_input"]:
+        issues += f"\n🟡 {result['held_for_input']} khách nghi còn thiếu số liệu nên bot giữ lại. Hãy kiểm tra và nhập nốt, bot sẽ gửi sau."
     return f"✅ Đã nhận xác nhận: {progress}. Đã gửi báo cáo cho {result['sent']} khách{failed}.{issues}", True
 
 

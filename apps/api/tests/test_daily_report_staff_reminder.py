@@ -280,7 +280,7 @@ def test_flag_is_shown_to_admin_and_internal_amount_never_leaves(staff):
     db, tg = staff
     team(db, 5, 5)
     forgot = add(db, "FORGOT", "9501", book("FORGOT"))
-    debt = add(db, "DEBT", "9502", book("DEBT", balance=-700_000))  # vẫn được nhắc số dư âm như D-128
+    debt = add(db, "DEBT", "9502", book("DEBT", balance=-700_000))
     add(db, "IDLE", "9503", book("IDLE"))
     dated(db, account(db, forgot, "700000021"), "777123")
     dated(db, account(db, debt, "700000022"), "888456")
@@ -295,7 +295,7 @@ def test_flag_is_shown_to_admin_and_internal_amount_never_leaves(staff):
     notices = [m for m in tg.sent_messages if "Nghi quên nhập (SMIT có tiêu): 2 khách" in m["text"]]
     assert len(notices) == 1 and notices[0]["chat_id"] == ADMIN and "IDLE" not in notices[0]["text"]
     assert len(button_data(notices[0])) == 2
-    assert not [m for m in to_customers(tg) if m["chat_id"] == "9501"] and len([m for m in to_customers(tg) if m["chat_id"] == "9502"]) == 1
+    assert not [m for m in to_customers(tg) if m["chat_id"] == "9501"] and not [m for m in to_customers(tg) if m["chat_id"] == "9502"]
     everything = " ".join(m["text"] for m in tg.sent_messages) + str(checked)
     for leaked in ("777123", "777,123", "777.123", "888456", "888,456", "888.456"):
         assert leaked not in everything
@@ -322,3 +322,67 @@ def test_check_button_lists_suspects_and_no_data_is_never_a_false_alarm(staff):
     before = len(tg.sent_messages)
     click(db, tg, "dr:chk:2026-12-27")
     assert "• KH02" in tg.sent_messages[before]["text"]
+
+
+# --- Giữ lại khách nghi quên nhập có số dư thấp ---
+
+def low_balance(db, name, chat, act, *, spend="777123"):
+    cust = add(db, name, chat, book(name, balance=-700_000))
+    if spend is not None:
+        dated(db, account(db, cust, act), spend)
+    return cust
+
+
+def test_low_balance_suspect_waits_and_is_sent_after_input(staff):
+    db, tg = staff
+    team(db, 5, 5)
+    debt = low_balance(db, "DEBT", "9601", "700000051")
+    low_balance(db, "NODATA", "9602", None, spend=None)
+    low_balance(db, "REALZERO", "9603", "700000053", spend="0")
+    got = lambda chat: [m for m in to_customers(tg) if m["chat_id"] == chat]  # noqa: E731
+    assert run(db, tg)["waiting"] == 1
+    assert got("9601") == [] and len(got("9602")) == len(got("9603")) == 1  # không nghi ngờ: nhắc số dư như D-128
+    run(db, tg, at(27, 9, 11))
+    retry(db, tg, at(27, 9, 40))
+    assert got("9601") == [] and summaries(tg) == []
+    edit_sheet(debt, book("DEBT", 1_500_000, balance=-700_000))
+    retry(db, tg, at(27, 10, 10))
+    retry(db, tg, at(27, 10, 40))
+    assert len(got("9601")) == 1 and "1.500.000" in got("9601")[0]["text"].replace(",", ".")
+    assert len(summaries(tg)) == 1
+
+
+def test_held_customer_not_entered_by_end_of_day_is_reported_to_admin_only(staff):
+    db, tg = staff
+    team(db, 5, 5)
+    low_balance(db, "DEBT", "9601", "700000051")
+    run(db, tg)
+    retry(db, tg, at(27, 17, 0))
+    assert not [m for m in to_customers(tg) if m["chat_id"] == "9601"]
+    assert "DEBT: Nghi quên nhập, chờ nhân viên cập nhật Sheet" in summaries(tg)[0]
+
+
+@pytest.mark.parametrize("hour,minute", [(8, 55), (9, 25)])
+@pytest.mark.parametrize("include_sent", [False, True])
+def test_manual_resend_holds_suspect_then_auto_run_sends_it(staff, hour, minute, include_sent):
+    db, tg = staff
+    team(db, 5, 5)
+    debt = low_balance(db, "DEBT", "9601", "700000051")
+    result = report.resend_updated_daily_report(db, actor="t", include_already_sent=include_sent, notifier=tg, now=at(27, hour, minute))
+    item = {i["name"]: i for i in result["customers"]}["DEBT"]
+    assert (item["held_for_input"], item["will_send"], item["matches_filter"]) == (True, False, False)
+    assert result["held_for_input"] == 1 and result["sent"] == 5
+    assert not [m for m in to_customers(tg) if m["chat_id"] == "9601"]
+    edit_sheet(debt, book("DEBT", 1_500_000, balance=-700_000))
+    run(db, tg, at(27, 9, 26))
+    retry(db, tg, at(27, 9, 40))
+    assert len([m for m in to_customers(tg) if m["chat_id"] == "9601"]) == 1
+
+
+def test_done_reply_tells_staff_how_many_are_held_without_names(staff):
+    db, tg = staff
+    team(db, 5, 5)
+    low_balance(db, "DEBT", "9601", "700000051")
+    click(db, tg, DONE, user="5555", chat=STAFF_GROUP)
+    text = in_group(tg)[-1]["text"]
+    assert "1 khách nghi còn thiếu số liệu" in text and "DEBT" not in text

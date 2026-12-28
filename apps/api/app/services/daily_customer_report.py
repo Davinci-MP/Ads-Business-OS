@@ -450,6 +450,11 @@ def should_send_report(customer: Customer, data: dict[str, Any]) -> tuple[bool, 
     return False, "NO_SPEND_SAFE_BALANCE"
 
 
+def _hold_for_input(cust: Customer, data: dict[str, Any], check: Optional[str]) -> bool:
+    """D-132: đủ điều kiện nhận tin nhưng Sheet nghi thiếu dòng hôm qua → chờ nhập, không báo khách "chi tiêu 0"."""
+    return bool(data["yesterday_row_missing"]) and check == POSSIBLE_MISSING_INPUT and should_send_report(cust, data)[0]
+
+
 def _valid_chat_ids(cust: Customer) -> list[str]:
     from app.models.customer import get_customer_telegram_contacts
 
@@ -513,6 +518,11 @@ def _process_customer(db: Session, cust: Customer, current: datetime, report_dat
                   {"reason": reason, "summary": _summary_snapshot(cust, data, "SKIPPED_FILTERED", reason)})
             stats["skipped_filtered"] += 1
             return
+        if data["yesterday_row_missing"]:
+            check = cross_check_spend(db, [cust], (current.astimezone(VN_TZ) - timedelta(days=1)).date()).get(cust.id)
+            if _hold_for_input(cust, data, check):  # lượt bù tự xét lại đến RETRY_END
+                stats["waiting"] += _mark_waiting(db, cust, {**data, "sheet_status": POSSIBLE_MISSING_INPUT}, key)
+                return
     html_msg = format_customer_daily_report_html(data)
     for target_cid in pending:
         outbox = TelegramOutbox(chat_id=target_cid, message=html_msg)
@@ -611,12 +621,13 @@ def missing_input_section(names: list[str]) -> str:
     """Mục ngắn trong tin Admin; không kèm số tiền nội bộ."""
     shown = "\n".join(f"• {html.escape(name)}" for name in names[:40])
     more = f"\n… và {len(names) - 40} khách khác" if len(names) > 40 else ""
-    return f"🟡 <b>Nghi quên nhập (SMIT có tiêu): {len(names)} khách</b>\n{shown}{more}"
+    return (f"🟡 <b>Nghi quên nhập (SMIT có tiêu): {len(names)} khách</b>\n{shown}{more}\n"
+            "Khách số dư thấp trong danh sách được giữ lại, bot gửi khi Sheet có dòng hôm qua.")
 
 
 def _notify_admin_missing_input(db: Session, tg: TelegramBotConnector, report_date: str, customers: list[Customer],
                                 current: datetime) -> bool:
-    """D-132: 1 tin/ngày; không giữ lại hay đổi tin gửi khách."""
+    """D-132: 1 tin/ngày, liệt kê khách nghi quên nhập."""
     if not customers or _has_marker(db, DAILY_REPORT_MISSING_INPUT_NOTICE_ACTION, [report_date]) \
             or not str(getattr(tg, "admin_chat_id", "") or "").strip():
         return False
@@ -707,6 +718,7 @@ _WAITING_TEXT = {
     SHEET_NO_YESTERDAY_ROW: "Lỗi cấu trúc Sheet",
     SHEET_READ_ERROR: "Lỗi đọc Sheet",
     SHEET_NO_MONTH_TAB: "Thiếu tab tháng",
+    POSSIBLE_MISSING_INPUT: "Nghi quên nhập, chờ nhân viên cập nhật Sheet",
 }
 
 
@@ -1199,7 +1211,7 @@ def _send_pass(db: Session, tg: TelegramBotConnector, customers: list[Customer],
     db.commit()
     still = _waiting_customer_ids(db, report_date)
     by_status = {st: len(_waiting_by_status(db, report_date, st))
-                 for st in (SHEET_NO_YESTERDAY_ROW, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB)}
+                 for st in (SHEET_NO_YESTERDAY_ROW, SHEET_READ_ERROR, SHEET_NO_MONTH_TAB, POSSIBLE_MISSING_INPUT)}
     logger.info("daily_report_retry %s %s: waiting=%d queued=%d sent=%d still_waiting=%d by_status=%s",
                 report_date, hhmm, checked, len(queued_rows), sent, len(still), by_status)
     return {"status": "completed", "report_date": report_date, "checked": checked, "queued": len(queued_rows),
@@ -1289,6 +1301,8 @@ def _check_item(cust: Customer, data: dict[str, Any], *, pending: list[str]) -> 
     # Một tiền tệ → trả đúng tiền tệ đó; nhiều tiền tệ → ưu tiên VND, đủ chi tiết ở `yesterday_totals` (không quy đổi/cộng chéo).
     currency = next(iter(totals)) if len(totals) == 1 else "VND"
     matches, reason = should_send_report(cust, data) if ok else (False, None)
+    held = ok and _hold_for_input(cust, data, data.get("missing_input_check"))
+    matches = matches and not held
     balance = _dec(data["month_balance_value"])
     error = None if ok else str(data["sheet_error"] or _STATUS_ERROR.get(status) or status)
     if reason == "BALANCE_UNKNOWN_NO_SPEND":
@@ -1304,6 +1318,7 @@ def _check_item(cust: Customer, data: dict[str, Any], *, pending: list[str]) -> 
         "matches_filter": matches,
         "will_send": matches and bool(pending),
         "error_detail": error,
+        "held_for_input": held,
         "missing_input_check": data.get("missing_input_check"),  # D-132: chỉ là nhãn, không có số tiền nội bộ
     }
 
@@ -1381,7 +1396,7 @@ def resend_updated_daily_report(
         provisional = early or held
         queued: list[tuple[int, TelegramOutbox]] = []
         prepared: list[tuple[Customer, dict[str, Any]]] = []
-        already_only = filtered = 0
+        already_only = filtered = held_input = 0
 
         for cust, data in batch:
             key = f"{report_date}:{cust.id}"
@@ -1390,12 +1405,15 @@ def resend_updated_daily_report(
             prepared.append((cust, data))
             if data["sheet_status"] == SHEET_NO_SHEET:
                 continue
-            if not data["sheet_fresh"]:
+            hold_input = item["held_for_input"] and bool(pending)
+            if not data["sheet_fresh"] or hold_input:
+                held_input += hold_input
+                state = {**data, "sheet_status": POSSIBLE_MISSING_INPUT} if hold_input else data
                 if provisional:
                     _mark(db, DAILY_REPORT_REFRESH_ACTION, "customer", key,
-                          {"summary": _summary_snapshot(cust, data, "WAITING")}, actor=actor)
+                          {"summary": _summary_snapshot(cust, state, "WAITING")}, actor=actor)
                 else:
-                    _mark_waiting(db, cust, data, key, actor=actor)
+                    _mark_waiting(db, cust, state, key, actor=actor)
                 continue
             _, reason = should_send_report(cust, data)
             targets = (_valid_chat_ids(cust) if include_already_sent else pending) if item["matches_filter"] else []
@@ -1443,7 +1461,7 @@ def resend_updated_daily_report(
         return {
             **_manual_payload(current, items),
             "sent": len(sent_ids),
-            "skipped": filtered + already_only, "skipped_filtered": filtered, "skipped_already_sent": already_only,
+            "skipped": filtered + already_only + held_input, "skipped_filtered": filtered, "held_for_input": held_input, "skipped_already_sent": already_only,
             "errors": issues + len(failed_ids), "sheet_issues": issues, "delivery_failed": len(failed_ids),
             "admin_summary": summary_status,
         }

@@ -5,6 +5,7 @@
 - Backend: job `daily_report_staff_reminder` (mỗi phút, chống lặp bằng AuditLog `telegram_daily_report_staff_reminder`), nút `dr:done` và `/done_sheet` trong `telegram_daily_report_actions.py`; đối chiếu nội bộ trong `daily_report_cross_check.py`.
 - Kiểm tra và gửi khi nhân viên bấm xong dùng chung một lần đọc Sheet. Bấm trước `send_time` không khóa khách chưa có số; lượt chính vẫn xét lại.
 - `check-sheets`/`resend-updated` thêm `missing_input_check` (nhãn) và `counts.possible_missing_input`. Admin nhận tối đa 1 tin "Nghi quên nhập"/ngày; khi đang tạm hoãn thì danh sách nằm ngay trong tin tạm hoãn.
+- Khách nghi quên nhập có số dư âm/dưới ngưỡng được giữ ở trạng thái chờ (`sheet_status=POSSIBLE_MISSING_INPUT` trong AuditLog), áp dụng cho lượt tự động, nút gửi tay và `/done_sheet`; "Gửi ngay" (`force`) giữ nguyên hành vi cũ.
 - Giới hạn: đồng bộ SMIT chỉ lưu tổng tiêu lũy kế, nên đối chiếu dùng chi tiêu theo ngày đã xác minh trong DB. TKQC chưa đồng bộ chi tiêu theo ngày sẽ hiện "Chưa đối chiếu được SMIT".
 - Web: công tắc và giờ nhắc ở `/telegram` tab 3; badge vàng "Nghi quên nhập (SMIT có tiêu)" trong bảng kiểm tra.
 - Không đổi DB/migration. Chưa chạy trên production, chưa thử với bot Telegram thật.

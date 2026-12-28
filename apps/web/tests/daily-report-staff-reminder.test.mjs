@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { crossCheckNote, holdSettingsError, statusLabel } from "../lib/daily-report.ts";
+import { crossCheckNote, holdSettingsError, rowState, statusLabel } from "../lib/daily-report.ts";
 
 const page = readFileSync(new URL("../app/telegram/page.tsx", import.meta.url), "utf8");
 const missing = { sheet_status: "OK", yesterday_row_missing: true };
@@ -14,6 +14,11 @@ test("D-132: badge vàng chỉ khi thiếu dòng và dữ liệu nội bộ có 
   assert.equal(statusLabel({ ...missing, yesterday_row_missing: false, missing_input_check: "POSSIBLE_MISSING_INPUT" }).text, "Đã có số liệu");
   assert.equal(crossCheckNote({ ...missing, missing_input_check: "UNKNOWN" }), "Chưa đối chiếu được SMIT");
   for (const check of ["NO_SPEND", "POSSIBLE_MISSING_INPUT", null]) assert.equal(crossCheckNote({ ...missing, missing_input_check: check }), null);
+});
+
+test("D-132: khách bị giữ lại hiện rõ là chờ nhập", () => {
+  assert.equal(rowState({ ...missing, held_for_input: true, will_send: false }).text, "Giữ lại chờ nhập");
+  assert.equal(rowState({ ...missing, held_for_input: true, already_sent_today: true }).text, "Đã gửi");
 });
 
 test("D-132: bật nhắc phải có Chat ID nhóm và giờ hợp lệ", () => {

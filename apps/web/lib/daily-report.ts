@@ -15,6 +15,8 @@ export type DailyCheckRow = {
   already_sent_today: boolean;
   matches_filter: boolean;
   will_send: boolean;
+  /** D-132: đủ điều kiện nhận tin nhưng nghi thiếu dòng hôm qua nên bot giữ lại chờ nhập. */
+  held_for_input?: boolean;
   error_detail: string | null;
   /** D-132: đối chiếu nội bộ khi Sheet thiếu dòng hôm qua; chỉ là nhãn, không có số tiền. */
   missing_input_check?: "POSSIBLE_MISSING_INPUT" | "NO_SPEND" | "UNKNOWN" | null;
@@ -67,6 +69,7 @@ export function crossCheckNote(row: DailyCheckRow): string | null {
 
 export function rowState(row: DailyCheckRow): { text: string; tone: Tone } {
   if (row.already_sent_today) return { text: "Đã gửi", tone: "success" };
+  if (row.held_for_input) return { text: "Giữ lại chờ nhập", tone: "warning" };
   if (row.will_send) return { text: "Sẽ gửi", tone: "info" };
   return { text: row.sheet_status === "OK" ? "Không cần gửi" : "Chưa gửi được", tone: "neutral" };
 }
