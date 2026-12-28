@@ -22,7 +22,7 @@ from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.via import SyncedAdAccount
 from app.services.customer_sheets import normalize_act_id, prefetch_direct_sheet_tabs, read_customer_public_month_tab
-from app.services.sheets_report import _build_customer_report, _date_value, _norm, _source_cells
+from app.services.sheets_report import _build_customer_report, _col_index, _date_value, _norm, _source_cells
 from app.services.sheets_structure import _merge_anchor
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,21 @@ def _structure_error(tab: dict[str, Any]) -> str | None:
     if names["A"] in {"ngay", "date"} and "id tk" in names["C"] and names["F"] == "vnd":
         return None
     return f"Tab “{tab.get('source_sheet')}” sai cấu trúc: dòng 3 phải có A=NGÀY, C=ID TK, F=VND."
+
+
+def _difference_warning(tab: dict[str, Any]) -> str | None:
+    """Khách cố ý ghi số nội bộ khác Sheet khách và theo dõi phần "Chênh" bên phải bảng. Chỉ xem tiêu đề dòng 3.
+
+    Tab bị giới hạn đọc A:L thì không kiểm tra được: cảnh báo luôn, không mở rộng phạm vi đọc."""
+    advice = "tự kiểm tra trước khi chọn"
+    if tab.get("read_scope") == "A:L":
+        return f"Khách có thể theo dõi Chênh O:P (tab này chỉ được đọc A:L nên chưa xác nhận được) — {advice}"
+    header = _source_cells(next(r for r in tab["source_rows"] if r["row_number"] == 3))
+    for column, cell in header.items():
+        if _col_index(column) >= 12 and _norm(cell.get("value")).startswith("chenh"):
+            where = "O:P" if column == "P" else f"cột {column}"
+            return f"Khách có theo dõi Chênh {where} — {advice}"
+    return None
 
 
 def _row_day(number: int, rows: dict[int, dict[str, Any]], merges: list[dict[str, int]], previous: _Row | None) -> str | None:
@@ -250,6 +265,10 @@ def preview_customer_sheet_sync(
                         raise ValueError(f"{where} — {error}")
                 rows, only = _compare(_parse_rows(public), _parse_rows(own), start.isoformat(), end.isoformat())
                 internal_only += only
+                if warning := _difference_warning(own):
+                    for row in rows:
+                        if row["status"] in (ADD, CONFLICT):
+                            row.update(warning=warning, default_selected=False)
             except Exception as exc:  # noqa: BLE001 - lỗi một khách không làm hỏng cả lượt
                 known = isinstance(exc, (ValueError, SheetsAPIError)) and str(exc)
                 if not known:
@@ -261,7 +280,7 @@ def preview_customer_sheet_sync(
                     "cells": [], "customer_row": None, "internal_row": None,
                 }]
             rows.sort(key=lambda r: (_STATUS_ORDER[r["status"]], r["date"] or "", r["customer_row"] or r["internal_row"] or 0))
-            items += [{"customer_id": customer.id, "name": customer.name, "internal_tab_title": title, **row} for row in rows]
+            items += [{"customer_id": customer.id, "name": customer.name, "internal_tab_title": title, "warning": None, **row} for row in rows]
 
     # Cột B trên Sheet thường chỉ ghi loại tiền: lấy tên TKQC đã đồng bộ nếu có.
     act_ids = {item["ad_account_id"] for item in items if item["ad_account_id"]}

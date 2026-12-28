@@ -115,7 +115,7 @@ def test_matched_add_conflict_with_merged_dates_and_side_block(world):
     assert conflict["default_selected"] is False
     assert (conflict["ad_account_id"], conflict["customer_vnd"], conflict["internal_vnd"], conflict["diff_vnd"]) == (A2, "99064", "90000", "9064")
     add = items["ADD"]
-    assert add["default_selected"] is True and add["internal_vnd"] is None and add["diff_vnd"] is None
+    assert add["default_selected"] is True and add["warning"] is None and add["internal_vnd"] is None and add["diff_vnd"] is None
     assert (add["customer_id"], add["name"], add["internal_tab_title"], add["date"], add["account_name"], add["customer_vnd"]) == (
         customer.id, "NIKA", "KHO 7", "2026-12-11", "Shop A3", "99495")
 
@@ -181,6 +181,23 @@ def test_fee_total_and_receipt_columns_never_leave_the_service(world):
     text = json.dumps(result)
     for secret in ("111222", "333444", "424242", "434343", "444444", "454545", "555666777", "987654321", "=F"):
         assert secret not in text
+
+
+@pytest.mark.parametrize(("header", "scope", "text"), [
+    (("", None, "Ngày", "Chênh"), None, "Khách có theo dõi Chênh O:P — tự kiểm tra trước khi chọn"),
+    (("Chênh lệch",), None, "Khách có theo dõi Chênh cột M"),
+    ((), "A:L", "chỉ được đọc A:L"),
+])
+def test_customer_tracking_difference_is_warned_and_never_preselected(world, header, scope, text):
+    setup(world, [row(4, 11, A1, 500), row(5, 11, A2, 600), row(6, 11, A3, 700)], [])
+    book = world.books[INTERNAL] = Book({"KHO 7": tab([row(4, 11, A1, 400), row(5, 11, A2, 600)], extra_header=header)})
+    read = book.read_sheet_detail
+    book.read_sheet_detail = lambda title: {**read(title), **({"read_scope": scope} if scope else {})}
+    items = {item["status"]: item for item in preview(world)["items"]}
+    assert set(items) == {"ADD", "CONFLICT", "MATCHED"}  # vẫn xem được chênh lệch, không cấm chọn
+    for status in ("ADD", "CONFLICT"):
+        assert items[status]["default_selected"] is False and text in items[status]["warning"]
+    assert items["MATCHED"]["warning"] is None
 
 
 def test_inactive_paused_and_filtered_customers_are_not_read(world):

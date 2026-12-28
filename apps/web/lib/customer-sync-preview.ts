@@ -19,6 +19,8 @@ export type SyncItem = {
   diff_vnd: string | null;
   default_selected: boolean;
   message: string | null;
+  /** Khách có theo dõi "Chênh": không tích sẵn, Admin tự kiểm tra rồi mới chọn. */
+  warning: string | null;
   cells: string[];
   customer_row: number | null;
   internal_row: number | null;

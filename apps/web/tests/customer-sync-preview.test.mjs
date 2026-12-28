@@ -23,6 +23,13 @@ test("D-133: chỉ dòng Thêm mới được tích sẵn; dòng lệch, khớp,
   assert.deepEqual(SYNC_FILTERS.map(([, label]) => label), ["Tất cả", "Thêm mới", "Lệch số tiền", "Lỗi"]);
 });
 
+test("D-133: khách theo dõi Chênh không tích sẵn nhưng vẫn chọn được, có cảnh báo vàng", () => {
+  const row = { ...item("ADD", "1", false), warning: "Khách có theo dõi Chênh O:P — tự kiểm tra trước khi chọn" };
+  assert.equal(initialSelection([row]).size, 0);
+  assert.equal(isSelectable(row), true);
+  assert.match(modal, /item\.warning && <div className="[^"]*--warning-soft[^"]*"/);
+});
+
 test("D-133: định dạng tiền không qua số thực, trống khác 0", () => {
   assert.equal(syncVnd(null), "—");
   assert.equal(syncVnd("0"), "0 đ");

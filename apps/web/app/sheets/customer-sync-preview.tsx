@@ -113,6 +113,7 @@ export default function CustomerSyncPreview({ sourceId, period, onClose }: { sou
                         </label>
                       </Td>
                       <Td><Badge tone={status.tone}>{status.text}</Badge>
+                        {item.warning && <div className="mt-[4px] min-w-[130px] rounded-[6px] bg-[var(--warning-soft)] px-[8px] py-[4px] text-[12px] text-[var(--warning)] [overflow-wrap:anywhere]">⚠ {item.warning}</div>}
                         {item.message && <div className="mt-[4px] min-w-[130px] text-[12px] text-[var(--text-muted)] [overflow-wrap:anywhere]">{item.message}</div>}</Td>
                       <Td num><Money vnd={item.customer_vnd} usd={item.customer_usd} /></Td>
                       <Td num><Money vnd={item.internal_vnd} usd={item.internal_usd} /></Td>
