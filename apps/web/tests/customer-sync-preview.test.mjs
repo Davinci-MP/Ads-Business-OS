@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { filterByText } from "../lib/compact-selection.ts";
-import { SYNC_FILTERS, filterSyncItems, initialSelection, isSelectable, sortSyncItems, syncConflictReason, syncDateBounds, syncDay, syncDiff, syncItemKey, syncPosition, syncSearchText, syncUsd, syncVnd } from "../lib/customer-sync-preview.ts";
+import { SYNC_FILTERS, filterSyncItems, initialSelection, isSelectable, sortSyncItems, syncConflictReason, syncDateBounds, syncDay, syncDiff, syncExecuteBody, syncItemKey, syncPosition, syncSelection, syncSearchText, syncUsd, syncVnd } from "../lib/customer-sync-preview.ts";
 
 const modal = readFileSync(new URL("../app/sheets/customer-sync-preview.tsx", import.meta.url), "utf8");
 const page = readFileSync(new URL("../app/sheets/page.tsx", import.meta.url), "utf8");
@@ -20,8 +20,8 @@ test("D-133: chỉ dòng Thêm mới được tích sẵn; dòng lệch, khớp,
   const items = [item("ADD", "1"), item("CONFLICT", "2"), item("MATCHED", "3"), item("SKIPPED_ERROR", "4", true)];
   assert.deepEqual([...initialSelection(items)], [syncItemKey(items[0])]);
   assert.deepEqual(items.map(isSelectable), [true, true, false, false]);
-  assert.deepEqual(SYNC_FILTERS.map(([key]) => filterSyncItems(items, key).length), [4, 1, 1, 1, 1]);
-  assert.deepEqual(SYNC_FILTERS.map(([, label]) => label), ["Tất cả", "Thêm mới", "Lệch số tiền", "Lỗi", "Đã khớp"]);
+  assert.deepEqual(SYNC_FILTERS.map(([key]) => filterSyncItems(items, key).length), [3, 1, 1, 1]);  // không có chip hay dòng "Đã khớp"
+  assert.deepEqual(SYNC_FILTERS.map(([, label]) => label), ["Cần xử lý", "Thêm mới", "Lệch số tiền", "Lỗi"]);
 });
 
 test("D-133: khách theo dõi Chênh không tích sẵn nhưng vẫn chọn được, có cảnh báo vàng", () => {
@@ -33,7 +33,7 @@ test("D-133: khách theo dõi Chênh không tích sẵn nhưng vẫn chọn đư
 
 const full = (status, name, date, act, extra = {}) => ({ ...item(status, act), name, date, customer_id: name.length, account_name: null, customer_usd: null, internal_usd: null, ...extra });
 
-test("D-133: sắp Lỗi → Lệch → Thêm mới → Đã khớp, trong nhóm theo Khách → Ngày", () => {
+test("D-133: sắp Lỗi → Lệch → Thêm mới, trong nhóm theo Khách → Ngày", () => {
   const items = [full("MATCHED", "ANNA", "2026-12-01", "1"), full("ADD", "ANNA", "2026-12-02", "2"), full("CONFLICT", "ZED", "2026-12-01", "3"),
     full("CONFLICT", "ANNA", "2026-12-11", "4"), full("CONFLICT", "ANNA", "2026-12-09", "5"), full("SKIPPED_ERROR", "ZED", null, "6")];
   assert.deepEqual(sortSyncItems(items).map((row) => row.ad_account_id), ["6", "5", "4", "3", "2", "1"]);
@@ -71,12 +71,29 @@ test("D-133: định dạng tiền không qua số thực, trống khác 0", () 
   assert.equal(syncDay("2026-12-11"), "11/12");
 });
 
-test("D-133: menu chỉ hiện với Admin; modal chỉ gọi endpoint preview và ghi rõ chưa ghi Sheet", () => {
+test("D-133: menu chỉ hiện với Admin; ghi phải qua hộp thoại xác nhận, cờ máy chủ và khóa bấm đúp", () => {
   assert.match(page, /\.\.\.\(isAdmin \? \[\{ label: "Xem trước đồng bộ từ Sheet khách → Nội bộ"/);
   assert.match(page, /showSyncPreview && selected && isAdmin && \(/);
-  assert.deepEqual(modal.match(/(post|put|patch|delete)Json(?=<|\()/g), ["postJson"]);
+  assert.deepEqual(modal.match(/(post|put|patch|delete)Json(?=<|\()/g), ["postJson", "postJson"]);
+  assert.match(modal, /sync-from-customer-sheets\/execute/);
+  assert.match(modal, /disabled=\{busy \|\| !result\.writes_enabled \|\| chosen\.items\.length === 0\} onClick=\{\(\) => setConfirming\(true\)\}/);
+  assert.match(modal, /if \(!result \|\| writeLock\.current\) return;/);
+  assert.match(modal, /\["Đã khớp", result\.summary\.matched\]/);
   assert.match(modal, /sync-from-customer-sheets\/preview/);
   assert.match(modal, /size="xl"/);
   assert.match(modal, /<Th>Ngày<\/Th><Th>TKQC<\/Th><Th>Trạng thái<\/Th><Th num>Sheet khách<\/Th><Th num>Nội bộ<\/Th><Th num>Chênh lệch<\/Th><Th>Ghi chú \/ Vị trí<\/Th>/);
-  assert.match(modal, /chỉ xem trước đối chiếu — chưa ghi lên Sheet nội bộ/);
+  assert.match(modal, /Đang chọn khách có theo dõi Chênh O:P/);
+});
+
+test("D-133: dòng bị chặn không tích được; tóm tắt xác nhận và dữ liệu gửi giữ nguyên chuỗi tiền", () => {
+  const rows = [full("ADD", "NIKA", "2026-12-01", "1", { customer_vnd: "250117846", customer_rate: null }), full("CONFLICT", "BOWL", "2026-12-01", "2", { warning: "Chênh", customer_usd: "27.11", customer_rate: "27000", internal_rate: "27000" }),
+    full("CONFLICT", "BOWL", "2026-12-02", "3", { blocked: "Tỷ giá khác" }), full("MATCHED", "BOWL", "2026-12-03", "4")];
+  assert.equal(isSelectable(rows[2]), false);
+  const chosen = syncSelection(rows, new Set(rows.map(syncItemKey)));
+  assert.deepEqual([chosen.items.length, chosen.add, chosen.conflict, chosen.customers, chosen.warned], [2, 1, 1, 1, ["BOWL"]]);
+  const body = syncExecuteBody({ date_from: "2026-12-01", date_to: "2026-12-03" }, chosen.items);
+  assert.equal(body.confirm, true);
+  assert.deepEqual([body.items[0].customer_vnd, body.items[1].customer_usd, body.items[1].customer_rate], ["250117846", "27.11", "27000"]);
+  assert.equal("name" in body.items[0], false);
+  assert.equal(syncConflictReason({ ...rows[1], internal_usd: "27.11", customer_vnd: "1", internal_vnd: "1", internal_rate: "26500" }), "Khác tỷ giá");
 });

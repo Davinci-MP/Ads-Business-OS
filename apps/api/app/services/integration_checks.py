@@ -188,6 +188,8 @@ def bootstrap_status(session: Session) -> list[dict[str, Any]]:
     for flag_id, label, value in (
         ("meta_writes", "Ghi thật lên Meta (ADSOS_META_WRITES_ENABLED)", settings.meta_writes_enabled),
         ("sheets_writes", "Ghi thật vào Google Sheets (ADSOS_CUSTOMER_SHEETS_WRITES_ENABLED)", settings.customer_sheets_writes_enabled),
+        ("internal_sheet_sync_writes", "Ghi đồng bộ vào Sheet nội bộ (ADSOS_INTERNAL_SHEET_SYNC_WRITES_ENABLED)",
+         settings.internal_sheet_sync_writes_enabled),
     ):
         items.append({
             "id": flag_id, "label": label, "ok": None, "readonly": True,

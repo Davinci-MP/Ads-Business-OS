@@ -1,7 +1,7 @@
 """Nguồn báo cáo Sheets nội bộ; không ghi Google Sheets hoặc sổ tài chính."""
 from datetime import date, datetime
 from copy import deepcopy
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -12,10 +12,12 @@ from sqlalchemy.orm import Session
 from app.connectors.sheets import SheetsAPIError, parse_spreadsheet_url
 from app.core.config import settings
 from app.core.local_admin import require_local_admin_or_owner
+from app.core.security import get_optional_current_staff
 from app.jobs.sheet_reports import scheduler_status
 from app.db import get_db
 from app.models.customer import Customer
 from app.models.finance import AuditLog
+from app.models.staff import StaffUser
 from app.models.sheet_reports import (
     SheetReportClosure, SheetReportCustomerLink, SheetReportSettings, SheetReportSnapshot,
     SheetReportSource, SheetReportSyncAttempt,
@@ -29,11 +31,12 @@ from app.services.customer_sheets import (
     sync_customer_ad_accounts_from_sheets,
 )
 from app.services.customer_sheet_sync_preview import preview_customer_sheet_sync
+from app.services.customer_sheet_sync_writer import execute_customer_sheet_sync, writes_enabled as sync_writes_enabled
 from app.services.customer_setup import SetupError, apply_setup, setup_proposals
 from app.services.link_review import build_link_review
 
 router = APIRouter(prefix="/sheets/sources", tags=["sheet-report-sources"], dependencies=[Depends(require_local_admin_or_owner)])
-# D-133: đồng bộ Sheet khách → Sheet nội bộ (giai đoạn 1 chỉ xem trước), cùng guard quản trị.
+# D-133: đồng bộ Sheet khách → Sheet nội bộ (xem trước + ghi có khóa env), cùng guard quản trị.
 customer_sync_router = APIRouter(prefix="/sheet-report-sources", tags=["sheet-report-sources"], dependencies=[Depends(require_local_admin_or_owner)])
 
 
@@ -60,6 +63,27 @@ class CustomerSheetSyncPreviewRequest(BaseModel):
     date_from: Optional[date] = None
     date_to: Optional[date] = None
     customer_ids: Optional[list[int]] = None
+
+
+class CustomerSheetSyncItem(BaseModel):
+    """Dòng Admin đã tích, kèm số liệu đang thấy trên màn hình để phát hiện Sheet đã đổi sau khi quét."""
+    customer_id: int
+    date: date
+    ad_account_id: str = Field(pattern=r"^\d{1,32}$")
+    status: Literal["ADD", "CONFLICT"]
+    customer_usd: Optional[str] = None
+    customer_vnd: Optional[str] = None
+    customer_rate: Optional[str] = None
+    internal_usd: Optional[str] = None
+    internal_vnd: Optional[str] = None
+    internal_rate: Optional[str] = None
+
+
+class CustomerSheetSyncExecuteRequest(BaseModel):
+    date_from: date
+    date_to: date
+    items: list[CustomerSheetSyncItem] = Field(min_length=1, max_length=1000)
+    confirm: Literal[True]
 
 
 class SheetWritebackRequest(BaseModel):
@@ -520,10 +544,33 @@ def preview_sync_from_customer_sheets(
     source = _source(db, source_id)
     body = payload or CustomerSheetSyncPreviewRequest()
     try:
-        return preview_customer_sheet_sync(
+        preview = preview_customer_sheet_sync(
             db, source, date_from=body.date_from, date_to=body.date_to, customer_ids=body.customer_ids,
         )
+        return {**preview, "writes_enabled": sync_writes_enabled()}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except SheetsAPIError as exc:
         raise HTTPException(502, f"Không đọc được Sheet nội bộ: {exc}") from exc
+
+
+@customer_sync_router.post("/{source_id}/sync-from-customer-sheets/execute")
+def execute_sync_from_customer_sheets(
+    source_id: int, payload: CustomerSheetSyncExecuteRequest, db: Session = Depends(get_db),
+    staff: Optional[StaffUser] = Depends(get_optional_current_staff),
+) -> dict:
+    """Ghi các dòng Admin đã xác nhận lên Sheet nội bộ. Mặc định tắt bằng biến môi trường."""
+    source = _source(db, source_id)
+    if not sync_writes_enabled():
+        raise HTTPException(403, "Ghi thật lên Sheet nội bộ đang tắt (ADSOS_INTERNAL_SHEET_SYNC_WRITES_ENABLED). Chưa ghi gì.")
+    try:
+        return execute_customer_sheet_sync(
+            db, source, date_from=payload.date_from, date_to=payload.date_to,
+            selected=[item.model_dump(mode="json") for item in payload.items], actor=staff.username[:64] if staff else "admin",
+        )
+    except SyncBusy as exc:
+        raise HTTPException(409, "Nguồn này đang được đồng bộ hoặc ghi ở phiên khác. Chờ xong rồi quét lại.") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except SheetsAPIError as exc:
+        raise HTTPException(502, f"Không đọc được Sheet nội bộ: {exc}. Chưa ghi gì.") from exc

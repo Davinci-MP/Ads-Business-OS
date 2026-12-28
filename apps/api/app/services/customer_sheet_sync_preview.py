@@ -1,7 +1,7 @@
-"""D-133 (giai đoạn 1): so khớp chi tiêu ngày `Sheet khách xem → Sheet nội bộ`. CHỈ ĐỌC, không ghi Sheets, không ghi DB.
+"""D-133: so khớp chi tiêu ngày `Sheet khách xem → Sheet nội bộ`. Module này CHỈ ĐỌC, không ghi Sheets, không ghi DB.
 
-Chỉ dùng vùng A:F (Ngày, Tên TK, ID TK, Tiêu, USD, VND) từ dòng 4. Không trả về/đụng G:H (phí, tổng), J:L (USDT, NS nhận, còn)
-và dòng 1–3. Ghép khách ↔ tab nội bộ bằng `SheetReportCustomerLink` (customer_id ↔ sheet_id), không ghép theo tên.
+Chỉ so sánh vùng A:F (Ngày, Tên TK, ID TK, Tiêu, USD, VND) từ dòng 4 và tỷ giá I của dòng USD. Không trả về G:H (phí, tổng),
+J:L (USDT, NS nhận, còn) và dòng 1–3. Phần ghi nằm ở `customer_sheet_sync_writer.py`. Ghép khách ↔ tab nội bộ bằng `SheetReportCustomerLink` (customer_id ↔ sheet_id), không ghép theo tên.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from app.connectors.sheets import SheetsAPIError, parse_spreadsheet_url, sheets_
 from app.models.customer import Customer
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.models.via import SyncedAdAccount
+from app.services.customer_sheet_sync_plan import TabLayout, day_text, is_rate_formula, update_blocker
 from app.services.customer_sheets import normalize_act_id, prefetch_direct_sheet_tabs, read_customer_public_month_tab
 from app.services.sheets_report import _build_customer_report, _col_index, _date_value, _norm, _source_cells
 from app.services.sheets_structure import _merge_anchor
@@ -44,9 +45,21 @@ class _Row:
     vnd: Decimal | None = None
     error: str | None = None
     cells: list[str] = field(default_factory=list)
+    is_usd: bool = False
+    usd_raw: Decimal | None = None  # chưa làm tròn, dùng khi ghi
+    rate: Decimal | None = None
+    rate_error: str | None = None
+    usd_formula: str | None = None
+    vnd_formula: str | None = None
+
+    @property
+    def matches_rate(self) -> bool:
+        if self.usd_raw is None or self.rate is None or self.vnd is None:
+            return False
+        return (self.usd_raw * self.rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP) == self.vnd
 
 
-def _amount(cell: dict[str, Any] | None, exponent: Decimal) -> tuple[Decimal | None, str | None]:
+def _amount(cell: dict[str, Any] | None, exponent: Decimal | None) -> tuple[Decimal | None, str | None]:
     """(số, lỗi). Ô trống → (None, None), không coi là 0. Chuỗi có dấu ngăn cách mơ hồ → lỗi, không đoán."""
     cell = cell or {}
     value = cell.get("value")
@@ -68,7 +81,7 @@ def _amount(cell: dict[str, Any] | None, exponent: Decimal) -> tuple[Decimal | N
     number = Decimal(str(shown))
     if not number.is_finite():
         return None, "giá trị không phải số tiền"
-    return number.quantize(exponent, rounding=ROUND_HALF_UP), None
+    return number if exponent is None else number.quantize(exponent, rounding=ROUND_HALF_UP), None
 
 
 def _structure_error(tab: dict[str, Any]) -> str | None:
@@ -104,8 +117,8 @@ def _row_day(number: int, rows: dict[int, dict[str, Any]], merges: list[dict[str
     return previous.day if anchor == number and previous is not None and previous.number == number - 1 else None
 
 
-def _parse_rows(tab: dict[str, Any]) -> list[_Row]:
-    """Dòng tài khoản A:F, kể cả dòng hỏng."""
+def _parse_rows(tab: dict[str, Any], *, internal: bool = False) -> list[_Row]:
+    """Dòng tài khoản A:F (và I nếu là dòng USD), kể cả dòng hỏng."""
     result = []
     by_number = {row["row_number"]: _source_cells(row) for row in tab["source_rows"]}
     usd_header = _norm(by_number[3].get("E", {}).get("value")) == "usd"
@@ -125,6 +138,13 @@ def _parse_rows(tab: dict[str, Any]) -> list[_Row]:
         rounded_id = isinstance(raw_id, (int, float, Decimal)) and abs(raw_id) > _MAX_EXACT_INTEGER
         row = _Row(n, _row_day(n, by_number, merges, previous), None if rounded_id else normalize_act_id(raw_id),
                    str(cells.get("B", {}).get("value") or "").strip(), usd, vnd)
+        row.usd_raw = _amount(cells.get("E"), None)[0]
+        row.usd_formula, row.vnd_formula = cells.get("E", {}).get("formula"), cells.get("F", {}).get("formula")
+        row.is_usd = bool(usd) or row.label.upper() == "USD" or is_rate_formula(row.vnd_formula, n) and row.label.upper() != "VND"
+        if row.is_usd:
+            row.rate, row.rate_error = _amount(cells.get("I"), None)
+            if row.rate is not None and row.rate <= 0:
+                row.rate, row.rate_error = None, "tỷ giá phải lớn hơn 0"
         problems: list[tuple[str, str]] = []
         if not row.day:
             problems.append(("A", "không xác định được ngày"))
@@ -136,8 +156,14 @@ def _parse_rows(tab: dict[str, Any]) -> list[_Row]:
             problems.append(("E", "có số nhưng tiêu đề E3 không phải USD"))
         if vnd_error:
             problems.append(("F", vnd_error))
+        elif row.is_usd and row.usd is None and not internal:
+            problems.append(("E", "dòng USD chưa nhập số USD"))
+        elif internal and row.is_usd and is_rate_formula(row.vnd_formula, n):
+            pass  # E/I nội bộ còn trống: sẽ được điền khi đồng bộ, không phải lỗi
         elif f"F{n}" in {str(address) for address in source.get("missing_inputs") or []}:
             problems.append(("F", "công thức thiếu số đầu vào"))
+        if row.is_usd and row.rate is None and not internal:
+            problems.append(("I", f"tỷ giá không hợp lệ ({row.rate_error})" if row.rate_error else "dòng USD chưa có tỷ giá"))
         if problems:
             row.cells = [f"{column}{n}" for column, _ in problems]
             row.error = "; ".join(f"{column}{n}: {text}" for column, text in problems)
@@ -150,7 +176,7 @@ def _text(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
 
 
-def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to: str) -> tuple[list[dict[str, Any]], int]:
+def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to: str, layout: TabLayout) -> tuple[list[dict[str, Any]], int]:
     """(các dòng kết quả, số dòng chỉ có bên nội bộ). Khóa so khớp trong một khách: (ngày, ID TK)."""
     in_range = lambda row: row.day is None or date_from <= row.day <= date_to  # noqa: E731
     customer, internal = [r for r in customer if in_range(r)], [r for r in internal if in_range(r)]
@@ -158,7 +184,8 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
     items: list[dict[str, Any]] = []
     unresolved: list[_Row] = []  # dòng nội bộ hỏng ngày/ID: có thể chính là dòng đang tìm
 
-    def emit(status: str, c: _Row | None, i: _Row | None, message: str | None = None, cells: list[str] | None = None) -> None:
+    def emit(status: str, c: _Row | None, i: _Row | None, message: str | None = None, cells: list[str] | None = None,
+             blocked: str | None = None) -> None:
         base = c or i
         both_vnd = c is not None and i is not None and c.vnd is not None and i.vnd is not None
         items.append({
@@ -166,7 +193,8 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
             "customer_usd": _text(c.usd) if c else None, "customer_vnd": _text(c.vnd) if c else None,
             "internal_usd": _text(i.usd) if i else None, "internal_vnd": _text(i.vnd) if i else None,
             "diff_vnd": _text(c.vnd - i.vnd) if both_vnd else None,
-            "default_selected": status == ADD, "message": message, "cells": cells or [],
+            "customer_rate": _text(c.rate) if c else None, "internal_rate": _text(i.rate) if i else None,
+            "blocked": blocked, "default_selected": status == ADD and not blocked, "message": message, "cells": cells or [],
             "customer_row": c.number if c else None, "internal_row": i.number if i else None,
         })
 
@@ -180,6 +208,9 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
             if side:
                 unresolved.append(row)
 
+    duplicate = next((f"Tab nội bộ đang trùng dòng ngày {day_text(day)}, TK {act} (dòng {', '.join(str(r.number) for r in right)}); "
+                      "xử lý trùng rồi quét lại mới ghi được tab này."
+                      for (day, act), (_, right) in sorted(groups.items()) if len(right) > 1), None)
     internal_only = 0
     for (day, act_id), (left, right) in sorted(groups.items()):
         if not left:
@@ -205,28 +236,25 @@ def _compare(customer: list[_Row], internal: list[_Row], date_from: str, date_to
         if problems:
             emit(SKIPPED_ERROR, c, i, "; ".join(problems), cells)
         elif i is None:
-            emit(ADD, c, None)
-        elif c.vnd == i.vnd and (c.usd or 0) == (i.usd or 0):  # USD trống ở TK VND tương đương 0
+            emit(ADD, c, None, blocked=duplicate or layout.add_blocker(c))
+        elif not (c.is_usd and i.rate is not None and i.rate != c.rate) and c.vnd == i.vnd and (c.usd or 0) == (i.usd or 0):  # USD trống ở TK VND tương đương 0
             emit(MATCHED, c, i)
         else:
-            emit(CONFLICT, c, i, "Dòng nội bộ có sẵn nhưng ô VND trống." if i.vnd is None else None)
+            emit(CONFLICT, c, i, "Dòng nội bộ có sẵn nhưng ô VND trống." if i.vnd is None else None,
+                 blocked=duplicate or update_blocker(c, i))
     return items, internal_only
 
 
-def preview_customer_sheet_sync(
-    session: Session, source: SheetReportSource, *, date_from: date | None = None, date_to: date | None = None,
-    customer_ids: list[int] | None = None, now: datetime | None = None,
-) -> dict[str, Any]:
-    """Xem trước đồng bộ. ValueError khi khoảng ngày sai; SheetsAPIError khi không mở được Sheet nội bộ."""
-    from app.connectors.sheets import GoogleSheetsConnector
-
-    yesterday = (now or datetime.now(VN)).astimezone(VN).date() - timedelta(days=1)
-    start = date_from or date_to or yesterday
-    end = date_to or start
+def check_range(source: SheetReportSource, start: date, end: date) -> None:
     if start > end:
         raise ValueError("Từ ngày phải trước hoặc bằng đến ngày.")
     if {start.strftime("%Y-%m"), end.strftime("%Y-%m")} != {source.period}:
         raise ValueError(f"Khoảng ngày phải nằm trong kỳ {source.period} của nguồn đang chọn.")
+
+
+def scan_customers(session: Session, source: SheetReportSource, start: date, end: date, customer_ids: list[int] | None = None) -> Iterator[dict[str, Any]]:
+    """Đọc và so khớp từng khách đã liên kết. Lỗi của một khách thành một dòng SKIPPED_ERROR, không làm hỏng cả lượt."""
+    from app.connectors.sheets import GoogleSheetsConnector
 
     query = (
         select(SheetReportCustomerLink, Customer).join(Customer, Customer.id == SheetReportCustomerLink.customer_id)
@@ -237,9 +265,6 @@ def preview_customer_sheet_sync(
     if customer_ids is not None:
         query = query.where(Customer.id.in_(customer_ids))
     linked = [(link, customer) for link, customer in session.execute(query)]
-    items: list[dict[str, Any]] = []
-    internal_only = 0
-
     with sheets_read_batch():
         metas: dict[int, dict[str, Any]] = {}
         if linked:
@@ -253,18 +278,22 @@ def preview_customer_sheet_sync(
         for link, customer in linked:
             meta = metas.get(link.sheet_id)
             title = str(meta["title"]) if meta else link.source_title
+            scan: dict[str, Any] = {"customer": customer, "title": title, "sheet_id": link.sheet_id, "internal_only": 0}
             try:
                 if meta is None:
                     raise ValueError(f"Sheet nội bộ không còn tab “{title}” đã liên kết.")
                 if meta.get("hidden"):
                     raise ValueError(f"Tab nội bộ “{title}” đang bị ẩn nên không đọc.")
                 public = read_customer_public_month_tab(customer, period=source.period)["tab"]
-                own = _build_customer_report(meta, internal.read_sheet_detail(title), linked_summary_rows=[], source_period=source.period)
+                detail = internal.read_sheet_detail(title)
+                own = _build_customer_report(meta, detail, linked_summary_rows=[], source_period=source.period)
                 for tab, where in ((public, "Sheet khách"), (own, "Sheet nội bộ")):
                     if error := _structure_error(tab):
                         raise ValueError(f"{where} — {error}")
-                rows, only = _compare(_parse_rows(public), _parse_rows(own), start.isoformat(), end.isoformat())
-                internal_only += only
+                left, right = _parse_rows(public), _parse_rows(own, internal=True)
+                layout = TabLayout(own, detail, right)
+                rows, scan["internal_only"] = _compare(left, right, start.isoformat(), end.isoformat(), layout)
+                scan.update(detail=detail, layout=layout, customer_rows={r.number: r for r in left}, internal_rows={r.number: r for r in right})
                 if warning := _difference_warning(own):
                     for row in rows:
                         if row["status"] in (ADD, CONFLICT):
@@ -276,11 +305,30 @@ def preview_customer_sheet_sync(
                 rows = [{
                     "date": None, "ad_account_id": None, "account_name": None, "status": SKIPPED_ERROR,
                     "customer_usd": None, "customer_vnd": None, "internal_usd": None, "internal_vnd": None, "diff_vnd": None,
+                    "customer_rate": None, "internal_rate": None, "blocked": None,
                     "default_selected": False, "message": str(exc) if known else "Không đọc được dữ liệu của khách này.",
                     "cells": [], "customer_row": None, "internal_row": None,
                 }]
             rows.sort(key=lambda r: (_STATUS_ORDER[r["status"]], r["date"] or "", r["customer_row"] or r["internal_row"] or 0))
-            items += [{"customer_id": customer.id, "name": customer.name, "internal_tab_title": title, "warning": None, **row} for row in rows]
+            scan["items"] = [{"customer_id": customer.id, "name": customer.name, "internal_tab_title": title, "warning": None, **row} for row in rows]
+            yield scan
+
+
+def preview_customer_sheet_sync(
+    session: Session, source: SheetReportSource, *, date_from: date | None = None, date_to: date | None = None,
+    customer_ids: list[int] | None = None, now: datetime | None = None,
+) -> dict[str, Any]:
+    """Xem trước đồng bộ. ValueError khi khoảng ngày sai; SheetsAPIError khi không mở được Sheet nội bộ."""
+    yesterday = (now or datetime.now(VN)).astimezone(VN).date() - timedelta(days=1)
+    start = date_from or date_to or yesterday
+    end = date_to or start
+    check_range(source, start, end)
+    items: list[dict[str, Any]] = []
+    internal_only = customers_checked = 0
+    for scan in scan_customers(session, source, start, end, customer_ids):
+        customers_checked += 1
+        internal_only += scan["internal_only"]
+        items += scan["items"]
 
     # Cột B trên Sheet thường chỉ ghi loại tiền: lấy tên TKQC đã đồng bộ nếu có.
     act_ids = {item["ad_account_id"] for item in items if item["ad_account_id"]}
@@ -299,7 +347,7 @@ def preview_customer_sheet_sync(
         "dry_run": True, "source_id": source.id, "period": source.period,
         "date_from": start.isoformat(), "date_to": end.isoformat(),
         "summary": {
-            "customers_checked": len(linked), "add": count(ADD), "conflict": count(CONFLICT),
+            "customers_checked": customers_checked, "add": count(ADD), "conflict": count(CONFLICT),
             "matched": count(MATCHED), "skipped_error": count(SKIPPED_ERROR), "internal_only": internal_only,
         },
         "items": items,
