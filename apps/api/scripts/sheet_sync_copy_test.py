@@ -1,34 +1,44 @@
 """Thử ghi đồng bộ Sheet khách → Sheet nội bộ (D-133) trên BẢN SAO Sheet nội bộ, bằng chính writer của ứng dụng.
 
 Chạy từ thư mục apps/api (trong container là /code), hướng dẫn: docs/SHEET_SYNC_COPY_TEST.md.
-Dùng SQLite tạm, không mở DB của ứng dụng. Mặc định chỉ xem trước; `--apply` mới ghi, và chỉ ghi được vào ID bản sao.
+Dùng SQLite tạm. DB của ứng dụng chỉ được mở (chỉ đọc, một dòng khóa Service Account) khi có --credentials-from-app-settings. Mặc định chỉ xem trước; `--apply` mới ghi, và chỉ ghi được vào ID bản sao.
 """
 from __future__ import annotations
 
 import os
+import sys
 
-if __name__ == "__main__":  # trước mọi import app: tiến trình này không bao giờ biết địa chỉ DB thật
+_APP_DATABASE_URL = ""
+if __name__ == "__main__":  # trước mọi import app: ứng dụng nạp trong tiến trình này không biết địa chỉ DB thật
+    if "--credentials-from-app-settings" in sys.argv:
+        _APP_DATABASE_URL = os.environ.get("ADSOS_DATABASE_URL", "")
     os.environ["ADSOS_DATABASE_URL"] = "sqlite://"
 
 import argparse
 import re
-import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Iterator
 
-from sqlalchemy import create_engine
+from cryptography.fernet import InvalidToken
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.connectors import sheets
 from app.connectors.sheets import SheetsAPIError, parse_spreadsheet_url
 from app.core.config import settings
+from app.core.db_url import normalize_database_url
+from app.core.google_service_account import SERVICE_ACCOUNT_DECRYPT_ERROR
 from app.models import Base, Customer
+from app.models.app_setting import AppSetting
 from app.models.sheet_reports import SheetReportCustomerLink, SheetReportSource
 from app.services import customer_sheet_sync_writer as writer
+from app.services.app_settings import GOOGLE_SERVICE_ACCOUNT_KEY, AppSettingsError, _decrypt, _service_account_json
 from app.services.customer_sheet_bill_sync import _quote_tab
 from app.services.customer_sheet_sync_plan import LAST_COL, _own_refs, is_rate_formula
 from app.services.customer_sheet_sync_preview import preview_customer_sheet_sync
@@ -191,6 +201,51 @@ def _writer_unlocked() -> Iterator[None]:
         settings.app_env, settings.internal_sheet_sync_writes_enabled = saved
 
 
+def _read_only_engine(raw_url: str) -> Engine:
+    """Kết nối DB ứng dụng ở chế độ chỉ đọc do chính DB cưỡng chế, không chỉ dựa vào câu lệnh."""
+    url = make_url(normalize_database_url(raw_url))
+    if url.drivername.startswith("postgresql"):
+        return create_engine(url, connect_args={"options": "-c default_transaction_read_only=on", "connect_timeout": 10})
+    if url.drivername in ("sqlite", "sqlite+pysqlite") and url.database and url.database != ":memory:":
+        return create_engine(f"sqlite:///file:{Path(url.database).resolve()}?mode=ro&uri=true")
+    raise Refused("--credentials-from-app-settings chỉ hỗ trợ PostgreSQL hoặc tệp SQLite.")
+
+
+@contextmanager
+def _app_settings_credentials() -> Iterator[None]:
+    """Đọc đúng một dòng khóa Service Account, giải mã và đặt vào env của riêng tiến trình này rồi trả lại như cũ.
+
+    Mọi thông báo lỗi đều cố định: không kèm khóa, bản mã hóa hay địa chỉ DB."""
+    if not _APP_DATABASE_URL:
+        raise Refused("Không thấy ADSOS_DATABASE_URL nên không đọc được khóa trong Cài đặt → Tích hợp. Hãy chạy bên trong container api.")
+    try:
+        engine = _read_only_engine(_APP_DATABASE_URL)
+        try:
+            with engine.connect() as connection:
+                stored = connection.execute(select(AppSetting.encrypted_value).where(AppSetting.key == GOOGLE_SERVICE_ACCOUNT_KEY)).scalar_one_or_none()
+        finally:
+            engine.dispose()
+    except (SQLAlchemyError, RuntimeError) as exc:
+        raise Refused(f"Không đọc được bảng app_settings ({type(exc).__name__}).") from None
+    if stored is None:
+        raise Refused("Cài đặt → Tích hợp chưa lưu Service Account JSON.")
+    try:
+        value = _service_account_json(_decrypt(stored))
+    except (InvalidToken, UnicodeError):
+        raise Refused(SERVICE_ACCOUNT_DECRYPT_ERROR) from None
+    names = (sheets.SERVICE_ACCOUNT_JSON_ENV, sheets.SERVICE_ACCOUNT_FILE_ENV)
+    saved = {name: os.environ.pop(name, None) for name in names}  # bỏ cả biến tệp vì nó được ưu tiên hơn JSON
+    os.environ[sheets.SERVICE_ACCOUNT_JSON_ENV] = value
+    try:
+        print("Đã lấy Service Account từ Cài đặt → Tích hợp (chỉ đọc).")
+        yield
+    finally:
+        for name, old in saved.items():
+            os.environ.pop(name, None)
+            if old is not None:
+                os.environ[name] = old
+
+
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m scripts.sheet_sync_copy_test", description="Thử ghi D-133 trên BẢN SAO Sheet nội bộ.")
     parser.add_argument("--copy-sheet-id", required=True, help="ID hoặc link bản sao")
@@ -199,6 +254,8 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--to", dest="end", required=True, type=date.fromisoformat, metavar="YYYY-MM-DD")
     parser.add_argument("--tab", required=True, action="append", metavar="TAB=LINK_SHEET_KHÁCH", help="tab trên bản sao và link Sheet khách tương ứng; lặp lại được")
     parser.add_argument("--include-unticked", action="store_true", help="chọn cả dòng không được tích sẵn: Lệch số tiền, khách theo dõi Chênh")
+    parser.add_argument("--credentials-from-app-settings", action="store_true",
+                        help="lấy Service Account đã lưu ở Cài đặt → Tích hợp (mở DB ứng dụng chỉ đọc, chỉ một dòng này)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="chỉ xem trước (mặc định)")
     mode.add_argument("--apply", action="store_true", help="ghi thật lên bản sao")
@@ -301,8 +358,8 @@ def run(args: argparse.Namespace, session: Session) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _arguments(argv)
     try:
-        _checked_ids(args)  # chặn trước khi tạo bất cứ kết nối nào
-        with tempfile.TemporaryDirectory(prefix="sheet-sync-copy-") as folder:
+        _tabs(args, *_checked_ids(args))  # chặn trước khi tạo bất cứ kết nối nào
+        with _app_settings_credentials() if args.credentials_from_app_settings else nullcontext(), tempfile.TemporaryDirectory(prefix="sheet-sync-copy-") as folder:
             engine = create_engine(f"sqlite:///{Path(folder) / 'temp.db'}")
             try:
                 Base.metadata.create_all(engine)
@@ -310,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
                     return run(args, session)
             finally:
                 engine.dispose()
-    except (Refused, ValueError, SheetsAPIError, writer.InternalSheetError) as exc:
+    except (Refused, ValueError, SheetsAPIError, writer.InternalSheetError, AppSettingsError) as exc:
         print(f"DỪNG: {exc}", file=sys.stderr)
         return 3
 

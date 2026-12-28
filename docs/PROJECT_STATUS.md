@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Script thử ghi lấy được khóa đã lưu trong Cài đặt → Tích hợp (D-133)
+
+- `scripts.sheet_sync_copy_test` có thêm `--credentials-from-app-settings`: mở DB ứng dụng ở chế độ chỉ đọc, lấy đúng một dòng khóa Service Account, không in/log khóa. DB thử vẫn là SQLite tạm; chốt `--deny-sheet-id` và mặc định xem trước giữ nguyên.
+- Vẫn chưa chạy với Google thật; cờ ghi thật vẫn TẮT.
+
 ## Cập nhật 2026-12-28 — Script thử ghi trên bản sao Sheet nội bộ (D-133)
 
 - `apps/api/scripts/sheet_sync_copy_test.py`: dùng writer giai đoạn 2 để ghi vào bản sao, DB tạm, mặc định chỉ xem trước, từ chối ID Sheet nội bộ thật, tự so ảnh trước/sau. Hướng dẫn: `docs/SHEET_SYNC_COPY_TEST.md`.

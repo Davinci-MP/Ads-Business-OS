@@ -1,14 +1,20 @@
 """Script thử ghi trên bản sao: chốt an toàn và bộ kiểm tra trước/sau. Chỉ dùng workbook giả."""
 import copy
+import json
 import os
 import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import settings
+from app.models.app_setting import AppSetting
 from scripts import sheet_sync_copy_test as script
 from tests.fake_internal_sheet import FakeWorkbook
 from tests.test_customer_sheet_sync_preview import A1, A2, A3, Book, merge, row, tab
@@ -145,3 +151,98 @@ def test_command_line_never_uses_the_configured_database():
     probe = "import runpy,sys;sys.argv=['x','--help']\ntry: runpy.run_module('scripts.sheet_sync_copy_test',run_name='__main__')\nexcept SystemExit: pass\nfrom app.core.config import settings;print('DB='+settings.database_url)"
     done = subprocess.run([sys.executable, "-c", probe], cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "DB=sqlite://" in done.stdout and "secret" not in done.stdout + done.stderr
+
+
+# --- --credentials-from-app-settings ---
+
+KEY = {"type": "service_account", "client_email": "bot@example.test", "private_key": "-----BEGIN PRIVATE KEY-----\nSECRETBODY\n-----END PRIVATE KEY-----\n"}
+FLAG = "--credentials-from-app-settings"
+
+
+@pytest.fixture
+def app_db(tmp_path, monkeypatch):
+    """DB ứng dụng giả có khóa mã hóa; env chứa chuỗi hex hỏng như trên máy chủ."""
+    master = Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "exchange_master_key", master)
+    monkeypatch.setenv(script.sheets.SERVICE_ACCOUNT_JSON_ENV, "deadbeef" * 5)
+    monkeypatch.setenv(script.sheets.SERVICE_ACCOUNT_FILE_ENV, "/khong/ton/tai.json")
+    path = tmp_path / "app.db"
+
+    def store(value=json.dumps(KEY), key=master):
+        engine = create_engine(f"sqlite:///{path}")
+        AppSetting.__table__.create(engine, checkfirst=True)
+        with engine.begin() as connection:
+            connection.execute(AppSetting.__table__.delete())
+            connection.execute(AppSetting.__table__.insert(), [
+                {"key": script.GOOGLE_SERVICE_ACCOUNT_KEY, "encrypted_value": Fernet(key).encrypt(value.encode()).decode()},
+                {"key": "FACEBOOK_APP_SECRET", "encrypted_value": "other-secret"}])
+        engine.dispose()
+        monkeypatch.setattr(script, "_APP_DATABASE_URL", f"sqlite:///{path}")
+    store()
+    return SimpleNamespace(store=store, path=path, master=master)
+
+
+def test_credentials_come_from_app_settings_and_env_is_restored(books, app_db, monkeypatch, capsys, caplog):
+    seen = []
+    original = script.run
+    monkeypatch.setattr(script, "run", lambda args, session: seen.append((dict(os.environ), str(session.get_bind().url))) or original(args, session))
+    before, content = dict(os.environ), app_db.path.read_bytes()
+    assert script.main(arguments(FLAG)) == 0
+    env, url = seen[0]
+    assert json.loads(env[script.sheets.SERVICE_ACCOUNT_JSON_ENV]) == KEY and script.sheets.SERVICE_ACCOUNT_FILE_ENV not in env
+    assert "temp.db" in url and str(app_db.path) not in url  # dữ liệu thử vẫn nằm ở SQLite tạm
+    assert dict(os.environ) == before and app_db.path.read_bytes() == content and not books[COPY].batches
+    printed = capsys.readouterr()
+    assert "XEM TRƯỚC" in printed.out
+    assert not any(word in printed.out + printed.err + caplog.text for word in ("SECRETBODY", "bot@example", "PRIVATE KEY", app_db.master, str(app_db.path)))
+
+
+def test_deny_guard_runs_before_the_app_database_is_opened(books, app_db, monkeypatch):
+    monkeypatch.setattr(script, "_read_only_engine", lambda _: pytest.fail("đã mở DB trước chốt an toàn"))
+    assert script.main(arguments(FLAG, "--apply", deny=COPY)) == 3
+    assert script.main([*arguments(FLAG), "--tab", f"KHAC={REAL}"]) == 3
+
+
+@pytest.mark.parametrize(("case", "text"), [("missing", "chưa lưu"), ("wrong_key", "Không giải mã được"), ("not_json", "Service Account JSON"),
+                                            ("no_table", "app_settings (OperationalError)"), ("no_url", "bên trong container"), ("no_master", "ADSOS_EXCHANGE_MASTER_KEY")])
+def test_credential_errors_are_clear_and_leak_nothing(books, app_db, monkeypatch, capsys, case, text):
+    if case == "missing":
+        monkeypatch.setattr(script, "GOOGLE_SERVICE_ACCOUNT_KEY", "KHAC")
+    elif case == "wrong_key":
+        app_db.store(key=Fernet.generate_key().decode())
+    elif case == "not_json":
+        app_db.store(value="SECRETBODY không phải json")
+    elif case == "no_table":
+        monkeypatch.setattr(script, "_APP_DATABASE_URL", f"sqlite:///{app_db.path}.khongco")
+    elif case == "no_url":
+        monkeypatch.setattr(script, "_APP_DATABASE_URL", "")
+    else:
+        monkeypatch.setattr(settings, "exchange_master_key", "")
+    assert script.main(arguments(FLAG)) == 3
+    printed = capsys.readouterr()
+    assert text in printed.err and "SECRETBODY" not in printed.out + printed.err and "Traceback" not in printed.err and str(app_db.path) not in printed.err
+
+
+def test_app_database_connection_is_read_only(app_db, monkeypatch):
+    engine = script._read_only_engine(script._APP_DATABASE_URL)
+    with pytest.raises(OperationalError, match="readonly"), engine.begin() as connection:
+        connection.execute(AppSetting.__table__.delete())
+    engine.dispose()
+    calls = []
+    monkeypatch.setattr(script, "create_engine", lambda url, **kwargs: calls.append((url.drivername, kwargs)))
+    script._read_only_engine("postgresql://u:p@postgres:5432/adsos")
+    assert calls == [("postgresql+psycopg", {"connect_args": {"options": "-c default_transaction_read_only=on", "connect_timeout": 10}})]
+    with pytest.raises(script.Refused):
+        script._read_only_engine("sqlite+libsql://x.turso.io/?authToken=abc")
+
+
+def test_command_line_reads_key_from_configured_database_only_with_the_flag(app_db):
+    """Chạy như trong container: `python -m`, DB thật ở env. Google không gọi được nên dừng sau bước lấy khóa."""
+    env = {**os.environ, "ADSOS_DATABASE_URL": f"sqlite:///{app_db.path}", "ADSOS_EXCHANGE_MASTER_KEY": app_db.master, "ADSOS_GOOGLE_SHEETS_SPREADSHEET_ID": ""}
+    root = Path(__file__).resolve().parents[1]
+    outputs = []
+    for extra in ([FLAG], []):
+        done = subprocess.run([sys.executable, "-m", "scripts.sheet_sync_copy_test", *arguments(*extra)], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 3 and "SECRETBODY" not in done.stdout + done.stderr and app_db.master not in done.stdout + done.stderr
+        outputs.append("Đã lấy Service Account" in done.stdout)
+    assert outputs == [True, False]
