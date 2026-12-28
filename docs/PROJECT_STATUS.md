@@ -1,5 +1,12 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-28 — Script thử ghi trên bản sao Sheet nội bộ (D-133)
+
+- `apps/api/scripts/sheet_sync_copy_test.py`: dùng writer giai đoạn 2 để ghi vào bản sao, DB tạm, mặc định chỉ xem trước, từ chối ID Sheet nội bộ thật, tự so ảnh trước/sau. Hướng dẫn: `docs/SHEET_SYNC_COPY_TEST.md`.
+- Writer trả thêm chi tiết lỗi khi Google từ chối yêu cầu (mã 400).
+- VXNQR chốt giữ nguyên quy tắc D-133: tab có dòng trùng trong khoảng quét bị chặn ghi cả tab. Cờ ghi thật vẫn TẮT.
+- **Chưa chạy với Google thật** (môi trường phát triển không có Service Account); VXNQR chạy trên máy chủ rồi gửi kết quả.
+
 ## Cập nhật 2026-12-28 — Ghi đồng bộ Sheet khách → Sheet nội bộ (D-133 giai đoạn 2, cờ ghi đang TẮT)
 
 - Bảng xem trước ẩn dòng "Đã khớp", giữ ô tổng; chip gồm Cần xử lý, Thêm mới, Lệch số tiền, Lỗi.

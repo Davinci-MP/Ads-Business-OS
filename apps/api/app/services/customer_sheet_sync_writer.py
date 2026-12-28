@@ -68,7 +68,11 @@ class InternalSheetClient:
         if response.status_code >= 400:
             reason = {403: "Google từ chối quyền ghi (403): cần cấp quyền Người chỉnh sửa cho Service Account.",
                       429: "Google báo vượt giới hạn lượt gọi (429), chờ vài phút rồi quét lại."}
-            raise InternalSheetError(reason.get(response.status_code, f"Google Sheets từ chối yêu cầu ({response.status_code}).") + " Chưa ghi gì ở tab này.")
+            try:
+                detail = str(response.json()["error"]["message"])[:300]  # vd. "Invalid requests[3].insertRange: ..."
+            except (ValueError, KeyError, TypeError):
+                detail = "không có chi tiết"
+            raise InternalSheetError(reason.get(response.status_code, f"Google Sheets từ chối yêu cầu ({response.status_code}: {detail}).") + " Chưa ghi gì ở tab này.")
         return response.json()
 
     def read_tab(self, title: str, rows: int) -> dict[str, Any]:
