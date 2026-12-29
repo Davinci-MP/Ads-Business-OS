@@ -1,5 +1,10 @@
 # PROJECT_STATUS.md — Trạng thái dự án
 
+## Cập nhật 2026-12-29 — Admin có tab "Gửi tin & Nhắc nạp" trên /telegram
+
+- Trang Telegram của Admin thêm tab "7. Gửi tin & Nhắc nạp", dùng lại nguyên `StaffSendPanel` và `TopupCandidates`. Giao diện Staff không đổi.
+- Backend không đổi: `/telegram/customer-messages/*` vốn đã cho Admin mọi khách đang hoạt động và giới hạn Staff theo khách được phân công; đã thêm test cho cả hai.
+
 ## Cập nhật 2026-12-28 — Modal đồng bộ Sheet: không tích sẵn, lọc theo khách, Chọn tất cả (D-133 mục 9)
 
 - VXNQR báo đã bật ghi thật trên production và quét dữ liệu thật (39 khách, 86 dòng cần xử lý).

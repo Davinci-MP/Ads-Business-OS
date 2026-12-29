@@ -288,3 +288,34 @@ def test_custom_text_keeps_every_guard(ctx):
     assert post("send").status_code == 403
     assert w.client.get(f"{BASE}/history", headers=auth).status_code == 403
     assert connector.sent_messages == [] and _logs(w) == []
+
+
+@pytest.mark.parametrize("role", ["OWNER", "ADMIN"])
+def test_admin_reaches_every_active_customer_and_staff_stays_scoped(ctx, role):
+    """Tab "Gửi tin & Nhắc nạp" của Admin: không cần quyền riêng hay phân công khách; Staff vẫn chỉ thấy khách của mình."""
+    w, mine, other, connector = ctx
+    w.owner.role, w.owner.permissions, w.owner.assigned_customer_ids = role, [], []
+    w.db.commit()
+    admin, staff = headers(w.owner), headers(w.staff)
+
+    def ids(path, auth, key):
+        response = w.client.get(f"{BASE}/{path}", headers=auth)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        return {row[key] for row in (data["items"] if isinstance(data, dict) else data)}
+
+    assert ids("customers", admin, "id") == ids("topup-candidates", admin, "customer_id") == {mine.id, other.id}
+    assert ids("customers", staff, "id") == ids("topup-candidates", staff, "customer_id") == {mine.id}
+    single = {"customer_id": other.id}
+    assert w.client.get(f"{BASE}/topup-candidates", headers=admin, params=single).status_code == 200
+    assert w.client.get(f"{BASE}/topup-candidates", headers=staff, params=single).status_code == 403
+
+    for kind, extra in (("daily_report", {}), ("topup_reminder", {}), ("custom_text", {"text": "xin chào"})):
+        body = {"customer_id": other.id, "type": kind, **extra}
+        for action in ("preview", "send"):
+            assert w.client.post(f"{BASE}/{action}", headers=staff, json=body).status_code == 403
+            response = w.client.post(f"{BASE}/{action}", headers=admin, json=body)
+            assert response.status_code == 200, response.text
+    assert [m["chat_id"] for m in connector.sent_messages] == [other.telegram_chat_id] * 3
+    assert {log.staff_id for log in _logs(w)} == {w.owner.id}
+    assert ids("history", admin, "customer_id") == {other.id} and ids("history", staff, "customer_id") == set()

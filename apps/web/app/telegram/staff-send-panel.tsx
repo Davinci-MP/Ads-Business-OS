@@ -35,7 +35,8 @@ function telegramText(html: string): string {
 
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
-export default function StaffSendPanel() {
+/** `admin` chỉ đổi câu chữ; phạm vi khách luôn do backend quyết định. */
+export default function StaffSendPanel({ admin = false }: { admin?: boolean }) {
   const [customers, setCustomers] = useState<MessageCustomer[] | null>(null);
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [type, setType] = useState<MessageType>("daily_report");
@@ -114,8 +115,8 @@ export default function StaffSendPanel() {
   return (
     <section className="w-full space-y-4">
       <header>
-        <h1>Gửi tin Telegram cho khách phụ trách</h1>
-        <p className="text-xs text-slate-500">Chỉ gồm các khách hàng bạn được phân công phụ trách.</p>
+        {admin ? <h2>Gửi tin &amp; Nhắc nạp tiền</h2> : <h1>Gửi tin Telegram cho khách phụ trách</h1>}
+        <p className="text-xs text-slate-500">{admin ? "Gồm tất cả khách hàng đang hoạt động." : "Chỉ gồm các khách hàng bạn được phân công phụ trách."}</p>
       </header>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -129,7 +130,7 @@ export default function StaffSendPanel() {
             disabled={customers === null || sending}
           />
           {customers === null && <p role="status" className="text-xs text-slate-500">Đang tải khách hàng…</p>}
-          {customers?.length === 0 && <p className="text-xs text-slate-500">Bạn chưa được phân công khách hàng nào.</p>}
+          {customers?.length === 0 && <p className="text-xs text-slate-500">{admin ? "Chưa có khách hàng nào đang hoạt động." : "Bạn chưa được phân công khách hàng nào."}</p>}
 
           <fieldset className="flex flex-wrap gap-2" disabled={sending}>
             <legend className="mb-1.5 text-xs font-semibold">Loại tin</legend>
@@ -143,7 +144,7 @@ export default function StaffSendPanel() {
           </fieldset>
 
           {type === "topup_reminder" && (
-            <TopupCandidates selectedId={customerId} disabled={sending}
+            <TopupCandidates admin={admin} selectedId={customerId} disabled={sending}
               onSelect={(id) => { setCustomerId(id); setFeedback(null); }} />
           )}
 

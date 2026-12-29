@@ -32,7 +32,8 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
 
 const time = (value: string) => new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
 
-export default function TopupCandidates({ selectedId, disabled, onSelect }: {
+export default function TopupCandidates({ admin = false, selectedId, disabled, onSelect }: {
+  admin?: boolean;
   selectedId: number | null;
   disabled: boolean;
   onSelect: (customerId: number) => void;
@@ -73,7 +74,7 @@ export default function TopupCandidates({ selectedId, disabled, onSelect }: {
             {FILTERS.map((item) => (
               <button key={item.key} type="button" aria-pressed={filter === item.key}
                 className={`btn ${filter === item.key ? "primary" : ""}`} onClick={() => setFilter(item.key)}>
-                {item.label} ({filterTopup(rows, item.key).length})
+                {admin && item.key === "all" ? "Tất cả khách" : item.label} ({filterTopup(rows, item.key).length})
               </button>
             ))}
           </div>
