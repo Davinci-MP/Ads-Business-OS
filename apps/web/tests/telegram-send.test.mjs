@@ -54,7 +54,7 @@ async function panel(send = async () => ({ success: true })) {
   );
   function render() {
     cursor = 0;
-    tree = module.exports.default();
+    tree = module.exports.default({});
     effects.splice(0).forEach((effect) => effect());
   }
   function descendants(node) {
@@ -140,4 +140,13 @@ test("changing report date invalidates the old preview and direct send uses the 
   await p.button("Gửi ngay").props.onClick();
   assert.deepEqual(p.requests.find((r) => r.path.endsWith("/send")).body,
     { customer_id: 1, type: "daily_report", report_date: "2026-12-01", text: null });
+});
+
+test("Admin có tab Gửi tin & Nhắc nạp dùng lại StaffSendPanel; Staff vẫn vào thẳng khu vực gửi tin", () => {
+  const page = readFileSync(new URL("../app/telegram/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /return isAdmin \? <TelegramManagementPage \/> : <StaffSendPanel \/>;/);
+  assert.match(page, /\{ id: "send", label: "7\. Gửi tin & Nhắc nạp" \}/);
+  assert.match(page, /\{activeTab === "send" && <StaffSendPanel admin \/>\}/);
+  assert.doesNotMatch(page, /customer-messages|TopupCandidates/);  // không nhân đôi logic gửi tin
+  assert.match(source, /<TopupCandidates admin=\{admin\}/);
 });

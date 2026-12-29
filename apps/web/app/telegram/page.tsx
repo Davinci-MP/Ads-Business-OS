@@ -31,7 +31,7 @@ import {
 } from "../../lib/api";
 import type { Customer } from "../../types/admin";
 
-/** Staff chỉ thấy khu vực gửi tin; trang quản trị (và các lệnh gọi API admin) không được mount. */
+/** Staff chỉ thấy khu vực gửi tin (Admin có cùng khu vực đó ở tab 7); trang quản trị (và các lệnh gọi API admin) không được mount. */
 export default function TelegramPage() {
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   useEffect(() => setIsAdmin(isAdminUser(readStoredAuthUser())), []);
@@ -41,7 +41,7 @@ export default function TelegramPage() {
 
 function TelegramManagementPage() {
   const { getPageCache, setPageCache, invalidatePageCache } = useUiPreferences();
-  const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands" | "groups" | "bills">(
+  const [activeTab, setActiveTab] = usePersistentState<"connection" | "permissions" | "automation" | "commands" | "groups" | "bills" | "send">(
     "adsos.telegram.tab",
     "connection"
   );
@@ -654,6 +654,7 @@ function TelegramManagementPage() {
             { id: "commands", label: "4. Menu Lệnh & Nhật ký" },
             { id: "groups", label: "5. Nhóm công ty" },
             { id: "bills", label: "6. Bill nhóm (AI)" },
+            { id: "send", label: "7. Gửi tin & Nhắc nạp" },
           ] as const
         ).map((tab) => (
           <button
@@ -669,6 +670,7 @@ function TelegramManagementPage() {
 
       {activeTab === "groups" && <GroupWatchPanel />}
       {activeTab === "bills" && <GroupBillPanel />}
+      {activeTab === "send" && <StaffSendPanel admin />}
 
       {/* TAB 1: KẾT NỐI & BẢO MẬT */}
       {activeTab === "connection" && (
